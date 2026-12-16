@@ -23,10 +23,14 @@ EXIT_MARKERS = {
     "exec": 46,
     "inet": 47,
     "heap": 48,
+    "shared": 49,
+    "named": 50,
+    "truncate": 51,
+    "residency": 52,
 }
 
 
-def check(build, arch, cores, program, wrap=False, repeat=5):
+def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
     """Require complete runs, checking the program-specific exit marker."""
     lifecycle = program == "lifecycle"
     executable = "thread-life.elf" if lifecycle else f"thread-{program}.elf"
@@ -40,8 +44,12 @@ def check(build, arch, cores, program, wrap=False, repeat=5):
     entries = [part for index in range(8) for part in ("--file", f"item{index}", fixture)]
     if program == "exec":
         entries.extend(["--elf", "receiver", folder / "exec-receiver.elf"])
+    # Without the shell, let the monitor load the probe directly from the
+    # unused /bin/sh slot in this test image. Keep the normal exit checks.
+    direct = arch == "arm64" and not shell
+    name = "sh" if direct else program
     subprocess.run([sys.executable, MINIOS / "tools/pack-system.py", image, "--base",
-                    folder / "system.img", "--elf", program, folder / executable, *entries],
+                    folder / "system.img", "--elf", name, folder / executable, *entries],
                    check=True)
     settings = (*settings, f"SYSTEM_IMAGE={image}")
     make(*settings, "all")
@@ -56,11 +64,11 @@ def check(build, arch, cores, program, wrap=False, repeat=5):
         for iteration in range(len(samples) + len(failures), repeat):
             if wrap and iteration == 1:
                 time.sleep(29)
-            if arch == "arm64":
+            if arch == "arm64" and not direct:
                 console.send(b"sh\r")
                 console.expect(b"sh\r\nsh$ ")
             start = time.monotonic_ns()
-            command = f"{'exec' if arch == 'arm64' else 'run'} {program}".encode()
+            command = b"sh" if direct else f"{'exec' if arch == 'arm64' else 'run'} {program}".encode()
             console.send(command + b"\r")
             console.expect(command + b"\r\n")
             if program == "clock":
@@ -79,9 +87,9 @@ def check(build, arch, cores, program, wrap=False, repeat=5):
                         raise AssertionError((arch, "counter wrap", elapsed))
                     print(arch, "idle elapsed ns", elapsed, flush=True)
                 previous = instant
-            if program == "heap" and arch == "arm64":
-                # The two children deliberately read a hidden page and write a read-only page.
-                for access in ("read", "write"):
+            if program in ("heap", "truncate") and arch == "arm64":
+                # Check each intentional child fault. The parent verifies the precise signal.
+                for access in range(2 if program == "heap" else 6):
                     console.expect(b"posix: user fault pid ")
                     pid = console.line()
                     if not pid.isdigit() or not int(pid):
@@ -128,6 +136,15 @@ if __name__ == "__main__":
             parser.error("--wrap requires the clock program and Malta targets")
         args.arches = args.arches or ["mips", "mipsel"]
         args.program = "clock"
+    modules = set(make("list-modules", capture=True).split())
+    programs = [args.program] if args.program else list(EXIT_MARKERS)
+    for name, option in (("named", "named_memory"), ("truncate", "named_memory"),
+                         ("inet", "network")):
+        if name in programs and option not in modules:
+            if args.program:
+                parser.error(f"{name} requires the {option} module")
+            programs.remove(name)
+            print(f"{name} skipped, {option} disabled", flush=True)
     with tempfile.TemporaryDirectory(prefix="minios-threads-") as root:
         success = True
         for target in args.arches or make("list-archs", capture=True).split():
@@ -135,7 +152,7 @@ if __name__ == "__main__":
             if args.cores and args.cores not in available:
                 parser.error(f"{target} does not support this topology")
             for count in ((args.cores,) if args.cores else available):
-                for program in ((args.program,) if args.program else EXIT_MARKERS):
+                for program in programs:
                     success &= check((args.build or Path(root)).resolve(), target, count,
-                                     program, args.wrap, args.repeat)
+                                     program, args.wrap, args.repeat, shell="shell" in modules)
         raise SystemExit(0 if success else 1)

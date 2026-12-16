@@ -1,0 +1,9 @@
+depth,deep_first,reverse,pruned,deep,shallow,base,tag,doctor,result
+3,0,0,0,23,12,23,v1,1,pass
+3,1,0,0,18,23,23,v0,1,fail
+3,0,1,0,23,12,23,v1,1,pass
+3,1,1,0,18,23,23,v0,1,fail
+3,0,0,1,23,12,23,v1,0,fail
+3,1,0,1,18,23,23,v0,0,fail
+3,0,1,1,23,12,23,v1,0,fail
+3,1,1,1,18,23,23,v0,0,fail

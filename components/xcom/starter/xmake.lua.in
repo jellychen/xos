@@ -1,4 +1,4 @@
-set_project("xcom_starter")
+set_project(path.filename(os.projectdir()))
 set_languages("cxx20")
 set_policy("run.autobuild", true)
 add_rules("mode.debug", "mode.release")

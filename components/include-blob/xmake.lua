@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("include-blob")
+end
+
 local moduleDir = os.scriptdir()
 local generator = path.join(moduleDir, "generate.py")
 

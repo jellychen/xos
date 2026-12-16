@@ -23,7 +23,7 @@ public final class LocationBridge {
 
     private LocationBridge() {}
 
-    /** Call once after loading the library containing xos_location. */
+    /** Call once after loading the library containing location. */
     public static synchronized void Install(Context context) {
         if (!NativeInstall()) {
             throw new IllegalStateException("Could not install the native location bridge");

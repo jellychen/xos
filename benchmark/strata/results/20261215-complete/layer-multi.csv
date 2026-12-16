@@ -1,0 +1,13 @@
+probe,group,trial,operation,rate
+layerfs-multi,1,1,multi-1-128,85255.183
+layerfs-multi,1,2,multi-1-128,100777.483
+layerfs-multi,1,3,multi-1-128,94172.489
+layerfs-multi,1,1,multi-1-8192,108127.787
+layerfs-multi,1,2,multi-1-8192,107632.274
+layerfs-multi,1,3,multi-1-8192,104590.017
+layerfs-multi,1,1,multi-8-128,96813.841
+layerfs-multi,1,2,multi-8-128,94322.799
+layerfs-multi,1,3,multi-8-128,98420.505
+layerfs-multi,1,1,multi-8-8192,106105.857
+layerfs-multi,1,2,multi-8-8192,104357.851
+layerfs-multi,1,3,multi-8-8192,100706.504

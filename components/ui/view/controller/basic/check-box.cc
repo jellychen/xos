@@ -117,7 +117,7 @@ void CheckBox::SetOnCheckedChanged(std::function<void(bool)> callback) {
 SkSize CheckBox::MeasureContent() const {
     const auto text = Label::MeasureContent();
     return SkSize::Make(
-        kLeading + GetIndicatorWidth() + kGap + text.width(), std::max(20.f, text.height()));
+        kLeading + GetIndicatorWidth() + kGap + text.width(), std::max(indicator_height_ + 4.f, text.height()));
 }
 
 /**
@@ -129,14 +129,15 @@ void CheckBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto width     = GetIndicatorWidth();
     const bool rtl       = GetWritingDirection() == YGDirectionRTL;
     const auto x         = rtl ? bounds.right() - kLeading - width : bounds.left() + kLeading;
-    const auto indicator = SkRect::MakeXYWH(x, bounds.centerY() - 8, width, 16);
+    const auto indicator = SkRect::MakeXYWH(x, bounds.centerY() - indicator_height_ * .5f, width, indicator_height_);
     if (HasActiveKeyboardFocus()) {
         SkPaint ring;
         ring.setAntiAlias(true);
         ring.setColor(SkColorSetA(GetFocusRingColor(), 100));
         ring.setStyle(SkPaint::kStroke_Style);
         ring.setStrokeWidth(2);
-        canvas.drawRoundRect(indicator.makeOutset(2, 2), 6, 6, ring);
+        const auto radius = width > indicator_height_ ? indicator_height_ * .5f + 2 : 6.f;
+        canvas.drawRoundRect(indicator.makeOutset(2, 2), radius, radius, ring);
     }
     DrawIndicator(canvas, indicator);
     auto caption = bounds;

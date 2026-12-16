@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("net")
+end
+
 includes("xmake.config.lua")
 
 local platform = NET_TARGET.platform

@@ -6,7 +6,7 @@
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/container/menu-window.h"
+#include "ui/view/interaction/menu-window.h"
 
 #include "../../../common/functional/scope-exit.h"
 

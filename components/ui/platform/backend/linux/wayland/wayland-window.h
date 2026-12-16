@@ -524,6 +524,11 @@ private:
     bool minimize_requested_ = false;
 
     /**
+     * @brief Maximized state from the compositor, independent of client resize requests.
+     */
+    bool maximized_ = false;
+
+    /**
      * @brief Outstanding one-shot frame callback.
      */
     wl_callback* frame_ = nullptr;

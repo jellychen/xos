@@ -1,6 +1,6 @@
 # SQLite ORM
 
-包含 `<components/store/db/table.h>`，在目标中声明 `add_deps("store_db")`。模块自行实现映射、SQL 生成和资源管理，外部依赖只有 SQLite。
+包含 `<components/store/db/table.h>`，在目标中声明 `add_deps("db")`。模块自行实现映射、SQL 生成和资源管理，外部依赖只有 SQLite。
 
 ## 绑定对象
 
@@ -63,7 +63,7 @@ xmake run store_db_example
 
 ```sh
 xmake f -P components/store/db -y
-xmake build -P components/store/db store_db
+xmake build -P components/store/db db
 ```
 
 ## 安装 SDK
@@ -72,15 +72,15 @@ xmake build -P components/store/db store_db
 
 ```sh
 xmake f -y -m release --store_db_only=y
-xmake build store_db
-xmake install --installdir=/path/to/sdk store_db
+xmake build db
+xmake install --installdir=/path/to/sdk db
 ```
 
 下游以安装路径作为 `CMAKE_PREFIX_PATH`。选择与 SDK 匹配的架构、工具链和 C++ 运行时。
 
 ```cmake
 find_package(NXRStoreDb 0.1 CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE NXR::store_db)
+target_link_libraries(my_app PRIVATE NXR::db)
 ```
 
 `NXRStoreDb_BACKEND` 标识安装模式。`bundled` 随 SDK 提供 SQLite 静态库，`system` 通过 CMake 查找目标系统的 SQLite 3.37 或更新版本，`unsupported` 只提供能力查询，无需 SQLite 或线程库。

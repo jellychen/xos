@@ -5,7 +5,7 @@
 各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。
 
 - `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
-- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
+- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。对话框、弹出层、菜单、消息框、文件选择器和颜色选择器位于 `view/interaction`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
 - `ui` 通过公开构建依赖获取 Yoga 的头文件和静态库。 [flexbox-layouter](../flexbox-layouter/README.md)
 - `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。

@@ -1,0 +1,21 @@
+ws-verify-suite exit=0
+[  5%]: strata_acceleration/default  passed 0.584s
+[ 10%]: strata_create/default ...... passed 1.496s
+[ 15%]: strata_database/default .... passed 1.930s
+[ 20%]: strata_dev/default ......... passed 2.764s
+[ 30%]: strata_drive/default ....... passed 2.991s
+[ 35%]: strata_macos/default ....... passed 1.032s
+[ 40%]: strata_lifecycle/default ... passed 3.608s
+[ 45%]: strata_mapping/default ..... passed 2.037s
+[ 50%]: strata_grouped/default ..... passed 8.676s
+[ 55%]: strata_packed/default ...... passed 5.549s
+[ 60%]: strata_restore/default ..... passed 2.807s
+[ 65%]: strata_branches/default .... passed 14.702s
+[ 70%]: strata_slices/default ...... passed 4.599s
+[ 75%]: strata_log/default ......... passed 14.471s
+[ 80%]: strata_workspaces/default .. passed 9.376s
+[ 85%]: strata_wal/default ......... passed 11.452s
+[ 90%]: strata_versions/default .... passed 25.580s
+[ 95%]: strata_tests/default ....... passed 28.473s
+[100%]: strata_recovery/default .... passed 102.454s
+100% tests passed, 0 test(s) failed out of 20, spent 110.198s

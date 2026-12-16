@@ -9,6 +9,7 @@
 #if defined(NXR_PLATFORM_HAS_SYSTEM_TRAY)
 
 #include "../../result.h"
+#include "../../desktop/tray-animation.h"
 
 #include <gio/gio.h>
 
@@ -28,6 +29,13 @@ using NotifierVariant = std::unique_ptr<GVariant, decltype(&g_variant_unref)>;
  * @return An owning pixmap array or a validation or decoding error.
  */
 Result<NotifierVariant> ReadStatusNotifierIcon(const std::filesystem::path& path);
+
+/**
+ * @brief Snapshot the bounded ARGB frames once for subsequent icon changes.
+ * @param art Immutable source artwork with an independently updated frame selector.
+ * @return One owned pixmap array per frame or a validation error.
+ */
+Result<std::vector<NotifierVariant>> EncodeStatusNotifierFrames(const TrayAnimation& art);
 
 }  // namespace XOS::Platform::Internal
 

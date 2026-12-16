@@ -6,11 +6,11 @@
 
 ```sh
 xmake f --interpreter_only=y --interpreter_engine=quickjs --interpreter_inspector=n -m release
-xmake build interpreter interpreter_binding
+xmake build interpreter interpreter-binding
 xmake test interpreter_tests/bindings interpreter_binding_tests/extensions interpreter_support_tests/support
 ```
 
-默认后端为 V8。切换时重新配置 `--interpreter_engine=v8` 并重新编译。宿主目标使用 `add_deps("interpreter_binding")`，只需要核心 API 时使用 `add_deps("interpreter")`。
+默认后端为 V8。切换时重新配置 `--interpreter_engine=v8` 并重新编译。宿主目标使用 `add_deps("interpreter-binding")`，只需要核心 API 时使用 `add_deps("interpreter")`。
 
 ```cpp
 #include <components/interpreter/interpreter.h>
@@ -128,7 +128,7 @@ int main() {
 
 `bytes` 是 `std::vector<std::byte>`，加载和执行也接受 `std::span<const std::byte>`。加载完成可释放输入。可选输出 `result` 为 `Value`，省略时跳过结果转换。每次调用都在当前全局环境执行，重复声明顶层 `let` 或 `const` 会报错。
 
-桌面 QuickJS 构建另提供两个工具。示例脚本可写为 `console.log("answer", 6 * 7)`，默认构建的运行工具会安装 `interpreter_binding`。
+桌面 QuickJS 构建另提供两个工具。示例脚本可写为 `console.log("answer", 6 * 7)`，默认构建的运行工具会安装 `interpreter-binding`。
 
 ```sh
 xmake build qjs_compile qjs_run
@@ -159,7 +159,7 @@ int main() {
 
 ## 启动时挂载扩展
 
-在宿主的 xmake 目标中使用 `add_deps("interpreter_binding")`。调用 `XOS::InterpreterBinding::IsCurrentSystemSupported()` 可以在创建解释器前查询支持状态。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。注册成功返回 `SUPPORTED`，缺少后端时返回 `UNSUPPORTED`。通过 `CreateContext()` 创建的上下文独立选择扩展，每个扩展在同一上下文中只需挂载一次。
+在宿主的 xmake 目标中使用 `add_deps("interpreter-binding")`。调用 `XOS::InterpreterBinding::IsCurrentSystemSupported()` 可以在创建解释器前查询支持状态。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。注册成功返回 `SUPPORTED`，缺少后端时返回 `UNSUPPORTED`。通过 `CreateContext()` 创建的上下文独立选择扩展，每个扩展在同一上下文中只需挂载一次。
 
 ```cpp
 #include <components/interpreter-binding/interpreter-binding.h>
@@ -572,4 +572,4 @@ python3 benchmark/run-clean.py --interpreter_only=y -m release -- xmake test int
 - Linux 和 Windows 默认使用 xmake 的 V8 13.5.212.10 静态包。ARM64 目标通过 `--interpreter_v8_root` 指定匹配的 SDK，缺少 SDK 时使用回退版本。Windows 默认包使用 VS 2022 和 `MT` 运行库，配置时传入 `--runtimes=MT`。
 - 三个平台均可通过 `--interpreter_v8_root=/path/to/sdk` 使用匹配目标架构的本地 V8 SDK。SDK 包含 `include/v8.h`、`include/libplatform/` 和 `lib/`，启动快照及 ICU 数据应内置到库中，或在构建 V8 时关闭 ICU。默认链接 `v8_monolith`，可用 `--interpreter_v8_libs` 指定逗号分隔的库名，并用 `--interpreter_v8_defines` 提供与该 SDK 一致的 V8 ABI 宏。
 
-链接可选的 `interpreter_inspector` 后，把解释器传给独立的 `Inspector::Server` 即可启动本机调试端口。 [Chrome DevTools 接入说明](inspector/README.md)
+链接可选的 `inspector` 后，把解释器传给独立的 `Inspector::Server` 即可启动本机调试端口。 [Chrome DevTools 接入说明](inspector/README.md)

@@ -11,6 +11,7 @@ python3 benchmark/run-clean.py --crypto_only=y -m release -- xmake test
 ~~~
 
 根项目可用 `--crypto=y` 启用目标，其他目标通过 `add_deps("crypto")` 链接。
+为避免与 OpenSSL 的 `libcrypto` 重名，组件的静态库文件为 `libcrypto_.a` 或 `crypto_.lib`。
 `--crypto_openssl_root=/path/to/openssl` 指定包含 `include` 和 `lib` 的目标 OpenSSL SDK。
 未指定 SDK 时，xmake 在 Windows、macOS、Linux、Android 和 iOS 的内置目标上使用
 `openssl3` 包。其他原生目标及 `-p cross` 构建探测目标工具链提供的 SDK。
@@ -166,7 +167,7 @@ Node.js 只用于生成测试向量，测试程序直接读取仓库中的静态
 
 ~~~sh
 OPENSSL_CONF="$PWD/benchmark/crypto/legacy-provider.cnf" \
-OPENSSL_MODULES=/path/to/ossl-modules build/crypto/xos_crypto_provider_tests
+OPENSSL_MODULES=/path/to/ossl-modules build/crypto/crypto_provider_tests
 ~~~
 
 ~~~sh
@@ -174,7 +175,7 @@ python3 benchmark/run-clean.py --crypto_only=y -m release -- \
     sh -c 'xmake build crypto_bench && xmake run crypto_bench'
 ~~~
 
-CMake 构建可用 `cmake --build build/crypto --target xos_crypto_bench --config Release`
+CMake 构建可用 `cmake --build build/crypto --target crypto_bench --config Release`
 生成同一基准，比较 64 字节和 4 KiB 数据的摘要、流式加密耗时中位数。
 
 [逐项 API 对照与覆盖边界](node-crypto-compatibility.md)

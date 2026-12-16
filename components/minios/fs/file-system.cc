@@ -11,6 +11,7 @@
 #include "abi/directory.h"
 #include "abi/compat-dirent.h"
 #include "abi/file.h"
+#include "abi/memory-sync.h"
 #include "fs/media.h"
 #include "arch/arm64/boot-system.h"
 #include "drivers/virtio-block.h"
@@ -75,6 +76,12 @@ constinit KernelObjectPool<SharedName> g_sharedNames;
 constinit SharedName*                  g_sharedHead = nullptr;
 constinit unsigned                     g_open_counts[kInodeCount]{};
 constinit bool                         g_dirty = false;
+
+/*
+ * All mounted file data belongs to one snapshot domain. CPU 0 coalesces
+ * asynchronous requests until the next scheduling boundary.
+ */
+constinit bool g_mappingWriteback = false;
 
 /*
  * Path walks are serialized by the boot CPU. Worker pread uses an already
@@ -233,17 +240,20 @@ void ResizeContent(Inode& node, unsigned length) noexcept {
         for (unsigned end = g_data_used; end > oldEnd; --end) {
             g_file_data[newEnd + (end - oldEnd) - 1] = g_file_data[end - 1];
         }
-        for (unsigned index = oldEnd; index < newEnd; ++index) {
-            g_file_data[index] = 0;
-        }
+        __builtin_memset(g_file_data + oldEnd, 0, newEnd - oldEnd);
     } else {
         for (unsigned index = oldEnd; index < g_data_used; ++index) {
             g_file_data[newEnd + (index - oldEnd)] = g_file_data[index];
         }
     }
-    for (Inode& peer : g_nodes) {
-        if (peer.size_ != 0 && peer.data_offset_ >= oldEnd) {
-            peer.data_offset_ = newEnd + (peer.data_offset_ - oldEnd);
+    /*
+     * Appending or resizing the last payload cannot displace a sibling.
+     */
+    if (oldEnd != g_data_used) {
+        for (Inode& peer : g_nodes) {
+            if (peer.size_ != 0 && peer.data_offset_ >= oldEnd) {
+                peer.data_offset_ = newEnd + (peer.data_offset_ - oldEnd);
+            }
         }
     }
     g_data_used       = newEnd + (g_data_used - oldEnd);
@@ -1931,9 +1941,35 @@ void RemoveFileViews(FileView*& head, uintptr_t start, size_t pages) noexcept {
     }
 }
 
-uintptr_t FileView::Load(uintptr_t page) const noexcept {
+/**
+ * @brief Acquires a shared cache reference or a private snapshot after regrowth.
+ * @param page Aligned virtual address covered by this reservation.
+ * @param shared True for a cache alias, false for private storage.
+ * @return One owned frame or zero if unavailable or past the file end.
+ */
+uintptr_t FileView::Load(uintptr_t page, bool shared) const noexcept {
     const unsigned offset = offset_ + static_cast<unsigned>(page - start_);
-    return offset < g_nodes[inode_].size_ ? CachePage(inode_, offset) : 0;
+    const auto&    node   = g_nodes[inode_];
+    if (offset >= node.size_) {
+        return 0;
+    }
+    if (shared) {
+        const uintptr_t frame = CachePage(inode_, offset);
+        if (frame) {
+            RetainPhysicalPage(frame);
+        }
+        return frame;
+    }
+
+    const uintptr_t frame = ClaimPhysicalPage();
+    if (frame) {
+        FlushViews(inode_);
+        const size_t remaining = node.size_ - offset;
+        const size_t count     = remaining < kFileBlock ? remaining : kFileBlock;
+        __builtin_memcpy(reinterpret_cast<void*>(frame), InodeData(node) + offset, count);
+        __builtin_memset(reinterpret_cast<void*>(frame + count), 0, kFileBlock - count);
+    }
+    return frame;
 }
 
 bool TryReadResident(const Process& process, uint64_t* args) noexcept {
@@ -1955,31 +1991,66 @@ bool TryReadResident(const Process& process, uint64_t* args) noexcept {
     return true;
 }
 
-int SyncMapping(const AddressSpace& space, const uint64_t* args, bool residentOnly) noexcept {
-    if (args[0] % kUserPage || (args[2] & ~7ull) || (args[2] & 5) == 5) {
+/**
+ * @brief Checks mapping coverage and synchronizes the shared backing store.
+ * @param process Calling process and its native or compatibility ABI.
+ * @param args Registers containing address, length and flags.
+ * @param residentOnly Defer blocking publication to full dispatch when true.
+ * @return Zero or a negative ABI error, including EAGAIN for an internal retry.
+ */
+int SyncMapping(const Process& process, const uint64_t* args, bool residentOnly) noexcept {
+    uintptr_t flags = args[2];
+    if (process.compat_abi_ && !(flags & (kMsAsync | kMsSync))) {
+        flags |= kMsAsync;
+    }
+    if (args[0] % kUserPage || !ValidMemorySync(flags)) {
         return -kInvalid;
     }
     if (!args[1]) {
         return 0;
     }
+    if (const int error = process.space_.CheckSync(args[0], args[1], flags & kMsInvalidate)) {
+        return error;
+    }
 
-    const bool publish = (args[2] & 4) && (HasSnapshotDisk() || g_sources || ObservedVnodes());
-    if (residentOnly && publish) {
+    /*
+     * Each inode page has one coherent cache frame for all shared views.
+     * Store publication never needs to copy a private snapshot into that frame.
+     */
+    const bool publish = HasSnapshotDisk() || g_sources || ObservedVnodes();
+    if (publish && residentOnly) {
         return -kAgain;
     }
-    if (!space.CanSync(args[0], args[1])) {
-        return -kNoMemory;
+    if (flags & kMsAsync) {
+        g_mappingWriteback |= publish;
+        return 0;
     }
     if (publish) {
         return SyncFileSystem();
     }
-    if (args[2] & 4) {
-        /*
-         * All aliases already address the same normal, shareable frame.
-         */
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    }
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return 0;
+}
+
+/**
+ * @brief Reports whether the scheduler needs a writeback deadline even with no runnable peer.
+ * @return True while an asynchronous flush is queued on the primary processor.
+ */
+bool HasMappingWriteback() noexcept {
+    return g_mappingWriteback;
+}
+
+/**
+ * @brief Processes coalesced asynchronous file writes on the scheduler CPU.
+ */
+void ServiceMappingWriteback() noexcept {
+    if (g_mappingWriteback) {
+        /*
+         * The syscall has already returned. A failed commit leaves the dirty
+         * contents available for a later explicit synchronization or retry.
+         */
+        static_cast<void>(SyncFileSystem());
+    }
 }
 
 bool TryReadRom(const Process& process, uint64_t* args) noexcept {
@@ -2175,6 +2246,7 @@ void ObserveFilePages(unsigned inode) noexcept {
 }
 
 int SyncFileSystem() noexcept {
+    g_mappingWriteback = false;
     /*
      * Memory volumes only need change detection for watched files. A disk
      * snapshot includes every live inode, even for a single descriptor's fsync.

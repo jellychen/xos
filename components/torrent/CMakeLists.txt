@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(XOSTorrent VERSION 0.1.0 LANGUAGES CXX)
+project(torrent VERSION 0.1.0 LANGUAGES CXX)
 
 # Use the target system even when cross-compiling with a desktop host compiler.
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" torrent_system)
@@ -46,22 +46,22 @@ if(torrent_system IN_LIST torrent_targets AND NOT CMAKE_OSX_SYSROOT MATCHES "[Ww
     endif()
 endif()
 
-add_library(xos_torrent STATIC source.cc system-support.cc)
-add_library(XOS::torrent ALIAS xos_torrent)
-set_target_properties(xos_torrent PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
-target_compile_features(xos_torrent PUBLIC cxx_std_20)
-target_include_directories(xos_torrent PUBLIC
+add_library(torrent STATIC source.cc system-support.cc)
+add_library(XOS::torrent ALIAS torrent)
+set_target_properties(torrent PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_compile_features(torrent PUBLIC cxx_std_20)
+target_include_directories(torrent PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(torrent_native)
-    target_sources(xos_torrent PRIVATE
+    target_sources(torrent PRIVATE
         bencode.cc client.cc compact-peer.cc dht.cc digest.cc job.cc metainfo.cc
         peer-transfer.cc piece-batch.cc session.cc socket.cc storage.cc swarm.cc
         tracker.cc transfer.cc wire.cc)
-    target_compile_definitions(xos_torrent PRIVATE XOS_TORRENT_NATIVE ${torrent_defines})
-    target_link_libraries(xos_torrent PRIVATE ${torrent_libs})
+    target_compile_definitions(torrent PRIVATE XOS_TORRENT_NATIVE ${torrent_defines})
+    target_link_libraries(torrent PRIVATE ${torrent_libs})
 else()
     message(STATUS "BitTorrent native transport unavailable for ${CMAKE_SYSTEM_NAME} (unsupported)")
-    target_sources(xos_torrent PRIVATE portable/unsupported.cc)
+    target_sources(torrent PRIVATE portable/unsupported.cc)
 endif()
 
 option(XOS_TORRENT_BUILD_TESTS "Run the local BitTorrent integration tests" OFF)

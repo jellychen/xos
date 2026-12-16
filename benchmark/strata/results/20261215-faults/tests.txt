@@ -1,0 +1,197 @@
+Release with sync enabled
+sqlite grouped passed
+log grouped passed
+running tests ...
+[  0%]: running.test strata_create/default
+[  7%]: running.test strata_database/default
+[ 15%]: running.test strata_dev/default
+[ 23%]: running.test strata_grouped/default
+[ 30%]: running.test strata_log/default
+[ 38%]: running.test strata_macos/default
+[ 46%]: running.test strata_mapping/default
+[ 53%]: running.test strata_recovery/default
+[ 61%]: running.test strata_restore/default
+[ 69%]: running.test strata_slices/default
+[ 76%]: running.test strata_tests/default
+[ 84%]: running.test strata_versions/default
+[ 92%]: running.test strata_wal/default
+
+report of tests:
+[  7%]: strata_create/default .. passed 0.895s
+[ 15%]: strata_database/default  passed 5.912s
+[ 23%]: strata_dev/default ..... passed 1.811s
+[ 30%]: strata_grouped/default . passed 8.332s
+[ 38%]: strata_log/default ..... passed 15.401s
+[ 46%]: strata_macos/default ... passed 0.715s
+[ 53%]: strata_mapping/default . passed 1.692s
+stdout: mapping 1 2097152 1807.544 155.431
+mapping 1 0 2855.061 250.618
+mapping 2 0 3249.624 293.731
+mapping 2 2097152 3439.520 241.647
+mapping 3 2097152 3823.920 239.704
+mapping 3 0 4059.561 303.830
+mapping 4 0 4104.515 295.630
+mapping 4 2097152 3826.149 191.936
+mapping 5 2097152 3357.538 216.567
+mapping 5 0 3782.338 269.199
+
+[ 61%]: strata_recovery/default  passed 316.920s
+stdout: Recovered 17 interrupted write boundaries in three crash models.
+Recovered 7 interrupted replay boundaries in three crash models.
+Recovered 16 interrupted group boundaries in three crash models.
+Recovered 32 interrupted stream boundaries in three crash models.
+Recovered 32 interrupted multi boundaries in three crash models.
+Recovered 21 interrupted shrink boundaries in three crash models.
+Recovered 20 interrupted zero boundaries in three crash models.
+Recovered 62 interrupted gc boundaries in three crash models.
+Recovered 18 interrupted shutdown boundaries in three crash models.
+Checking LOG WAL recovery
+Recovered 11 interrupted write boundaries in three crash models.
+Recovered 5 interrupted replay boundaries in three crash models.
+Recovered 11 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 24 interrupted gc boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Checking log metadata recovery
+Recovered 6 interrupted write boundaries in three crash models.
+Recovered 5 interrupted group boundaries in three crash models.
+Recovered 7 interrupted stream boundaries in three crash models.
+Recovered 7 interrupted multi boundaries in three crash models.
+Recovered 6 interrupted shrink boundaries in three crash models.
+Recovered 5 interrupted zero boundaries in three crash models.
+Recovered 20 interrupted gc boundaries in three crash models.
+Recovered 6 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 5 interrupted repair boundaries in three crash models.
+Recovered 15 interrupted rotate boundaries in three crash models.
+Recovered 16 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 16 interrupted rollback boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 28 interrupted fork boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 16 interrupted prune boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Recovered 16 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 16 interrupted clear boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 17 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 17 interrupted tail boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+
+[ 69%]: strata_restore/default . passed 3.994s
+stdout: Verified SQLite with seven versions and twelve durable switches.
+Verified LOG with seven versions and twelve durable switches.
+
+[ 76%]: strata_slices/default .. passed 5.187s
+stdout: page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+
+[ 84%]: strata_tests/default ... passed 30.034s
+[ 92%]: strata_versions/default  passed 27.194s
+stdout: Verified seed 497 in 64 reopened generations.
+
+stderr: branch seed=497 cache=1 round=0
+branch seed=497 cache=1 round=1
+branch seed=497 cache=1 round=2
+branch seed=497 cache=1 round=3
+branch seed=497 cache=1 round=4
+branch seed=497 cache=1 round=5
+branch seed=497 cache=1 round=6
+branch seed=497 cache=1 round=7
+branch seed=497 cache=1 round=8
+branch seed=497 cache=1 round=9
+branch seed=497 cache=1 round=10
+branch seed=497 cache=1 round=11
+branch seed=497 cache=1 round=12
+branch seed=497 cache=1 round=13
+branch seed=497 cache=1 round=14
+branch seed=497 cache=1 round=15
+branch seed=497 cache=1 round=16
+branch seed=497 cache=1 round=17
+branch seed=497 cache=1 round=18
+branch seed=497 cache=1 round=19
+branch seed=497 cache=1 round=20
+branch seed=497 cache=1 round=21
+branch seed=497 cache=1 round=22
+branch seed=497 cache=1 round=23
+branch seed=497 cache=1 round=24
+branch seed=497 cache=1 round=25
+branch seed=497 cache=1 round=26
+branch seed=497 cache=1 round=27
+branch seed=497 cache=1 round=28
+branch seed=497 cache=1 round=29
+branch seed=497 cache=1 round=30
+branch seed=497 cache=1 round=31
+branch seed=497 cache=0 round=0
+branch seed=497 cache=0 round=1
+branch seed=497 cache=0 round=2
+branch seed=497 cache=0 round=3
+branch seed=497 cache=0 round=4
+branch seed=497 cache=0 round=5
+branch seed=497 cache=0 round=6
+branch seed=497 cache=0 round=7
+branch seed=497 cache=0 round=8
+branch seed=497 cache=0 round=9
+branch seed=497 cache=0 round=10
+branch seed=497 cache=0 round=11
+branch seed=497 cache=0 round=12
+branch seed=497 cache=0 round=13
+branch seed=497 cache=0 round=14
+branch seed=497 cache=0 round=15
+branch seed=497 cache=0 round=16
+branch seed=497 cache=0 round=17
+branch seed=497 cache=0 round=18
+branch seed=497 cache=0 round=19
+branch seed=497 cache=0 round=20
+branch seed=497 cache=0 round=21
+branch seed=497 cache=0 round=22
+branch seed=497 cache=0 round=23
+branch seed=497 cache=0 round=24
+branch seed=497 cache=0 round=25
+branch seed=497 cache=0 round=26
+branch seed=497 cache=0 round=27
+branch seed=497 cache=0 round=28
+branch seed=497 cache=0 round=29
+branch seed=497 cache=0 round=30
+branch seed=497 cache=0 round=31
+
+[100%]: strata_wal/default ..... passed 3.277s
+stdout: storm 1 7836 15 15
+storm 2 2153 39 39
+storm 3 11356 5 6
+storm 4 12905 32 32
+
+
+100% tests passed, 0 test(s) failed out of 13, spent 421.402s
+LOG tests passed
+Removed temporary test build.
+
+ASan and UBSan, mimalloc and leak detection disabled
+name @rpath/libclang_rt.asan_osx_dynamic.dylib (offset 24)
+         path /Library/Developer/CommandLineTools/usr/lib/clang/21/lib/darwin (offset 12)
+sqlite grouped passed
+log grouped passed
+Removed temporary test build.
+
+TSan, mimalloc disabled
+name @rpath/libclang_rt.tsan_osx_dynamic.dylib (offset 24)
+         path /Library/Developer/CommandLineTools/usr/lib/clang/21/lib/darwin (offset 12)
+sqlite grouped passed
+log grouped passed
+Removed temporary test build.

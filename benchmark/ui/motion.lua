@@ -1,0 +1,8 @@
+target("ui_motion_tests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("cxx20")
+    add_deps("ui")
+    add_files("tests/motion.cc")
+    add_tests("motion")
+target_end()

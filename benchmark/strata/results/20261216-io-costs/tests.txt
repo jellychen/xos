@@ -1,0 +1,280 @@
+running tests ...
+[  0%]: running.test strata_acceleration/default
+[  0%]: running.test strata_branches/default
+[  3%]: running.test strata_compact-read/default
+[  6%]: running.test strata_create/default
+[ 10%]: running.test strata_database/default
+[ 13%]: running.test strata_dev-cxx/default
+[ 17%]: running.test strata_dev/default
+[ 20%]: running.test strata_doctor/default
+[ 24%]: running.test strata_drive/default
+[ 27%]: running.test strata_grouped/default
+[ 31%]: running.test strata_lifecycle/default
+[ 34%]: running.test strata_lineage-graph/default
+[ 37%]: running.test strata_lineage-graph/layers
+[ 41%]: running.test strata_lineage/default
+[ 44%]: running.test strata_log/default
+[ 48%]: running.test strata_macos/default
+[ 51%]: running.test strata_mapping/default
+[ 55%]: running.test strata_packed/default
+[ 58%]: running.test strata_pressure/default
+[ 62%]: running.test strata_publication/default
+[ 65%]: running.test strata_recovery/default
+[ 68%]: running.test strata_references/default
+[ 72%]: running.test strata_references/race
+[ 75%]: running.test strata_restore/default
+[ 79%]: running.test strata_slices/default
+[ 82%]: running.test strata_tests/default
+[ 86%]: running.test strata_versions/default
+[ 89%]: running.test strata_wal/default
+[ 93%]: running.test strata_workspaces/default
+
+report of tests:
+[  3%]: strata_acceleration/default . passed 0.429s
+stderr: differential=pass scan=neon crc32c=arm-crc
+
+[  6%]: strata_compact-read/default . passed 1.086s
+stdout: slices=3 barriers=6 stalled=0 transfers=342 verified=pass
+
+[ 10%]: strata_create/default ....... passed 0.582s
+[ 13%]: strata_database/default ..... passed 0.527s
+[ 17%]: strata_dev-cxx/default ...... passed 0.981s
+[ 20%]: strata_dev/default .......... passed 0.556s
+[ 24%]: strata_branches/default ..... passed 6.176s
+[ 27%]: strata_drive/default ........ passed 0.943s
+[ 31%]: strata_doctor/default ....... passed 3.113s
+stdout: doctor: verification, cancellation, recovery and byte comparisons passed
+
+[ 34%]: strata_lifecycle/default .... passed 1.009s
+[ 37%]: strata_lineage-graph/default  passed 0.512s
+stdout: seed,pruned,pairs,disconnected,competing,unavailable
+80409,0,9216,216,2298,0
+80409,1,6724,186,1860,512
+80410,0,9216,200,2976,0
+80410,1,6724,168,2018,1394
+80411,0,9216,84,3074,0
+80411,1,6724,68,2304,1766
+
+[ 41%]: strata_lineage-graph/layers . passed 0.072s
+stdout: seed,pruned,pairs,disconnected,competing,unavailable,publication_priority
+80409,0,9216,126,2416,0,940
+80409,1,6724,102,1770,414,732
+80410,0,9216,196,2838,0,268
+80410,1,6724,164,1924,1196,184
+80411,0,9216,66,3216,0,472
+80411,1,6724,54,2366,1306,312
+
+[ 44%]: strata_lineage/default ...... passed 10.363s
+stdout: round,retention,visible,base,source,merged,checked_views,checked_files,checked_bytes,merge_us,ancestor_us,reopened
+1,12,4,4,19,22,10,24,20559,193.291,2.875,0
+2,12,7,19,33,36,25,69,45269,379.250,4.791,0
+3,12,10,33,47,50,46,136,90514,202.625,2.541,0
+4,12,12,47,62,65,72,223,160383,142.708,2.500,0
+5,12,12,62,76,79,98,307,213869,172.542,1.292,0
+6,12,12,76,91,94,124,390,283734,3389.125,4.291,0
+7,12,12,91,105,108,150,473,337219,3929.250,4.833,0
+8,12,12,105,119,122,176,556,386614,3302.083,10.291,0
+9,12,12,119,134,138,202,642,452389,416.291,3.875,0
+10,12,12,134,149,152,228,726,505889,300.083,3.875,0
+11,12,12,149,164,167,254,809,575789,358.458,3.334,0
+12,12,12,164,179,183,280,892,629311,5422.500,6.084,0
+13,12,12,179,194,197,306,975,678750,390.542,3.667,0
+14,12,12,194,209,212,332,1063,1055876,170.583,2.959,0
+15,12,12,209,223,226,358,1147,1478054,139.583,4.834,0
+16,12,12,223,238,241,384,1230,1916615,182.334,1.958,0
+17,12,12,238,252,255,410,1313,2338792,2979.375,5.833,0
+18,14,14,252,267,271,452,1447,2916793,270.250,9.708,0
+19,14,14,267,283,286,497,1597,3023785,475.417,5.125,1
+depth,deep_first,reverse,pruned,deep,shallow,base,tag,doctor,result
+3,0,0,0,23,12,23,v1,1,pass
+3,1,0,0,18,23,18,v1,1,pass
+3,0,1,0,23,12,23,v1,1,pass
+3,1,1,0,18,23,18,v1,1,pass
+3,0,0,1,23,12,23,v1,1,pass
+3,1,0,1,18,23,18,v1,1,pass
+3,0,1,1,23,12,23,v1,1,pass
+3,1,1,1,18,23,18,v1,1,pass
+3,0,0,2,23,12,23,v1,1,pass
+3,1,0,2,18,23,18,v1,1,pass
+3,0,1,2,23,12,23,v1,1,pass
+3,1,1,2,18,23,18,v1,1,pass
+1,0,0,0,17,12,12,v0,1,pass
+1,1,0,0,12,17,12,v1,1,pass
+1,0,1,0,17,12,12,v0,1,pass
+1,1,1,0,12,17,12,v1,1,pass
+1,0,0,1,17,12,12,v0,1,pass
+1,1,0,1,12,17,12,v1,1,pass
+1,0,1,1,17,12,12,v0,1,pass
+1,1,1,1,12,17,12,v1,1,pass
+1,0,0,2,17,12,12,v0,1,pass
+1,1,0,2,12,17,12,v1,1,pass
+1,0,1,2,17,12,12,v0,1,pass
+1,1,1,2,12,17,12,v1,1,pass
+
+[ 48%]: strata_log/default .......... passed 5.457s
+[ 51%]: strata_macos/default ........ passed 0.505s
+stdout: FSKit extension enabled=0
+
+[ 55%]: strata_grouped/default ...... passed 18.159s
+[ 58%]: strata_mapping/default ...... passed 1.003s
+stdout: mapping 1 2097152 2176.309 190.709
+mapping 1 0 3615.700 295.163
+mapping 2 0 4241.664 303.746
+mapping 2 2097152 4006.343 248.131
+mapping 3 2097152 3777.910 240.867
+mapping 3 0 4145.413 305.860
+mapping 4 0 4179.228 305.671
+mapping 4 2097152 3557.334 237.685
+mapping 5 2097152 3704.079 230.864
+mapping 5 0 3886.187 303.536
+
+[ 62%]: strata_packed/default ....... passed 1.934s
+[ 65%]: strata_pressure/default ..... passed 3.580s
+[ 68%]: strata_publication/default .. passed 3.372s
+stdout: reverse,pruned,strict,expected_base,actual_base,tag
+0,0,0,11,11,v0
+1,0,0,11,11,v0
+0,1,0,11,11,v0
+1,1,0,11,11,v0
+0,0,1,11,11,v0
+1,0,1,11,11,v0
+0,1,1,11,11,v0
+1,1,1,11,11,v0
+
+[ 72%]: strata_references/default ... passed 0.675s
+stdout: root,a,b,first,second,third,fork_at_layer,refuse_self,refuse_into_main,created_clone,exact_publish
+4,11,17,18,19,20,1,1,1,1,1
+
+[ 75%]: strata_references/race ...... passed 0.834s
+stdout: workspace,rounds,versions,committed,retried,refused,head,node,retained,verified_bytes
+workspace-0,4,14,4,4,16,80,82,6,83623
+workspace-1,4,14,4,4,16,70,82,6,82268
+
+[ 79%]: strata_restore/default ...... passed 1.350s
+stdout: Verified LOG with seven versions and twelve durable switches.
+
+[ 82%]: strata_slices/default ....... passed 2.816s
+stdout: page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+
+[ 86%]: strata_tests/default ........ passed 9.702s
+[ 89%]: strata_versions/default ..... passed 10.725s
+stdout: Verified seed 497 in 64 reopened generations.
+
+stderr: branch seed=497 cache=1 round=0
+branch seed=497 cache=1 round=1
+branch seed=497 cache=1 round=2
+branch seed=497 cache=1 round=3
+branch seed=497 cache=1 round=4
+branch seed=497 cache=1 round=5
+branch seed=497 cache=1 round=6
+branch seed=497 cache=1 round=7
+branch seed=497 cache=1 round=8
+branch seed=497 cache=1 round=9
+branch seed=497 cache=1 round=10
+branch seed=497 cache=1 round=11
+branch seed=497 cache=1 round=12
+branch seed=497 cache=1 round=13
+branch seed=497 cache=1 round=14
+branch seed=497 cache=1 round=15
+branch seed=497 cache=1 round=16
+branch seed=497 cache=1 round=17
+branch seed=497 cache=1 round=18
+branch seed=497 cache=1 round=19
+branch seed=497 cache=1 round=20
+branch seed=497 cache=1 round=21
+branch seed=497 cache=1 round=22
+branch seed=497 cache=1 round=23
+branch seed=497 cache=1 round=24
+branch seed=497 cache=1 round=25
+branch seed=497 cache=1 round=26
+branch seed=497 cache=1 round=27
+branch seed=497 cache=1 round=28
+branch seed=497 cache=1 round=29
+branch seed=497 cache=1 round=30
+branch seed=497 cache=1 round=31
+branch seed=497 cache=0 round=0
+branch seed=497 cache=0 round=1
+branch seed=497 cache=0 round=2
+branch seed=497 cache=0 round=3
+branch seed=497 cache=0 round=4
+branch seed=497 cache=0 round=5
+branch seed=497 cache=0 round=6
+branch seed=497 cache=0 round=7
+branch seed=497 cache=0 round=8
+branch seed=497 cache=0 round=9
+branch seed=497 cache=0 round=10
+branch seed=497 cache=0 round=11
+branch seed=497 cache=0 round=12
+branch seed=497 cache=0 round=13
+branch seed=497 cache=0 round=14
+branch seed=497 cache=0 round=15
+branch seed=497 cache=0 round=16
+branch seed=497 cache=0 round=17
+branch seed=497 cache=0 round=18
+branch seed=497 cache=0 round=19
+branch seed=497 cache=0 round=20
+branch seed=497 cache=0 round=21
+branch seed=497 cache=0 round=22
+branch seed=497 cache=0 round=23
+branch seed=497 cache=0 round=24
+branch seed=497 cache=0 round=25
+branch seed=497 cache=0 round=26
+branch seed=497 cache=0 round=27
+branch seed=497 cache=0 round=28
+branch seed=497 cache=0 round=29
+branch seed=497 cache=0 round=30
+branch seed=497 cache=0 round=31
+
+[ 93%]: strata_wal/default .......... passed 8.782s
+stdout: storm 1 7836 16 16
+storm 2 2153 39 39
+storm 3 11356 6 6
+storm 4 12905 32 32
+
+[ 96%]: strata_workspaces/default ... passed 4.698s
+stdout: cache tiers 128/256/512 MiB, delayed shrink and competing grants passed
+shared children=8 content=2097152 pages=1048576 concurrent_gc=20
+discards-and-moves=22 partial-reopen=pass
+posted=64 online-reads=1255 timer=pass
+
+[100%]: strata_recovery/default ..... passed 44.046s
+stdout: Checking LOG WAL recovery
+Recovered 11 interrupted write boundaries in three crash models.
+Recovered 5 interrupted replay boundaries in three crash models.
+Recovered 11 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 13 interrupted gc boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Checking log metadata recovery
+Recovered 6 interrupted write boundaries in three crash models.
+Recovered 5 interrupted group boundaries in three crash models.
+Recovered 7 interrupted stream boundaries in three crash models.
+Recovered 7 interrupted multi boundaries in three crash models.
+Recovered 6 interrupted shrink boundaries in three crash models.
+Recovered 5 interrupted zero boundaries in three crash models.
+Recovered 9 interrupted gc boundaries in three crash models.
+Recovered 6 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 5 interrupted repair boundaries in three crash models.
+Recovered 16 interrupted rotate boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+
+
+100% tests passed, 0 test(s) failed out of 29, spent 73.856s

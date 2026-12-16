@@ -1,0 +1,11 @@
+VERIFY_SQLITE_ABORT c1 pack/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c2 object_location/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c3 inode_value_block/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c4 store_totals/UPDATE: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c5 binding_hint_block/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c6 history_meta/UPDATE: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c7 "commit"/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c8 commit_lineage/INSERT: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+VERIFY_SQLITE_ABORT c9 branch/UPDATE: first Refused("Store Commit at Publish: History(Integrity(\"persistence\"))")
+test sqlite_fused_aborts::a_sqlite_commit_aborted_at_each_table ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 3.69s

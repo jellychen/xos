@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("tscc")
+end
+
 set_languages("cxx20")
 
 target("tscc")

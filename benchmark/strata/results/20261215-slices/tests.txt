@@ -1,0 +1,94 @@
+Verified seed 72114 in 256 reopened generations.
+[  8%]: strata_create/default .. passed 0.770s
+[ 16%]: strata_dev/default ..... passed 1.528s
+[ 25%]: strata_macos/default ... passed 2.589s
+[ 33%]: strata_database/default  passed 3.917s
+[ 41%]: strata_grouped/default . passed 4.459s
+[ 50%]: strata_mapping/default . passed 4.539s
+[ 58%]: strata_restore/default . passed 8.178s
+stdout: Verified SQLite with seven versions and twelve durable switches.
+Verified LOG with seven versions and twelve durable switches.
+[ 66%]: strata_slices/default .. passed 10.020s
+stdout: page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+[ 75%]: strata_log/default ..... passed 12.816s
+[ 83%]: strata_versions/default  passed 40.103s
+stdout: Verified seed 497 in 64 reopened generations.
+[ 91%]: strata_tests/default ... passed 41.148s
+[100%]: strata_recovery/default  passed 130.715s
+stdout: Recovered 17 interrupted write boundaries in three crash models.
+Recovered 7 interrupted replay boundaries in three crash models.
+Recovered 16 interrupted group boundaries in three crash models.
+Recovered 21 interrupted shrink boundaries in three crash models.
+Recovered 20 interrupted zero boundaries in three crash models.
+Recovered 62 interrupted gc boundaries in three crash models.
+Recovered 19 interrupted shutdown boundaries in three crash models.
+Recovered 6 interrupted write boundaries in three crash models.
+Recovered 5 interrupted group boundaries in three crash models.
+Recovered 6 interrupted shrink boundaries in three crash models.
+Recovered 5 interrupted zero boundaries in three crash models.
+Recovered 20 interrupted gc boundaries in three crash models.
+Recovered 7 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 5 interrupted repair boundaries in three crash models.
+Recovered 15 interrupted rotate boundaries in three crash models.
+Recovered 16 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 16 interrupted rollback boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 28 interrupted fork boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 16 interrupted prune boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Recovered 16 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 16 interrupted clear boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 17 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 17 interrupted tail boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+100% tests passed, 0 test(s) failed out of 12, spent 130.799s
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+Passed strata_slices
+Passed strata_create
+Passed strata_mapping
+Passed strata_tests
+Passed strata_grouped
+Verified seed 497 in 64 reopened generations.
+Passed strata_versions
+Verified seed 72114 in 256 reopened generations.
+all pass
+asan passed strata_slices
+asan passed strata_restore
+asan passed strata_create
+asan passed strata_log
+asan passed strata_mapping
+asan passed strata_database
+asan passed strata_grouped
+asan passed strata_versions
+asan passed strata_tests
+tsan passed strata_slices
+tsan passed strata_restore
+tsan passed strata_create
+tsan passed strata_log
+tsan passed strata_mapping
+tsan passed strata_database
+tsan passed strata_grouped
+tsan passed strata_versions
+tsan passed strata_tests
+minimal build passed
+SQLite without compression and deduplication passed

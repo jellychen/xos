@@ -1,0 +1,15 @@
+strata pass 1
+file.stat 30528889.15/s
+file.read 16560736.18/s
+file.write 33.33/s
+file.read-version 128646.59/s
+strata pass 2
+file.stat 26829460.00/s
+file.read 19676415.20/s
+file.write 31.83/s
+file.read-version 158086.71/s
+strata pass 3
+file.stat 28845070.42/s
+file.read 16937097.87/s
+file.write 32.64/s
+file.read-version 132075.06/s

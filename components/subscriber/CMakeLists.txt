@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(XOSSubscriber VERSION 0.1.0 LANGUAGES CXX)
+project(subscriber VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

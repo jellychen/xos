@@ -41,7 +41,7 @@ MINIOS_MODULES = {
         entropy = true,  -- VirtIO entropy device
     },
 
-    -- Event notification and I/O
+    -- Interprocess communication, event notification and I/O
     io = {
         enabled    = true,
         select     = true,  -- select and pselect
@@ -50,6 +50,7 @@ MINIOS_MODULES = {
         io_uring   = true,
         splice     = true,  -- splice and tee
         file_locks = true,  -- Advisory byte-range locks
+        named_memory = true,  -- shm_open and shm_unlink, independent of anonymous mappings
     },
 
     -- Diagnostics and profiling

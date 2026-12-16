@@ -35,6 +35,11 @@ void MiniOSX86FaultVector();
 void MiniOSPcFaultError();
 
 /**
+ * @brief Reports CR2 only for a page fault, independently of other error-code vectors.
+ */
+void MiniOSPcPageFault();
+
+/**
  * @brief Handles a processor fault without a hardware error code.
  */
 void MiniOSPcFaultNoError();
@@ -169,6 +174,11 @@ void SetGate(
 
 extern "C" void MiniOSPcWorkerCall();
 extern "C" void MiniOSPcWorkerFault();
+
+/**
+ * @brief Hands the worker page fault address to the scheduler with the completed slice.
+ */
+extern "C" void MiniOSPcWorkerPageFault();
 extern "C" void MiniOSPcWorkerTimer();
 extern "C" void MiniOSPcWorkerWake();
 extern "C" void MiniOSPcSpurious();
@@ -182,6 +192,7 @@ void PrepareWorkerGates() noexcept {
     for (unsigned i = 0; i < kVectorCount; ++i) {
         SetGate(i, reinterpret_cast<uintptr_t>(MiniOSPcWorkerFault), 0x8e, g_workerIdt);
     }
+    SetGate(14, reinterpret_cast<uintptr_t>(MiniOSPcWorkerPageFault), 0x8e, g_workerIdt);
     SetGate(0x80, reinterpret_cast<uintptr_t>(MiniOSPcWorkerCall), 0xee, g_workerIdt);
     SetGate(0x40, reinterpret_cast<uintptr_t>(MiniOSPcWorkerTimer), 0x8e, g_workerIdt);
     SetGate(0x41, reinterpret_cast<uintptr_t>(MiniOSPcWorkerWake), 0x8e, g_workerIdt);
@@ -239,6 +250,7 @@ void InitializePlatform() noexcept {
             reinterpret_cast<uintptr_t>(
                 (errors & (1u << vector)) != 0 ? MiniOSPcFaultError : MiniOSPcFaultNoError));
     }
+    SetGate(14, reinterpret_cast<uintptr_t>(MiniOSPcPageFault));
     SetGate(0x80, reinterpret_cast<uintptr_t>(MiniOSPcUserVector), 0xee);
     SetGate(kSerialVector, reinterpret_cast<uintptr_t>(MiniOSX86SerialVector));
     SetGate(kTimerVector, reinterpret_cast<uintptr_t>(MiniOSX86TimerVector));

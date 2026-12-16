@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("memberlist")
+end
+
 -- Cross builds must never inherit the build host's socket backend.
 local platform = is_plat("cross") and (get_config("target_os") or "generic") or get_config("plat")
 platform = (platform or "generic"):lower():gsub("[%s_%-]", "")
@@ -23,7 +27,6 @@ local posix = {
 
 target("memberlist")
     set_kind("static")
-    set_basename("xos_memberlist")
     set_languages("cxx20")
     set_values("memberlist.platform", platform)
     set_exceptions(platform == "wasi" and "no-cxx" or "cxx")

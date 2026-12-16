@@ -1,0 +1,17 @@
+files 100000 create 84824/s elapsed 1.18 s volume 72294400
+files 200000 create 81804/s elapsed 2.44 s volume 136486912
+files 300000 create 79536/s elapsed 3.77 s volume 300228608
+files 400000 create 79842/s elapsed 5.01 s volume 300228608
+files 500000 create 79594/s elapsed 6.28 s volume 300228608
+files 600000 create 78065/s elapsed 7.69 s volume 553656320
+files 700000 create 78617/s elapsed 8.90 s volume 553656320
+files 800000 create 78502/s elapsed 10.19 s volume 553656320
+files 900000 create 77956/s elapsed 11.54 s volume 553656320
+files 1000000 create 78439/s elapsed 12.75 s volume 553656320
+reopen 20.112 ms, workspace off
+reopen random stat 178314/s
+repeat random stat 187570/s
+hot-256 random stat 10137448/s
+snapshot 8858.584 us rollback-100 7914.208 us
+metadata bytes 61272024 pages 233799680 log 2551808
+verified 1000000 files

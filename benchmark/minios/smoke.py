@@ -39,7 +39,8 @@ KERNEL_WORKLOADS = ("malloc-free-64", "map-touch-unmap", "pipe-writev-readv",
                     "socket-timeouts", "mq-signal-pair", "lock-range-pair", "nice-set-query",
                     "mlock-pair", "descriptor-alias", "thread-detach", "condition-handoff",
                     "clock-expired", "fork-cow-writers", "cancel-cleanup", "policy-roundtrip",
-                    "fork-exec-wait")
+                    "fork-exec-wait", "shared-page-fork", "truncate-refault", "truncate-fork",
+                    "msync-lock-conflict")
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
 POSIX_READY_REPORT = (b"posix-ready: descriptors, mutexes, condition variables, semaphores, "
                       b"detach and spawn attributes OK\r\n")
@@ -592,6 +593,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
     ipv6 = link_elf("ipv6-test", compile_c("ipv6"))
     cancel = link_elf("cancel-test", compile_c("cancel"))
     volumes = link_elf("mount-test", compile_c("mount"))
+    writeback = link_elf("mapping-writeback", compile_cpp("mapping-writeback"))
     file_dma = link_elf("file-dma", compile_c("file-dma"))
     suspend = link_elf("suspend", compile_c("suspend"))
     containers = link_elf("containers", compile_c("container"))
@@ -625,7 +627,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         "--elf", "fs-capacity", str(filesystem),
         "--elf", "ipv6-test", str(ipv6),
         "--elf", "cancel-test", str(cancel),
-        "--elf", "mount-test", str(volumes),
+        "--elf", "mount-test", str(volumes), "--elf", "writeback", str(writeback),
         "--elf", "file-dma", str(file_dma), "--elf", "block-queues", str(queues),
         "--elf", "suspend", str(suspend),
         "--elf", "containers", str(containers),
@@ -878,6 +880,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
 
     check_cancel(settings, timeout, build)
     check_mounts(settings, timeout, build)
+    check_mapping_writeback(settings, timeout, build)
     check_block_queues(settings, timeout, build)
 
     def check_suspend(console, cores, reload):
@@ -1593,6 +1596,49 @@ def check_cancel(settings, timeout, build):
 
         boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=8M", f"SMP={cores}", "GIC=3"),
              "run-command", timeout, check)
+
+
+def check_mapping_writeback(settings, timeout, build):
+    """Observe a commit while the writer stays alive and reload it on a second boot."""
+    image = Path(build) / "arm64" / "expanded.img"
+    volume = Path(build) / "mapping.raw"
+    for cores in (1, 4):
+        volume.write_bytes(bytes(1024 * 1024))
+        options = (*settings, f"DISK={volume}", f"SYSTEM_IMAGE={image}", "MEMORY=8M",
+                   f"SMP={cores}", "GIC=3")
+
+        def launch(console):
+            expect_arm64_boot(console, False)
+            console.send(b"sh\r")
+            console.expect(b"sh\r\nsh$ ")
+            console.send(b"exec writeback\r")
+            console.expect(b"exec writeback\r\n")
+
+        def publish(console):
+            launch(console)
+            console.expect(b"writeback: issuing request\r\n")
+            start = time.monotonic_ns()
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                raw = volume.read_bytes()
+                if b"hidden-value-563042" in raw:
+                    raise AssertionError("Private mapping reached the disk")
+                if b"mapped-value-807261" in raw:
+                    elapsed = time.monotonic_ns() - start
+                    print(f"arm64 SMP={cores} async payload observed ns {elapsed}", flush=True)
+                    return
+                time.sleep(0.001)
+            raise AssertionError("Asynchronous writeback did not reach the disk")
+
+        def recover(console):
+            launch(console)
+            console.expect(b"posix: status 0, timer preemptions ")
+            console.line()
+            console.expect(PROMPT)
+
+        boot(options, "run-disk-command", timeout, publish)
+        boot(options, "run-disk-command", timeout, recover)
+        print(f"arm64 SMP={cores} async mapping recovery: PASS", flush=True)
 
 
 def check_mounts(settings, timeout, build):

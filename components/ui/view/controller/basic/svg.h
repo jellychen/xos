@@ -51,6 +51,13 @@ public:
      */
     [[nodiscard]] bool LoadFile(std::string_view path);
 
+    /**
+     * @brief Reuse a packaged icon on this UI thread. Use LoadFile for mutable user files.
+     * @param path Absolute asset path whose contents remain fixed for the application lifetime.
+     * @return True when the packaged SVG is available.
+     */
+    [[nodiscard]] bool LoadBundledFile(std::string_view path);
+
 private:
 
     /**

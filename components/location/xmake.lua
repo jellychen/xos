@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_location")
+    set_project("location")
     set_xmakever("3.0.0")
     add_rules("mode.debug", "mode.release")
     option("target_os")
@@ -46,7 +46,6 @@ end
 
 target("location")
     set_kind("static")
-    set_basename("xos_location")
     set_languages("cxx20")
     set_exceptions(platform == "wasi" and "no-cxx" or "cxx")
     set_values("location.platform", platform)

@@ -23,6 +23,13 @@ public:
     explicit Switch(std::string_view text = {});
 
     /**
+     * @brief Construct a switch with an explicit logical track size.
+     * @param text Caption following the track.
+     * @param track Track width and height. Invalid sizes use the compact defaults.
+     */
+    Switch(std::string_view text, SkSize track);
+
+    /**
      * @brief Apply a rail color, toggle animation, or an inherited checkbox attribute.
      * @param name Property name.
      * @param value Declarative attribute value.
@@ -37,6 +44,11 @@ public:
     void SetToggleAnimationEnabled(bool enabled) noexcept;
 
 private:
+
+    /**
+     * @brief Logical width reserved for the sliding track.
+     */
+    float track_width_ = 30;
 
     /**
      * @brief Commit activation immediately and retarget the thumb from its current position.

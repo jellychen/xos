@@ -1,0 +1,30 @@
+[  3%]: strata_acceleration/default . passed 0.459s
+[  6%]: strata_compact-read/default . passed 1.021s
+[ 10%]: strata_create/default ....... passed 0.664s
+[ 13%]: strata_database/default ..... passed 0.509s
+[ 17%]: strata_dev-cxx/default ...... passed 0.979s
+[ 20%]: strata_dev/default .......... passed 0.586s
+[ 24%]: strata_branches/default ..... passed 6.770s
+[ 27%]: strata_doctor/default ....... passed 3.280s
+[ 31%]: strata_drive/default ........ passed 0.763s
+[ 34%]: strata_lifecycle/default .... passed 0.913s
+[ 37%]: strata_lineage-graph/default  passed 0.469s
+[ 41%]: strata_lineage-graph/layers . passed 0.057s
+[ 44%]: strata_grouped/default ...... passed 1.963s
+[ 48%]: strata_log/default .......... passed 4.685s
+[ 51%]: strata_macos/default ........ passed 0.509s
+[ 55%]: strata_mapping/default ...... passed 1.119s
+[ 58%]: strata_lineage/default ...... passed 7.557s
+[ 62%]: strata_packed/default ....... passed 1.835s
+[ 65%]: strata_pressure/default ..... passed 3.040s
+[ 68%]: strata_publication/default .. passed 3.483s
+[ 72%]: strata_references/default ... passed 0.799s
+[ 75%]: strata_references/race ...... passed 0.920s
+[ 79%]: strata_restore/default ...... passed 1.410s
+[ 82%]: strata_slices/default ....... passed 2.208s
+[ 86%]: strata_tests/default ........ passed 9.956s
+[ 89%]: strata_versions/default ..... passed 9.949s
+[ 93%]: strata_wal/default .......... passed 5.769s
+[ 96%]: strata_workspaces/default ... passed 4.184s
+[100%]: strata_recovery/default ..... passed 38.974s
+100% tests passed, 0 test(s) failed out of 29, spent 58.551s

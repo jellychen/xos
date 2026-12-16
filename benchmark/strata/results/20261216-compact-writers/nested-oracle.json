@@ -1,0 +1,5796 @@
+{
+  "inner-add-edit-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12f3db72e70f8208dcc0aa62b63e6d8d2d5be7aed012a2e3ace386627275dc2491",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-edit-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "125e3ec4297ccea2e10133b65fb65cecaca5e0d1d6ea62b772ec503f6f6b45595e",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-edit-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12ebdec6472ff5975545e4d07c8d83ac3f28077a67aa419dccc317e7c42d21f4d9",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-edit-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12162c618981186cd1119346f2af901d9d90ebbbbd4a4a0a9a1b678e0d42a5f154",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-add-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/add 6f74686572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-binary-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 7200",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c00",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: binding kind"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-binary-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c00",
+      "commit",
+      "write /docs/sub/in 7200",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-binary-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 7200",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c00",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: binding kind"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-binary-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c00",
+      "commit",
+      "write /docs/sub/in 7200",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c00",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "7200",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-add-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/b 62",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/add 6f74686572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-add-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/add 6f74686572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/b 62",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-add-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/b 62",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/add 6f74686572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-add-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/add 6f74686572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/b 62",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/add": "6f74686572",
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/b": "62",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-empty-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-empty-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-empty-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-empty-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12751facbb3399ed4f74c560172f2f8ee5aeae19d960b4e4c6c1db452e38d751f9",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12f7625254a5d38cf481512ed3cb1096983465b6dedb7ad012d5b9601f355c83e5",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12089d735b9e7061650709c4cf6d5b320a7ea156a9ac3b8ba8f70bfac32aa6960b",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-both-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12a303eedb7e9451bf7c97abc58bec310e82de2d8c3a680f3cb3ac1d9356b14964",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-delete-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12647140646747102153e8ad60a3498241f47dabb42ce2254cd1c770284c05386c",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-delete-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12270cb852e168eeded1bd295354302fd687bbc71a2b40be1e0d491731390a7045",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-delete-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "122152d9d612340cd94b5ba0ff05a360435700b8025a1577c25aa65d4d8ac499f2",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-delete-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "121c8713da7ad63e4530ddf1c62951e6361b25cc00ccd099f86b8525aaee1e5e89",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-edit-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12855e9ddfbf205bd2579afb0573cefc576e5e412156ff739991c2ae2f1261f713",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-edit-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-edit-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12a75034fb57e1e774fa2ffd2c1d18395226262b036ca77cd15913fee19f42d25b",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-edit-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-file-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in -",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "1225bce94f58427adc1bd05c4d19cff139cec85d1bdd8a996469d5019f617b37a5",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-file-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in -",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-file-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in -",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "121295947902137889bcc4e280fa50122f296cc1640f7061d15cf5065e51ce6996",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-file-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in -",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "129ee93d2be9b1cb43b3372678ee8ac11a8d956afbecf945f789135aa78897bde3",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "123c987f2a03f13b79623301a76f9d06cf4552a34d5305149ea1caca0320390af8",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "121abffe5ebd6b6f08598c7702e3f08422948e7eb367129cdeb076707eb49f2bff",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-empty-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12d081ef8d2a5f43e08fdc8ba8247ad3654458b4117a04907327f085d2269fe7c4",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-child-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs/sub/in /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12dcf126a1e4117c786adcdc426c9c997060729f50c8fe2c0a8676cf07a20fdc2f",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-child-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs/sub/in /moved",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12ee6388c3e2c9be8806564b0f7f5b16f2eaa14eb7acb12842a70366dae18ce90c",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-child-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs/sub/in /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12e7940a98c5649134c6f01f2525879f0f1772b6db8f357cec4a42c85ee60ed758",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-child-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs/sub/in /moved",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "1232fbc3ff524b94bf19c9aa088fe0ea97944e1a6e416a7f0a5e2014324e39b456",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/moved": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs/sub /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs/sub /moved",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs/sub /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-move-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs/sub /moved",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/moved": null,
+        "/moved/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-add-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "write /docs/new 78",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-add-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "write /docs/new 78",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-add-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "write /docs/new 78",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-add-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "write /docs/new 78",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/new": "78",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-both-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "128640cc80a417aadb45e5fff6cd7d6aba2433cbbc2d49cb9984bd4146abf5e811",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-both-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "129f22e6485b3f745742fc3db0482f1cc3a3c6dd85f990937031080861705b70f3",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-both-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "1215e27bf16ec32f26030f0ed040092bdff2ce96bd683d426a5a3ec828af57340d",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-both-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "123adb55f12a2477d66b3dca6f01a38bda71b8e182b45801871993121fd2993a4f",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-drop-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-drop-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-drop-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-drop-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-edit-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: released child"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-edit-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "1208b062d0af0de72060ea8f7f7da44217dc787665dd619d11d79695defab1989d",
+      "conflicts": [
+        "/docs/keep"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-edit-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: released child"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-edit-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12ffa5a8207bffa1e322e9de54a7fac065d38b94c9cd21c2c5a93130f8fa0e85f7",
+      "conflicts": [
+        "/docs/keep"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-empty-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-empty-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "mkdir /docs",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-empty-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-empty-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "rm /docs/keep",
+      "rm /docs/draft",
+      "rmdir /docs",
+      "checkpoint",
+      "mkdir /docs",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-move-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-move-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs /moved",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-move-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "mv /docs /moved",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-outer-move-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "mv /docs /moved",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/moved": null,
+        "/moved/draft": "610a620a630a",
+        "/moved/keep": "6b656570",
+        "/moved/sub": null,
+        "/moved/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-parent-add-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/other 6d6f7265",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12aa37bc68ccd8f32f4ac523c70d76e4f953ab5dab5bdc34711e662b5246766d1c",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-parent-add-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/other 6d6f7265",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-parent-add-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/other 6d6f7265",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "1249239c70242c41ef8e261f7bf30a0961b518f51741f5043f6a29e10e53ce3d48",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-parent-add-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/other 6d6f7265",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/other": "6d6f7265",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-delete-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-delete-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-delete-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-delete-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-file-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "write /docs/sub 66696c65",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-file-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "write /docs/sub 66696c65",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-file-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "write /docs/sub 66696c65",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-peer-file-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "write /docs/sub 66696c65",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": "66696c65",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-prefix-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "mkdir /docs/sub2",
+      "write /docs/sub2/in 76",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12382feb1e0c52b36788f524d7e12f982e68b1411cd5f5d313d6b9c1430a8ac001",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-prefix-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "mkdir /docs/sub2",
+      "write /docs/sub2/in 76",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-prefix-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "mkdir /docs/sub2",
+      "write /docs/sub2/in 76",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "120c9ae633737fdeb1af0129710b9cef14118f1c74a76682326da3962737db9667",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-prefix-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "mkdir /docs/sub2",
+      "write /docs/sub2/in 76",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/docs/sub2": null,
+        "/docs/sub2/in": "76",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-same-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: binding kind"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-same-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-same-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "commit"
+    ],
+    "conflict": {
+      "error": "Failed",
+      "message": "invalid record: binding kind"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-same-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-sibling-one-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "125dff85e2d8db53a253dbabaab0a389530ac568504c65e72bb197c43c10fa35af",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-sibling-one-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-sibling-split-source": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit"
+    ],
+    "conflict": {
+      "commit": "12ae1131b084b9cfbd8073c9fe09caca533e7839b42954bd09a1db0f482a9d5217",
+      "conflicts": [
+        "/docs/sub/in"
+      ],
+      "error": "Conflict",
+      "message": "left + right conflict in 1 file(s); nothing changed"
+    },
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      },
+      "removed-right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      }
+    }
+  },
+  "inner-sibling-split-target": {
+    "commands": [
+      "mkdir /docs",
+      "write /docs/draft 610a620a630a",
+      "write /docs/keep 6b656570",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 696e",
+      "write /other 726f6f74",
+      "commit",
+      "rm /docs/sub/in",
+      "rmdir /docs/sub",
+      "checkpoint",
+      "mkdir /docs/sub",
+      "write /docs/sub/in 6c6f63616c",
+      "commit",
+      "write /docs/sub/in 70656572",
+      "write /docs/keep 6368616e676564",
+      "commit"
+    ],
+    "conflict": {},
+    "views": {
+      "base": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "696e",
+        "/other": "726f6f74"
+      },
+      "left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "merged": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "6c6f63616c",
+        "/other": "726f6f74"
+      },
+      "removed-left": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6b656570",
+        "/other": "726f6f74"
+      },
+      "right": {
+        "/docs": null,
+        "/docs/draft": "610a620a630a",
+        "/docs/keep": "6368616e676564",
+        "/docs/sub": null,
+        "/docs/sub/in": "70656572",
+        "/other": "726f6f74"
+      }
+    }
+  }
+}

@@ -26,13 +26,20 @@ def check_groups(config, template):
     groups = re.findall(r"^\[(\w+)\] on$", report, re.MULTILINE)
     fields = re.findall(r"^\s*(\w+)\s*=\s*(true|false),", template, re.MULTILINE)
     options = [(key, value) for key, value in fields if key != "enabled"]
-    if len(groups) != 9 or len(options) != 38:
+    if len(groups) != 9 or len(options) != 39:
         raise AssertionError(report)
 
     flat = ", ".join(f"{key} = {value}" for key, value in options)
     config.write_text("MINIOS_MODULES = {" + flat + "}")
     if make(argument, "list-modules", capture=True) != default:
         raise AssertionError("flat and grouped configurations differ")
+
+    legacy = ", ".join(f"{key} = {value}" for key, value in options if key != "named_memory")
+    for old in ("MINIOS_MODULES = {" + legacy + "}",
+                re.sub(r"\bnamed_memory\s*=\s*true,", "", template)):
+        config.write_text(old)
+        if make(argument, "list-modules", capture=True) != default:
+            raise AssertionError("missing default for legacy shared memory configuration")
 
     # Enable every feature for dependency queries only. No external ELF is linked.
     all_on = template.replace("= false,", "= true,")
@@ -79,13 +86,14 @@ def check(root):
         "network": "kVirtioNet",
         "desktop": "DispatchGraphics",
         "epoll": "DispatchEpoll",
+        "named_memory": "AccessSharedMemory",
         "ext2": "IndirectSector",
         "ext4": "ExtentSector",
         "exfat": "FindExFatFile",
         "fat32": "FindFatFile",
     }
     settings = ("ARCH=arm64", f"BUILD={root}", f"MODULE_CONFIG={config}")
-    for disabled in ("network tmpfs epoll ext4 exfat fat32",
+    for disabled in ("network tmpfs epoll ext4 exfat fat32 named_memory",
                      "snapshot minivol entropy io_uring kqueue ext2 profile select",
                      "filesystem utilities splice desktop file_locks", "@formats @io @networking", "*", ""):
         source = template

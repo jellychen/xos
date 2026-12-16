@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("io")
+end
+
 option("io_backend")
     set_default("detect")
     set_values("detect", "generic")

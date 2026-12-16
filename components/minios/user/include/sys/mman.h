@@ -1,6 +1,6 @@
 /**
  * @file mman.h
- * @brief POSIX anonymous mappings for user processes.
+ * @brief POSIX shared memory and mappings for user processes.
  */
 
 #ifndef MINIOS_USER_SYS_MMAN_H
@@ -30,27 +30,32 @@
 MINIOS_POSIX_BEGIN
 
 /**
- * @brief Open a named, initially empty shared memory object with FD_CLOEXEC set.
+ * @brief Opens or creates a named shared object with FD_CLOEXEC set.
+ * @param name Single-component name beginning with a slash.
+ * @param flags Read-only or read-write access and optional creation flags.
+ * @param mode Permissions recorded if a new object is created.
+ * @return Descriptor or minus one with errno set.
  */
 int shm_open(const char* name, int flags, mode_t mode) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Detach a name without invalidating existing descriptors or mappings.
+ * @brief Detaches a name without invalidating existing descriptors or mappings.
+ * @param name Single-component name beginning with a slash.
+ * @return Zero or minus one with errno set.
  */
 int shm_unlink(const char* name) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Maps zero-filled memory or a private copy of a readable regular file.
- * @details Foreground targets support private and shared anonymous pages, allocated eagerly.
- * File mappings and deferred commitment require the full virtual memory backend.
+ * @brief Maps anonymous memory, named shared memory or a readable regular file.
+ * @details Foreground targets eagerly allocate anonymous pages and support named objects.
+ * Regular file mappings and deferred commitment require the full virtual memory backend.
  * @param address Null to let the kernel choose the address.
  * @param length Positive length in bytes, rounded up to a page.
- * @param protection PROT_READ, optionally with PROT_WRITE, or PROT_NONE for private anonymous
- * reservations.
+ * @param protection PROT_READ, optionally with PROT_WRITE, or PROT_NONE for a hidden view.
  * @param flags MAP_PRIVATE or MAP_SHARED for anonymous pages. Private anonymous mappings
  * may use MAP_NORESERVE to defer physical allocation until a page is written.
  * MAP_SHARED on mutable files aliases the inode cache across opens and fork.
- * @param fd Readable regular-file descriptor, or -1 for anonymous pages.
+ * @param fd Readable object descriptor, or -1 for anonymous pages.
  * @param offset Nonnegative page-aligned file offset, or zero for anonymous pages.
  * @return Mapping address or MAP_FAILED with errno set.
  */
@@ -92,7 +97,11 @@ int madvise(void* address, size_t length, int advice) MINIOS_POSIX_NOEXCEPT;
 int mprotect(void* address, size_t length, int protection) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Synchronizes dirty shared file pages with the backing filesystem.
+ * @brief Synchronizes shared pages and checks for locks before cache invalidation.
+ * @param address Page-aligned beginning of the mapping.
+ * @param length Number of bytes, rounded up to include the final page.
+ * @param flags MS_SYNC or MS_ASYNC, optionally combined with MS_INVALIDATE.
+ * @return Zero on success or -1 with errno set.
  */
 int msync(void* address, size_t length, int flags) MINIOS_POSIX_NOEXCEPT;
 

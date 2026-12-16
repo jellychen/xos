@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("audio")
+end
+
 local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
 if not XOS_AV_TARGET.stub and ffmpeg_root == "" then
     local capture_enabled = XOS_BUILD_CAPTURE

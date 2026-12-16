@@ -1,0 +1,6 @@
+target("hardware-code")
+    add_defines("XOS_HARDWARE_CODE_INSTALLATION")
+    add_files("../ios/identity.mm")
+    add_mxxflags("-fobjc-arc")
+    add_frameworks("Foundation", "Security")
+target_end()

@@ -222,6 +222,18 @@ option("usb_only")
     set_description("Configure only the USB host-access component and its tests")
 option_end()
 
+option("sme")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build standalone shared memory services")
+option_end()
+
+option("sme_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the shared memory library and its verification targets")
+option_end()
+
 option("ipc_only")
     set_default(false)
     set_showmenu(true)
@@ -654,6 +666,38 @@ option("local_store_only")
     set_description("Configure only the local storage component")
 option_end()
 
+option("mmkv")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the MMKV application settings component")
+option_end()
+
+option("mmkv_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only MMKV and its tests")
+option_end()
+
+includes("components/mmkv/options.lua")
+
+option("strata")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the Strata versioned filesystem")
+option_end()
+
+option("pocket_folder_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the PocketFolder desktop application and its shared components")
+option_end()
+
+option("strata_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only Strata and its tests")
+option_end()
+
 option("cache_disk")
     set_default("auto")
     set_showmenu(true)
@@ -738,6 +782,12 @@ option("crypto")
     set_default("auto")
     set_showmenu(true)
     set_description("Build the native cryptography component")
+option_end()
+
+option("hardware_code_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build hardware code and its tests with Crypto and Seal")
 option_end()
 
 option("seal_only")
@@ -940,8 +990,59 @@ if has_config("rtc_only") and is_plat("linux") and XOS_RTC_TARGET.asset and
     set_toolchains("clang")
 end
 
+-- Keep PocketFolder's shared ABI isolated from standalone component builds.
+if has_config("pocket_folder_only") then
+    if not is_plat("macosx", "windows", "linux") then
+        raise("PocketFolder requires a desktop target.")
+    end
+    XOS_POCKET_SHARED = true
+    if is_plat("windows") then
+        add_rules("utils.symbols.export_all")
+    elseif is_plat("macosx") then
+        add_rpathdirs("@loader_path")
+    else
+        add_rpathdirs("$ORIGIN")
+    end
+    if get_config("mimalloc") ~= false and XOS_COMPONENTS.mimalloc then
+        include_component("mimalloc", false)
+    end
+    if XOS_BUILD_UI_CLIPBOARD then
+        include_component("clipboard", false)
+    end
+    -- The Apple player uses AVFoundation. Other desktops share the project's AV decoder.
+    XOS_POCKET_AV = not is_plat("macosx") and not XOS_AV_TARGET.stub and
+        XOS_COMPONENTS.av and XOS_COMPONENTS.audio and get_config("av") ~= false and
+        get_config("audio") ~= false
+    if XOS_POCKET_AV or has_config("ui_video") then
+        if not XOS_AV_TARGET.stub then
+            if XOS_COMPONENTS["link-probe"] then
+                include_component("link-probe", false)
+            end
+            if not include_component("net", false) then
+                return
+            end
+        end
+        if not include_component("audio", false) or not include_component("av", false) then
+            return
+        end
+    end
+    for _, name in ipairs({"common", "flexbox-layouter", "ui", "strata", "dll", "xcom", "crypto", "seal", "store"}) do
+        if not include_component(name, false) then
+            return
+        end
+    end
+    if is_plat("linux") then
+        include_component("platform", false)
+    end
+    includes("app/pocket-folder/xmake.lua")
+    includes("benchmark/ui/motion.lua")
+    includes("benchmark/pocket-folder/xmake.lua")
+    return
+end
+
 -- Single-component builds load just the requested target and its prerequisites.
 local profiles = {
+    {"sme_only", "sme"},
     {"glsl_compiler_only", "glsl-compiler"},
     {"rtc_only", "rtc"},
     {"picasso_only", "picasso"},
@@ -965,9 +1066,12 @@ local profiles = {
     {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
     {"memora_only", "memora"},
     {"subscriber_only", "subscriber"},
+    {"hardware_code_only", "hardware-code", "crypto", "seal"},
     {"seal_only", "seal", "crypto"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
+    {"mmkv_only", "mmkv"},
     {"env_only", "env"},
+    {"strata_only", "strata"},
     {"cache_disk_only", "cache-disk"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
     {"zlib_only", "zlib"}, {"rof_only", "rof", "common"},
@@ -1003,6 +1107,9 @@ for _, profile in ipairs(profiles) do
             if not include_component(profile[index], false) then
                 return
             end
+        end
+        if name == "strata" and get_config("mimalloc") ~= false and XOS_COMPONENTS.mimalloc then
+            include_component("mimalloc", false)
         end
         if name == "capture" and XOS_CAPTURE_TARGET.encoding and not include_component("common", false) then
             return
@@ -1122,6 +1229,7 @@ local components = {
     {"io-bluetooth", enabled("io-bluetooth")},
     {"memberlist", enabled("memberlist")},
     {"crypto", enabled("crypto")},
+    {"hardware-code", enabled("hardware-code")},
     {"seal", enabled("seal") and enabled("crypto")},
     {"io", enabled("io")},
     {"zlib", zlib_enabled},
@@ -1134,7 +1242,9 @@ local components = {
     {"av", av_enabled},
     {"lanhello", enabled("lanhello")},
     {"store", enabled("store")},
+    {"mmkv", enabled("mmkv")},
     {"env", enabled("env")},
+    {"strata", enabled("strata")},
     {"cache-disk", enabled("cache-disk")},
     {"store-db", enabled("store-db")},
     {"rof", common_enabled and enabled("rof")},
@@ -1142,6 +1252,7 @@ local components = {
     {"sensors", enabled("sensors")},
     {"platform", (common_enabled or wasi) and enabled("platform")},
     {"ipc", enabled("ipc"), common_enabled},
+    {"sme", enabled("sme")},
     {"memora", enabled("memora")},
     {"subscriber", enabled("subscriber")},
     {"dll", enabled("dll")},

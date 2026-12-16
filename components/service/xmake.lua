@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("service")
+end
+
 -- Match the target SDK, never the host OS of a cross build.
 local platform = get_config("plat") or os.host()
 if is_plat("cross", "bsd") then
@@ -54,7 +58,6 @@ target("service")
         end
     end)
     set_kind("static")
-    set_basename("xos_service")
     set_languages("cxx20")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("(service.h)", "(system-support.h)", {prefixdir = "service"})

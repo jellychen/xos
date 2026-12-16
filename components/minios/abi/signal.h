@@ -18,6 +18,7 @@ constexpr size_t   kSignalInfoSize      = 128;
 constexpr size_t   kQueuedValueOffset   = 24;
 constexpr int      kSiMessageQueue      = -3;
 constexpr int      kSiQueue             = -1;
+constexpr unsigned kSigBus              = 7;
 constexpr unsigned kSigKill             = 9;
 constexpr unsigned kSigSegv             = 11;
 constexpr unsigned kSigCpuTime          = 24;

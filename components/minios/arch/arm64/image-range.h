@@ -1,6 +1,6 @@
 /**
  * @file image-range.h
- * @brief Initial file bytes for a private mapping in an unpublished address space.
+ * @brief Initial file bytes copied before publishing a private mapping.
  */
 
 #ifndef MINIOS_ARCH_ARM64_IMAGE_RANGE_H
@@ -15,7 +15,7 @@ namespace XOS::MiniOS::Detail {
  */
 struct ImageRange {
     /**
-     * @brief First initialized byte of the executable segment.
+     * @brief First initialized byte of a segment or file snapshot.
      */
     const unsigned char* data_;
 

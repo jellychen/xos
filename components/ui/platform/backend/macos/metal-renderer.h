@@ -19,6 +19,8 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 @protocol MTLCommandQueue;
+@protocol MTLTexture;
+@protocol MTLCommandBuffer;
 
 namespace XOS::UI {
 class Window;
@@ -68,7 +70,7 @@ public:
      * @brief Wrap the next display texture in a Skia GPU render target.
      * @param metrics Desired drawable size and scale.
      * @param bounds Current AppKit content bounds in logical coordinates.
-     * @param synchronize True when this drawable releases a deferred interactive frame.
+     * @param synchronize True while AppKit needs an image retained across geometry changes.
      * @return Surface for one frame, or empty while no drawable is available.
      */
     [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, CGRect bounds, bool synchronize);
@@ -94,6 +96,19 @@ public:
     void Invalidate() noexcept;
 
 private:
+
+    /**
+     * @brief Retain at most one outstanding display texture request across native ticks.
+     */
+    struct DrawableRequest;
+    std::shared_ptr<DrawableRequest> request_;
+
+    /**
+     * @brief Obtain a drawable without keeping an AppKit transaction open while the pool is busy.
+     * @param metrics Pixel dimensions expected by the current frame.
+     * @return A ready drawable or nil when a later display tick must retry.
+     */
+    [[nodiscard]] id<CAMetalDrawable> NextDrawable(WindowMetrics metrics);
 
     /**
      * @brief Metal backing layer supplying display textures for this window.
@@ -125,6 +140,18 @@ private:
      * @brief Drawable acquired during the current native paint pass.
      */
     id<CAMetalDrawable> drawable_ = nil;
+
+    /**
+     * @brief During resize, publish an immutable Metal texture as layer contents in
+     * the same transaction as the window geometry. No CPU readback is involved.
+     */
+    id<MTLTexture> resize_texture_ = nil;
+
+    /** @brief Allocate a shareable render target for one viewport size. */
+    [[nodiscard]] id<MTLTexture> ResizeTexture(WindowMetrics metrics) const;
+
+    /** @brief Publish the ready surface, retaining the previous one on timeout. */
+    [[nodiscard]] bool PresentResize(id<MTLCommandBuffer> commands);
 
     /**
      * @brief Whether a rendering or submission error calls for raster recovery.

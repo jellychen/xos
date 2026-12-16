@@ -1,0 +1,1459 @@
+--- a/components/strata/fs/cached-frame.h
++++ /dev/null
+@@ -1,45 +0,0 @@
+-/**
+- * @file cached-frame.h
+- * @brief Verified small live file stored in its independent compressed representation.
+- */
+-
+-#ifndef STRATA_FS_CACHED_FRAME_H
+-#define STRATA_FS_CACHED_FRAME_H
+-
+-#include "database/record.h"
+-#include "version.h"
+-
+-namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Keep the live revision and its verified frame under the same cache lifetime.
+- */
+-struct CachedFrame {
+-    /**
+-     * @brief Committed metadata for the same path and payload.
+-     */
+-    Version head_;
+-
+-    /**
+-     * @brief Complete encoded page without delta, encryption or a zero suffix.
+-     */
+-    Bytes bytes_;
+-
+-    /**
+-     * @brief Fingerprint of the verified complete plaintext. Equality is never proof of identity.
+-     */
+-    Number fingerprint_ = 0;
+-
+-    /**
+-     * @brief Include the entry, short path and hash directory in the cache budget.
+-     * @param frame Stored independent page.
+-     * @return Reserved bytes.
+-     */
+-    static Number Charge(const Bytes& frame) noexcept {
+-        return static_cast<Number>(frame.capacity()) + 384;
+-    }
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/page-location.h
++++ /dev/null
+@@ -1,72 +0,0 @@
+-/**
+- * @file page-location.h
+- * @brief Non-owning descriptor hint for a verified, complete one-page file.
+- */
+-
+-#ifndef STRATA_FS_PAGE_LOCATION_H
+-#define STRATA_FS_PAGE_LOCATION_H
+-
+-#include "database/record.h"
+-#include "version.h"
+-
+-namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief A location is valid only in its original even transaction epoch.
+- */
+-struct PageLocation {
+-    /**
+-     * @brief Odd by default so an empty hint cannot match a stable read epoch.
+-     */
+-    std::uint64_t epoch_ = 1;
+-
+-    /**
+-     * @brief Physical payload position and expected plaintext fingerprint.
+-     */
+-    Number offset_ = 0, fingerprint_ = 0;
+-
+-    /**
+-     * @brief Exact encoded and decoded lengths for a single independent frame.
+-     */
+-    std::uint32_t stored_ = 0, size_ = 0;
+-
+-    /**
+-     * @brief Only the fields consumed by ordinary reads and the writeback buffer.
+-     */
+-    Number version_ = 0, identity_ = 0;
+-    int    mode_ = 0;
+-
+-    /**
+-     * @brief Bind an ordinary small-file head to the checked stable epoch.
+-     * @param head Current unencrypted file, with a length fitting the hint.
+-     * @param epoch Even transaction epoch of the lookup.
+-     */
+-    void Capture(const Version& head, std::uint64_t epoch) noexcept {
+-        epoch_    = epoch;
+-        size_     = static_cast<std::uint32_t>(head.size_);
+-        version_  = head.version_;
+-        identity_ = head.identity_;
+-        mode_     = head.mode_;
+-    }
+-
+-    /**
+-     * @brief Reuse only the fields needed before reading or staging an ordinary file.
+-     * @param head Receives a partial head, never a result for Stat or History.
+-     * @param epoch Current transaction epoch.
+-     * @return True if unchanged since capture.
+-     */
+-    [[nodiscard]] bool Lookup(Version& head, std::uint64_t epoch) const noexcept {
+-        if (!version_ || epoch_ != epoch || (epoch & 1)) {
+-            return false;
+-        }
+-        head.version_  = version_;
+-        head.identity_ = identity_;
+-        head.size_     = size_;
+-        head.mode_     = mode_;
+-        return true;
+-    }
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/engine.cc
++++ b/components/strata/fs/engine.cc
+@@ -326,7 +326,6 @@
+         return false;
+     }
+     ++epoch_;
+-    fits_.fill({});
+     if (!db_.Check(db_.Begin(true, spill))) {
+         Abort();
+         return false;
+@@ -597,7 +596,7 @@
+     heads_.Clear();
+     read_cache_.Clear();
+ #endif
+-    ClearImages();
++    cache_.clear();
+     retired_.clear();
+     run_.clear();
+     borrowed_    = {};
+@@ -605,6 +604,7 @@
+     run_free_    = 0;
+     spilling_    = false;
+     spill_start_ = spill_end_ = 0;
++    cached_                   = 0;
+     branched_                 = committed_branched_;
+     layers_                   = committed_layers_;
+     tail_                     = committed_tail_;
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -6,9 +6,7 @@
+ #ifndef STRATA_FS_ENGINE_H
+ #define STRATA_FS_ENGINE_H
+ 
+-#include "cached-frame.h"
+ #include "edit-record.h"
+-#include "fit-cursor.h"
+ #include "dirty-page.h"
+ #include "read-cache.h"
+ #include "node-cache.h"
+@@ -17,7 +15,6 @@
+ #include "volume.h"
+ #include "profile.h"
+ #include "page-codec.h"
+-#include "page-location.h"
+ #include "span-index.h"
+ #include "version-index.h"
+ #include "write-buffer.h"
+@@ -70,13 +67,6 @@
+      * @brief Last pending file slot. Always revalidate the name after group changes.
+      */
+     std::size_t slot_ = 0;
+-
+-#ifndef STRATA_NO_CACHE
+-    /**
+-     * @brief Avoid repeating the link walk for a full read after cache eviction.
+-     */
+-    PageLocation location_{};
+-#endif
+ };
+ 
+ /**
+@@ -218,16 +208,6 @@
+     Number ReadCurrent(int fd, void* buffer, std::size_t count, Number offset, bool positioned);
+ 
+     /**
+-     * @brief Copy a range from the pending image, decoding a complete frame when necessary.
+-     * @param file Locked writer with a nonempty image.
+-     * @param output Destination for the requested interval.
+-     * @param count Number of bytes, already clipped to EOF.
+-     * @param offset Starting position within the logical image.
+-     * @return Zero on success or minus one after recording the error.
+-     */
+-    int ReadImage(const WriteRun& file, unsigned char* output, std::size_t count, Number offset);
+-
+-    /**
+      * @brief Replay sparse fragments over the base image of a visible range.
+      * @param run Per-file edits protected by the volume lock.
+      * @param output Base bytes with any extended suffix already zeroed.
+@@ -494,25 +474,10 @@
+     /**
+      * @brief Owned, unencrypted live file images indexed by absolute path.
+      */
+-    std::unordered_map<std::string, Bytes> cache_;
+-
+-    /**
+-     * @brief Verified, independent small-file frames and their matching live heads.
+-     * @details Keep both under the existing grant, invalidated together before publication.
+-     */
+-    std::unordered_map<std::string, CachedFrame> encoded_;
+-
+-    /**
+-     * @brief Return all unpinned file images before revoking the grant or undoing a transaction.
+-     */
+-    void ClearImages() noexcept {
+-        cache_.clear();
+-        encoded_.clear();
+-        cached_ = 0;
+-    }
+-
+-    /**
+-     * @brief Sum of decoded image lengths and compressed entry charges.
++    std::map<std::string, Bytes> cache_;
++
++    /**
++     * @brief Sum of logical image lengths charged to the current cache budget.
+      */
+     Number cached_ = 0;
+ 
+@@ -596,7 +561,7 @@
+     /**
+      * @brief Open descriptions indexed by private descriptor number.
+      */
+-    std::unordered_map<int, Handle> handles_;
++    std::map<int, Handle> handles_;
+ 
+     /**
+      * @brief All private descriptors below this candidate are in use, starting at three.
+@@ -685,11 +650,6 @@
+     Number run_miss_ = kMax;
+ 
+     /**
+-     * @brief Best-fit lower bounds shared by allocations in one transaction only.
+-     */
+-    std::array<FitCursor, 64> fits_{};
+-
+-    /**
+      * @brief Enable combining on a direct multi-page transfer outside a batch.
+      */
+     bool streaming_ = false;
+--- a/components/strata/fs/history.cc
++++ b/components/strata/fs/history.cc
+@@ -403,11 +403,6 @@
+     if (version == kMax && engine.options_.cache_bytes_ && engine.heads_.Get(path, info)) {
+         return info;
+     }
+-    if (version == kMax && !engine.encoded_.empty()) {
+-        if (auto it = engine.encoded_.find(path); it != engine.encoded_.end()) {
+-            return it->second.head_;
+-        }
+-    }
+ #endif
+ 
+     /*
+@@ -539,15 +534,13 @@
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+  * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+- * @param changed A full replacement has a proven byte difference from the captured head.
+  */
+ void Publish(
+     Engine&            engine,
+     const std::string& path,
+     const Version&     info,
+     const std::string& from,
+-    const Version*     captured,
+-    bool               changed) {
++    const Version*     captured) {
+     auto& db = engine.db_;
+     if (db.error_) {
+         return;
+@@ -642,17 +635,6 @@
+      * The first mutation after a snapshot records the old head once, including
+      * absence. Later writes in the same workspace only replace private metadata.
+      */
+-    /*
+-     * Only a first edit against the latest baseline can use the captured
+-     * predecessor. Rewrites, a checkout and possible hash collisions still
+-     * take the normal byte comparison after installing the new links.
+-     */
+-    if (changed && captured && engine.snapshot_ && engine.snapshot_ == engine.baseline_ &&
+-        !engine.projecting_ && path.starts_with('/') && old.version_ <= engine.snapshot_) {
+-        db.Put(Data(Table::CHANGE, engine.snapshot_, path), Data(old.version_, 1));
+-        ++engine.differences_;
+-        return;
+-    }
+     if (engine.snapshot_ && !engine.projecting_ && path.starts_with('/') &&
+         (!IsDirectory(old) || old.mode_ != info.mode_ || old.identity_ != info.identity_)) {
+         engine.comparisons_.push_back(path);
+--- a/components/strata/fs/history.h
++++ b/components/strata/fs/history.h
+@@ -86,15 +86,13 @@
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+  * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+- * @param changed A full replacement has a proven byte difference from the captured head.
+  */
+ void Publish(
+     Engine&            engine,
+     const std::string& path,
+     const Version&     info,
+     const std::string& from     = {},
+-    const Version*     captured = nullptr,
+-    bool               changed  = false);
++    const Version*     captured = nullptr);
+ 
+ /**
+  * @brief Advance every affected ancestor exactly once in this revision.
+--- a/components/strata/fs/index.cc
++++ b/components/strata/fs/index.cc
+@@ -62,10 +62,6 @@
+     }
+ #endif
+ 
+-    if (auto it = engine.encoded_.find(path); it != engine.encoded_.end()) {
+-        engine.cached_ -= CachedFrame::Charge(it->second.bytes_);
+-        engine.encoded_.erase(it);
+-    }
+     if (auto it = engine.cache_.find(path); it != engine.cache_.end()) {
+         engine.cached_ -= it->second.size();
+         engine.cache_.erase(it);
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -5,10 +5,8 @@
+ 
+ #include "io.h"
+ 
+-#include "arena.h"
+ #include "history.h"
+ #include "pages.h"
+-#include "page-hash.h"
+ 
+ #include <algorithm>
+ #include <cstring>
+@@ -103,80 +101,12 @@
+ 
+         return length;
+     }
+-
+-#ifndef STRATA_NO_COMPRESSION
+-    /*
+-     * Decode a verified independent frame straight into a full-read destination.
+-     * A partial read still uses the regular page path with the cached head.
+-     */
+-    if (!writing && !engine.encoded_.empty() && !(positioned ? offset : handle.offset_)) {
+-        const auto frame = engine.encoded_.find(path);
+-        if (frame != engine.encoded_.end()) {
+-            const auto& entry  = frame->second;
+-            const auto  length = static_cast<std::size_t>(entry.head_.size_);
+-            if (count >= length) {
+-                const auto error = engine.codec_.Decode(
+-                    entry.bytes_,
+-                    {static_cast<unsigned char*>(output), length},
+-                    engine.options_.zstd_);
+-                if (error) {
+-                    return engine.db_.Fail(error);
+-                }
+-                if (!positioned) {
+-                    handle.offset_ += length;
+-                }
+-                return static_cast<Number>(length);
+-            }
+-        }
+-    }
+-#endif
+-
+-    /*
+-     * A descriptor can outlive its cached bytes. Follow its verified location
+-     * only while no writer, checkout or relocation has entered a new epoch.
+-     * Fetch still checks the physical bounds and the plaintext hash is required.
+-     */
+-    const auto& location = handle.location_;
+-    if (!writing && location.stored_ && count >= location.size_ &&
+-        !(positioned ? offset : handle.offset_) &&
+-        location.epoch_ == engine.epoch_.load(std::memory_order_relaxed)) {
+-        auto data = Fetch(engine, location.offset_, location.stored_);
+-        if (engine.db_.error_) {
+-            return -1;
+-        }
+-        std::span<unsigned char> destination(static_cast<unsigned char*>(output), location.size_);
+-        if (location.stored_ == location.size_) {
+-            std::memcpy(output, data.data(), location.size_);
+-        } else {
+-#ifndef STRATA_NO_COMPRESSION
+-            const auto error = engine.codec_.Decode(data, destination, engine.options_.zstd_);
+-            if (error) {
+-                return engine.db_.Fail(error);
+-            }
+-#else
+-            return engine.db_.Fail(ENOTSUP);
+-#endif
+-        }
+-        if (Fingerprints<1>(destination, location.size_).front() != location.fingerprint_) {
+-            return engine.db_.Fail(EIO);
+-        }
+-        if (!positioned) {
+-            handle.offset_ += location.size_;
+-        }
+-        return location.size_;
+-    }
+ #endif
+ 
+     /*
+      * Resolve EOF under the write lock to make append atomic across descriptors.
+      */
+-    Version info;
+-#ifndef STRATA_NO_CACHE
+-    if (writing || !handle.location_.Lookup(info, engine.epoch_.load(std::memory_order_relaxed)))
+-#endif
+-    {
+-        info = Get(engine, path);
+-    }
++    auto info = Get(engine, path);
+     if (IsDirectory(info)) {
+         return engine.db_.Fail(EISDIR);
+     }
+@@ -315,30 +245,9 @@
+                     }
+                 }
+ #endif
+-                Bytes        encoded;
+-                PageLocation address;
+-                bool         small  = false;
+-                bool         locate = false;
+-#ifndef STRATA_NO_CACHE
+-                const bool complete = !data && !offset && count == length &&
+-                                      count == static_cast<std::size_t>(info.size_) &&
+-                                      count >= 1024 && count <= 16384 && path.starts_with('/') &&
+-                                      info.key_.empty() && !engine.buffered_.Find(path);
+-                small               = complete && slots && path.size() <= 120;
+-                locate              = complete && engine.options_.cache_bytes_ && !(epoch & 1) &&
+-                                      engine.Output().empty();
+-#endif
+                 if (!data) {
+-                    bytes = Load(
+-                        engine,
+-                        path,
+-                        info.version_,
+-                        page,
+-                        info.key_,
+-                        slices,
+-                        small ? &encoded : nullptr,
+-                        locate || small ? &address : nullptr);
+-                    data = &bytes;
++                    bytes = Load(engine, path, info.version_, page, info.key_, slices);
++                    data  = &bytes;
+                 }
+ 
+                 auto destination = static_cast<unsigned char*>(output) + done;
+@@ -354,32 +263,7 @@
+                 if (engine.db_.error_) {
+                     return;
+                 }
+-                /*
+-                 * A full small-file read can occupy just the logical file size
+-                 * instead of a whole page slot. Index invalidates live images
+-                 * before any path is rebound. Never admit an uncommitted base,
+-                 * a private handle, a protected entry or a partial image.
+-                 */
+-                if (locate && address.size_ == count) {
+-                    address.Capture(info, epoch);
+-                    handle.location_ = address;
+-                }
+-                if (small && bytes.size() == count && !encoded.empty() &&
+-                    CachedFrame::Charge(encoded) < info.size_) {
+-                    const auto charge = CachedFrame::Charge(encoded);
+-                    if (engine.encoded_
+-                            .try_emplace(
+-                                path, CachedFrame{info, std::move(encoded), address.fingerprint_})
+-                            .second) {
+-                        engine.cached_ += charge;
+-                        recent.Trim((available - charge) / span);
+-                    }
+-                } else if (small && bytes.size() == count && bytes.capacity() <= count) {
+-                    if (engine.cache_.emplace(path, std::move(bytes)).second) {
+-                        engine.cached_ += info.size_;
+-                        recent.Trim((available - info.size_) / span);
+-                    }
+-                } else if (slots && data == &bytes && !bytes.empty()) {
++                if (slots && data == &bytes && !bytes.empty()) {
+                     recent.Insert(path, info.version_, page, std::move(bytes), slots);
+                 }
+ #endif
+@@ -485,7 +369,8 @@
+              */
+             {
+                 if (engine.cached_ > engine.CacheLimit() - updated) {
+-                    engine.ClearImages();
++                    engine.cache_.clear();
++                    engine.cached_ = 0;
+                 }
+ 
+                 /*
+--- a/components/strata/fs/links.cc
++++ b/components/strata/fs/links.cc
+@@ -392,38 +392,6 @@
+ }
+ 
+ /**
+- * @brief Install the first edge of a new single-page revision with no inherited links.
+- * @param engine Locked writer with a fresh revision.
+- * @param path Canonical live path.
+- * @param payload Interned page. A zero page needs no link.
+- */
+-void MapReplacement(Engine& engine, View path, Number payload) {
+-    if (!payload || engine.db_.error_) {
+-        return;
+-    }
+-    auto&      db      = engine.db_;
+-    const auto segment = NewId(engine);
+-    const auto leaf    = NewId(engine);
+-    if (db.error_) {
+-        return;
+-    }
+-
+-    /*
+-     * Both parent nodes and the revision are fresh. Only the payload may
+-     * already have owners. Acquire it once, including a deduplication hit.
+-     */
+-    Adjust(engine, Table::PAYLOAD, payload, 1);
+-    std::array<char, kLeafBytes> bytes{};
+-    SetField(bytes.data(), 1);
+-    SetField(bytes.data() + 8, engine.seq_);
+-    SetField(bytes.data() + 16, payload);
+-    db.Put(Data(Table::LEAF, leaf), View(bytes.data(), bytes.size()));
+-    db.Put(Data(Table::LAYOUT, segment, 0), Data(leaf));
+-    db.Put(Data(Table::SEGMENT, segment), Data(1, engine.seq_));
+-    db.Put(Data(Table::LINK, path, engine.seq_, 0), Data(segment));
+-}
+-
+-/**
+  * @brief Copy only a changed segment and leaf, reusing nodes born in this revision.
+  * @param engine Locked writer.
+  * @param path Canonical name.
+--- a/components/strata/fs/links.h
++++ b/components/strata/fs/links.h
+@@ -142,14 +142,6 @@
+     const std::string& renamed = {});
+ 
+ /**
+- * @brief Install the first edge of a new single-page revision with no inherited links.
+- * @param engine Locked writer with a fresh revision.
+- * @param path Canonical live path.
+- * @param payload Interned page. A zero page needs no link.
+- */
+-void MapReplacement(Engine& engine, View path, Number payload);
+-
+-/**
+  * @brief Copy only a changed segment and leaf, reusing nodes born in this revision.
+  * @param engine Locked writer.
+  * @param path Canonical name.
+--- a/components/strata/fs/metadata/pages.cc
++++ b/components/strata/fs/metadata/pages.cc
+@@ -43,7 +43,6 @@
+  */
+ void Pages::Clear() noexcept {
+     buckets_.fill(empty_);
+-    checked_.fill(0);
+     count_  = 0;
+     oldest_ = empty_;
+ }
+@@ -152,26 +151,8 @@
+         if (status != SQLITE_OK) {
+             return status;
+         }
+-        /*
+-         * Recompute the address-bound CRC on every physical read. For a leaf
+-         * validated in this open session, avoid repeating the ordered walk of
+-         * every record. All writers invalidate this slot before reuse. Branch
+-         * references still need the owning run's child bounds at each load.
+-         */
+-        const bool  leaf    = number < run.first_ + run.leaves_ && !frame.Level();
+-        auto*       checked = leaf && number < checked_.size() ? &checked_[number] : nullptr;
+-        const auto* data    = frame.bytes_.data();
+-        if (checked && *checked && *checked == Get(data, 4)) {
+-            if (Checksum(number, data + 4, kPageSize - 4) != *checked) {
+-                return SQLITE_CORRUPT;
+-            }
+-        } else {
+-            if (!frame.Valid(number, run)) {
+-                return SQLITE_CORRUPT;
+-            }
+-            if (checked) {
+-                *checked = static_cast<std::uint32_t>(Get(data, 4));
+-            }
++        if (!frame.Valid(number, run)) {
++            return SQLITE_CORRUPT;
+         }
+         if (slot != uncached_) {
+             frames_[slot].ready_ = true;
+@@ -429,9 +410,6 @@
+     }
+     const auto offset = kPageBase + Number(number) * kPageSize;
+     output_.checksum_ = building_.Seal(number);
+-    if (number < checked_.size()) {
+-        checked_[number] = 0;
+-    }
+     const auto status = file_->Transfer(true, true, building_.bytes_.data(), kPageSize, offset);
+     if (status != SQLITE_OK) {
+         return status;
+--- a/components/strata/fs/metadata/pages.h
++++ b/components/strata/fs/metadata/pages.h
+@@ -206,13 +206,6 @@
+     std::array<unsigned, 8192>                buckets_;
+ 
+     /**
+-     * @brief Previously validated immutable leaf checksums, keyed by exact page address.
+-     * @details Zero forces a full scan. Pages outside this bounded prefix use the
+-     * ordinary validator. No leaf data or cursor survives eviction.
+-     */
+-    std::array<std::uint32_t, 65536> checked_;
+-
+-    /**
+      * @brief Allocated slab count, active frame count, frame limit and ring head.
+      */
+     unsigned allocated_ = 0, count_ = 0, capacity_ = 0, oldest_ = empty_;
+--- a/components/strata/fs/options.h
++++ b/components/strata/fs/options.h
+@@ -123,8 +123,6 @@
+      * transaction before filling this budget again. Both portions remain pending
+      * until the joint commit. Repeated overwrites of the same data can
+      * reclaim space without extending the deadline. Check Flush or Fsync for errors.
+-     * Large groups can retain independent compressed small images. Each costs at least
+-     * a quarter of the logical size to bound expansion during publication.
+      * Immediate sessions always report zero. Close drains its writer only.
+      */
+     std::int64_t writeback_bytes_ = default_cache_bytes_;
+@@ -238,10 +236,10 @@
+     /**
+      * @brief Maximum distinct pending files, from 1 through 65536.
+      * @details All files share the byte budget and deadline of the first pending write.
+-     * Compressible full replacements can use more slots within the same byte limit.
++     * The default holds one writer per 4 KiB cell in the default byte budget.
+      * Slots and the name index grow on demand.
+      */
+-    std::int64_t writeback_files_ = 65536;
++    std::int64_t writeback_files_ = default_cache_bytes_ / 4096;
+ 
+     /**
+      * @brief Maximum unpublished payload for LOG spills and branch changes.
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -51,15 +51,9 @@
+  * @param row Current metadata row containing the payload location.
+  * @param slices Optional candidate only for an ordinary descriptor read.
+  * @param page Logical page number for the candidate.
+- * @param encoded Destination for an independent compressed frame after verification.
+  * @return Verified bytes before zero extension.
+  */
+-Bytes Decode(
+-    Engine&      engine,
+-    const Row&   row,
+-    SliceRecord* slices  = nullptr,
+-    Number       page    = -1,
+-    Bytes*       encoded = nullptr) {
++Bytes Decode(Engine& engine, const Row& row, SliceRecord* slices = nullptr, Number page = -1) {
+     auto       data = Fetch(engine, row.Int(1), row.Int(4));
+     const auto tag  = row.Int(2);
+     const auto size = SpanIndex::Length(tag);
+@@ -86,9 +80,6 @@
+             return {};
+         }
+         data.swap(plain);
+-        if (encoded) {
+-            encoded->swap(plain);
+-        }
+ #endif
+     }
+ 
+@@ -107,9 +98,6 @@
+         slices->offset_ = row.Int(1);
+         slices->page_   = page;
+     } else if (Fingerprint(data) != row.Int(3)) {
+-        if (encoded) {
+-            encoded->clear();
+-        }
+         db.Fail(EIO);
+         return {};
+     }
+@@ -631,8 +619,6 @@
+  * @param page Zero-based logical page number.
+  * @param id Public key identifier, empty for an ordinary page.
+  * @param slices Optional destination for a validated raw page's intermediate hashes.
+- * @param encoded Optional owner for a verified independent compressed frame.
+- * @param location Optional physical location of an independently verified full page.
+  * @return Decoded page prefix, empty for a hole.
+  */
+ Bytes Load(
+@@ -641,9 +627,7 @@
+     Number             version,
+     Number             page,
+     const std::string& id,
+-    SliceRecord*       slices,
+-    Bytes*             encoded,
+-    PageLocation*      location) {
++    SliceRecord*       slices) {
+     auto& db      = engine.db_;
+     auto  payload = ResolvePage(engine, path, version, page);
+     Row   row;
+@@ -666,32 +650,7 @@
+         }
+         return plain;
+     }
+-    if (row.Int(2) < 0) {
+-        return Replay(engine, payload, row);
+-    }
+-    auto result = Decode(engine, row, slices, page, encoded);
+-    if (location && !db.error_ && row.Int(2) < SpanIndex::unit_) {
+-        location->offset_      = row.Int(1);
+-        location->fingerprint_ = row.Int(3);
+-        location->stored_      = static_cast<std::uint32_t>(row.Int(4));
+-        location->size_        = static_cast<std::uint32_t>(result.size());
+-    }
+-    return result;
+-}
+-
+-/**
+- * @brief Store a complete ordinary file after publishing a revision without links.
+- * @param engine Exclusive writer.
+- * @param path Canonical live path.
+- * @param bytes Verified final contents of the only page.
+- */
+-void StoreReplacement(Engine& engine, View path, ByteView bytes) {
+-    if (!bytes.empty() && !bytes.back()) {
+-        bytes = bytes.first(StoredPrefix(bytes));
+-    }
+-    if (!bytes.empty()) {
+-        MapReplacement(engine, path, Intern(engine, bytes, Fingerprint(bytes)));
+-    }
++    return row.Int(2) < 0 ? Replay(engine, payload, row) : Decode(engine, row, slices, page);
+ }
+ 
+ /**
+--- a/components/strata/fs/pages.h
++++ b/components/strata/fs/pages.h
+@@ -36,8 +36,6 @@
+  * @param page Zero-based logical page number.
+  * @param id Public key identifier, empty for an ordinary page.
+  * @param slices Optional destination for a validated raw page's intermediate hashes.
+- * @param encoded Optional owner for the stored bytes of a verified independent frame.
+- * @param location Optional physical location of an independently verified full page.
+  * @return Decoded page prefix, empty for a hole.
+  */
+ Bytes Load(
+@@ -46,9 +44,7 @@
+     Number             version,
+     Number             page,
+     const std::string& id,
+-    SliceRecord*       slices   = nullptr,
+-    Bytes*             encoded  = nullptr,
+-    PageLocation*      location = nullptr);
++    SliceRecord*       slices = nullptr);
+ 
+ /**
+  * @brief Read the covering slices and verify the rolling hash before exposing their bytes.
+@@ -101,14 +97,6 @@
+ bool StoreDelta(Engine& engine, const std::string& path, Number page, Number start, ByteView bytes);
+ 
+ /**
+- * @brief Store a complete ordinary file after publishing a revision without links.
+- * @param engine Exclusive writer.
+- * @param path Canonical live path.
+- * @param bytes Verified final contents of the only page.
+- */
+-void StoreReplacement(Engine& engine, View path, ByteView bytes);
+-
+-/**
+  * @brief Copy only the touched segment and leaf maps before replacing a page.
+  * @param engine Locked storage state borrowed for this operation.
+  * @param path Absolute path within the volume.
+--- a/components/strata/fs/pending.cc
++++ b/components/strata/fs/pending.cc
+@@ -14,40 +14,6 @@
+ #include <fcntl.h>
+ 
+ namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Read a clipped range without changing the retry source of a pending write.
+- * @param file Locked writer holding the whole file.
+- * @param output Borrowed destination.
+- * @param count Number of requested bytes.
+- * @param offset Nonnegative starting position.
+- * @return Zero on success or minus one with a sticky error.
+- */
+-int Engine::ReadImage(
+-    const WriteRun& file,
+-    unsigned char*  output,
+-    std::size_t     count,
+-    Number          offset) {
+-#ifndef STRATA_NO_COMPRESSION
+-    if (file.packed_) {
+-        const auto size = static_cast<std::size_t>(file.size_);
+-        if (count != size) {
+-            page_.resize(size);
+-        }
+-        auto*      bytes = count == size ? output : page_.data();
+-        const auto error = codec_.Decode(file.image_, {bytes, size}, options_.zstd_);
+-        if (error) {
+-            return db_.Fail(error);
+-        }
+-        if (output != bytes) {
+-            std::memcpy(output, bytes + offset, count);
+-        }
+-        return 0;
+-    }
+-#endif
+-    file.CopyOut(output, count, offset);
+-    return 0;
+-}
+ 
+ /**
+  * @brief Collapse consecutive shrinks without carrying discarded bytes across an extension.
+@@ -75,7 +41,6 @@
+     if (!immediate && !size && active && group.files_.size() == 1 && !active->shrinking_ &&
+         !active->Split() && options_.writeback_bytes_ >= static_cast<Number>(sizeof(size))) {
+         active->image_.clear();
+-        active->packed_ = false;
+         active->ClearDirty();
+         active->ClearEdits();
+         active->linear_    = -1;
+@@ -174,9 +139,7 @@
+         return Transfer(*this, fd, output, nullptr, count, offset, false, positioned);
+     }
+     if (!run.image_.empty()) {
+-        if (ReadImage(run, output, count, offset)) {
+-            return -1;
+-        }
++        run.CopyOut(output, count, offset);
+     } else if (run.linear_ >= 0 && offset >= run.linear_) {
+         std::memcpy(output, run.Scratch().inputs_.data() + (offset - run.linear_), count);
+     } else {
+--- a/components/strata/fs/shutdown.cc
++++ b/components/strata/fs/shutdown.cc
+@@ -140,8 +140,9 @@
+ #endif
+     handles_.clear();
+     next_descriptor_ = 3;
+-    ClearImages();
+     if (group_) {
++        cache_.clear();
++        cached_ = 0;
+         buffered_.Evict();
+         group_->Return(*this);
+     }
+--- a/components/strata/fs/volume.cc
++++ b/components/strata/fs/volume.cc
+@@ -293,16 +293,7 @@
+             if (engine.db_.error_) {
+                 return -1;
+             }
+-            Handle description{std::move(name), flags, 0};
+-#ifndef STRATA_NO_CACHE
+-            const auto epoch = engine.epoch_.load(std::memory_order_relaxed);
+-            if (engine.options_.cache_bytes_ && !(epoch & 1) && !(flags & O_TRUNC) &&
+-                info.version_ && info.size_ >= 1024 && info.size_ <= 16384 && info.key_.empty() &&
+-                !IsDirectory(info) && description.path_.starts_with('/')) {
+-                description.location_.Capture(info, epoch);
+-            }
+-#endif
+-            engine.handles_.emplace(fd, std::move(description));
++            engine.handles_.emplace(fd, Handle{std::move(name), flags, 0});
+             engine.next_descriptor_ = fd == INT32_MAX ? fd : fd + 1;
+ 
+             return fd;
+@@ -985,7 +976,8 @@
+             const auto& window  = engine.buffered_.files_.front();
+             if (pending && !pending->image_.empty()) {
+                 data.resize(pending->size_);
+-                return engine.ReadImage(*pending, data.data(), data.size(), 0);
++                pending->CopyOut(data.data(), data.size(), 0);
++                return 0;
+             }
+             if (boundary == kMax && !engine.buffered_.pending_ && window.Split() &&
+                 window.version_ == info.version_ && window.path_ == name) {
+@@ -1030,10 +1022,10 @@
+             const auto room =
+                 engine.CacheLimit(engine.cached_ + engine.buffered_.images_ + info.size_) -
+                 engine.buffered_.images_;
+-            if (boundary == kMax && info.key_.empty() && info.size_ && info.size_ <= room &&
+-                !engine.encoded_.contains(name)) {
++            if (boundary == kMax && info.key_.empty() && info.size_ && info.size_ <= room) {
+                 if (engine.cached_ > room - info.size_) {
+-                    engine.ClearImages();
++                    engine.cache_.clear();
++                    engine.cached_ = 0;
+                 }
+ 
+                 if (engine.cache_.emplace(name, data).second) {
+@@ -1122,7 +1114,8 @@
+ #ifndef STRATA_NO_CACHE
+         if (!engine.db_.error_ && edit.image_ && info.size_) {
+             if (engine.cached_ > engine.CacheLimit() - info.size_) {
+-                engine.ClearImages();
++                engine.cache_.clear();
++                engine.cached_ = 0;
+             }
+             if (cached) {
+                 engine.cache_.insert(std::move(cached));
+--- a/components/strata/fs/work-group.cc
++++ b/components/strata/fs/work-group.cc
+@@ -160,7 +160,8 @@
+                     if (pressure && engine.grant_ > share && !engine.buffered_.pending_ &&
+                         !engine.editing_ && !engine.batch_) {
+                         engine.buffered_.Evict();
+-                        engine.ClearImages();
++                        engine.cache_.clear();
++                        engine.cached_ = 0;
+ #ifndef STRATA_NO_CACHE
+                         engine.read_cache_.Clear();
+ #endif
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -6,12 +6,10 @@
+ #include "engine.h"
+ 
+ #include "arena.h"
+-#include "byte-scan.h"
+ #include "container.h"
+ #include "history.h"
+ #include "io.h"
+ #include "pages.h"
+-#include "page-hash.h"
+ 
+ #include <algorithm>
+ #include <bit>
+@@ -445,9 +443,6 @@
+      */
+     const Number width = DirtyPage::CellSize(span);
+     for (auto& file : files_) {
+-        if (file.packed_) {
+-            continue;
+-        }
+         if (!file.image_.empty()) {
+             Number charge = 0;
+             for (const auto& page : file.Dirty()) {
+@@ -551,9 +546,9 @@
+         if (group.pending_ && !window.Split() && count > limit - group.bytes_) {
+             group.ReclaimOverwrites(span);
+         }
+-        if (window.Split() || (group.pending_ && group.files_.size() == 1 &&
+-                               group.bytes_ == static_cast<Number>(limit) && !window.packed_ &&
+-                               !window.image_.empty())) {
++        if (window.Split() ||
++            (group.pending_ && group.files_.size() == 1 &&
++             group.bytes_ == static_cast<Number>(limit) && !window.image_.empty())) {
+             if (StageWindow(fd, buffer, count, offset)) {
+                 return static_cast<Number>(count);
+             }
+@@ -605,12 +600,7 @@
+                     }
+                     continue;
+                 }
+-#ifndef STRATA_NO_CACHE
+-                if (!handle->location_.Lookup(original, epoch_.load(std::memory_order_relaxed)))
+-#endif
+-                {
+-                    original = Get(*this, handle->path_);
+-                }
++                original = Get(*this, handle->path_);
+                 if (db_.error_) {
+                     return -1;
+                 }
+@@ -629,75 +619,13 @@
+         if (offset > size || growth > options_.max_volume_size_ - bytes_ - group.growth_) {
+             return direct();
+         }
+-        /*
+-         * Accept independently compressed replacements for large writer sets.
+-         * Probe each incoming image once. Never rescan or recompress the whole
+-         * pending group under pressure. Smaller sets keep their direct memcpy.
+-         */
+-        bool pack = false;
+-#ifndef STRATA_NO_COMPRESSION
+-        if (options_.compression_ && options_.zstd_ && !offset && end == size && size <= span &&
+-            size >= 1024 && size <= 16384 &&
+-            (file ? file->packed_ : group.files_.size() >= 16384)) {
+-            const ByteView input(static_cast<const unsigned char*>(buffer), count);
+-            if (TryCompression(input) && !codec_.Encode(input, compressed_, options_)) {
+-                pack = compressed_.size() <= count / 2;
+-            }
+-        }
+-#endif
+-
+-        /*
+-         * A partial edit needs a mutable image. Expand just this writer when
+-         * both grants allow it. Keep the packed source intact until decoding
+-         * succeeds, including on ENOSPC retries.
+-         */
+-        if (file && file->packed_ && !pack) {
+-            const auto extra = size - static_cast<Number>(file->image_.size());
+-            if (size - file->bytes_ + static_cast<Number>(count) >
+-                    static_cast<Number>(limit) - group.bytes_ ||
+-                group.images_ + extra + growth > CacheLimit(group.images_ + extra + growth)) {
+-                Drain();
+-                if (db_.error_) {
+-                    return -1;
+-                }
+-                continue;
+-            }
+-            Bytes plain(size);
+-            if (ReadImage(*file, plain.data(), plain.size(), 0)) {
+-                return -1;
+-            }
+-            file->image_.swap(plain);
+-            file->packed_          = false;
+-            const auto cell        = DirtyPage::CellSize(span);
+-            file->Dirty(1).front() = {
+-                0, static_cast<std::uint32_t>(size), (1ULL << ((size + cell - 1) / cell)) - 1};
+-            group.images_ += extra;
+-            group.bytes_ += size - file->bytes_;
+-            file->bytes_ = size;
+-            if (cached_ > CacheLimit() - group.images_) {
+-                ClearImages();
+-            }
+-#ifndef STRATA_NO_CACHE
+-            read_cache_.Trim((CacheLimit() - cached_ - group.images_) / span);
+-#endif
+-        }
+         if (group_ && (!file || !file->image_.empty())) {
+             CacheLimit(group.images_ + cached_ + (file ? growth : end));
+         }
+-        if (pack && static_cast<Number>(compressed_.size()) >
+-                        CacheLimit() - group.images_ +
+-                            (file ? static_cast<Number>(file->image_.size()) : 0)) {
+-            Drain();
+-            if (db_.error_) {
+-                return -1;
+-            }
+-            continue;
+-        }
+         const bool dense =
+-            pack ||
+-            (file ? !file->image_.empty()
+-                  : (end <= CacheLimit() - group.images_ && size <= CacheLimit() - group.images_ &&
+-                     ((!offset && end >= size) || cache_.contains(handle->path_))));
++            file ? !file->image_.empty()
++                 : (end <= CacheLimit() - group.images_ && size <= CacheLimit() - group.images_ &&
++                    ((!offset && end >= size) || cache_.contains(handle->path_)));
+         const bool aligned = !dense && offset % span == 0 && count % span == 0;
+         const bool linear  = aligned && offset == size && (!file || file->linear_ >= 0);
+         const auto pages   = (offset % span + count - 1) / span + 1;
+@@ -744,22 +672,9 @@
+             file->path_ = handle->path_;
+             group.IndexLast();
+             file->Capture(original);
+-            if (dense && snapshot_ && original.version_ <= snapshot_ && baseline_ == snapshot_) {
+-                const auto frame = encoded_.find(handle->path_);
+-                if (frame != encoded_.end() && frame->second.head_.version_ == original.version_) {
+-                    file->base_hash_ = frame->second.fingerprint_;
+-                }
+-#ifndef STRATA_NO_CACHE
+-                else if (
+-                    handle->location_.size_ == size &&
+-                    handle->location_.epoch_ == epoch_.load(std::memory_order_relaxed)) {
+-                    file->base_hash_ = handle->location_.fingerprint_;
+-                }
+-#endif
+-            }
+             if (auto image = cache_.extract(handle->path_)) {
+                 cached_ -= image.mapped().size();
+-                if (dense && !pack) {
++                if (dense) {
+                     file->image_ = std::move(image.mapped());
+                     group.images_ += size;
+                 } else if (linear && image.mapped().capacity() <= limit) {
+@@ -784,20 +699,7 @@
+          * Dense edits overwrite their final bytes. Consecutive whole-page appends
+          * need only an origin and length until a random edit breaks the stream.
+          */
+-        if (pack) {
+-            group.images_ -= static_cast<Number>(file->image_.size());
+-            group.bytes_ -= file->bytes_;
+-            file->bytes_  = 0;
+-            file->packed_ = true;
+-            file->image_  = Bytes(compressed_.begin(), compressed_.end());
+-            group.images_ += static_cast<Number>(file->image_.size());
+-            if (cached_ > CacheLimit() - group.images_) {
+-                ClearImages();
+-            }
+-#ifndef STRATA_NO_CACHE
+-            read_cache_.Trim((CacheLimit() - cached_ - group.images_) / span);
+-#endif
+-        } else if (dense) {
++        if (dense) {
+             /*
+              * Reserve once for a sustained stream. Never give a small first
+              * write or every writer in a mixed group the entire volume budget.
+@@ -832,7 +734,8 @@
+             if (acquired) {
+                 const auto room = CacheLimit() - group.images_;
+                 if (cached_ > room) {
+-                    ClearImages();
++                    cache_.clear();
++                    cached_ = 0;
+                 }
+ #ifndef STRATA_NO_CACHE
+                 read_cache_.Trim((room - cached_) / span);
+@@ -875,10 +778,9 @@
+         file->followers_ = static_cast<std::uint32_t>(&group.files_.back() - file);
+         file->size_ += growth;
+         file->growth_ += growth;
+-        const auto charge = pack ? std::max(compressed_.size(), (count + 3) / 4) : cost;
+-        file->bytes_ += charge;
++        file->bytes_ += cost;
+         group.growth_ += growth;
+-        group.bytes_ += charge;
++        group.bytes_ += cost;
+         return static_cast<Number>(count);
+     }
+ }
+@@ -964,47 +866,18 @@
+              */
+             auto original = file.Head();
+             original.size_ -= file.growth_;
+-            /*
+-             * A complete single-page replacement owns every byte. Preserve
+-             * the pinned predecessor in place and give the new revision its
+-             * own map, without cloning then detaching the old segment.
+-             */
+-            const bool replace =
+-                file.packed_ || (!continuing && original.version_ <= snapshot_ && original.size_ &&
+-                                 file.size_ <= options_.page_size_ &&
+-                                 file.image_.size() == static_cast<std::size_t>(file.size_));
+-            if (replace) {
+-                if (file.packed_) {
+-                    page_.resize(file.size_);
+-                    if (ReadImage(file, page_.data(), page_.size(), 0)) {
+-                        return;
+-                    }
+-                }
+-                const auto& image = file.packed_ ? page_ : file.image_;
+-                const bool  changed =
+-                    original.size_ != file.size_ ||
+-                    (file.base_hash_ &&
+-                     Fingerprints<1>(image, image.size()).front() != file.base_hash_);
+-                info.version_ = 0;
+-                Publish(*this, file.path_, info, {}, &original, changed);
+-                if (!db_.error_) {
+-                    StoreReplacement(*this, file.path_, image);
+-                }
+-            } else {
+-                Publish(*this, file.path_, info, {}, continuing ? nullptr : &original);
+-                info.version_ = 0;
+-                FileEdit edit(
+-                    *this,
+-                    file.path_,
+-                    info,
+-                    false,
+-                    continuing || file.image_.empty() ? nullptr : &file.image_,
+-                    file);
+-                if (!db_.error_) {
+-                    edit.Flush();
+-                }
+-            }
++            Publish(*this, file.path_, info, {}, continuing ? nullptr : &original);
++            info.version_ = 0;
++            FileEdit edit(
++                *this,
++                file.path_,
++                info,
++                false,
++                continuing || file.image_.empty() ? nullptr : &file.image_,
++                file);
+             if (!db_.error_) {
++                edit.Flush();
++
+                 /*
+                  * A following file has a different owner even if its allocation
+                  * happens to be adjacent. End the borrowed span before switching.
+@@ -1066,13 +939,11 @@
+     for (auto& file : files) {
+         group.growth_ -= file.growth_;
+         group.bytes_ -= file.bytes_;
+-        if (file.packed_) {
+-            group.images_ -= static_cast<Number>(file.image_.size());
+-            file.packed_ = false;
+-        } else if (!file.image_.empty()) {
++        if (!file.image_.empty()) {
+             group.images_ -= file.size_;
+             if (cached_ > CacheLimit() - group.images_ - file.size_) {
+-                ClearImages();
++                cache_.clear();
++                cached_ = 0;
+             }
+             cached_ += file.image_.size();
+             cache_.emplace(file.path_, std::move(file.image_));
+--- a/components/strata/fs/write-run.h
++++ b/components/strata/fs/write-run.h
+@@ -98,26 +98,14 @@
+     bool shrinking_ = false;
+ 
+     /**
+-     * @brief A whole independent compressed replacement held until commit succeeds.
+-     */
+-    bool packed_ = false;
+-
+-    /**
+-     * @brief Fingerprint of an exact complete base, or zero when unknown.
+-     */
+-    Number base_hash_ = 0;
+-
+-    /**
+      * @brief Capture the fields needed by an ordinary edit or pending truncation.
+      * @param head Validated current revision.
+      */
+     void Capture(const Version& head) noexcept {
+-        packed_    = false;
+-        base_hash_ = 0;
+-        version_   = head.version_;
+-        size_      = head.size_;
+-        identity_  = head.identity_;
+-        mode_      = head.mode_;
++        version_  = head.version_;
++        size_     = head.size_;
++        identity_ = head.identity_;
++        mode_     = head.mode_;
+     }
+ 
+     /**
+--- a/components/strata/fs/fit-cursor.h
++++ /dev/null
+@@ -1,45 +0,0 @@
+-/**
+- * @file fit-cursor.h
+- * @brief Transaction-local lower bound for repeated best-fit allocation.
+- */
+-
+-#ifndef STRATA_FS_FIT_CURSOR_H
+-#define STRATA_FS_FIT_CURSOR_H
+-
+-#include "database/record.h"
+-
+-namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief A proof that no available extent precedes the hint for this exact request.
+- * @details Deletions preserve this bound. An insertion can lower it. Every hit still
+- * seeks the live index, so an already consumed extent can never be returned twice.
+- */
+-struct FitCursor {
+-    /**
+-     * @brief Requested byte length. Zero marks an unused or invalidated slot.
+-     */
+-    Number request_ = 0;
+-
+-    /**
+-     * @brief Inclusive lower bound in the length and physical offset order.
+-     */
+-    Number length_ = 0, offset_ = 0;
+-
+-    /**
+-     * @brief Account for a newly available extent, including the tail of a split.
+-     * @param start First available byte.
+-     * @param size Length of the new extent.
+-     */
+-    void Offer(Number start, Number size) noexcept {
+-        if (request_ && size >= request_ &&
+-            (size < length_ || (size == length_ && start < offset_))) {
+-            length_ = size;
+-            offset_ = start;
+-        }
+-    }
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/arena.cc
++++ b/components/strata/fs/arena.cc
+@@ -15,58 +15,20 @@
+ 
+ /**
+  * @brief Maintain the offset and best-fit orders in the same transaction.
+- * @param engine Exclusive writer.
++ * @param db Exclusive writer.
+  * @param start Logical byte offset.
+  * @param size Extent length in bytes.
+  * @param insert True to publish or false to withdraw.
+  */
+-void FreeRange(Engine& engine, Number start, Number size, bool insert) {
+-    auto& db = engine.db_;
++void FreeRange(Database& db, Number start, Number size, bool insert) {
+     if (insert) {
+         db.Put(Data(Table::FREE, start), Data(size));
+         db.Put(Data(Table::FIT, size, start));
+-        for (auto& cursor : engine.fits_) {
+-            cursor.Offer(start, size);
+-        }
+     } else {
+         db.Erase(Data(Table::FREE, start));
+         db.Erase(Data(Table::FIT, size, start));
+     }
+ }
+-
+-/**
+- * @brief Skip already consumed holes without relaxing best-fit order.
+- * @param engine Locked writer with a transaction-local hint directory.
+- * @param size Minimum allocation length.
+- * @param room Receives the first live extent in the requested range.
+- * @return True if a fitting extent exists.
+- */
+-bool FindFit(Engine& engine, Number size, Row& room) {
+-    /*
+-     * A fresh lower-bound seek from the same length walks an ever growing
+-     * prefix of LOG tombstones. Keep the exact request as the tag. A hash
+-     * collision just restarts the seek. The last match may still be free
+-     * when a larger run was preferred, so the lower bound is inclusive.
+-     */
+-    const auto slot   = size == engine.options_.flush_bytes_ ? engine.fits_.size() - 1
+-                                                             : size % (engine.fits_.size() - 1);
+-    auto&      cursor = engine.fits_[slot];
+-    const bool known  = cursor.request_ == size;
+-    if (known && cursor.length_ == kMax) {
+-        return false;
+-    }
+-    const Data probe =
+-        known ? Data(Table::FIT, cursor.length_, cursor.offset_) : Data(Table::FIT, size);
+-    if (!engine.db_.Read(probe, room, 1, Data(Table::FIT))) {
+-        if (!engine.db_.error_) {
+-            cursor = {size, kMax, 0};
+-        }
+-        return false;
+-    }
+-    cursor = {size, Field(room.Key(), 1), Field(room.Key(), 9)};
+-    return true;
+-}
+-
+ }
+ 
+ /**
+@@ -128,12 +90,12 @@
+         db.Fail(EIO);
+         return;
+     }
+-    FreeRange(engine, left, size, false);
++    FreeRange(db, left, size, false);
+     if (left < start) {
+-        FreeRange(engine, left, start - left, true);
++        FreeRange(db, left, start - left, true);
+     }
+     if (end < left + size) {
+-        FreeRange(engine, end, left + size - end, true);
++        FreeRange(db, end, left + size - end, true);
+     }
+ }
+ 
+@@ -159,7 +121,10 @@
+     }
+     if (engine.run_free_) {
+         FreeRange(
+-            engine, engine.run_start_ + static_cast<Number>(run.size()), engine.run_free_, true);
++            engine.db_,
++            engine.run_start_ + static_cast<Number>(run.size()),
++            engine.run_free_,
++            true);
+         engine.run_free_ = 0;
+     }
+     engine.run_.clear();
+@@ -225,6 +190,7 @@
+      */
+     Number offset = engine.tail_;
+     Row    room;
++    Data   prefix(Table::FIT);
+ 
+     /*
+      * No new free extent can appear while an append run is active. Recycle
+@@ -237,7 +203,7 @@
+         engine.spill_start_ += size;
+     } else if (
+         !engine.spilling_ && !db.PendingWal() && (!used || size < engine.run_miss_) &&
+-        FindFit(engine, size, room)) {
++        db.Read(Data(Table::FIT, size), room, 1, prefix)) {
+         if (used) {
+             FlushContent(engine);
+             used = 0;
+@@ -246,7 +212,7 @@
+         offset      = Field(room.Key(), 9);
+         if (length < limit) {
+             Row larger;
+-            if (FindFit(engine, limit, larger)) {
++            if (db.Read(Data(Table::FIT, limit), larger, 1, prefix)) {
+                 length = Field(larger.Key(), 1);
+                 offset = Field(larger.Key(), 9);
+             }
+@@ -254,11 +220,11 @@
+         if (offset < 0 || length < size || offset > engine.tail_ - length) {
+             return db.Fail(EIO);
+         }
+-        FreeRange(engine, offset, length, false);
++        FreeRange(db, offset, length, false);
+         if (size < limit) {
+             engine.run_free_ = length - size;
+         } else if (length > size) {
+-            FreeRange(engine, offset + size, length - size, true);
++            FreeRange(db, offset + size, length - size, true);
+         }
+     } else {
+         if (engine.spilling_ && engine.spill_start_ < engine.spill_end_) {
+@@ -364,7 +330,7 @@
+             row.Key().starts_with(View(Data(Table::FREE)))) {
+             auto left = Field(row.Key(), 1);
+             if (left >= 0 && row.Int() == start - left) {
+-                FreeRange(engine, left, row.Int(), false);
++                FreeRange(db, left, row.Int(), false);
+                 start = left;
+             }
+         }
+@@ -373,7 +339,7 @@
+                 db.Fail(EIO);
+                 return;
+             }
+-            FreeRange(engine, end, row.Int(), false);
++            FreeRange(db, end, row.Int(), false);
+             end += row.Int();
+         }
+ 
+@@ -384,7 +350,7 @@
+         if (end == engine.tail_ && !engine.spilling_) {
+             engine.tail_ = start;
+         } else {
+-            FreeRange(engine, start, end - start, true);
++            FreeRange(db, start, end - start, true);
+         }
+     }
+ 
+@@ -397,7 +363,7 @@
+         if (db.Read(Data(Table::FREE, engine.tail_), last, -2, Data(Table::FREE))) {
+             const auto start = Field(last.Key(), 1);
+             if (start >= 0 && last.Int() == engine.tail_ - start) {
+-                FreeRange(engine, start, last.Int(), false);
++                FreeRange(db, start, last.Int(), false);
+                 engine.tail_ = start;
+             }
+         }
+@@ -535,9 +501,9 @@
+                                  false, true, bytes.data(), static_cast<int>(size), start))) {
+                 return;
+             }
+-            FreeRange(engine, start, capacity, false);
++            FreeRange(db, start, capacity, false);
+             if (capacity > size) {
+-                FreeRange(engine, start + size, capacity - size, true);
++                FreeRange(db, start + size, capacity - size, true);
+             }
+             db.Put(
+                 Data(Table::PAYLOAD, source.Int()),

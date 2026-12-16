@@ -8,7 +8,7 @@ if(NXRStoreDb_BACKEND STREQUAL "unsupported")
 else()
     add_executable(store_db_installed_example ../db-example.cc)
 endif()
-target_link_libraries(store_db_installed_example PRIVATE NXR::store_db)
+target_link_libraries(store_db_installed_example PRIVATE NXR::db)
 
 enable_testing()
 add_test(NAME store_db_installed_example COMMAND store_db_installed_example)

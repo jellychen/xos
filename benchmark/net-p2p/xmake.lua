@@ -8,7 +8,7 @@ target("net_p2p_platform_tests")
     set_kind("binary")
     set_default(false)
     set_exceptions(wasi and "no-cxx" or "cxx")
-    add_deps("net_p2p")
+    add_deps("net-p2p")
     add_files("platform-tests.cc")
     if not profile.available then
         add_defines("XOS_NET_P2P_EXPECT_UNSUPPORTED")
@@ -40,7 +40,7 @@ if profile.available then
         set_kind("binary")
         set_default(false)
         set_exceptions("cxx")
-        add_deps("net_p2p")
+        add_deps("net-p2p")
         add_files("direct-tests.cc")
         if profile.desktop and not is_cross() then
             add_tests("direct", {run_timeout = 30000})
@@ -50,7 +50,7 @@ if profile.available then
         set_kind("binary")
         set_default(false)
         set_exceptions("cxx")
-        add_deps("net_p2p")
+        add_deps("net-p2p")
         add_files("wait-benchmark.cc")
     target_end()
 end

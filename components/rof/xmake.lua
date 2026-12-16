@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("rof")
+end
+
 target("rof")
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", {prefixdir = "components/rof"})

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(xcom_starter LANGUAGES CXX)
+get_filename_component(starter_name "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+project("${starter_name}" LANGUAGES CXX)
 
 find_package(XCOM CONFIG REQUIRED HINTS "$ENV{XCOM_SDK}" @XCOM_SDK@ NO_CMAKE_FIND_ROOT_PATH)
 

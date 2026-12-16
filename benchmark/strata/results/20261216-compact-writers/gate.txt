@@ -1,0 +1,19 @@
+pressure 4 profiles passed
+Measuring layer-default
+Measuring layer-128
+move-left LayerFS 7339500 ns Strata 133084 ns flush 7829583 ns through flush 7962667 ns foreground ratio 55.149
+move-right LayerFS 7106250 ns Strata 137625 ns flush 7838167 ns through flush 7969750 ns foreground ratio 51.635
+text LayerFS 8068875 ns Strata 1236042 ns flush 7777541 ns through flush 8990876 ns foreground ratio 6.528
+conflict LayerFS 7696959 ns Strata 727875 ns flush 125 ns through flush 728000 ns foreground ratio 10.575
+recreate-target LayerFS 7639875 ns Strata 87250 ns flush 7937750 ns through flush 8011583 ns foreground ratio 87.563
+recreate-source LayerFS 8867375 ns Strata 1571583 ns flush 8403291 ns through flush 9974874 ns foreground ratio 5.642
+Measuring Strata default
+Comparing log
+Comparing mixed
+Comparing random
+Comparing repeated
+39 VFS operations, 16 file counts, 6 branch calls, 6 tree merges, 8 disk samples
+Target missed on wide/32769, wide/65536
+
+100% tests passed, 0 test(s) failed out of 29, spent 61.519s
+Release status = 1

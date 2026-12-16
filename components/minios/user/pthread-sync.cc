@@ -1,6 +1,6 @@
 /**
  * @file pthread-sync.cc
- * @brief Process-private POSIX mutexes and condition variables for native programs.
+ * @brief Private and process-shared POSIX mutexes and condition variables for native programs.
  */
 
 #include "user/include/pthread.h"
@@ -12,6 +12,37 @@ namespace {
 
 using XOS::MiniOS::User::WaitThreadWord;
 using XOS::MiniOS::User::WakeThreadWord;
+
+/*
+ * The public attributes and the corresponding object fields each occupy one
+ * integer. Keep the sharing flag separate from the caller's type or clock.
+ */
+constexpr int kSharedAttribute = 1 << 16;
+
+/**
+ * @brief Extracts the process scope of an initialized synchronization object.
+ * @param settings Encoded type or clock and sharing flag.
+ * @return True when waiters in other processes may use the object.
+ */
+bool IsShared(int settings) noexcept {
+    return (settings & kSharedAttribute) != 0;
+}
+
+/**
+ * @brief Changes only the sharing flag of validated attributes.
+ * @param settings Encoded settings to update.
+ * @param scope Requested process scope.
+ * @return Zero on success or EINVAL without changing the settings.
+ */
+int SetScope(int& settings, int scope) noexcept {
+    if (scope != PTHREAD_PROCESS_PRIVATE && scope != PTHREAD_PROCESS_SHARED) {
+        return EINVAL;
+    }
+
+    settings =
+        (settings & ~kSharedAttribute) | (scope == PTHREAD_PROCESS_SHARED ? kSharedAttribute : 0);
+    return 0;
+}
 
 /**
  * @brief Checks the supported mutex types.
@@ -72,7 +103,7 @@ int AcquireMutex(
     bool             tryOnly,
     clockid_t        clock,
     const timespec*  deadline) noexcept {
-    if (mutex == nullptr || !ValidKind(mutex->kind_)) {
+    if (mutex == nullptr || !ValidKind(mutex->kind_ & ~kSharedAttribute)) {
         return EINVAL;
     }
 
@@ -81,7 +112,7 @@ int AcquireMutex(
     if (TryAcquire(*mutex, tid, owner)) {
         return 0;
     }
-    if (owner == tid && mutex->kind_ == PTHREAD_MUTEX_RECURSIVE) {
+    if (owner == tid && (mutex->kind_ & ~kSharedAttribute) == PTHREAD_MUTEX_RECURSIVE) {
         if (mutex->depth_ == UINT32_MAX) {
             return EAGAIN;
         }
@@ -91,7 +122,7 @@ int AcquireMutex(
     if (tryOnly) {
         return EBUSY;
     }
-    if (owner == tid && mutex->kind_ == PTHREAD_MUTEX_ERRORCHECK) {
+    if (owner == tid && (mutex->kind_ & ~kSharedAttribute) == PTHREAD_MUTEX_ERRORCHECK) {
         return EDEADLK;
     }
     if (!ValidDeadline(deadline)) {
@@ -104,9 +135,10 @@ int AcquireMutex(
     __atomic_add_fetch(&mutex->waiters_, 1, __ATOMIC_SEQ_CST);
     int status = 0;
     while (!TryAcquire(*mutex, tid, owner)) {
-        status = deadline != nullptr && deadline->tv_sec < 0
-                     ? ETIMEDOUT
-                     : WaitThreadWord(&mutex->owner_, owner, deadline, clock);
+        status =
+            deadline != nullptr && deadline->tv_sec < 0
+                ? ETIMEDOUT
+                : WaitThreadWord(&mutex->owner_, owner, deadline, clock, IsShared(mutex->kind_));
         if (status != 0 && status != EAGAIN && status != EINTR) {
             break;
         }
@@ -129,8 +161,8 @@ int WaitCondition(
     pthread_mutex_t* mutex,
     clockid_t        clock,
     const timespec*  deadline) noexcept {
-    if (condition == nullptr || !ValidClock(condition->clock_) || !ValidClock(clock) ||
-        !ValidDeadline(deadline)) {
+    if (condition == nullptr || !ValidClock(condition->clock_ & ~kSharedAttribute) ||
+        !ValidClock(clock) || !ValidDeadline(deadline)) {
         return EINVAL;
     }
     pthread_testcancel();
@@ -156,10 +188,15 @@ int WaitCondition(
         pair,
         nullptr};
     MiniOSPushCleanup(&cleanup);
-    const int status =
-        deadline != nullptr && deadline->tv_sec < 0
-            ? ETIMEDOUT
-            : WaitThreadWord(&condition->sequence_, sequence, deadline, clock, false, true);
+    const int status = deadline != nullptr && deadline->tv_sec < 0
+                           ? ETIMEDOUT
+                           : WaitThreadWord(
+                                 &condition->sequence_,
+                                 sequence,
+                                 deadline,
+                                 clock,
+                                 IsShared(condition->clock_),
+                                 true);
     MiniOSPopCleanup(0);
     __atomic_sub_fetch(&condition->waiters_, 1, __ATOMIC_RELAXED);
     const int acquired = pthread_mutex_lock(mutex);
@@ -180,11 +217,11 @@ int WaitCondition(
  * @return Zero or a positive error number.
  */
 int NotifyCondition(pthread_cond_t* condition, unsigned count) noexcept {
-    if (condition == nullptr || !ValidClock(condition->clock_)) {
+    if (condition == nullptr || !ValidClock(condition->clock_ & ~kSharedAttribute)) {
         return EINVAL;
     }
     __atomic_add_fetch(&condition->sequence_, 1, __ATOMIC_RELEASE);
-    WakeThreadWord(&condition->sequence_, count);
+    WakeThreadWord(&condition->sequence_, count, IsShared(condition->clock_));
     return 0;
 }
 
@@ -209,7 +246,7 @@ extern "C" int pthread_mutexattr_init(pthread_mutexattr_t* attributes) noexcept 
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_mutexattr_destroy(pthread_mutexattr_t* attributes) noexcept {
-    if (attributes == nullptr || !ValidKind(*attributes)) {
+    if (attributes == nullptr || !ValidKind(*attributes & ~kSharedAttribute)) {
         return EINVAL;
     }
     *attributes = -1;
@@ -225,10 +262,10 @@ extern "C" int pthread_mutexattr_destroy(pthread_mutexattr_t* attributes) noexce
 extern "C" int pthread_mutexattr_gettype(
     const pthread_mutexattr_t* attributes,
     int*                       kind) noexcept {
-    if (attributes == nullptr || kind == nullptr || !ValidKind(*attributes)) {
+    if (attributes == nullptr || kind == nullptr || !ValidKind(*attributes & ~kSharedAttribute)) {
         return EINVAL;
     }
-    *kind = *attributes;
+    *kind = *attributes & ~kSharedAttribute;
     return 0;
 }
 
@@ -239,15 +276,46 @@ extern "C" int pthread_mutexattr_gettype(
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_mutexattr_settype(pthread_mutexattr_t* attributes, int kind) noexcept {
-    if (attributes == nullptr || !ValidKind(*attributes) || !ValidKind(kind)) {
+    if (attributes == nullptr || !ValidKind(*attributes & ~kSharedAttribute) || !ValidKind(kind)) {
         return EINVAL;
     }
-    *attributes = kind;
+    *attributes = (*attributes & kSharedAttribute) | kind;
     return 0;
 }
 
 /**
- * @brief Initializes a process-private mutex.
+ * @brief Reads the process scope of a mutex.
+ * @param attributes Initialized attributes.
+ * @param scope Receives PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_mutexattr_getpshared(
+    const pthread_mutexattr_t* attributes,
+    int*                       scope) noexcept {
+    if (attributes == nullptr || scope == nullptr || !ValidKind(*attributes & ~kSharedAttribute)) {
+        return EINVAL;
+    }
+
+    *scope = IsShared(*attributes) ? PTHREAD_PROCESS_SHARED : PTHREAD_PROCESS_PRIVATE;
+    return 0;
+}
+
+/**
+ * @brief Selects the process scope of a mutex.
+ * @param attributes Initialized attributes.
+ * @param scope PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_mutexattr_setpshared(pthread_mutexattr_t* attributes, int scope) noexcept {
+    if (attributes == nullptr || !ValidKind(*attributes & ~kSharedAttribute)) {
+        return EINVAL;
+    }
+
+    return SetScope(*attributes, scope);
+}
+
+/**
+ * @brief Initializes a mutex with the requested process scope.
  * @param mutex Writable mutex storage.
  * @param attributes Optional initialized attributes.
  * @return Zero or a positive error number.
@@ -256,7 +324,7 @@ extern "C" int pthread_mutex_init(
     pthread_mutex_t*           mutex,
     const pthread_mutexattr_t* attributes) noexcept {
     const int kind = attributes == nullptr ? PTHREAD_MUTEX_DEFAULT : *attributes;
-    if (mutex == nullptr || !ValidKind(kind)) {
+    if (mutex == nullptr || !ValidKind(kind & ~kSharedAttribute)) {
         return EINVAL;
     }
     *mutex = {0, 0, kind, 0};
@@ -269,7 +337,7 @@ extern "C" int pthread_mutex_init(
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_mutex_destroy(pthread_mutex_t* mutex) noexcept {
-    if (mutex == nullptr || !ValidKind(mutex->kind_)) {
+    if (mutex == nullptr || !ValidKind(mutex->kind_ & ~kSharedAttribute)) {
         return EINVAL;
     }
     if (__atomic_load_n(&mutex->owner_, __ATOMIC_RELAXED) != 0 ||
@@ -330,16 +398,17 @@ extern "C" int pthread_mutex_clocklock(
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_mutex_unlock(pthread_mutex_t* mutex) noexcept {
-    if (mutex == nullptr || !ValidKind(mutex->kind_)) {
+    if (mutex == nullptr || !ValidKind(mutex->kind_ & ~kSharedAttribute)) {
         return EINVAL;
     }
     if (__atomic_load_n(&mutex->owner_, __ATOMIC_RELAXED) != pthread_self()) {
         return EPERM;
     }
     if (--mutex->depth_ == 0) {
+        const bool shared = IsShared(mutex->kind_);
         __atomic_store_n(&mutex->owner_, 0, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&mutex->waiters_, __ATOMIC_SEQ_CST) != 0) {
-            WakeThreadWord(&mutex->owner_, 1);
+            WakeThreadWord(&mutex->owner_, 1, shared);
         }
     }
     return 0;
@@ -364,7 +433,7 @@ extern "C" int pthread_condattr_init(pthread_condattr_t* attributes) noexcept {
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_condattr_destroy(pthread_condattr_t* attributes) noexcept {
-    if (attributes == nullptr || !ValidClock(*attributes)) {
+    if (attributes == nullptr || !ValidClock(*attributes & ~kSharedAttribute)) {
         return EINVAL;
     }
     *attributes = -1;
@@ -380,10 +449,10 @@ extern "C" int pthread_condattr_destroy(pthread_condattr_t* attributes) noexcept
 extern "C" int pthread_condattr_getclock(
     const pthread_condattr_t* attributes,
     clockid_t*                clock) noexcept {
-    if (attributes == nullptr || clock == nullptr || !ValidClock(*attributes)) {
+    if (attributes == nullptr || clock == nullptr || !ValidClock(*attributes & ~kSharedAttribute)) {
         return EINVAL;
     }
-    *clock = *attributes;
+    *clock = *attributes & ~kSharedAttribute;
     return 0;
 }
 
@@ -394,15 +463,47 @@ extern "C" int pthread_condattr_getclock(
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_condattr_setclock(pthread_condattr_t* attributes, clockid_t clock) noexcept {
-    if (attributes == nullptr || !ValidClock(*attributes) || !ValidClock(clock)) {
+    if (attributes == nullptr || !ValidClock(*attributes & ~kSharedAttribute) ||
+        !ValidClock(clock)) {
         return EINVAL;
     }
-    *attributes = clock;
+    *attributes = (*attributes & kSharedAttribute) | clock;
     return 0;
 }
 
 /**
- * @brief Initializes a process-private condition variable.
+ * @brief Reads the process scope of a condition variable.
+ * @param attributes Initialized attributes.
+ * @param scope Receives PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_condattr_getpshared(
+    const pthread_condattr_t* attributes,
+    int*                      scope) noexcept {
+    if (attributes == nullptr || scope == nullptr || !ValidClock(*attributes & ~kSharedAttribute)) {
+        return EINVAL;
+    }
+
+    *scope = IsShared(*attributes) ? PTHREAD_PROCESS_SHARED : PTHREAD_PROCESS_PRIVATE;
+    return 0;
+}
+
+/**
+ * @brief Selects the process scope of a condition variable.
+ * @param attributes Initialized attributes.
+ * @param scope PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_condattr_setpshared(pthread_condattr_t* attributes, int scope) noexcept {
+    if (attributes == nullptr || !ValidClock(*attributes & ~kSharedAttribute)) {
+        return EINVAL;
+    }
+
+    return SetScope(*attributes, scope);
+}
+
+/**
+ * @brief Initializes a condition variable with the requested process scope.
  * @param condition Writable condition storage.
  * @param attributes Optional initialized attributes.
  * @return Zero or a positive error number.
@@ -411,7 +512,7 @@ extern "C" int pthread_cond_init(
     pthread_cond_t*           condition,
     const pthread_condattr_t* attributes) noexcept {
     const clockid_t clock = attributes == nullptr ? CLOCK_REALTIME : *attributes;
-    if (condition == nullptr || !ValidClock(clock)) {
+    if (condition == nullptr || !ValidClock(clock & ~kSharedAttribute)) {
         return EINVAL;
     }
     *condition = {0, 0, clock};
@@ -424,7 +525,7 @@ extern "C" int pthread_cond_init(
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_cond_destroy(pthread_cond_t* condition) noexcept {
-    if (condition == nullptr || !ValidClock(condition->clock_)) {
+    if (condition == nullptr || !ValidClock(condition->clock_ & ~kSharedAttribute)) {
         return EINVAL;
     }
     if (__atomic_load_n(&condition->waiters_, __ATOMIC_RELAXED) != 0) {
@@ -460,7 +561,8 @@ extern "C" int pthread_cond_timedwait(
         return EINVAL;
     }
 
-    return pthread_cond_clockwait(condition, mutex, condition->clock_, deadline);
+    return pthread_cond_clockwait(
+        condition, mutex, condition->clock_ & ~kSharedAttribute, deadline);
 }
 
 /**

@@ -1,0 +1,5 @@
+Parent directory update coalescing, rejected experiment
+Pressure check failed at 181, errno 17
+PRESSURE_CHECK(profile.wal_appends_ > 0);
+A recorded failure to observe a WAL append. The errno value alone does not identify the cause.
+Removed parent coalescing and retained the original assertion.

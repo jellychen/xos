@@ -13,7 +13,7 @@ local haiku = targets("haiku")
 local xdg = is_plat("linux") or bsd or solaris
 
 if os.projectdir() == os.scriptdir() then
-    set_project("nxr_platform")
+    set_project("platform")
     set_version(version)
     set_xmakever("3.0.0")
     set_languages("cxx20")
@@ -149,13 +149,13 @@ rule("nxr.platform.sdk")
     end)
 rule_end()
 
-target("platform_backend")
+target("platform")
     set_version(version)
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", {prefixdir = "platform"})
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    set_kind(is_plat("android") and "shared" or "static")
+    set_kind((XOS_POCKET_SHARED or is_plat("android")) and "shared" or "static")
     set_languages("cxx20")
     if portable then
         -- Standalone fallback targets only need the two validators, not Common's event loop.
@@ -282,7 +282,7 @@ target("platform_backend")
         set_runtimes("c++_shared")
         add_defines("NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
         set_symbols("hidden")
-        add_shflags("-Wl,-soname,libplatform_backend.so", "-Wl,-z,max-page-size=16384", {force = true})
+        add_shflags("-Wl,-soname,libplatform.so", "-Wl,-z,max-page-size=16384", {force = true})
         add_files("backend/impls/android/backend.cc")
         add_installfiles("backend/impls/android/host/(build.gradle.kts)",
             "backend/impls/android/host/(consumer-rules.pro)",

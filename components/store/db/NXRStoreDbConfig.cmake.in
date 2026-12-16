@@ -1,5 +1,5 @@
 # Import the static SDK from its current installation directory.
-if(TARGET NXR::store_db)
+if(TARGET NXR::db)
     return()
 endif()
 
@@ -31,12 +31,12 @@ if(NOT NXRStoreDb_BACKEND STREQUAL "unsupported")
     find_dependency(Threads)
     set(_nxr_db_native 1)
     if(NXRStoreDb_BACKEND STREQUAL "bundled")
-        add_library(NXR::store_db_sqlite STATIC IMPORTED)
-        set_target_properties(NXR::store_db_sqlite PROPERTIES
+        add_library(NXR::db_sqlite STATIC IMPORTED)
+        set_target_properties(NXR::db_sqlite PROPERTIES
             IMPORTED_LOCATION "${_nxr_db_sqlite}"
             INTERFACE_INCLUDE_DIRECTORIES "${_nxr_db_include}/nxr-store-db"
         )
-        list(APPEND _nxr_db_links NXR::store_db_sqlite)
+        list(APPEND _nxr_db_links NXR::db_sqlite)
     else()
         find_dependency(SQLite3 3.37)
         list(APPEND _nxr_db_links SQLite::SQLite3)
@@ -47,8 +47,8 @@ if(NOT NXRStoreDb_BACKEND STREQUAL "unsupported")
     endif()
 endif()
 
-add_library(NXR::store_db STATIC IMPORTED)
-set_target_properties(NXR::store_db PROPERTIES
+add_library(NXR::db STATIC IMPORTED)
+set_target_properties(NXR::db PROPERTIES
     IMPORTED_LOCATION "${_nxr_db_archive}"
     INTERFACE_INCLUDE_DIRECTORIES "${_nxr_db_include}"
     INTERFACE_COMPILE_FEATURES cxx_std_20

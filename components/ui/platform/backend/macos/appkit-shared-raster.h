@@ -20,6 +20,15 @@
 namespace XOS::UI::Detail {
 
 /**
+ * @brief Allocate compositor-readable BGRA storage with explicit sRGB metadata.
+ * @param width Physical width in pixels.
+ * @param height Physical height in pixels.
+ * @param cpuWrites Whether to select a cache mode optimized for CPU rasterization.
+ * @return New retained surface or null on failure.
+ */
+[[nodiscard]] IOSurfaceRef CreateDisplaySurface(int width, int height, bool cpuWrites);
+
+/**
  * @brief Renders a CPU frame into shared storage and publishes it to Core Animation.
  * @details Use on the AppKit thread. The caller pairs each acquisition with Finish, even when
  *          the frame is discarded. Pixels must not be written after Publish.

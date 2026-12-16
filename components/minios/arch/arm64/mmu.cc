@@ -670,6 +670,29 @@ bool AddressSpace::MapSharedFrame(
     return true;
 }
 
+/**
+ * @brief Retains a mutable inode while its mappings can be affected by truncation.
+ * @param address Beginning of the existing mapping.
+ * @param pages Page count including reservations past the current end.
+ * @param inode File number, ignored for immutable system files.
+ * @param offset Aligned file position of the first mapped page.
+ * @return False if the reservation record could not be allocated.
+ */
+bool AddressSpace::TrackFile(
+    uintptr_t address,
+    size_t    pages,
+    unsigned  inode,
+    size_t    offset) noexcept {
+    static_assert(kUserPage == kFileBlock);
+    if (inode >= kInodeCount || offset >= kStorageBytes) {
+        return true;
+    }
+    const size_t   maximum = (kStorageBytes - offset) / kUserPage;
+    const size_t   count   = pages < maximum ? pages : maximum;
+    const uint64_t mask    = UINT64_MAX >> (64 - count);
+    return AddFileView(views_, {nullptr, address, mask, inode, static_cast<unsigned>(offset)});
+}
+
 bool AddressSpace::ReserveFile(
     uintptr_t    address,
     size_t       pages,
@@ -677,26 +700,17 @@ bool AddressSpace::ReserveFile(
     size_t       offset,
     MemoryAccess access,
     bool         mayWrite) noexcept {
-    static_assert(kUserPage == kFileBlock);
-    if (!Map(address, pages, access, pages)) {
+    if (!Map(address, pages, access, pages, Mapping::SHARED)) {
         return false;
     }
-    if (offset >= kStorageBytes) {
-        return true;
-    }
-
-    const size_t   maximum = (kStorageBytes - offset) / kUserPage;
-    const size_t   count   = pages < maximum ? pages : maximum;
-    const uint64_t mask    = UINT64_MAX >> (64 - count);
-    if (!AddFileView(views_, {nullptr, address, mask, inode, static_cast<unsigned>(offset)})) {
+    if (!TrackFile(address, pages, inode, offset)) {
         Unmap(address, pages);
         return false;
     }
-
-    const uint64_t flags = (UserFlags(access) & ~kValid) | kFilePastEnd | kSharedMapping |
-                           (mayWrite ? 0 : kNoSharedWrite);
-    for (size_t i = 0; i < count; ++i) {
-        *Leaf(address + i * kUserPage) = flags;
+    if (!mayWrite) {
+        for (size_t i = 0; i < pages; ++i) {
+            *Leaf(address + i * kUserPage) |= kNoSharedWrite;
+        }
     }
     return true;
 }
@@ -864,7 +878,7 @@ int AddressSpace::LockPages(uintptr_t address, size_t length, bool lock, size_t 
     size_t          needed = 0;
     for (uintptr_t page = first; page < end; page += kUserPage) {
         const auto* slot = Leaf(page);
-        if (!slot || !*slot || (lock && !(*slot & kUserAccess))) {
+        if (!slot || !*slot) {
             return -Abi::kNoMemory;
         }
         needed += !(*slot & kLocked);
@@ -879,8 +893,8 @@ int AddressSpace::LockPages(uintptr_t address, size_t length, bool lock, size_t 
      */
     if (lock) {
         for (uintptr_t page = first; page < end; page += kUserPage) {
-            if (!(*Leaf(page) & kValid) && !ResolveDataPage(page, false)) {
-                return -Abi::kNoMemory;
+            if (!(*Leaf(page) & kValid) && !ResolveDataPage(page, false, false, true)) {
+                return -Abi::kAgain;
             }
         }
     }
@@ -1005,16 +1019,28 @@ int AddressSpace::Advise(uintptr_t address, size_t length, uint64_t advice) noex
     return 0;
 }
 
-bool AddressSpace::ResolveDataPage(uintptr_t address, bool write, bool fault) noexcept {
+/**
+ * @brief Resolves an accessible file reservation or a compressed page.
+ * @param address User address within the page.
+ * @param write Request write access before returning.
+ * @param fault Allow reclamation during a hardware fault.
+ * @param forLock Permit residency of a hidden page without granting access to it.
+ * @return True once the page has physical backing.
+ */
+bool AddressSpace::ResolveDataPage(
+    uintptr_t address,
+    bool      write,
+    bool      fault,
+    bool      forLock) noexcept {
     if ((!packed_pages_ && !views_) || CpuIndex() != 0) {
         return false;
     }
     uint64_t* leaf = Leaf(address);
     if (leaf && (*leaf & kPacked)) {
-        return (*leaf & kUserAccess) && !(write && (*leaf & kReadOnly)) &&
+        return (forLock || (*leaf & kUserAccess)) && !(write && (*leaf & kReadOnly)) &&
                RestorePage(*leaf, fault);
     }
-    constexpr uint64_t pending = kFilePastEnd | kSharedMapping | kUserAccess;
+    const uint64_t pending = kFilePastEnd | (forLock ? 0 : kUserAccess);
     if (!CanPopulate(1) || !leaf || (*leaf & (pending | kValid)) != pending ||
         (write && (*leaf & kReadOnly))) {
         return false;
@@ -1026,11 +1052,10 @@ bool AddressSpace::ResolveDataPage(uintptr_t address, bool write, bool fault) no
             continue;
         }
 
-        const uintptr_t frame = view->Load(page);
+        const uintptr_t frame = view->Load(page, (*leaf & kSharedMapping) != 0);
         if (!frame) {
             return false;
         }
-        RetainPhysicalPage(frame);
         --reserved_pages_;
         *leaf = (*leaf & ~kFilePastEnd) | frame | kValid;
         asm volatile("dsb ishst; isb" ::: "memory");
@@ -1053,14 +1078,29 @@ void AddressSpace::RevokeFilePages(unsigned inode, unsigned length) noexcept {
 
             const uintptr_t address = view->start_ + index * kUserPage;
             uint64_t&       leaf    = *Leaf(address);
-            if (leaf & kValid) {
-                const uintptr_t frame = leaf & kFrameMask;
-                locked_pages_ -= (leaf & kLocked) != 0;
-                ++reserved_pages_;
-                leaf = (leaf & ~(kFrameMask | kValid | kLocked)) | kFilePastEnd;
-                InvalidateLeaf(identifier_, address, remote_tlb_);
-                ReleasePhysicalPage(frame);
+            if (!(leaf & (kValid | kPacked))) {
+                continue;
             }
+
+            /*
+             * A private snapshot may have become copy-on-write, locked or compressed.
+             * Only its logical access rights survive removal of the backing frame.
+             */
+            const uintptr_t frame = leaf & kFrameMask;
+            const auto      prior = leaf;
+            ForgetPage(prior);
+            ++reserved_pages_;
+            leaf = (prior & ~(kFrameMask | kValid | kLocked | kPacked | kUpperHalf)) | kFilePastEnd;
+            if (!(prior & kSharedMapping)) {
+                leaf &= ~kCold;
+                if (prior & kCopyOnWrite) {
+                    leaf &= ~(kCopyOnWrite | kReadOnly);
+                }
+            }
+            if (prior & kValid) {
+                InvalidateLeaf(identifier_, address, remote_tlb_);
+            }
+            ReleasePhysicalPage(frame);
         }
     }
 }
@@ -1170,7 +1210,7 @@ void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
  * @param pastEnd Trailing pages beyond the file end, reserved without physical frames.
  * @param mode Determines write sharing and private backing allocation.
  * @param reclaim Allow reclaim during mmap on the scheduler CPU.
- * @param image Optional private executable segment in kernel memory.
+ * @param image Optional initial bytes for a private executable or file mapping.
  * @return True if the entire requested interval was allocated or reserved.
  */
 bool AddressSpace::Map(
@@ -1192,9 +1232,9 @@ bool AddressSpace::Map(
      * Bound the payload before claiming pages. The region check above bounds
      * pages * kUserPage and guarantees space for the first partial page.
      */
-    if (image &&
-        (mode != Mapping::PRIVATE || pastEnd || !image->data_ || image->offset_ >= kUserPage ||
-         image->size_ > pages * kUserPage - image->offset_)) {
+    if (image && (mode != Mapping::PRIVATE || pastEnd == pages || !image->data_ ||
+                  image->offset_ >= kUserPage ||
+                  image->size_ > (pages - pastEnd) * kUserPage - image->offset_)) {
         return false;
     }
     for (size_t index = 0; index < pages; ++index) {
@@ -1232,7 +1272,7 @@ bool AddressSpace::Map(
         if (index >= backedPages) {
             ++reserved_pages_;
             ++mapped_pages_;
-            *slot = kFilePastEnd;
+            *slot = (flags & ~kValid) | kFilePastEnd;
             continue;
         }
         if (zero) {
@@ -1287,27 +1327,32 @@ bool AddressSpace::Map(
  * @param address User virtual start of the range.
  * @param pages Number of valid, backed leaves.
  * @param access New permission.
- * @return True when the full range could be updated.
+ * @return Zero, a negative access error or a negative mapping error.
  */
-bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access) noexcept {
+int AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access) noexcept {
     const uintptr_t end = RegionEnd(address);
     if (end == 0 || address % kUserPage != 0 || pages > (end - address) / kUserPage) {
-        return false;
+        return -Abi::kNoMemory;
     }
     for (size_t index = 0; index < pages; ++index) {
         const uint64_t* slot = Leaf(address + index * kUserPage);
-        if (slot == nullptr || !(*slot & (kValid | kSharedMapping | kPacked)) ||
-            (access == MemoryAccess::READ_WRITE && (*slot & kSharedMapping) &&
-             (*slot & kNoSharedWrite)) ||
-            (access == MemoryAccess::EXECUTE && (*slot & kSharedMapping))) {
-            return false;
+        if (slot == nullptr || !(*slot & (kValid | kFilePastEnd | kPacked))) {
+            return -Abi::kNoMemory;
+        }
+        if ((*slot & kFilePastEnd) && access == MemoryAccess::EXECUTE) {
+            return -Abi::kAccess;
+        }
+        if ((*slot & kSharedMapping) &&
+            ((access == MemoryAccess::READ_WRITE && (*slot & kNoSharedWrite)) ||
+             access == MemoryAccess::EXECUTE)) {
+            return -Abi::kAccess;
         }
     }
     if (access == MemoryAccess::EXECUTE) {
         for (size_t index = 0; index < pages; ++index) {
             auto& entry = *Leaf(address + index * kUserPage);
             if ((entry & kPacked) && !RestorePage(entry, false)) {
-                return false;
+                return -Abi::kNoMemory;
             }
         }
 
@@ -1351,7 +1396,7 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
                (copy ? kCopyOnWrite | kReadOnly : 0);
     }
     InvalidateRange(identifier_, address, pages, remote_tlb_);
-    return true;
+    return 0;
 }
 
 /**
@@ -1368,20 +1413,30 @@ bool AddressSpace::IsPastFileEnd(uintptr_t address, bool write) const noexcept {
     /*
      * Access violations take priority over a demand fault on an unpopulated leaf.
      */
-    return *slot == kFilePastEnd || ((*slot & kUserAccess) && !(write && (*slot & kReadOnly)));
+    return (*slot & kUserAccess) && !(write && (*slot & kReadOnly));
 }
 
-bool AddressSpace::CanSync(uintptr_t address, size_t length) const noexcept {
+/**
+ * @brief Checks the whole msync range before any writeback or cache invalidation.
+ * @param address Page-aligned starting address.
+ * @param length Positive byte count, including any partial last page.
+ * @param invalidate Reject a range containing a locked page.
+ * @return Zero on success, a negative error on a hole or lock conflict.
+ */
+int AddressSpace::CheckSync(uintptr_t address, size_t length, bool invalidate) const noexcept {
     if (!ContainsMapping(address, length)) {
-        return false;
+        return -Abi::kNoMemory;
     }
     for (size_t offset = 0; offset < length; offset += kUserPage) {
-        const uint64_t* slot = Leaf(address + offset);
-        if (!slot || !(*slot & kUserAccess) || !(*slot & (kValid | kSharedMapping | kPacked))) {
-            return false;
+        const auto* slot = Leaf(address + offset);
+        if (!slot || !(*slot & (kValid | kFilePastEnd | kPacked))) {
+            return -Abi::kNoMemory;
+        }
+        if (invalidate && (*slot & kLocked)) {
+            return -Abi::kBusy;
         }
     }
-    return true;
+    return 0;
 }
 
 /**
@@ -1444,10 +1499,10 @@ bool AddressSpace::TryUnmapPrivatePage(uintptr_t address, uintptr_t localPage) n
     }
 
     /*
-     * Fork write-protects private aliases. Shared file and ring leaves, deferred
-     * copies, guards and holes all require the serialized path.
+     * Only anonymous leaves can bypass the view list. Private file snapshots keep
+     * an inode reservation until the scheduler removes their last covered page.
      */
-    constexpr uint64_t required = kValid | kUserAccess;
+    constexpr uint64_t required = kValid | kUserAccess | kAnonymous;
     constexpr uint64_t mask     = required | kSharedMapping | kCopyOnWrite | kReadOnly;
     const uint64_t*    slot     = Leaf(address);
 

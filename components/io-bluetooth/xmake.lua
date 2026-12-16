@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("io-bluetooth")
+end
+
 local target_os = (get_config("target_os") or ""):lower()
 local wasi = is_plat("wasi") or target_os == "wasi" or
     table.contains(table.wrap(get_config("toolchain")), "wasi")

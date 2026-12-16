@@ -1,0 +1,5 @@
+option("mmkv_stub")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the MMKV support query without the native library")
+option_end()

@@ -8,6 +8,7 @@
 #include "arch/foreground-smp.h"
 #endif
 #include "process/foreground-channel.h"
+#include "process/foreground/memory.h"
 #include "process/foreground-process.h"
 #if defined(__arm__)
 #include "arch/arm-common/foreground-frame.h"
@@ -18,12 +19,15 @@
 #endif
 
 #include "abi/file.h"
+#include "abi/memory-sync.h"
 #include "abi/startup.h"
 #include "abi/foreground-spawn.h"
+#include "abi/foreground-mapping.h"
 #include "abi/spawn-actions.h"
 #include "abi/spawn-attributes.h"
 #include "abi/futex.h"
 #include "abi/scheduler.h"
+#include "abi/signal.h"
 #include "abi/foreground-wait.h"
 #include "abi/time.h"
 #include "process/foreground-clock.h"
@@ -132,13 +136,6 @@ constexpr size_t kMaximumConsoleWrite = 512;
     return reinterpret_cast<uintptr_t>(g_frames[page]);
 }
 
-/*
- * Only the trap owner mutates image references. Never recycle a wait identity
- * after wrap, including when a peer still sleeps on an unmapped address.
- */
-constinit KernelObjectPool<ForegroundSharedPage> g_sharedPages;
-constinit uint64_t g_nextSharedPage = 1;
-
 /**
  * @brief Drops one image slot after removing its translation, including on rollback.
  * @param image Image owning a private frame or one reference to shared storage.
@@ -148,18 +145,23 @@ void ReleaseSlot(ForegroundImage& image, unsigned page) noexcept {
     /*
      * Clear the slot before returning either resource to its allocator.
      */
-    const uintptr_t frame = image.frames_[page];
-    auto* shared = image.shared_[page];
-    image.frames_[page] = 0;
-    image.shared_[page] = nullptr;
-    image.anonymous_[page] = false;
-    image.hidden_[page] = false;
-    image.writable_[page] = false;
+#if MINIOS_MODULE_named_memory
+    if (auto* view = image.views_[page]) {
+        UnlinkForegroundView(*view);
+    }
+#endif
+    const uintptr_t frame  = image.frames_[page];
+    auto*           shared = image.shared_[page];
+    image.frames_[page]    = 0;
+    image.shared_[page]    = nullptr;
+    image.locked_ &= ~(uint32_t{1} << page);
+    image.mapped_[page]    = false;
+    image.read_only_[page] = false;
+    image.hidden_[page]    = false;
+    image.writable_[page]  = false;
     if (shared) {
-        if (--shared->references_) {
-            return;
-        }
-        g_sharedPages.Destroy(*shared);
+        ReleaseSharedPage(*shared);
+        return;
     }
     if (frame && frame != StaticPage(page)) {
         ReleaseKernelFrame(frame);
@@ -172,7 +174,7 @@ void ReleaseSlot(ForegroundImage& image, unsigned page) noexcept {
  */
 void ReleaseImage(ForegroundImage& image) noexcept {
     for (unsigned i = 0; i < kForegroundPageCount; ++i) {
-        if (image.frames_[i]) {
+        if (image.frames_[i] || image.mapped_[i]) {
             ReleaseSlot(image, i);
         }
     }
@@ -562,6 +564,20 @@ void SetPriority(ForegroundThread& thread, unsigned priority) noexcept {
     g_ranked += priority != 0;
 }
 
+/**
+ * @brief Distinguishes discarded object pages from holes and protected mappings.
+ * @param address Fault address saved by the board, zero for other exceptions.
+ * @return Signal encoded in the wait status of the terminating process.
+ */
+unsigned ForegroundFaultSignal(uintptr_t address) noexcept {
+    const auto index = (address - kForegroundBase) / kForegroundPageBytes;
+    if (index < kForegroundPageCount && g_image->mapped_[index] && !g_image->frames_[index] &&
+        !g_image->hidden_[index]) {
+        return kSigBus;
+    }
+    return kSigSegv;
+}
+
 #if defined(MINIOS_FOREGROUND_SMP)
 
 /*
@@ -674,10 +690,10 @@ void DispatchPeers() noexcept {
 /**
  * @brief Collects finished slices, optionally waiting for every worker.
  * @param readyOnly Leave running frames on their CPUs during a voluntary yield.
- * @return False if any remote user thread faulted.
+ * @return Terminating signal of a faulted worker, or zero if all slices completed normally.
  */
-bool DrainPeers(bool readyOnly = false) noexcept {
-    bool valid = true;
+unsigned CollectPeers(bool readyOnly) noexcept {
+    unsigned signal = 0;
     for (unsigned cpu = 1; cpu < ForegroundCpuCount(); ++cpu) {
         auto* peer = g_running[cpu];
         if (!peer || (readyOnly && !ForegroundSliceReady(cpu))) {
@@ -688,7 +704,7 @@ bool DrainPeers(bool readyOnly = false) noexcept {
         g_running[cpu]        = nullptr;
         peer->running_        = false;
         if (reason == 2) {
-            valid = false;
+            signal = ForegroundFaultSignal(peer->frame_[0]);
         } else if (reason == 0) {
             using namespace ForegroundFrame;
             const auto call = static_cast<Syscall>(peer->frame_[kNumber]);
@@ -703,12 +719,75 @@ bool DrainPeers(bool readyOnly = false) noexcept {
             }
         }
     }
-    return valid;
+    return signal;
+}
+
+/**
+ * @brief Reclaims user frames before accessing any of their mutable translations.
+ * @param readyOnly Collect completed slices only when the active task yields.
+ */
+void DrainPeers(bool readyOnly = false) noexcept {
+    if (const unsigned signal = CollectPeers(readyOnly)) {
+        MiniOSLeaveForeground(128 + signal);
+    }
 }
 #endif
 
 /**
- * @brief Publishes one anonymous mapping after all frames have been acquired.
+ * @brief Validates an entire mapped interval before changing any per-image page locks.
+ * @param call Residency acquisition, release or synchronization operation.
+ * @param address First byte of the interval, page aligned for synchronization.
+ * @param length Byte length, possibly spanning a partial first or last page.
+ * @param flags Synchronization mode, ignored for lock operations.
+ * @return Zero or a negative ABI error with no partial lock changes.
+ */
+int ManageResidentPages(Syscall call, uintptr_t address, size_t length, uintptr_t flags) noexcept {
+    static_assert(kForegroundPageCount <= 32);
+    const bool sync = call == Syscall::MSYNC;
+    if (sync && (address % kForegroundPageBytes || !ValidMemorySync(flags))) {
+        return -kInvalid;
+    }
+    if (!length) {
+        return 0;
+    }
+    const size_t     offset = address - kForegroundBase;
+    constexpr size_t window = kForegroundPageCount * kForegroundPageBytes;
+    if (offset >= window || length > window - offset) {
+        return -kNoMemory;
+    }
+    const unsigned first = offset / kForegroundPageBytes;
+    const unsigned last  = (offset + length - 1) / kForegroundPageBytes;
+    uint32_t       mask  = 0;
+    for (unsigned i = first; i <= last; ++i) {
+        if (!g_image->frames_[i] && !g_image->mapped_[i]) {
+            return -kNoMemory;
+        }
+        if (call == Syscall::MLOCK && !g_image->frames_[i]) {
+            return -kAgain;
+        }
+        mask |= uint32_t{1} << i;
+    }
+    if (sync) {
+        if ((flags & kMsInvalidate) && (g_image->locked_ & mask)) {
+            return -kBusy;
+        }
+        /*
+         * Anonymous pages and named objects are RAM-backed and coherent.
+         * There is no separate device copy or delayed writeback on these boards.
+         */
+        if (flags & kMsSync) {
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        }
+    } else if (call == Syscall::MLOCK) {
+        g_image->locked_ |= mask;
+    } else {
+        g_image->locked_ &= ~mask;
+    }
+    return 0;
+}
+
+/**
+ * @brief Publishes one user mapping after all frames have been acquired.
  * @param page Index in the active user window.
  * @param protection Zero for inaccessible, one for read, three for read and write.
  */
@@ -719,20 +798,59 @@ void ProtectPage(unsigned page, uintptr_t protection) noexcept {
 }
 
 /**
+ * @brief Prepares one data page without installing a user translation.
+ * @param index Vacant slot in the active image.
+ * @param shared Whether a child must alias the same data after fork.
+ * @param node Optional backend describing a named mapping.
+ * @param offset Aligned position of this slot in the object.
+ * @return True for a backed page or a valid reservation past the object end.
+ */
+bool PrepareMappingPage(
+    unsigned                        index,
+    bool                            shared,
+    [[maybe_unused]] const VfsNode* node,
+    [[maybe_unused]] size_t         offset) noexcept {
+#if MINIOS_MODULE_named_memory
+    if (node) {
+        return MapForegroundMemory(*g_image, index, *node, offset, shared);
+    }
+#endif
+    if (shared) {
+        if (auto* owner = CreateSharedPage()) {
+            g_image->shared_[index] = owner;
+            g_image->frames_[index] = owner->frame_;
+        }
+    } else if (const uintptr_t frame = ClaimKernelFrame()) {
+        g_image->frames_[index] = frame;
+        __builtin_memset(reinterpret_cast<void*>(frame), 0, kForegroundPageBytes);
+    }
+    return g_image->frames_[index] != 0;
+}
+
+/**
  * @brief Reserves consecutive virtual pages below all active stack guards.
  * @param count Positive number of pages bounded by the address window.
  * @param protection Validated native data permissions.
  * @param shared Retain each backing frame across fork when true.
+ * @param node Named backend, or null for an anonymous mapping.
+ * @param offset First byte of the mapping in its object.
+ * @param readOnly Forbid write permission upgrades on a shared read-only description.
  * @return Base address or a negative allocation error without partial publication.
  */
-intptr_t MapAnonymous(unsigned count, uintptr_t protection, bool shared) noexcept {
+intptr_t MapWindow(
+    unsigned       count,
+    uintptr_t      protection,
+    bool           shared,
+    const VfsNode* node,
+    size_t         offset,
+    bool           readOnly) noexcept {
     /*
      * Fill gaps from the bottom so new workers can continue growing down from the top.
      */
     constexpr unsigned first = (kForegroundCodeEnd - kForegroundBase) / kForegroundPageBytes;
     unsigned           run   = 0;
     for (unsigned page = first; page < kForegroundStackFirstPage - 1; ++page) {
-        if (g_image->frames_[page] || g_image->guard_[page]) {
+        if (g_image->frames_[page] || g_image->mapped_[page] || g_image->guard_[page]) {
             run = 0;
             continue;
         }
@@ -745,28 +863,17 @@ intptr_t MapAnonymous(unsigned count, uintptr_t protection, bool shared) noexcep
          */
         const unsigned start = page + 1 - count;
         for (unsigned index = start; index <= page; ++index) {
-            /*
-             * Private pages have no auxiliary allocation. A failed metadata
-             * reservation must roll back the current frame as well as its prefix.
-             */
-            const uintptr_t frame = ClaimKernelFrame();
-            g_image->frames_[index] = frame;
-            if (frame && shared && g_nextSharedPage) {
-                if (auto* owner = g_sharedPages.Create()) {
-                    *owner = {g_nextSharedPage++, 1};
-                    g_image->shared_[index] = owner;
-                }
-            }
-            if (!frame || (shared && !g_image->shared_[index])) {
-                for (unsigned pending = start; pending <= index; ++pending) {
+            const size_t position = offset + (index - start) * kForegroundPageBytes;
+            if (!PrepareMappingPage(index, shared, node, position)) {
+                for (unsigned pending = start; pending < index; ++pending) {
                     ReleaseSlot(*g_image, pending);
                 }
                 return -kNoMemory;
             }
-            __builtin_memset(reinterpret_cast<void*>(frame), 0, kForegroundPageBytes);
         }
         for (unsigned index = start; index <= page; ++index) {
-            g_image->anonymous_[index] = true;
+            g_image->mapped_[index]    = true;
+            g_image->read_only_[index] = readOnly;
             ProtectPage(index, protection);
         }
         return kForegroundBase + start * kForegroundPageBytes;
@@ -775,18 +882,71 @@ intptr_t MapAnonymous(unsigned count, uintptr_t protection, bool shared) noexcep
 }
 
 /**
- * @brief Changes anonymous mappings while all remote translations are quiescent.
+ * @brief Resolves an anonymous mode or a snapshot of a descriptor mapping request.
+ * @param argument Anonymous mode or user pointer to the extended arguments.
+ * @param count Number of consecutive pages requested.
+ * @param protection Validated native data permissions.
+ * @return Address of the new view or a negative error.
+ */
+intptr_t MapForeground(uintptr_t argument, unsigned count, uintptr_t protection) noexcept {
+    if (argument == 0 || argument == kMapPrivate || argument == kMapShared) {
+        return MapWindow(count, protection, argument == kMapShared, nullptr, 0, false);
+    }
+#if !MINIOS_MODULE_named_memory
+    return -kUnsupported;
+#else
+    ForegroundMapping request{};
+    if (!UserRange(argument, sizeof(request))) {
+        return -kFault;
+    }
+
+    auto* bytes = reinterpret_cast<unsigned char*>(&request);
+    for (size_t i = 0; i < sizeof(request); ++i) {
+        bytes[i] = *Alias(argument + i);
+    }
+    const bool shared = request.mode_ == kMapShared;
+    if ((!shared && request.mode_ != kMapPrivate) || request.offset_ > INTPTR_MAX ||
+        request.offset_ % kForegroundPageBytes) {
+        return -kInvalid;
+    }
+    if (!g_files->Contains(request.descriptor_)) {
+        return -kBadDescriptor;
+    }
+
+    const auto& file = *(*g_files)[request.descriptor_].Get();
+    if (file.kind_ != DescriptorKind::FILE) {
+        return -kNoDevice;
+    }
+    const auto& node = static_cast<const Handle&>(file).node_;
+    if (!IsForegroundMemory(node)) {
+        return -kUnsupported;
+    }
+    const bool readOnly = shared && (file.status_ & kAccessMask) == kReadOnly;
+    if (readOnly && (protection & kProtWrite)) {
+        return -kAccess;
+    }
+
+    /*
+     * Even a zero-length object accepts reservations. The first inaccessible
+     * byte on a whole page beyond its end is diagnosed at access time.
+     */
+    if (request.offset_ > INTPTR_MAX - (count * kForegroundPageBytes - 1)) {
+        return -kOverflow;
+    }
+    return MapWindow(count, protection, shared, &node, request.offset_, readOnly);
+#endif
+}
+
+/**
+ * @brief Changes user mappings while all remote translations are quiescent.
  * @param call Mapping, removal or protection operation.
- * @param address Sharing mode for new mappings or aligned start of an existing range.
+ * @param address Creation mode, mapping arguments or aligned start of an existing range.
  * @param length Requested byte count before rounding.
  * @param protection Native protection bits, ignored for removal.
  * @return Address for creation, zero for an update or a negative error.
  */
 intptr_t
 ChangeMapping(Syscall call, uintptr_t address, size_t length, uintptr_t protection) noexcept {
-    if (call == Syscall::MMAP && address != 0 && address != kMapPrivate && address != kMapShared) {
-        return -kInvalid;
-    }
     if (!length || (call != Syscall::MMAP && address % kForegroundPageBytes)) {
         return -kInvalid;
     }
@@ -809,23 +969,24 @@ ChangeMapping(Syscall call, uintptr_t address, size_t length, uintptr_t protecti
          * Validate the full range before making any changes. Only removal tolerates holes.
          */
         for (unsigned i = start; i < start + count; ++i) {
-            if (!g_image->anonymous_[i] && (g_image->frames_[i] || call == Syscall::MPROTECT)) {
+            if (call == Syscall::MPROTECT && (protection & kProtWrite) && g_image->read_only_[i]) {
+                return -kAccess;
+            }
+            if (!g_image->mapped_[i] && (g_image->frames_[i] || call == Syscall::MPROTECT)) {
                 return g_image->frames_[i] ? -kAccess : -kNoMemory;
             }
         }
     }
 #if defined(MINIOS_FOREGROUND_SMP)
-    if (!DrainPeers()) {
-        MiniOSLeaveForeground(139);
-    }
+    DrainPeers();
 #endif
     if (call == Syscall::MMAP) {
-        return MapAnonymous(count, protection, address == kMapShared);
+        return MapForeground(address, count, protection);
     }
     for (unsigned i = start; i < start + count; ++i) {
         if (call == Syscall::MPROTECT) {
             ProtectPage(i, protection);
-        } else if (g_image->anonymous_[i]) {
+        } else if (g_image->mapped_[i]) {
             /*
              * Remove the last translation before returning its backing storage.
              */
@@ -965,6 +1126,19 @@ void Activate(ForegroundProcess* child) noexcept {
         }
     }
     for (unsigned i = 0; clone && i < kForegroundPageCount; ++i) {
+#if MINIOS_MODULE_named_memory
+        if (const auto* view = g_image->views_[i]) {
+            if (!CloneForegroundMemory(child->image_, *view)) {
+                ReleaseChild(*child);
+                return -kNoMemory;
+            }
+            child->image_.mapped_[i]    = true;
+            child->image_.writable_[i]  = g_image->writable_[i];
+            child->image_.read_only_[i] = g_image->read_only_[i];
+            child->image_.hidden_[i]    = g_image->hidden_[i];
+            continue;
+        }
+#endif
         const auto source = g_image->frames_[i];
         if (!source) {
             continue;
@@ -975,11 +1149,12 @@ void Activate(ForegroundProcess* child) noexcept {
          */
         if (auto* owner = g_image->shared_[i]) {
             ++owner->references_;
-            child->image_.frames_[i] = source;
-            child->image_.shared_[i] = owner;
-            child->image_.writable_[i] = g_image->writable_[i];
-            child->image_.anonymous_[i] = true;
-            child->image_.hidden_[i] = g_image->hidden_[i];
+            child->image_.frames_[i]    = source;
+            child->image_.shared_[i]    = owner;
+            child->image_.writable_[i]  = g_image->writable_[i];
+            child->image_.mapped_[i]    = true;
+            child->image_.read_only_[i] = g_image->read_only_[i];
+            child->image_.hidden_[i]    = g_image->hidden_[i];
             continue;
         }
         if (!g_image->writable_[i] && source == StaticPage(i)) {
@@ -991,10 +1166,10 @@ void Activate(ForegroundProcess* child) noexcept {
             ReleaseChild(*child);
             return -kNoMemory;
         }
-        child->image_.frames_[i]    = page;
-        child->image_.writable_[i]  = g_image->writable_[i];
-        child->image_.anonymous_[i] = g_image->anonymous_[i];
-        child->image_.hidden_[i]    = g_image->hidden_[i];
+        child->image_.frames_[i]   = page;
+        child->image_.writable_[i] = g_image->writable_[i];
+        child->image_.mapped_[i]   = g_image->mapped_[i];
+        child->image_.hidden_[i]   = g_image->hidden_[i];
         __builtin_memcpy(
             reinterpret_cast<void*>(page),
             reinterpret_cast<const void*>(source),
@@ -1075,8 +1250,7 @@ void Reap(ForegroundThread& child) noexcept {
     g_image->guard_[child.stack_ - 1] = false;
     for (unsigned i = child.stack_; i < child.stack_ + 2; ++i) {
         SetForegroundPage(i, 0, false, false);
-        g_image->frames_[i]   = 0;
-        g_image->writable_[i] = false;
+        ReleaseSlot(*g_image, i);
     }
     g_threads.Destroy(child);
 }
@@ -1175,8 +1349,10 @@ void ReapDetached() noexcept {
 unsigned FreeStack() noexcept {
     constexpr unsigned firstData = (kForegroundCodeEnd - kForegroundBase) / kForegroundPageBytes;
     unsigned           page      = kForegroundStackFirstPage - kForegroundStackStride;
-    while (page > firstData &&
-           (g_image->frames_[page - 1] || g_image->frames_[page] || g_image->frames_[page + 1])) {
+    const auto         occupied  = [](unsigned slot) noexcept {
+        return g_image->frames_[slot] || g_image->mapped_[slot];
+    };
+    while (page > firstData && (occupied(page - 1) || occupied(page) || occupied(page + 1))) {
         page -= kForegroundStackStride;
     }
     return page > firstData ? page : 0;
@@ -1202,9 +1378,7 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
          * the last nonblocking yield. Reclaim before reporting exhaustion and
          * before validating any user address that could belong to that stack.
          */
-        if (!DrainPeers()) {
-            MiniOSLeaveForeground(139);
-        }
+        DrainPeers();
         ReapDetached();
         page = FreeStack();
     }
@@ -1410,6 +1584,7 @@ bool CancellationPoint(Syscall call, uintptr_t operation) noexcept {
     case Syscall::OPENAT:
     case Syscall::CLOSE:
     case Syscall::FSYNC:
+    case Syscall::MSYNC:
     case Syscall::POLL:
     case Syscall::CLOCK_NANOSLEEP:
     case Syscall::WAITPID:
@@ -1464,8 +1639,8 @@ intptr_t ChangeCancellation(
          * A worker may publish an exit, a timer frame or a deferred syscall.
          * Never rewrite a borrowed frame before acquiring its completion.
          */
-        if (peer->running_ && !DrainPeers()) {
-            MiniOSLeaveForeground(139);
+        if (peer->running_) {
+            DrainPeers();
         }
 #endif
         if (peer->exited_) {
@@ -1530,9 +1705,7 @@ intptr_t Detach(uintptr_t id) noexcept {
     target->detached_ = true;
     if (target->exited_ && target != &g_main) {
 #if defined(MINIOS_FOREGROUND_SMP)
-        if (!DrainPeers()) {
-            MiniOSLeaveForeground(139);
-        }
+        DrainPeers();
 #endif
         Reap(*target);
     }
@@ -1578,9 +1751,7 @@ intptr_t Join(uintptr_t id, uintptr_t output) noexcept {
         /*
          * Quiesce stale translations before unmapping or reusing a stack.
          */
-        if (!DrainPeers()) {
-            MiniOSLeaveForeground(139);
-        }
+        DrainPeers();
 #endif
         return Collect(*child, output);
     }
@@ -1812,9 +1983,7 @@ ForegroundThread* SelectPeer() noexcept {
  */
 void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
 #if defined(MINIOS_FOREGROUND_SMP)
-    if (!DrainPeers(yielding)) {
-        MiniOSLeaveForeground(139);
-    }
+    DrainPeers(yielding);
 #endif
     if (g_current->exited_ && g_private) {
         /*
@@ -1836,8 +2005,8 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
          * A voluntary yield always has a local fallback. Synchronize before
          * collecting any stack, but let unrelated CPU-bound peers keep running.
          */
-        if (yielding && (g_detachedExit || next->waiting_) && !DrainPeers()) {
-            MiniOSLeaveForeground(139);
+        if (yielding && (g_detachedExit || next->waiting_)) {
+            DrainPeers();
         }
 #endif
         if (previous != next) {
@@ -2264,6 +2433,78 @@ int PrefixDirectory(
 }
 
 /**
+ * @brief Reserves a descriptor before creating or truncating its backend.
+ * @param fd Available descriptor number.
+ * @param flags Open and inheritance flags.
+ * @param open Backend operation executed only after the slot is reserved.
+ * @return Descriptor or a negative error after full rollback.
+ */
+template <typename Open>
+int OpenHandle(unsigned fd, unsigned flags, Open open) noexcept {
+    Handle* file = g_handles.Create();
+    if (!file) {
+        return -kNoMemory;
+    }
+
+    file->kind_    = DescriptorKind::FILE;
+    file->release_ = ReleaseHandle;
+    file->status_  = flags & (kAccessMask | kMutableStatus);
+    if (!g_files->Install(fd, *file, InheritanceFlags(flags))) {
+        g_handles.Destroy(*file);
+        return -kNoMemory;
+    }
+
+    const int result = open(file->node_);
+    if (result < 0) {
+        g_files->Reset(fd);
+        return result;
+    }
+
+    return fd;
+}
+
+#if MINIOS_MODULE_named_memory
+/**
+ * @brief Resolves a single shared memory name without filesystem path normalization.
+ * @param address User string beginning with a slash.
+ * @param flags Requested access and creation flags.
+ * @param mode Creation permissions.
+ * @param remove Unlink the name instead of opening it.
+ * @return Descriptor, zero after unlink or a negative error.
+ */
+int NamedMemory(uintptr_t address, unsigned flags, unsigned mode, bool remove) noexcept {
+    char name[64];
+    for (unsigned i = 0; i < sizeof(name); ++i) {
+        if (!UserRange(address + i, 1)) {
+            return -kFault;
+        }
+
+        name[i] = *Alias(address + i);
+        if (!name[i]) {
+            if (i < 2) {
+                return -kInvalid;
+            }
+            if (remove) {
+                return AccessForegroundMemory(name, 0, 0, nullptr);
+            }
+
+            const unsigned fd = g_files->Find(0, false);
+            if (fd >= kDefaultDescriptors) {
+                return -kFileLimit;
+            }
+            return OpenHandle(fd, flags | kOpenCloseOnExec, [&](VfsNode& node) {
+                return AccessForegroundMemory(name, flags, mode, &node);
+            });
+        }
+        if ((name[i] == '/') != (i == 0)) {
+            return -kInvalid;
+        }
+    }
+    return -kNameTooLong;
+}
+#endif
+
+/**
  * @brief Snapshots one pathname across discontiguous user mappings.
  * @param address User address of the first byte.
  * @param path Kernel buffer receiving the canonical absolute path.
@@ -2428,26 +2669,7 @@ int PathOperation(Syscall call, uintptr_t address, uintptr_t flags, uintptr_t ex
         return fd;
     }
 #endif
-    Handle* file = g_handles.Create();
-    if (!file) {
-        return -kNoMemory;
-    }
-
-    file->kind_    = DescriptorKind::FILE;
-    file->release_ = ReleaseHandle;
-    file->status_  = flags & (kAccessMask | kMutableStatus);
-    if (!g_files->Install(fd, *file, InheritanceFlags(flags))) {
-        g_handles.Destroy(*file);
-        return -kNoMemory;
-    }
-
-    const int result = OpenVfs(path, flags, file->node_, extra);
-    if (result < 0) {
-        g_files->Reset(fd);
-        return result;
-    }
-
-    return fd;
+    return OpenHandle(fd, flags, [&](VfsNode& node) { return OpenVfs(path, flags, node, extra); });
 }
 
 /**
@@ -2612,9 +2834,7 @@ void CloseOnExec(DescriptorTable& files) noexcept {
     uintptr_t  arguments,
     uintptr_t  environment) noexcept {
 #if defined(MINIOS_FOREGROUND_SMP)
-    if (!DrainPeers()) {
-        MiniOSLeaveForeground(139);
-    }
+    DrainPeers();
 #endif
     if (const int error = StageProgram(frame, path, arguments, environment)) {
         ReleaseImage(g_staged);
@@ -2870,8 +3090,17 @@ Transfer(Handle& file, Syscall call, uintptr_t address, size_t count, intptr_t p
             offset += copied;
             done += copied;
         } else {
-            __builtin_memcpy(
-                bytes, static_cast<const unsigned char*>(node.data_(node.object_)) + offset, chunk);
+#if MINIOS_MODULE_named_memory
+            if (IsForegroundMemory(node)) {
+                ReadForegroundMemory(node, offset, bytes, chunk);
+            } else
+#endif
+            {
+                __builtin_memcpy(
+                    bytes,
+                    static_cast<const unsigned char*>(node.data_(node.object_)) + offset,
+                    chunk);
+            }
             offset += chunk;
             done += chunk;
         }
@@ -3071,6 +3300,19 @@ intptr_t Seek(Handle& file, intptr_t delta, uintptr_t origin) noexcept {
 
 }  // namespace
 
+#if MINIOS_MODULE_named_memory
+/**
+ * @brief Stops worker slices before changing live translations during a resize.
+ * @return Active image whose translations are installed on the primary processor.
+ */
+ForegroundImage& QuiesceForegroundMemory() noexcept {
+#if defined(MINIOS_FOREGROUND_SMP)
+    DrainPeers();
+#endif
+    return *g_image;
+}
+#endif
+
 /**
  * @brief Runs one native program with isolated memory and a foreground watchdog.
  * @param name NUL-terminated basename in the mounted system image.
@@ -3126,7 +3368,7 @@ void RunForegroundProgram(const char* name) noexcept {
     const unsigned      status = MiniOSEnterForeground(entry, stack);
     DisarmForegroundTimer();
 #if defined(MINIOS_FOREGROUND_SMP)
-    static_cast<void>(DrainPeers());
+    static_cast<void>(CollectPeers(false));
 #endif
     Activate(nullptr);
     g_current = &g_main;
@@ -3163,6 +3405,10 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     using namespace XOS::MiniOS::Abi;
     const auto call = static_cast<Syscall>(number);
     switch (call) {
+#if MINIOS_MODULE_named_memory
+    case Syscall::SHM_OPEN:   return NamedMemory(first, second, third, false);
+    case Syscall::SHM_UNLINK: return NamedMemory(first, 0, 0, true);
+#endif
     case Syscall::GETCWD: return CurrentPath(first, second);
     case Syscall::FCHDIR: {
         const char* name = nullptr;
@@ -3354,7 +3600,7 @@ extern "C" intptr_t MiniOSForegroundSyscall(
 
 /**
  * @brief Dispatches native traps with interrupts masked, rotating only at safe boundaries.
- * @param frame Saved integer context including the user return PC and stack.
+ * @param frame Integer context. A fault replaces the first word with the data address or zero.
  * @param tick Zero for syscalls, one for timer ticks and two for user faults.
  */
 static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
@@ -3362,10 +3608,11 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
     using namespace XOS::MiniOS::Detail::ForegroundFrame;
     using namespace XOS::MiniOS::Abi;
     if (tick == 2) {
+        const unsigned signal = ForegroundFaultSignal(frame[0]);
         if (!g_private) {
-            MiniOSLeaveForeground(139);
+            MiniOSLeaveForeground(128 + signal);
         }
-        g_current->value_  = 11;
+        g_current->value_  = signal;
         g_current->exited_ = true;
         Rotate(frame);
         return;
@@ -3412,6 +3659,9 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         }
         return;
     }
+    case Syscall::MLOCK:
+    case Syscall::MUNLOCK:
+    case Syscall::MSYNC:           result = ManageResidentPages(call, first, second, third); return;
     case Syscall::MMAP:
     case Syscall::MUNMAP:
     case Syscall::MPROTECT:        result = ChangeMapping(call, first, second, third); return;
@@ -3490,9 +3740,9 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
     }
     case Syscall::FUTEX: {
         const bool cancellable = (second & kForegroundCancellable) != 0;
-        const bool local = (second & kFutexPrivate) != 0;
-        const auto operation = second & ~uintptr_t{kForegroundCancellable | kFutexPrivate};
-        const bool timed = (operation & ~uintptr_t{kFutexRealtime}) == kFutexWaitBitset;
+        const bool local       = (second & kFutexPrivate) != 0;
+        const auto operation   = second & ~uintptr_t{kForegroundCancellable | kFutexPrivate};
+        const bool timed       = (operation & ~uintptr_t{kFutexRealtime}) == kFutexWaitBitset;
         if (!timed && operation != kFutexWait && operation != kFutexWake) {
             result = -kNotImplemented;
             return;
@@ -3510,7 +3760,8 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
          * The scheduler owner serializes registration and wake, including traps
          * forwarded by secondary CPUs. Recheck the value before leaving the run set.
          */
-        const auto* shared = local ? nullptr : g_image->shared_[(first-kForegroundBase)/kForegroundPageBytes];
+        const auto* shared =
+            local ? nullptr : g_image->shared_[(first - kForegroundBase) / kForegroundPageBytes];
         const uint64_t identity = shared ? shared->identity_ : 0;
         if (timed || operation == kFutexWait) {
             ForegroundWait wait{};
@@ -3542,10 +3793,10 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
                     return;
                 }
             }
-            g_current->cancel_wait_ = cancellable;
+            g_current->cancel_wait_     = cancellable;
             g_current->shared_identity_ = identity;
-            g_current->word_        = first;
-            result                  = 0;
+            g_current->word_            = first;
+            result                      = 0;
             break;
         }
 

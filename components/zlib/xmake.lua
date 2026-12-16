@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("zlib")
+end
+
 includes("xmake.config.lua")
 local build = XOS_ZLIB_TARGET
 local use = ZLIB_ALGORITHMS
@@ -111,7 +115,9 @@ XOS_ROF_STUB = XOS_ROF_STUB or not build.zlib
 
 target("zlib")
     set_kind("static")
-    set_basename("xos_zlib")
+    if build.zlib_link == "zlib" then
+        set_basename("zlib_")
+    end
     set_languages("cxx20")
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", "../../common/types/(result.h)",

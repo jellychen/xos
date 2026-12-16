@@ -1,0 +1,42 @@
+native pass 1
+file.stat 225515.49/s
+file.read 66852.91/s
+file.write 58835.94/s
+native pass 2
+file.stat 334708.89/s
+file.read 87030.73/s
+file.write 63966.67/s
+native pass 3
+file.stat 372442.59/s
+file.read 99874.02/s
+file.write 69942.18/s
+native-sync pass 1
+file.stat 424852.19/s
+file.read 111556.47/s
+file.write 294.41/s
+native-sync pass 2
+file.stat 168147.95/s
+file.read 54313.40/s
+file.write 309.89/s
+native-sync pass 3
+file.stat 126393.10/s
+file.read 48551.32/s
+file.write 301.90/s
+strata pass 1
+file.stat 32251968.50/s
+file.read 22798112.03/s
+file.write 69.79/s
+commit 97.42% main-sync 21.15% content 0.08% bytes 640 syncs 128
+strata pass 2
+file.stat 28543554.01/s
+file.read 19899724.05/s
+file.write 67.33/s
+commit 97.70% main-sync 23.58% content 0.09% bytes 640 syncs 128
+strata pass 3
+file.stat 35878210.29/s
+file.read 25388639.58/s
+file.write 64.42/s
+commit 97.73% main-sync 23.50% content 0.10% bytes 640 syncs 128
+group 8 file.write 496.53/s
+group 32 file.write 1938.07/s
+group 128 file.write 8139.28/s

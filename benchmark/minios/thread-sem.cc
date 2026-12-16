@@ -47,11 +47,10 @@ void Boundaries() noexcept {
     if (sem_init(&gate, 0, static_cast<unsigned>(SEM_VALUE_MAX) + 1) != -1 || errno != EINVAL) {
         _exit(122);
     }
-#if defined(MINIOS_FOREGROUND_USER)
-    if (sem_init(&gate, 1, 1) != -1 || errno != ENOTSUP) {
+    if (sem_init(&gate, 1, 1) || sem_trywait(&gate) || sem_post(&gate) || sem_destroy(&gate)) {
         _exit(123);
     }
-#endif
+
     if (sem_init(&gate, 0, SEM_VALUE_MAX) || sem_post(&gate) != -1 || errno != EOVERFLOW) {
         _exit(125);
     }

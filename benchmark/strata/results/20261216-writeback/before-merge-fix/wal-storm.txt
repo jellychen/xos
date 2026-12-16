@@ -1,0 +1,16 @@
+storm 1 7836 16 16
+storm 2 2153 39 39
+storm 3 11356 8 8
+storm 4 12905 40 40
+storm 5 3722 16 16
+storm 6 10220 45 45
+storm 7 420 39 39
+storm 8 11761 32 32
+storm 9 595 40 40
+storm 10 8236 24 24
+storm 11 6498 6 6
+storm 12 314 32 32
+storm 13 103 16 16
+storm 14 8026 6 7
+storm 15 10696 28 28
+storm 16 8936 40 40

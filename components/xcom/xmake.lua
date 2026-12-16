@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("xcom")
+end
+
 if os.projectdir() ~= path.absolute("../..", os.scriptdir()) then
     includes("../dll/xmake.lua")
 end
@@ -6,7 +10,7 @@ includes("sdk.lua")
 local platform = XOS_DLL_TARGET
 
 target("xcom")
-    set_kind("static")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
     set_exceptions(platform.wasm and "no-cxx" or "cxx")
     add_deps("dll", "xcom_sdk")

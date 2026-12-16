@@ -122,6 +122,28 @@ private:
     void OnPointerLeave() noexcept override;
 
     /**
+     * @brief Fade an optional scroll highlight after the last movement.
+     * @param timestamp Frame clock in the window timebase.
+     * @return True while a fade needs more display ticks.
+     */
+    bool OnFrame(Window::Clock::time_point timestamp) override;
+
+    /**
+     * @brief Tint during wheel input, keyboard scrolling and momentum.
+     */
+    std::optional<SkColor> thumb_scroll_color_;
+
+    /**
+     * @brief Deadline extended by scroll updates without creating one timer per update.
+     */
+    Window::Clock::time_point fade_start_{};
+
+    /**
+     * @brief Scroll highlight weight before hover and drag take precedence.
+     */
+    float scroll_weight_ = 0;
+
+    /**
      * @brief Full scrollable extent in logical pixels.
      */
     double content_ = 0;

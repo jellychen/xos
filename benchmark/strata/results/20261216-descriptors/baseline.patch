@@ -1,0 +1,1196 @@
+--- a/components/strata/fs/branches.cc
++++ b/components/strata/fs/branches.cc
+@@ -565,7 +565,7 @@
+         engine.db_.Fail(EBUSY);
+     } else {
+         engine.FlushMetadata();
+-        if (clean && (engine.differences_ || !engine.handles_.Active().empty())) {
++        if (clean && (engine.differences_ || !engine.handles_.empty())) {
+             engine.db_.Fail(EBUSY);
+         }
+     }
+--- a/components/strata/fs/checkout.cc
++++ b/components/strata/fs/checkout.cc
+@@ -97,9 +97,8 @@
+          * A descriptor detached by a previous selection cannot reattach on roll-forward.
+          */
+         std::set<std::string> pinned;
+-        for (const auto fd : pending.Active()) {
+-            auto&       handle = *pending.Find(fd);
+-            const auto& name   = handles_.Find(fd)->path_;
++        for (auto& [fd, handle] : pending) {
++            const auto& name = handles_.find(fd)->second.path_;
+             if (name.starts_with('@')) {
+                 continue;
+             }
+@@ -140,10 +139,7 @@
+     projecting_ = false;
+     if (!db_.error_) {
+         oldest_view_ = kMax;
+-        std::swap(handles_, pending);
+-#ifndef STRATA_NO_CACHE
+-        open_index_.Rebuild(*this);
+-#endif
++        handles_.swap(pending);
+     }
+ }
+ 
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -17,8 +17,7 @@
+ #include "volume.h"
+ #include "profile.h"
+ #include "page-codec.h"
+-#include "handle-table.h"
+-#include "open-index.h"
++#include "page-location.h"
+ #include "span-index.h"
+ #include "version-index.h"
+ #include "write-buffer.h"
+@@ -47,6 +46,38 @@
+  * @brief Largest valid offset and sentinel for the current revision.
+  */
+ constexpr Number kMax = INT64_MAX;
++
++/**
++ * @brief Private open description. Detached names start with @ and cannot be opened by path.
++ */
++struct Handle {
++    /**
++     * @brief Canonical live name or private detached object name.
++     */
++    std::string path_;
++
++    /**
++     * @brief Original access and append flags.
++     */
++    int flags_;
++
++    /**
++     * @brief Descriptor cursor in bytes. Positioned operations leave it unchanged.
++     */
++    Number offset_;
++
++    /**
++     * @brief Last pending file slot. Always revalidate the name after group changes.
++     */
++    std::size_t slot_ = 0;
++
++#ifndef STRATA_NO_CACHE
++    /**
++     * @brief Avoid repeating the link walk for a full read after cache eviction.
++     */
++    PageLocation location_{};
++#endif
++};
+ 
+ /**
+  * @brief Serializes one volume connection. Internal errors carry POSIX errno values.
+@@ -565,22 +596,7 @@
+     /**
+      * @brief Open descriptions indexed by private descriptor number.
+      */
+-    HandleTable handles_;
+-
+-#ifndef STRATA_NO_CACHE
+-    /**
+-     * @brief Descriptor aliases under the same volume lock as the handle table.
+-     */
+-    OpenIndex open_index_;
+-
+-    /**
+-     * @brief Return the generation valid for descriptor hints only.
+-     * @return An odd value during a mutation, otherwise the last valid generation.
+-     */
+-    [[nodiscard]] std::uint64_t PageEpoch() const noexcept {
+-        return open_index_.Generation(epoch_.load(std::memory_order_relaxed));
+-    }
+-#endif
++    std::unordered_map<int, Handle> handles_;
+ 
+     /**
+      * @brief All private descriptors below this candidate are in use, starting at three.
+--- a/components/strata/fs/erase.cc
++++ b/components/strata/fs/erase.cc
+@@ -171,8 +171,7 @@
+             return -1;
+         }
+ 
+-        for (const auto fd : engine.handles_.Active()) {
+-            const auto& handle = *engine.handles_.Find(fd);
++        for (const auto& [fd, handle] : engine.handles_) {
+             if (handle.path_ == name || (directory && handle.path_.starts_with(prefix)) ||
+                 identities.contains(Get(engine, handle.path_).identity_)) {
+                 return db.Fail(EBUSY);
+--- a/components/strata/fs/handle-table.h
++++ /dev/null
+@@ -1,135 +0,0 @@
+-/**
+- * @file handle-table.h
+- * @brief Direct descriptor lookup with independently allocated and released pages.
+- */
+-
+-#ifndef STRATA_FS_HANDLE_TABLE_H
+-#define STRATA_FS_HANDLE_TABLE_H
+-
+-#include "handle.h"
+-
+-#include <span>
+-#include <utility>
+-#include <vector>
+-
+-namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Keep live descriptions stable during growth and enumerate only open slots.
+- * @details All access is serialized by the volume mutex. A copied table owns its
+- * own paths and slots for atomic name changes and transaction rollback.
+- */
+-class HandleTable {
+-public:
+-
+-    /**
+-     * @brief Resolve a private descriptor without inserting a missing entry.
+-     * @param fd Descriptor supplied by the caller.
+-     * @return Live description, or null for an empty or unallocated slot.
+-     */
+-    [[nodiscard]] Handle* Find(int fd) noexcept {
+-        if (fd < 3) {
+-            return nullptr;
+-        }
+-        const auto index = static_cast<std::size_t>(fd - 3);
+-        const auto page  = index / width_;
+-        if (page >= pages_.size() || pages_[page].slots_.empty()) {
+-            return nullptr;
+-        }
+-        auto& handle = pages_[page].slots_[index % width_];
+-        return handle.path_.empty() ? nullptr : &handle;
+-    }
+-
+-    /**
+-     * @brief Install an open description into a known vacant slot.
+-     * @param fd Valid unused number allocated by the volume.
+-     * @param handle Complete description with a nonempty canonical path.
+-     */
+-    void Insert(int fd, Handle&& handle) {
+-        const auto index = static_cast<std::size_t>(fd - 3);
+-        if (index / width_ >= pages_.size()) {
+-            pages_.resize(index / width_ + 1);
+-        }
+-        auto& page = pages_[index / width_];
+-        if (page.slots_.empty()) {
+-            page.slots_.resize(width_);
+-        }
+-        ++page.used_;
+-        handle.active_ = static_cast<std::uint32_t>(active_.size());
+-        active_.push_back(fd);
+-        page.slots_[index % width_] = std::move(handle);
+-    }
+-
+-    /**
+-     * @brief Release one occupied slot after unlinking it from the name index.
+-     * @param fd Number of the description being closed.
+-     */
+-    void Erase(int fd) {
+-        const auto index  = static_cast<std::size_t>(fd - 3);
+-        auto&      page   = pages_[index / width_];
+-        auto&      handle = page.slots_[index % width_];
+-        if (fd != active_.back()) {
+-            const auto last         = active_.back();
+-            active_[handle.active_] = last;
+-            Find(last)->active_     = handle.active_;
+-        }
+-        active_.pop_back();
+-        handle = {};
+-        if (!--page.used_ && index >= width_) {
+-            std::vector<Handle>{}.swap(page.slots_);
+-        }
+-        /*
+-         * Retain the first page across ordinary open and close cycles.
+-         * Return large enumeration and directory allocations at quiescence.
+-         */
+-        if (active_.empty() && pages_.size() > 1) {
+-            pages_.resize(1);
+-            pages_.shrink_to_fit();
+-            std::vector<int>{}.swap(active_);
+-        }
+-    }
+-
+-    /**
+-     * @brief List descriptors without scanning holes left by out-of-order closes.
+-     * @return Borrowed numbers valid until the next insertion or removal.
+-     */
+-    [[nodiscard]] std::span<const int> Active() const noexcept {
+-        return active_;
+-    }
+-
+-private:
+-
+-    /**
+-     * @brief Keep page allocations near four KiB on 64-bit builds.
+-     */
+-    static constexpr std::size_t width_ = 32;
+-
+-    /**
+-     * @brief A sparse page can relinquish all its descriptions independently.
+-     */
+-    struct Page {
+-        /**
+-         * @brief All slots are empty until the first open in this page.
+-         */
+-        std::vector<Handle> slots_;
+-
+-        /**
+-         * @brief Number of live descriptions preventing deallocation.
+-         */
+-        unsigned used_ = 0;
+-    };
+-
+-    /**
+-     * @brief Direct directory indexed by descriptor number divided by page width.
+-     */
+-    std::vector<Page> pages_;
+-
+-    /**
+-     * @brief Dense descriptor numbers for iteration and constant-time erase.
+-     */
+-    std::vector<int> active_;
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/handle.h
++++ /dev/null
+@@ -1,59 +0,0 @@
+-/**
+- * @file handle.h
+- * @brief Per-open access flags, cursor and non-owning cache hints.
+- */
+-
+-#ifndef STRATA_FS_HANDLE_H
+-#define STRATA_FS_HANDLE_H
+-
+-#include "page-location.h"
+-
+-#include <string>
+-
+-namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Private open description. Detached names start with @ and cannot be opened by path.
+- */
+-struct Handle {
+-    /**
+-     * @brief Canonical live name or private detached object name.
+-     */
+-    std::string path_;
+-
+-    /**
+-     * @brief Original access and append flags.
+-     */
+-    int flags_ = 0;
+-
+-    /**
+-     * @brief Position in the dense list of active descriptor numbers.
+-     */
+-    std::uint32_t active_ = 0;
+-
+-    /**
+-     * @brief Descriptor cursor in bytes. Positioned operations leave it unchanged.
+-     */
+-    Number offset_ = 0;
+-
+-    /**
+-     * @brief Last pending file slot. Always revalidate the name after group changes.
+-     */
+-    std::size_t slot_ = 0;
+-
+-#ifndef STRATA_NO_CACHE
+-    /**
+-     * @brief Avoid repeating the link walk for a full read after cache eviction.
+-     */
+-    PageLocation location_{};
+-
+-    /**
+-     * @brief Non-owning links between descriptions in the same name bucket.
+-     */
+-    int previous_ = 0, next_ = 0;
+-#endif
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/history.cc
++++ b/components/strata/fs/history.cc
+@@ -539,8 +539,7 @@
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+  * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+- * @param changed Proven difference from the latest snapshot. For a private predecessor,
+- * its existing marker must already contribute one to the change count.
++ * @param changed A full replacement has a proven byte difference from the captured head.
+  */
+ void Publish(
+     Engine&            engine,
+@@ -643,20 +642,18 @@
+      * The first mutation after a snapshot records the old head once, including
+      * absence. Later writes in the same workspace only replace private metadata.
+      */
+-    const bool known = changed && captured && engine.snapshot_ &&
+-                       engine.snapshot_ == engine.baseline_ && !engine.projecting_ &&
+-                       path.starts_with('/');
+-    if (known && old.version_ <= engine.snapshot_) {
++    /*
++     * Only a first edit against the latest baseline can use the captured
++     * predecessor. Rewrites, a checkout and possible hash collisions still
++     * take the normal byte comparison after installing the new links.
++     */
++    if (changed && captured && engine.snapshot_ && engine.snapshot_ == engine.baseline_ &&
++        !engine.projecting_ && path.starts_with('/') && old.version_ <= engine.snapshot_) {
+         db.Put(Data(Table::CHANGE, engine.snapshot_, path), Data(old.version_, 1));
+         ++engine.differences_;
+         return;
+     }
+-    /*
+-     * A private predecessor with a proven difference keeps its marker.
+-     * Retire its links as usual. A possible collision or a return to the
+-     * saved bytes always takes the normal comparison path.
+-     */
+-    if (!known && engine.snapshot_ && !engine.projecting_ && path.starts_with('/') &&
++    if (engine.snapshot_ && !engine.projecting_ && path.starts_with('/') &&
+         (!IsDirectory(old) || old.mode_ != info.mode_ || old.identity_ != info.identity_)) {
+         engine.comparisons_.push_back(path);
+     }
+@@ -727,8 +724,7 @@
+             auto                  previous = Tree(engine, destination.empty() ? path : destination);
+             std::set<std::string> removed(previous.begin(), previous.end());
+             std::set<std::string> pinned;
+-            for (const auto fd : pending.Active()) {
+-                auto& handle = *pending.Find(fd);
++            for (auto& [fd, handle] : pending) {
+                 /*
+                  * All handles to the same unlinked name must share one detached object.
+                  */
+@@ -769,11 +765,8 @@
+         },
+         true);
+     if (!engine.db_.error_) {
+-        std::swap(engine.handles_, pending);
+-#ifndef STRATA_NO_CACHE
+-        engine.open_index_.Rebuild(engine);
+-#endif
+-    }
+-}
+-
+-}
++        engine.handles_.swap(pending);
++    }
++}
++
++}
+--- a/components/strata/fs/history.h
++++ b/components/strata/fs/history.h
+@@ -86,8 +86,7 @@
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+  * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+- * @param changed Proven difference from the latest snapshot. For a private predecessor,
+- * its existing marker must already contribute one to the change count.
++ * @param changed A full replacement has a proven byte difference from the captured head.
+  */
+ void Publish(
+     Engine&            engine,
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -26,11 +26,13 @@
+     /*
+      * An invalid descriptor must not implicitly create a new open description.
+      */
+-    auto* handle = engine.handles_.Find(fd);
+-    if (!handle) {
++    auto it = engine.handles_.find(fd);
++    if (it == engine.handles_.end()) {
+         engine.db_.Fail(EBADF);
+-    }
+-    return handle;
++        return nullptr;
++    }
++
++    return &it->second;
+ }
+ 
+ /**
+@@ -131,12 +133,13 @@
+ 
+     /*
+      * A descriptor can outlive its cached bytes. Follow its verified location
+-     * only while no writer to that file, checkout or relocation has invalidated it.
++     * only while no writer, checkout or relocation has entered a new epoch.
+      * Fetch still checks the physical bounds and the plaintext hash is required.
+      */
+     const auto& location = handle.location_;
+     if (!writing && location.stored_ && count >= location.size_ &&
+-        !(positioned ? offset : handle.offset_) && location.epoch_ == engine.PageEpoch()) {
++        !(positioned ? offset : handle.offset_) &&
++        location.epoch_ == engine.epoch_.load(std::memory_order_relaxed)) {
+         auto data = Fetch(engine, location.offset_, location.stored_);
+         if (engine.db_.error_) {
+             return -1;
+@@ -169,7 +172,7 @@
+      */
+     Version info;
+ #ifndef STRATA_NO_CACHE
+-    if (writing || !handle.location_.Lookup(info, engine.PageEpoch()))
++    if (writing || !handle.location_.Lookup(info, engine.epoch_.load(std::memory_order_relaxed)))
+ #endif
+     {
+         info = Get(engine, path);
+@@ -358,7 +361,7 @@
+                  * a private handle, a protected entry or a partial image.
+                  */
+                 if (locate && address.size_ == count) {
+-                    address.Capture(info, engine.PageEpoch());
++                    address.Capture(info, epoch);
+                     handle.location_ = address;
+                 }
+                 if (small && bytes.size() == count && !encoded.empty() &&
+--- a/components/strata/fs/open-index.cc
++++ /dev/null
+@@ -1,200 +0,0 @@
+-/**
+- * @file open-index.cc
+- * @brief Preserve verified descriptors only across writes to unrelated files.
+- */
+-
+-#include "open-index.h"
+-
+-#include "engine.h"
+-
+-#include <bit>
+-#include <functional>
+-
+-#ifndef STRATA_NO_CACHE
+-namespace XOS::Strata::Detail {
+-
+-namespace {
+-
+-/**
+- * @brief Small descriptor sets already fit the ordinary head cache.
+- */
+-constexpr std::size_t kMinimum = 256;
+-
+-}
+-
+-/**
+- * @brief Resolve a bucket without constructing another string.
+- * @param path Canonical name.
+- * @return Bucket number in the current directory.
+- */
+-std::size_t OpenIndex::Bucket(const std::string& path) const noexcept {
+-    const auto width = std::bit_floor(buckets_.size());
+-    const auto hash  = std::hash<std::string>{}(path);
+-    const auto slot  = hash & (width - 1);
+-    return slot < buckets_.size() - width ? hash & (2 * width - 1) : slot;
+-}
+-
+-/**
+- * @brief Copy verified descriptor metadata without joining its seek cursor or access flags.
+- * @param engine Locked owner.
+- * @param path Canonical path.
+- * @param head Receives the partial head consumed by Open.
+- * @param location Receives a verified descriptor hint.
+- * @return True for an exact live match.
+- */
+-bool OpenIndex::Lookup(
+-    Engine&            engine,
+-    const std::string& path,
+-    Version&           head,
+-    PageLocation&      location) const {
+-    if (buckets_.empty()) {
+-        return false;
+-    }
+-    const auto epoch = engine.PageEpoch();
+-    for (auto fd = buckets_[Bucket(path)]; fd;) {
+-        const auto& handle = *engine.handles_.Find(fd);
+-        if (handle.path_ == path) {
+-            if (!handle.location_.Lookup(head, epoch)) {
+-                return false;
+-            }
+-            location = handle.location_;
+-            return true;
+-        }
+-        fd = handle.next_;
+-    }
+-    return false;
+-}
+-
+-/**
+- * @brief Prepend one existing handle and maintain the reverse link for constant-time close.
+- * @param engine Locked owner.
+- * @param fd Descriptor number.
+- * @param handle Newly indexed description.
+- */
+-void OpenIndex::Link(Engine& engine, int fd, Handle& handle) {
+-    auto& first      = buckets_[Bucket(handle.path_)];
+-    handle.previous_ = 0;
+-    handle.next_     = first;
+-    if (first) {
+-        engine.handles_.Find(first)->previous_ = fd;
+-    }
+-    first = fd;
+-}
+-
+-/**
+- * @brief Grow only as the peak simultaneous open count increases.
+- * @param engine Locked owner.
+- * @param fd Newly allocated descriptor.
+- */
+-void OpenIndex::Add(Engine& engine, int fd) {
+-    if (!engine.options_.cache_bytes_) {
+-        return;
+-    }
+-    const auto count = engine.handles_.Active().size();
+-    if (buckets_.empty()) {
+-        if (count >= kMinimum) {
+-            Rebuild(engine);
+-        }
+-        return;
+-    }
+-
+-    /*
+-     * Split one bucket per additional descriptor. The two chains use
+-     * the extra hash bit and all other bucket numbers remain unchanged.
+-     */
+-    if (count > buckets_.size()) {
+-        const auto split = buckets_.size() - std::bit_floor(buckets_.size());
+-        int        item  = buckets_[split];
+-        buckets_[split]  = 0;
+-        buckets_.push_back(0);
+-        while (item) {
+-            auto&     handle = *engine.handles_.Find(item);
+-            const int next   = handle.next_;
+-            Link(engine, item, handle);
+-            item = next;
+-        }
+-    }
+-    Link(engine, fd, *engine.handles_.Find(fd));
+-}
+-
+-/**
+- * @brief Remove all references to the descriptor before reuse.
+- * @param engine Locked owner.
+- * @param handle Description about to be erased.
+- */
+-void OpenIndex::Remove(Engine& engine, Handle& handle) {
+-    if (buckets_.empty()) {
+-        return;
+-    }
+-    if (handle.previous_) {
+-        engine.handles_.Find(handle.previous_)->next_ = handle.next_;
+-    } else {
+-        buckets_[Bucket(handle.path_)] = handle.next_;
+-    }
+-    if (handle.next_) {
+-        engine.handles_.Find(handle.next_)->previous_ = handle.previous_;
+-    }
+-    if (engine.handles_.Active().size() == 1) {
+-        std::vector<int>{}.swap(buckets_);
+-    }
+-}
+-
+-/**
+- * @brief Reconnect chains after bulk name changes, batch restoration or growth.
+- * @param engine Locked owner.
+- */
+-void OpenIndex::Rebuild(Engine& engine) {
+-    const auto count = engine.handles_.Active().size();
+-    if (count < kMinimum || !engine.options_.cache_bytes_) {
+-        std::vector<int>{}.swap(buckets_);
+-        return;
+-    }
+-    buckets_.assign(count, 0);
+-    for (const auto fd : engine.handles_.Active()) {
+-        Link(engine, fd, *engine.handles_.Find(fd));
+-    }
+-}
+-
+-/**
+- * @brief Update every open description without exposing speculative storage addresses.
+- * @param engine Locked owner in a write transaction.
+- * @param path Canonical name.
+- * @param location Pending replacement or empty hint.
+- */
+-void OpenIndex::Stage(Engine& engine, const std::string& path, const PageLocation& location) {
+-    if (buckets_.empty()) {
+-        return;
+-    }
+-    for (auto fd = buckets_[Bucket(path)]; fd;) {
+-        auto& handle = *engine.handles_.Find(fd);
+-        if (handle.path_ == path) {
+-            handle.location_ = location;
+-        }
+-        fd = handle.next_;
+-    }
+-}
+-
+-/**
+- * @brief Extend the generation only over an isolated data transaction.
+- * @param engine Locked owner.
+- * @param before Epoch before Begin.
+- */
+-void OpenIndex::Commit(Engine& engine, std::uint64_t before) {
+-    const auto after = engine.epoch_.load(std::memory_order_relaxed);
+-    if (buckets_.empty() || (before & 1) || before + 2 != after) {
+-        return;
+-    }
+-
+-    /*
+-     * Stage stamps the previous generation. An odd epoch hides it during
+-     * mutation. Abort, checkout, compaction and namespace changes advance
+-     * the real epoch without extending that generation, invalidating both
+-     * staged and old hints. This path only changes files and their parent
+-     * directories, and directory hints are never admitted.
+-     */
+-    generation_ = Generation(before);
+-    last_       = after;
+-}
+-
+-}
+-#endif
+--- a/components/strata/fs/open-index.h
++++ /dev/null
+@@ -1,110 +0,0 @@
+-/**
+- * @file open-index.h
+- * @brief Path index for live descriptors and their shared validation lifetime.
+- */
+-
+-#ifndef STRATA_FS_OPEN_INDEX_H
+-#define STRATA_FS_OPEN_INDEX_H
+-
+-#include "page-location.h"
+-
+-#include <string>
+-#include <vector>
+-
+-namespace XOS::Strata::Detail {
+-
+-class Engine;
+-struct Handle;
+-
+-/**
+- * @brief Group aliases under the engine lock without owning another copy of each name.
+- */
+-class OpenIndex {
+-public:
+-
+-    /**
+-     * @brief Resolve the generation of verified descriptors for this epoch.
+-     * @param epoch Actual transaction epoch.
+-     * @return Original generation across consecutive eligible writebacks only.
+-     */
+-    [[nodiscard]] std::uint64_t Generation(std::uint64_t epoch) const noexcept {
+-        return epoch == last_ ? generation_ : epoch;
+-    }
+-
+-    /**
+-     * @brief Find a validated small file already held by another descriptor.
+-     * @param engine Locked owner.
+-     * @param path Canonical name.
+-     * @param head Receives only fields needed for a non-mutating open.
+-     * @param location Receives the validated hint on success.
+-     * @return True when both the full name and generation match.
+-     */
+-    [[nodiscard]] bool
+-    Lookup(Engine& engine, const std::string& path, Version& head, PageLocation& location) const;
+-
+-    /**
+-     * @brief Register a newly inserted description, growing buckets on demand.
+-     * @param engine Locked owner.
+-     * @param fd Newly allocated descriptor.
+-     */
+-    void Add(Engine& engine, int fd);
+-
+-    /**
+-     * @brief Unlink a description before its number can be reused.
+-     * @param engine Locked owner.
+-     * @param handle Description about to be erased.
+-     */
+-    void Remove(Engine& engine, Handle& handle);
+-
+-    /**
+-     * @brief Rebuild chains after replacing the descriptor table or retargeting names.
+-     * @param engine Locked owner.
+-     */
+-    void Rebuild(Engine& engine);
+-
+-    /**
+-     * @brief Replace or invalidate all hints for a file while the transaction epoch is odd.
+-     * @param engine Locked owner.
+-     * @param path Canonical name of the pending revision.
+-     * @param location Proposed hint stamped with the previous stable generation.
+-     */
+-    void Stage(Engine& engine, const std::string& path, const PageLocation& location);
+-
+-    /**
+-     * @brief Make staged hints readable after one isolated data transaction succeeds.
+-     * @param engine Locked owner.
+-     * @param before Stable epoch immediately before opening the transaction.
+-     */
+-    void Commit(Engine& engine, std::uint64_t before);
+-
+-private:
+-
+-    /**
+-     * @brief Descriptor numbers, never borrowed pointers. Zero terminates a chain.
+-     */
+-    std::vector<int> buckets_;
+-
+-    /**
+-     * @brief Only a proven consecutive writeback can extend a descriptor generation.
+-     */
+-    std::uint64_t generation_ = 1, last_ = 1;
+-
+-    /**
+-     * @brief Resolve the chain for an exact path hash.
+-     * @param path Canonical name.
+-     * @return Bucket number for the current linear hash split point.
+-     */
+-    [[nodiscard]] std::size_t Bucket(const std::string& path) const noexcept;
+-
+-    /**
+-     * @brief Install a description in a nonempty bucket directory.
+-     * @param engine Locked owner.
+-     * @param fd Descriptor number.
+-     * @param handle Existing description.
+-     */
+-    void Link(Engine& engine, int fd, Handle& handle);
+-};
+-
+-}
+-
+-#endif
+--- a/components/strata/fs/page-location.h
++++ b/components/strata/fs/page-location.h
+@@ -12,7 +12,7 @@
+ namespace XOS::Strata::Detail {
+ 
+ /**
+- * @brief A location is valid only in its original even descriptor generation.
++ * @brief A location is valid only in its original even transaction epoch.
+  */
+ struct PageLocation {
+     /**
+@@ -37,15 +37,9 @@
+     int    mode_ = 0;
+ 
+     /**
+-     * @brief Low bits of the saved fingerprint when the live revision already counts as different.
+-     * @details A mismatch proves a difference. Zero and collisions require normal comparison.
+-     */
+-    std::uint32_t baseline_tag_ = 0;
+-
+-    /**
+      * @brief Bind an ordinary small-file head to the checked stable epoch.
+      * @param head Current unencrypted file, with a length fitting the hint.
+-     * @param epoch Stable descriptor generation of the lookup.
++     * @param epoch Even transaction epoch of the lookup.
+      */
+     void Capture(const Version& head, std::uint64_t epoch) noexcept {
+         epoch_    = epoch;
+@@ -58,7 +52,7 @@
+     /**
+      * @brief Reuse only the fields needed before reading or staging an ordinary file.
+      * @param head Receives a partial head, never a result for Stat or History.
+-     * @param epoch Current descriptor generation.
++     * @param epoch Current transaction epoch.
+      * @return True if unchanged since capture.
+      */
+     [[nodiscard]] bool Lookup(Version& head, std::uint64_t epoch) const noexcept {
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -204,17 +204,9 @@
+  * @param bytes Borrowed page bytes.
+  * @param fingerprint Precomputed fingerprint for these exact bytes.
+  * @param pinned Source belongs to one deferred file until the end of its merge.
+- * @param frame Optional independent compressed frame decoded into these exact bytes.
+- * @param location Receives a direct extent for a new independent payload.
+  * @return Row identifier of the shared payload.
+  */
+-Number Intern(
+-    Engine&       engine,
+-    ByteView      bytes,
+-    Number        fingerprint,
+-    bool          pinned   = false,
+-    ByteView      frame    = {},
+-    PageLocation* location = nullptr) {
++Number Intern(Engine& engine, ByteView bytes, Number fingerprint, bool pinned = false) {
+     auto& db = engine.db_;
+ #ifndef STRATA_NO_DEDUPLICATION
+     Number match = 0;
+@@ -240,11 +232,8 @@
+      */
+     auto& compressed = engine.compressed_;
+     compressed.clear();
+-    if (!frame.empty()) {
+-        compressed.assign(frame.begin(), frame.end());
+-    }
+ #ifndef STRATA_NO_COMPRESSION
+-    else if (engine.options_.compression_ && TryCompression(bytes)) {
++    if (engine.options_.compression_ && TryCompression(bytes)) {
+         const int error = engine.codec_.Encode(bytes, compressed, engine.options_);
+         if (error) {
+             db.Fail(error);
+@@ -266,11 +255,6 @@
+     auto       stored =
+         !compressed.empty() && compressed.size() < bytes.size() ? ByteView(compressed) : bytes;
+     auto offset = Allocate(engine, stored, pinned && stored.data() == bytes.data());
+-    if (location && !parts) {
+-        location->offset_      = offset;
+-        location->stored_      = static_cast<std::uint32_t>(stored.size());
+-        location->fingerprint_ = fingerprint;
+-    }
+     db.Put(Data(Table::PAYLOAD, id), Data(0, offset, tag, fingerprint, stored.size()));
+     db.Put(Data(Table::HASH, fingerprint, bytes.size(), id));
+     db.Put(Data(Table::OFFSET, offset), Data(id));
+@@ -700,24 +684,14 @@
+  * @param engine Exclusive writer.
+  * @param path Canonical live path.
+  * @param bytes Verified final contents of the only page.
+- * @param fingerprint Fingerprint of the complete logical image.
+- * @param frame Optional encoded source of the same image.
+- * @return Direct payload address when it covers the complete file, otherwise an empty hint.
+- */
+-[[nodiscard]] PageLocation
+-StoreReplacement(Engine& engine, View path, ByteView bytes, Number fingerprint, ByteView frame) {
++ */
++void StoreReplacement(Engine& engine, View path, ByteView bytes) {
+     if (!bytes.empty() && !bytes.back()) {
+         bytes = bytes.first(StoredPrefix(bytes));
+-        if (!bytes.empty()) {
+-            MapReplacement(engine, path, Intern(engine, bytes, Fingerprint(bytes)));
+-        }
+-        return {};
+-    }
+-    PageLocation location;
++    }
+     if (!bytes.empty()) {
+-        MapReplacement(engine, path, Intern(engine, bytes, fingerprint, false, frame, &location));
+-    }
+-    return location;
++        MapReplacement(engine, path, Intern(engine, bytes, Fingerprint(bytes)));
++    }
+ }
+ 
+ /**
+--- a/components/strata/fs/pages.h
++++ b/components/strata/fs/pages.h
+@@ -105,12 +105,8 @@
+  * @param engine Exclusive writer.
+  * @param path Canonical live path.
+  * @param bytes Verified final contents of the only page.
+- * @param fingerprint Fingerprint of the complete logical image.
+- * @param frame Optional encoded source of the same image.
+- * @return Direct payload address when it covers the complete file, otherwise an empty hint.
+  */
+-[[nodiscard]] PageLocation
+-StoreReplacement(Engine& engine, View path, ByteView bytes, Number fingerprint, ByteView frame);
++void StoreReplacement(Engine& engine, View path, ByteView bytes);
+ 
+ /**
+  * @brief Copy only the touched segment and leaf maps before replacing a page.
+--- a/components/strata/fs/shutdown.cc
++++ b/components/strata/fs/shutdown.cc
+@@ -138,10 +138,7 @@
+     heads_.Clear();
+     read_cache_.Clear();
+ #endif
+-    handles_ = {};
+-#ifndef STRATA_NO_CACHE
+-    open_index_.Rebuild(*this);
+-#endif
++    handles_.clear();
+     next_descriptor_ = 3;
+     ClearImages();
+     if (group_) {
+--- a/components/strata/fs/volume.cc
++++ b/components/strata/fs/volume.cc
+@@ -223,16 +223,8 @@
+                     return -1;
+                 }
+             }
+-            auto    name = Clean(engine_->db_, path);
+-            Version info;
+-#ifndef STRATA_NO_CACHE
+-            PageLocation alias;
+-            if ((flags & (O_CREAT | O_TRUNC)) || !engine.buffered_.names_.empty() ||
+-                !engine.open_index_.Lookup(engine, name, info, alias))
+-#endif
+-            {
+-                info = Detail::Find(engine, name);
+-            }
++            auto name = Clean(engine_->db_, path);
++            auto info = Detail::Find(engine, name);
+             if ((flags & 3) == 3) {
+                 return engine_->db_.Fail(EINVAL);
+             }
+@@ -269,7 +261,7 @@
+              * contiguous sequence of opens never rescans the occupied prefix.
+              */
+             int fd = engine.next_descriptor_;
+-            while (engine.handles_.Find(fd)) {
++            while (engine.handles_.contains(fd)) {
+                 if (fd == INT32_MAX) {
+                     return engine_->db_.Fail(EMFILE);
+                 }
+@@ -301,22 +293,16 @@
+             if (engine.db_.error_) {
+                 return -1;
+             }
+-            Handle description{std::move(name), flags};
++            Handle description{std::move(name), flags, 0};
+ #ifndef STRATA_NO_CACHE
+-            const auto epoch = engine.PageEpoch();
+-            if (alias.version_) {
+-                description.location_ = alias;
+-            } else if (
+-                engine.options_.cache_bytes_ && !(epoch & 1) && !(flags & O_TRUNC) &&
++            const auto epoch = engine.epoch_.load(std::memory_order_relaxed);
++            if (engine.options_.cache_bytes_ && !(epoch & 1) && !(flags & O_TRUNC) &&
+                 info.version_ && info.size_ >= 1024 && info.size_ <= 16384 && info.key_.empty() &&
+                 !IsDirectory(info) && description.path_.starts_with('/')) {
+                 description.location_.Capture(info, epoch);
+             }
+ #endif
+-            engine.handles_.Insert(fd, std::move(description));
+-#ifndef STRATA_NO_CACHE
+-            engine.open_index_.Add(engine, fd);
+-#endif
++            engine.handles_.emplace(fd, std::move(description));
+             engine.next_descriptor_ = fd == INT32_MAX ? fd : fd + 1;
+ 
+             return fd;
+@@ -355,8 +341,8 @@
+             }
+             if (name.starts_with('@')) {
+                 bool last = true;
+-                for (const auto key : engine.handles_.Active()) {
+-                    if (key != fd && engine.handles_.Find(key)->path_ == name) {
++                for (const auto& [key, current] : engine.handles_) {
++                    if (key != fd && current.path_ == name) {
+                         last = false;
+                         break;
+                     }
+@@ -368,10 +354,7 @@
+                     }
+                 }
+             }
+-#ifndef STRATA_NO_CACHE
+-            engine.open_index_.Remove(engine, *handle);
+-#endif
+-            engine.handles_.Erase(fd);
++            engine.handles_.erase(fd);
+             engine.next_descriptor_ = std::min(fd, engine.next_descriptor_);
+             return 0;
+         },
+@@ -645,7 +628,7 @@
+             if (IsDirectory(info)) {
+                 return engine_->db_.Fail(EISDIR);
+             }
+-            if (engine_->handles_.Active().empty()) {
++            if (engine_->handles_.empty()) {
+                 if (!info.size_ && info.key_.empty() && engine_->StageName(name, {}, 0)) {
+                     return 0;
+                 }
+@@ -687,7 +670,7 @@
+         if (engine_->db_.Read(prefix, child, 1) && child.Key().starts_with(View(prefix))) {
+             return engine_->db_.Fail(ENOTEMPTY);
+         }
+-        if (engine_->handles_.Active().empty()) {
++        if (engine_->handles_.empty()) {
+             engine_->NamespaceChange([&] {
+                 Publish(*engine_, name, {});
+                 Touch(*engine_, name);
+@@ -773,7 +756,7 @@
+              * A closed regular file with a vacant destination has no subtree or
+              * detached handles. Publish both names without copying the handle map.
+              */
+-            if (!IsDirectory(info) && !existing.mode_ && engine.handles_.Active().empty()) {
++            if (!IsDirectory(info) && !existing.mode_ && engine.handles_.empty()) {
+                 if (!info.size_ && info.key_.empty() && engine.StageName(name, target, 0)) {
+                     return 0;
+                 }
+@@ -1190,10 +1173,7 @@
+         }
+         engine.Finish();
+         if (engine.db_.error_) {
+-            std::swap(engine.handles_, handles);
+-#ifndef STRATA_NO_CACHE
+-            engine.open_index_.Rebuild(engine);
+-#endif
++            engine.handles_.swap(handles);
+             engine.next_descriptor_ = nextDescriptor;
+         }
+         return 0;
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -606,7 +606,7 @@
+                     continue;
+                 }
+ #ifndef STRATA_NO_CACHE
+-                if (!handle->location_.Lookup(original, PageEpoch()))
++                if (!handle->location_.Lookup(original, epoch_.load(std::memory_order_relaxed)))
+ #endif
+                 {
+                     original = Get(*this, handle->path_);
+@@ -751,18 +751,12 @@
+                 }
+ #ifndef STRATA_NO_CACHE
+                 else if (
+-                    handle->location_.size_ == size && handle->location_.epoch_ == PageEpoch()) {
++                    handle->location_.size_ == size &&
++                    handle->location_.epoch_ == epoch_.load(std::memory_order_relaxed)) {
+                     file->base_hash_ = handle->location_.fingerprint_;
+                 }
+ #endif
+             }
+-#ifndef STRATA_NO_CACHE
+-            if (dense && snapshot_ && original.version_ > snapshot_ && baseline_ == snapshot_ &&
+-                handle->location_.version_ == original.version_ &&
+-                handle->location_.epoch_ == PageEpoch()) {
+-                file->baseline_tag_ = handle->location_.baseline_tag_;
+-            }
+-#endif
+             if (auto image = cache_.extract(handle->path_)) {
+                 cached_ -= image.mapped().size();
+                 if (dense && !pack) {
+@@ -931,11 +925,6 @@
+         !Backing(db_).limit_) {
+         spill = std::min<Number>(options_.spill_wal_bytes_, 4 * options_.writeback_bytes_);
+     }
+-#ifndef STRATA_NO_CACHE
+-    const bool isolated = !continuing && !group.prepared_ && !group.metadata_ &&
+-                          group.names_.empty() && !batch_ && !projecting_ && !collecting_;
+-    const auto before   = epoch_.load(std::memory_order_relaxed);
+-#endif
+     if (!group.prepared_ && !(continuing ? PreparePrefix(first) : Begin(spill))) {
+         return;
+     }
+@@ -981,11 +970,9 @@
+              * own map, without cloning then detaching the old segment.
+              */
+             const bool replace =
+-                file.packed_ ||
+-                (!continuing && (original.version_ <= snapshot_ || file.baseline_tag_) &&
+-                 original.size_ && file.size_ <= options_.page_size_ &&
+-                 file.image_.size() == static_cast<std::size_t>(file.size_));
+-            [[maybe_unused]] PageLocation location;
++                file.packed_ || (!continuing && original.version_ <= snapshot_ && original.size_ &&
++                                 file.size_ <= options_.page_size_ &&
++                                 file.image_.size() == static_cast<std::size_t>(file.size_));
+             if (replace) {
+                 if (file.packed_) {
+                     page_.resize(file.size_);
+@@ -993,28 +980,15 @@
+                         return;
+                     }
+                 }
+-                const auto& image       = file.packed_ ? page_ : file.image_;
+-                const auto  fingerprint = Fingerprints<1>(image, image.size()).front();
+-                /*
+-                 * The first edit can prove a difference from its captured
+-                 * predecessor. Later edits need a retained proof against the
+-                 * same snapshot, even if the live file has changed size.
+-                 */
+-                const bool firstEdit = original.version_ <= snapshot_;
+-                const auto tag =
+-                    firstEdit ? static_cast<std::uint32_t>(file.base_hash_) : file.baseline_tag_;
+-                const bool changed = firstEdit
+-                                         ? original.size_ != file.size_ ||
+-                                               (file.base_hash_ && fingerprint != file.base_hash_)
+-                                         : tag && tag != static_cast<std::uint32_t>(fingerprint);
+-                info.version_      = 0;
++                const auto& image = file.packed_ ? page_ : file.image_;
++                const bool  changed =
++                    original.size_ != file.size_ ||
++                    (file.base_hash_ &&
++                     Fingerprints<1>(image, image.size()).front() != file.base_hash_);
++                info.version_ = 0;
+                 Publish(*this, file.path_, info, {}, &original, changed);
+                 if (!db_.error_) {
+-                    const auto frame = file.packed_ ? ByteView(file.image_) : ByteView{};
+-                    location = StoreReplacement(*this, file.path_, image, fingerprint, frame);
+-                    if (changed && snapshot_ && baseline_ == snapshot_) {
+-                        location.baseline_tag_ = tag;
+-                    }
++                    StoreReplacement(*this, file.path_, image);
+                 }
+             } else {
+                 Publish(*this, file.path_, info, {}, continuing ? nullptr : &original);
+@@ -1030,17 +1004,6 @@
+                     edit.Flush();
+                 }
+             }
+-#ifndef STRATA_NO_CACHE
+-            if (isolated && !db_.error_) {
+-                if (file.size_ >= 1024 && file.size_ <= 16384 && file.identity_) {
+-                    info.version_ = seq_;
+-                    location.Capture(info, open_index_.Generation(before));
+-                } else {
+-                    location = {};
+-                }
+-                open_index_.Stage(*this, file.path_, location);
+-            }
+-#endif
+             if (!db_.error_) {
+                 /*
+                  * A following file has a different owner even if its allocation
+@@ -1095,12 +1058,6 @@
+         group.pending_               = false;
+         return;
+     }
+-
+-#ifndef STRATA_NO_CACHE
+-    if (isolated) {
+-        open_index_.Commit(*this, before);
+-    }
+-#endif
+ 
+     /*
+      * Return owned images only after commit. Sparse range caching tracks one
+--- a/components/strata/fs/write-run.h
++++ b/components/strata/fs/write-run.h
+@@ -103,11 +103,6 @@
+     bool packed_ = false;
+ 
+     /**
+-     * @brief Saved fingerprint prefix for an already counted private revision, or zero.
+-     */
+-    std::uint32_t baseline_tag_ = 0;
+-
+-    /**
+      * @brief Fingerprint of an exact complete base, or zero when unknown.
+      */
+     Number base_hash_ = 0;
+@@ -117,13 +112,12 @@
+      * @param head Validated current revision.
+      */
+     void Capture(const Version& head) noexcept {
+-        packed_       = false;
+-        base_hash_    = 0;
+-        baseline_tag_ = 0;
+-        version_      = head.version_;
+-        size_         = head.size_;
+-        identity_     = head.identity_;
+-        mode_         = head.mode_;
++        packed_    = false;
++        base_hash_ = 0;
++        version_   = head.version_;
++        size_      = head.size_;
++        identity_  = head.identity_;
++        mode_      = head.mode_;
+     }
+ 
+     /**

@@ -126,7 +126,7 @@ embedded_relink := FORCE_EMBEDDED_SYSTEM
 objects += $(out)/fs/rom.o $(out)/fs/vfs.o $(out)/fs/embedded-rom.o
 ifneq ($(user_machine),)
 common_flags += -DMINIOS_FOREGROUND_USER -DMINIOS_USER_MACHINE=$(user_machine)
-objects += $(out)/process/foreground.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
+objects += $(out)/process/foreground.o $(out)/process/foreground/memory.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
 objects += $(out)/arch/$(platform)/foreground-clock.o $(out)/process/foreground-clock.o
 ifneq ($(filter $(board),virt versatile malta),)
 objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
@@ -230,7 +230,7 @@ ifneq ($(filter entropy,$(enabled)),)
 RNG ?= -object rng-builtin,id=entropy0 -device virtio-rng-device,rng=entropy0
 endif
 boot += $(virtio) $(RNG) -device loader,file=$(SYSTEM_IMAGE),addr=$(system_base),force-raw=on
-user_check_objects := $(out)/user/check.o $(out)/user/tcp-check.o
+user_check_objects := $(out)/user/check.o $(if $(filter network,$(enabled)),$(out)/user/tcp-check.o)
 user_objects := $(addprefix $(out)/user/programs/,$(addsuffix .o,$(user_programs)))
 user_objects += $(user_common) $(user_check_objects) $(out)/user/crt.o
 desktop_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard gfx/*.cc user/desktop/*.cc))
@@ -475,13 +475,19 @@ $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
 .PHONY: media-probe
 media-probe: $(out)/media-file.elf $(if $(filter tmpfs,$(enabled)),$(out)/tmp-volume.elf)
 
--include $(out)/media-file.d $(out)/tmp-volume.d $(out)/string-check.d $(out)/thread-life.d $(out)/thread-sync.d $(out)/thread-keys.d $(out)/thread-sem.d $(out)/thread-clock.d $(out)/thread-fork.d $(out)/thread-cancel.d $(out)/thread-policy.d $(out)/thread-pipe.d $(out)/thread-heap.d $(out)/thread-exec.d $(out)/thread-inet.d $(out)/exec-receiver.d $(out)/directory-threads.d
+thread_probes := life sync keys sem clock fork cancel policy pipe heap shared residency exec
+thread_probes += $(if $(filter named_memory,$(enabled)),named truncate)
+thread_probes += $(if $(filter network,$(enabled)),inet)
+thread_programs := $(addprefix $(out)/thread-,$(thread_probes))
+probe_programs := $(out)/media-file $(out)/tmp-volume $(out)/string-check $(thread_programs)
+probe_sources := $(probe_programs) $(out)/exec-receiver $(out)/directory-threads
+-include $(addsuffix .d,$(probe_sources))
 
 .PHONY: thread-check thread-probe
 thread-check:
 	$(PYTHON) ../../benchmark/minios/thread-life.py
 
-thread-probe: $(out)/exec-receiver.elf $(out)/thread-life.elf $(out)/thread-sync.elf $(out)/thread-keys.elf $(out)/thread-sem.elf $(out)/thread-clock.elf $(out)/thread-fork.elf $(out)/thread-cancel.elf $(out)/thread-policy.elf $(out)/thread-pipe.elf $(out)/thread-heap.elf $(out)/thread-exec.elf $(if $(filter network,$(enabled)),$(out)/thread-inet.elf)
+thread-probe: $(out)/exec-receiver.elf $(addsuffix .elf,$(thread_programs))
 	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only ../../benchmark/minios/thread-headers.h
 
 .PHONY: string-check string-probe
@@ -493,7 +499,7 @@ string-probe: $(out)/string-check.elf
 	    -include user/include/string.h -include user/include/strings.h \
 	    -include user/include/ctype.h -include user/include/stdlib.h /dev/null
 
-$(out)/media-file.o $(out)/tmp-volume.o $(out)/string-check.o $(out)/thread-life.o $(out)/thread-sync.o $(out)/thread-keys.o $(out)/thread-sem.o $(out)/thread-clock.o $(out)/thread-fork.o $(out)/thread-cancel.o $(out)/thread-policy.o $(out)/thread-pipe.o $(out)/thread-heap.o $(out)/thread-exec.o $(out)/thread-inet.o $(out)/exec-receiver.o $(out)/directory-threads.o: $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
+$(addsuffix .o,$(probe_sources)): $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
 
@@ -504,7 +510,7 @@ $(out)/exec-receiver.elf: $(out)/exec-receiver.o $(out)/user/crt.o $(user_librar
 	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
 	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
 
-$(out)/media-file.elf $(out)/tmp-volume.elf $(out)/string-check.elf $(out)/thread-life.elf $(out)/thread-sync.elf $(out)/thread-keys.elf $(out)/thread-sem.elf $(out)/thread-clock.elf $(out)/thread-fork.elf $(out)/thread-cancel.elf $(out)/thread-policy.elf $(out)/thread-pipe.elf $(out)/thread-heap.elf $(out)/thread-exec.elf $(out)/thread-inet.elf: $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
+$(addsuffix .elf,$(probe_programs)): $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
 	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
 	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
 

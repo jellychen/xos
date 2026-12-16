@@ -1,20 +1,20 @@
 # Net P2P
 
-`net_p2p` 提供 C++20 QUIC 直连。双方通过 TLS 1.3 的 Ed25519 原始公钥认证身份，并用 ALPN 选择应用协议。同一个端点的 UDP 套接字可以接受和发起多个连接。端点支持 IPv4 或 IPv6，调用方提供对端公钥、数字 IP 和 UDP 端口。连接提供双向流、单向流和流量控制。
+`net-p2p` 提供 C++20 QUIC 直连。双方通过 TLS 1.3 的 Ed25519 原始公钥认证身份，并用 ALPN 选择应用协议。同一个端点的 UDP 套接字可以接受和发起多个连接。端点支持 IPv4 或 IPv6，调用方提供对端公钥、数字 IP 和 UDP 端口。连接提供双向流、单向流和流量控制。
 
 ## 构建与测试
 
-需要 xmake 3.0+ 和 C++20 工具链。原生直连使用开启 QUIC 与 Ed25519 原始公钥的 OpenSSL 3.6+。应用的 xmake 目标可以使用 `add_deps("net_p2p")`，代码通过 `#include <net-p2p/endpoint.h>` 引用接口。
+需要 xmake 3.0+ 和 C++20 工具链。原生直连使用开启 QUIC 与 Ed25519 原始公钥的 OpenSSL 3.6+。应用的 xmake 目标可以使用 `add_deps("net-p2p")`，代码通过 `#include <net-p2p/endpoint.h>` 引用接口。
 
 在项目根目录执行以下命令。选项 `--net_p2p_openssl_root=/path/to/sdk` 可指定目标平台的 OpenSSL SDK，交叉编译时 SDK 需要和目标架构匹配。
 
 ```sh
 xmake f --net_p2p_only=y
-xmake build net_p2p
+xmake build net-p2p
 python3 benchmark/run-clean.py --net_p2p_only=y -- xmake test 'net_p2p*/*'
 ```
 
-同步、异步和终止测试均在 `benchmark/net-p2p` 中。直连测试需要 IPv4 回环 UDP 权限，具备 IPv6 时也验证 IPv6。可用 `--net_p2p_only=y` 只配置本模块，或用 `xmake f -P components/net-p2p` 和 `xmake build -P components/net-p2p net_p2p` 从模块入口独立构建。
+同步、异步和终止测试均在 `benchmark/net-p2p` 中。直连测试需要 IPv4 回环 UDP 权限，具备 IPv6 时也验证 IPv6。可用 `--net_p2p_only=y` 只配置本模块，或用 `xmake f -P components/net-p2p` 和 `xmake build -P components/net-p2p net-p2p` 从模块入口独立构建。
 
 ## 平台与能力查询
 

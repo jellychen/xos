@@ -1,0 +1,16 @@
+Measuring layer-default
+Measuring layer-128
+move-left LayerFS 7195542 ns Strata 128208 ns flush 7847125 ns through flush 7973000 ns foreground ratio 56.124
+move-right LayerFS 7744542 ns Strata 131542 ns flush 7841542 ns through flush 7973084 ns foreground ratio 58.875
+text LayerFS 8901333 ns Strata 1257250 ns flush 8707750 ns through flush 9998916 ns foreground ratio 7.080
+conflict LayerFS 7091709 ns Strata 781417 ns flush 125 ns through flush 781584 ns foreground ratio 9.075
+recreate-target LayerFS 7367458 ns Strata 83250 ns flush 8048291 ns through flush 8131541 ns foreground ratio 88.498
+recreate-source LayerFS 8960084 ns Strata 1776083 ns flush 7765416 ns through flush 9679291 ns foreground ratio 5.045
+Measuring Strata default
+Comparing log
+Comparing mixed
+Comparing random
+Comparing repeated
+39 VFS operations, 6 branch calls, 6 tree merges, 8 disk samples
+Target missed on 256MiB/seq-R
+Removed temporary test build.

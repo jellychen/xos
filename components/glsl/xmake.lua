@@ -79,7 +79,7 @@ target("glsl-program")
     remove_files(program .. "program-test.cc")
     add_headerfiles(program .. "program*.h", codegen .. "codegen.h", codegen .. "literals.h")
 
-target("glsl-compiler")
+target("glsl")
     set_kind("static")
     add_deps("glsl-opt", "glsl-parser", "glsl-preprocesser", "glsl-program")
     add_files("compiler/compiler.cc")
@@ -124,7 +124,7 @@ target("glsl-vk")
     set_kind("binary")
     set_default(false)
     set_rundir(os.projectdir())
-    add_deps("glsl-compiler", "glsl-spir-v")
+    add_deps("glsl", "glsl-spir-v")
     add_files("compiler/vulkan-main.cc")
 
 target("glsl-pp")
@@ -208,7 +208,7 @@ target("glsl-asti")
     set_kind("binary")
     set_default(false)
     set_rundir(os.projectdir())
-    add_deps("glsl-compiler", "glsl-ast-inspector")
+    add_deps("glsl", "glsl-ast-inspector")
     add_files("compiler/ast-inspector/asi-main.cc")
 
 -- Build the same compiler for the offline editor's Web Worker.
@@ -217,7 +217,7 @@ if is_plat("wasm") then
         set_kind("binary")
         set_default(false)
         set_filename("asi-compiler.js")
-        add_deps("glsl-compiler", "glsl-ast-inspector")
+        add_deps("glsl", "glsl-ast-inspector")
         add_files("compiler/ast-inspector/asi-wasm.cc")
         add_ldflags("--no-entry", "-fexceptions", "-sMODULARIZE=1", "-sEXPORT_NAME=createAstiCompiler",
                     "-sENVIRONMENT=worker", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=1048576",
@@ -242,15 +242,15 @@ end
 
 compiler_test("ir-tests", "nodes", ast .. "ir-test.cc", "glsl-ir")
 compiler_test("ast-bundle-tests", "round-trip", ast .. "bundle/test.cc",
-              "glsl-ast-bundle", "glsl-compiler")
-compiler_test("opt-tests", "optimizer", "compiler/opt/opt-test.cc", "glsl-compiler")
+              "glsl-ast-bundle", "glsl")
+compiler_test("opt-tests", "optimizer", "compiler/opt/opt-test.cc", "glsl")
 compiler_test("program-tests", "declarations", program .. "program-test.cc",
-              "glsl-program", "glsl-compiler")
+              "glsl-program", "glsl")
 
 local tests = "../../benchmark/glsl-compiler/"
 if os.isfile(path.join(os.scriptdir(), tests, "host-test.cc")) then
     compiler_test("codegen-tests", "generation", tests .. "host-test.cc",
-                  "glsl-compiler", "glsl-codegen-javascript", "glsl-codegen-cxx")
+                  "glsl", "glsl-codegen-javascript", "glsl-codegen-cxx")
 end
 if os.isfile(path.join(os.scriptdir(), tests, "spirv-test.cc")) then
     local sources = {
@@ -258,6 +258,6 @@ if os.isfile(path.join(os.scriptdir(), tests, "spirv-test.cc")) then
         tests .. "semantic-test.cc", tests .. "performance-test.cc"
     }
     compiler_test("glsl-spir-v-tests", "stages", sources,
-                  "glsl-compiler", "glsl-spir-v", "glsl-glsl", "glsl-hlsl", "glsl-msl",
+                  "glsl", "glsl-spir-v", "glsl-glsl", "glsl-hlsl", "glsl-msl",
                   "glsl-ast-bundle")
 end

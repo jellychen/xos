@@ -1,0 +1,1812 @@
+--- a/benchmark/strata/REPLAY.md
++++ b/benchmark/strata/REPLAY.md
+@@ -71,7 +71,6 @@
+     done
+     python3 -B benchmark/strata/reference-faults.py "$b/strata_pressure" "$OUT/spill.csv" --jobs spill sliced-spill linked-spill
+     python3 -B benchmark/strata/reference-faults.py "$b/strata_pressure" "$OUT/timed-spill.csv" --jobs timed-spill
+-    python3 -B benchmark/strata/reference-faults.py "$b/strata_pressure" "$OUT/checkpoint-spill.csv" --jobs checkpoint-spill
+     python3 -B benchmark/strata/reference-faults.py "$b/strata_pressure" "$OUT/wide-spill.csv" --jobs wide-spill --per-event 8
+ '
+ ```
+@@ -81,8 +80,6 @@
+ 故障试验固定两个完整组和最后一个独立文件。第一个组前已有同步成功的快照和分支。为精确复现 I/O 序号，关闭定时写回和定时 GC。小组上限 67，逐个覆盖当次观测到的全部调用，宽组固定为 4,096。宽组的 `--per-event 8` 对每个事件类别最多取八个序号，含首尾和固定种子选出的内部位置。省略此参数则遍历全部。确认同步前只允许回到原状态、第一组完整、前两组完整或全部写入。同步确认后只能回到全部写入。必须命中指定事件、收到 SIGKILL、两次重开结果完全相同，才能通过。旧快照始终需逐字节匹配。
+ 
+ `sliced-spill` 和 `linked-spill` 都写 135 个文件，上限 134，批量目标 67。前者只允许恢复到 0、67 或 135 个更新，后者在写入第 68、69 个文件后依次覆盖第 1、68 个文件，只允许恢复到 0、69 或 135 个更新。两种模式都必须在同步完成后恢复全部 135 个文件，不能保留被覆盖的临时字节。
+-
+-`checkpoint-spill` 从已同步且有分支保护的 75 个文件开始。文件数上限 37，元数据检查点阈值 4 KiB。强制产生两次私有检查点，验证没有提前同步和可重放的追加标记。最后一个文件先留在缓冲区。读取全部 75 个文件后才调用显式同步。中断重启只允许恢复到 0 或 75 个新文件，收到同步回执后必须是 75 个。两次重开都要核对旧版本的每个文件、分支、活动树和内容字节。最后运行离线 Doctor。
+ 
+ `timed-spill` 开启 100 毫秒写回定时器，写入 135 个文件后由后台按 67、67、1 个文件提交。前台只观察待写量，要求当前线程没有提交，全部写回后才显式同步。故障控制器会在后台执行的宿主 I/O 上暂停并强杀，验证规则与 `spill` 相同。
+ 
+@@ -93,8 +90,6 @@
+ echo "state,trial,files,pairs,submit_ms,commit_ms,sync_ms,merge_ms,content_ms,content_bytes,flush_ms,flush_commit_ms,flush_sync_ms,flush_merge_ms,flush_content_ms,flush_content_bytes" > "$OUT/stages.csv"
+ STRATA_TEST_STAGE_TIMES=1 "$b/strata_wal-perf" wide > "$OUT/profile-wide.csv" 2> "$OUT/stage-log.txt"
+ grep -E '^(warm|reopen),' "$OUT/stage-log.txt" >> "$OUT/stages.csv"
+-echo "type,state,trial,files,private_commits" > "$OUT/private.csv"
+-grep '^private,' "$OUT/stage-log.txt" >> "$OUT/private.csv" || test "$?" = 1
+ for t in 1 2 3
+ do
+     STRATA_TEST_SCAN_PROFILE=1 "$b/strata_bulk" group-profile > "$OUT/scan-$t.txt" 2> "$OUT/parts-$t.txt"
+@@ -114,18 +109,9 @@
+ 
+ 另有 24 组针对内层目录 `/docs/sub` 的测试，覆盖其父目录的删除、重建和移动，兄弟目录前缀、空文件和二进制文件。在第一条命令末尾添加 `--nested` 并更换输出目录即可独立运行。第二条命令也可用 `--nested`，同时把输入替换为[内层目录样本](results/20261216-compact-writers/nested-oracle.json)，更换输出目录。
+ 
+-使用 `--identical` 单独验证递归删除后按原名、原层次和全部原字节重建整棵目录。它与 `--nested` 互斥。另一侧会修改文本或二进制、删除、写空、增加文件或空目录、移动父目录或子目录，或者也重建目录。12 组场景各有两个方向、两种打版本时机和两种卷布局，共 96 条比较。
+-
+-使用 `--mixed` 验证 32 组复合修改，包括改写后移动、移动后改写、同名文件重建、文件换目录、删掉旧路径、改动兄弟项、两个分支各自重建等。以下两条命令只读取本地导出，不需要 LayerFS 环境。重新生成参考数据时，在第一条带上游程序的命令末尾加对应开关并使用新目录。
+-
+-```sh
+-python3 -B benchmark/strata/compare-recreate.py "$b/strata_merge-tree" "$OUT/identity" --identical --replay benchmark/strata/results/20261216-writeback/identity-oracle.json
+-python3 -B benchmark/strata/compare-recreate.py "$b/strata_merge-tree" "$OUT/mixed" --mixed --replay benchmark/strata/results/20261216-writeback/mixed-oracle.json
+-```
+-
+-四套样本依次有 40、24、12 和 32 组场景。每组跑两个合并方向、两种卷布局和两种提交安排。`split` 对以递归删除并重建目录开头的一侧在删除后额外打版本，`one` 在一个版本里完成删除和重建。只操作文件的场景没有中间目录版本，两种安排相同。实际次数见 `checkpoints` 列。`target` 表示第一组修改发生在目标分支，`source` 表示第一组修改发生在来源分支。`--start` 和 `--stop` 按场景序号选取左闭右开区间，每次使用新目录。结果在各目录的 `results.csv` 中。
+-
+-上游返回内部错误时，检查目标分支未改变，要求 Strata 返回有明细的冲突并验证所有历史。仅有这类错误时，脚本保留退出码 3 并标为 `upstream-error`，因为此时缺少可直接比较的正常决定和冲突路径。四套样本分别有 20、12、16 和 0 条属于这种情况。任何额外的决定、路径或内容差异也会导致失败。
++原有 40 组场景和新增 24 组场景各跑两种提交方式和两个合并方向，再分别验证独立卷和共享卷。`split` 对重建目录的一侧在删除后额外打版本，`one` 在一个版本里完成删除和重建。`target` 表示重建发生在目标分支，`source` 表示重建发生在来源分支。两边都重建时表示第一组修改所在的分支。`file-only` 是仅替换文件的对照。`--start` 和 `--stop` 按场景序号选取左闭右开区间，每次使用新目录。结果在各目录的 `results.csv` 中。
++
++上游返回内部错误时，检查目标分支未改变，要求 Strata 返回有明细的冲突并验证所有历史。仅有这类错误时，脚本保留退出码 3 并标为 `upstream-error`，因为此时缺少可直接比较的正常决定和冲突路径。固定样本中 20 条属于这种情况。任何额外的决定、路径或内容差异也会导致失败。
+ 
+ ### 交叉合并、过期基线与重新打开
+ 
+--- a/benchmark/strata/branches.cc
++++ b/benchmark/strata/branches.cc
+@@ -10,7 +10,6 @@
+ #include "../../components/strata/fs/branch-text.h"
+ #include "../../components/strata/fs/dev-cxx.h"
+ 
+-#include <algorithm>
+ #include <array>
+ #include <chrono>
+ #include <cstdio>
+@@ -133,75 +132,6 @@
+     STRATA_CHECK(work.Stat("/item", entry) == Status::NOT_FOUND);
+     STRATA_OK(work.VerifyStorage());
+     STRATA_OK(work.Shutdown());
+-}
+-
+-/**
+- * @brief Resolve a modified move against a separate replacement of its old subtree.
+- * @param path Fresh volume for two merge directions and a cold read after compaction.
+- */
+-void DisplacedMove(const Path& path) {
+-    WorkspaceFixture session;
+-    Workspace        work;
+-    const auto       options = TestOptions();
+-    STRATA_OK(session.Open(work, path, options, true));
+-    Id base = 0, fresh = 0, moved = 0;
+-    STRATA_OK(work.CreateDirectory("/docs"));
+-    STRATA_OK(work.CreateDirectory("/docs/sub"));
+-    STRATA_OK(work.WriteFile("/docs/sub/in", "old"));
+-    STRATA_OK(work.CreateVersion(base));
+-    STRATA_OK(work.ForkBranch("fresh"));
+-    STRATA_OK(work.ForkBranch("moved"));
+-    STRATA_OK(work.CheckoutBranch("fresh"));
+-    STRATA_OK(work.RemoveFile("/docs/sub/in"));
+-    STRATA_OK(work.RemoveDirectory("/docs/sub"));
+-    STRATA_OK(work.RemoveDirectory("/docs"));
+-    STRATA_OK(work.CreateDirectory("/docs"));
+-    STRATA_OK(work.CreateDirectory("/docs/sub"));
+-    STRATA_OK(work.WriteFile("/docs/sub/in", "new"));
+-    STRATA_OK(work.CreateVersion(fresh));
+-    STRATA_OK(work.CheckoutBranch("moved"));
+-    STRATA_OK(work.Rename("/docs/sub/in", "/out"));
+-    STRATA_OK(work.WriteFile("/out", "modified"));
+-    STRATA_OK(work.CreateVersion(moved));
+-
+-    BranchResult result;
+-    STRATA_OK(work.MergeBranch("fresh", "moved", result, {.into_ = "onto-fresh"}));
+-    const auto    joined = result.head_;
+-    BranchOptions request{.expected_ = moved, .expected_source_ = fresh, .into_ = "resolved"};
+-    STRATA_CHECK(work.MergeBranch("moved", "fresh", result, request) == Status::CONFLICT);
+-    const std::vector<std::string> conflicts{"/docs/sub/in", "/out"};
+-    STRATA_CHECK(result.conflict_count_ == 2 && result.conflicts_ == conflicts);
+-    request.choices_ = {
+-        {"/docs/sub/in", Resolution::TAKE_SOURCE, {}}
+-    };
+-    STRATA_CHECK(work.MergeBranch("moved", "fresh", result, request) == Status::CONFLICT);
+-    STRATA_CHECK(result.conflict_count_ == 1 && result.conflicts_.front() == "/out");
+-    request.choices_.push_back({"/out", Resolution::KEEP_DESTINATION, {}});
+-    STRATA_OK(work.MergeBranch("moved", "fresh", result, request));
+-    const auto kept                     = result.head_;
+-    request.into_                       = "take";
+-    request.choices_.back().resolution_ = Resolution::TAKE_SOURCE;
+-    STRATA_OK(work.MergeBranch("moved", "fresh", result, request));
+-    const auto removed = result.head_;
+-    STRATA_OK(work.Flush());
+-    STRATA_OK(work.Compact());
+-    STRATA_OK(session.Close(work));
+-
+-    Workspace reader;
+-    STRATA_OK(session.Open(reader, path, options, false));
+-    Version absent;
+-    Expect(reader, base, "/docs/sub/in", "old");
+-    Expect(reader, moved, "/out", "modified");
+-    STRATA_CHECK(reader.At(moved).Stat("/docs/sub/in", absent) == Status::NOT_FOUND);
+-    for (const auto id : {fresh, joined, kept, removed}) {
+-        Expect(reader, id, "/docs/sub/in", "new");
+-    }
+-    for (const auto id : {joined, kept}) {
+-        Expect(reader, id, "/out", "modified");
+-    }
+-    STRATA_CHECK(reader.At(removed).Stat("/out", absent) == Status::NOT_FOUND);
+-    STRATA_OK(reader.VerifyStorage());
+-    STRATA_OK(session.Close(reader));
+ }
+ 
+ /**
+@@ -638,17 +568,15 @@
+  * @param image Expected regular files. These fixtures have no empty directories.
+  */
+ void CheckImage(Workspace& work, Id id, const Image& image) {
+-    std::map<std::string, std::set<std::string>> folders;
++    std::map<std::string, std::vector<std::string>> folders;
+     for (const auto& [path, data] : image) {
+         Expect(work, id, path, data);
+-        auto end = path.size();
+-        while (end > 1) {
+-            const auto slash = path.rfind('/', end - 1);
+-            STRATA_CHECK(slash != std::string::npos);
+-            auto& entries = folders[path.substr(0, slash ? slash : 1)];
+-            entries.emplace(path.substr(slash + 1, end - slash - 1));
+-            end = slash;
+-        }
++        const auto end     = path.rfind('/');
++        auto&      entries = folders[path.substr(0, end ? end : 1)];
++        if (end && entries.empty()) {
++            folders["/"].push_back(path.substr(1, end - 1));
++        }
++        entries.push_back(path.substr(end + 1));
+     }
+ 
+     /*
+@@ -658,7 +586,7 @@
+     for (const auto& [folder, expected] : folders) {
+         std::vector<std::string> actual;
+         STRATA_OK(work.At(id).List(folder, actual));
+-        STRATA_CHECK(std::ranges::equal(actual, expected));
++        STRATA_CHECK(actual == expected);
+     }
+ }
+ 
+@@ -736,52 +664,10 @@
+         merged["/fresh-left/note"]  = "A\nb\nc\n";
+         merged["/fresh-right/note"] = "A\nb\nC\n";
+     }
+-    /*
+-     * Move a modified file out of a directory rebuilt by the other branch.
+-     * Reverse the roles on a second subtree and resolve both reported names.
+-     * The anchor keeps the original subdirectory observable after the move.
+-     */
+-    const bool displaced = std::getenv("STRATA_TEST_DISPLACED") != nullptr;
+-    if (displaced) {
+-        for (const auto& side : {std::string("/local-tree"), std::string("/remote-tree")}) {
+-            initial[side + "/sub/in"] = "old";
+-            for (auto* image : {&initial, &local, &remote, &merged}) {
+-                (*image)[side + "/sub/anchor"] = "anchor";
+-            }
+-            merged[side + "/sub/in"] = "fresh";
+-        }
+-        local["/local-tree/sub/in"]   = "fresh";
+-        local["/saved"]               = "changed";
+-        remote["/remote-tree/sub/in"] = "fresh";
+-        remote["/outside"]            = "changed";
+-        merged["/saved"]              = "changed";
+-        merged["/outside"]            = "changed";
+-    }
+     {
+         WorkspaceFixture session;
+         Workspace        work;
+         STRATA_OK(session.Open(work, original, options, true));
+-        if (displaced) {
+-            for (const auto& side : {std::string("/local-tree"), std::string("/remote-tree")}) {
+-                STRATA_OK(work.CreateDirectory(side));
+-                STRATA_OK(work.CreateDirectory(side + "/sub"));
+-                STRATA_OK(work.WriteFile(side + "/sub/in", "old"));
+-                STRATA_OK(work.WriteFile(side + "/sub/anchor", "anchor"));
+-            }
+-        }
+-        const auto rebuild =
+-            [&](const std::string& fresh, const std::string& moved, const std::string& target) {
+-                STRATA_OK(work.RemoveFile(fresh + "/sub/in"));
+-                STRATA_OK(work.RemoveFile(fresh + "/sub/anchor"));
+-                STRATA_OK(work.RemoveDirectory(fresh + "/sub"));
+-                STRATA_OK(work.RemoveDirectory(fresh));
+-                STRATA_OK(work.CreateDirectory(fresh));
+-                STRATA_OK(work.CreateDirectory(fresh + "/sub"));
+-                STRATA_OK(work.WriteFile(fresh + "/sub/in", "fresh"));
+-                STRATA_OK(work.WriteFile(fresh + "/sub/anchor", "anchor"));
+-                STRATA_OK(work.Rename(moved + "/sub/in", target));
+-                STRATA_OK(work.WriteFile(target, "changed"));
+-            };
+         if (recreate) {
+             for (const auto& side : {std::string("/fresh-left"), std::string("/fresh-right")}) {
+                 STRATA_OK(work.CreateDirectory(side));
+@@ -816,9 +702,6 @@
+         STRATA_OK(work.WriteFile("/notes/keep", "A\nb\nc"));
+         STRATA_OK(work.Rename("/shared", "/local"));
+         replace("/fresh-left", "/fresh-right");
+-        if (displaced) {
+-            rebuild("/local-tree", "/remote-tree", "/saved");
+-        }
+         STRATA_OK(work.CreateVersion(first));
+         STRATA_OK(work.CheckoutBranch("right"));
+         STRATA_OK(work.WriteFile("/new", "second"));
+@@ -830,9 +713,6 @@
+         STRATA_OK(work.WriteFile("/draft/add", "added"));
+         STRATA_OK(work.Rename("/shared", "/remote"));
+         replace("/fresh-right", "/fresh-left");
+-        if (displaced) {
+-            rebuild("/remote-tree", "/local-tree", "/outside");
+-        }
+         STRATA_OK(work.WriteFile("/remote", "changed"));
+         STRATA_OK(work.CreateVersion(second));
+         STRATA_OK(session.Close(work));
+@@ -884,18 +764,11 @@
+             STRATA_OK(session.Open(work, path, options, false));
+             signal(0);
+             STRATA_CHECK(work.MergeBranch("left", "right", result) == Status::CONFLICT);
+-            STRATA_CHECK(result.conflict_count_ == (displaced ? 3 : 1));
+-            STRATA_CHECK(result.conflicts_[0] == "/clip");
++            STRATA_CHECK(result.conflict_count_ == 1 && result.conflicts_[0] == "/clip");
+             BranchOptions policy{
+                 .expected_        = first,
+                 .expected_source_ = second,
+                 .choices_         = {{"/clip", Resolution::KEEP_BOTH, "/incoming"}}};
+-            if (displaced) {
+-                STRATA_CHECK(result.conflicts_[1] == "/remote-tree/sub/in");
+-                STRATA_CHECK(result.conflicts_[2] == "/saved");
+-                policy.choices_.push_back({"/remote-tree/sub/in", Resolution::TAKE_SOURCE, {}});
+-                policy.choices_.push_back({"/saved", Resolution::KEEP_DESTINATION, {}});
+-            }
+             signal(1);
+             if (sweep) {
+                 ReceiptArm();
+@@ -1247,7 +1120,6 @@
+     Reconcile();
+     MoveAndEdit(root / "move");
+     RecreatedDirectory(root / "rebuilt");
+-    DisplacedMove(root / "displaced");
+     RemovedParent(root / "parent");
+     ResolveMoved(root / "choices");
+     CountConflicts(root / "conflict-count");
+--- a/benchmark/strata/compare-recreate.py
++++ b/benchmark/strata/compare-recreate.py
+@@ -59,80 +59,7 @@
+     }
+ 
+ 
+-def identical_cases():
+-    """Rebuild the complete original subtree, leaving only directory identity changed."""
+-    identical = RECREATE + [
+-        ("mkdir", path) if value is None else ("write", path, value)
+-        for path, value in BASE.items() if path.startswith("/docs/")
+-    ]
+-    leaf = SUB + "/in"
+-    return {
+-        "exact-edit": (identical, [("write", "/docs/draft", b"a\nb\nC\n")]),
+-        "exact-binary": (identical, [("write", "/docs/keep", b"\x00\x7f\x01")]),
+-        "exact-delete": (identical, [("rm", "/docs/keep")]),
+-        "exact-empty": (identical, [("write", "/docs/keep", b"")]),
+-        "exact-add": (identical, [("write", "/docs/new", b"peer")]),
+-        "exact-subdir": (identical, [("mkdir", "/docs/empty")]),
+-        "exact-inner-edit": (identical, [("write", leaf, b"peer")]),
+-        "exact-inner-move": (identical, [("mv", SUB, "/elsewhere")]),
+-        "exact-move": (identical, [("mv", "/docs", "/elsewhere")]),
+-        "exact-drop": (identical, [DROP]),
+-        "exact-both": (identical, identical),
+-        "exact-inner-both": (identical, REBUILD_SUB + [("write", leaf, BASE[leaf])]),
+-    }
+-
+-
+-def mixed_cases():
+-    """Combine listing edits with edits to surviving names and descendants."""
+-    leaf = SUB + "/in"
+-    draft = "/docs/draft"
+-    rebuilt = RECREATE + [("write", draft, b"A\nb\nc\n"), ("mkdir", SUB),
+-                          ("write", leaf, b"replaced")]
+-    edit = [("write", draft, b"a\nb\nC\n")]
+-    modify = [("write", leaf, b"peer")]
+-    insert = [("write", SUB + "/extra", b"more")]
+-    rename = [("mv", "/docs/keep", "/docs/saved")]
+-    add = [("write", "/docs/report", b"new")]
+-    return {
+-        "mix-two-edits": (rebuilt, edit + modify),
+-        "mix-rename-edit": (rebuilt, rename + edit),
+-        "mix-rename-inner": (rebuilt, rename + modify),
+-        "mix-rename-add": (rebuilt, rename + insert),
+-        "mix-add-inner": (rebuilt, add + modify),
+-        "mix-add-two": (rebuilt, add + insert),
+-        "mix-edit-insert": (rebuilt, edit + insert),
+-        "mix-move-edit": (rebuilt, [("mv", leaf, "/out")] + edit),
+-        "mix-move-parent": (rebuilt, [("mv", SUB, "/out")] + edit),
+-        "mix-inner-rename": (rebuilt, [("mv", leaf, SUB + "/renamed")]),
+-        "mix-edit-drop": (rebuilt, edit + [REBUILD_SUB[0]]),
+-        "mix-both": (rebuilt, RECREATE + edit + [("mkdir", SUB)] + modify),
+-        "mix-inner-delete": (rebuilt, [("rm", leaf)]),
+-        "mix-inner-file": (rebuilt, [("rm", leaf), ("write", leaf, b"peer")]),
+-        "mix-inner-folder": (rebuilt, [("rm", leaf), ("mkdir", leaf)]),
+-        "mix-inner-deeper": (rebuilt, [("rm", leaf), ("mkdir", leaf),
+-                                       ("write", leaf + "/note", b"added")]),
+-        "mix-edited-move": (rebuilt, modify + [("mv", leaf, "/out")]),
+-        "mix-listed-move": (rebuilt, add + [("mv", leaf, "/out")]),
+-        "mix-inner-sibling": (rebuilt, [("mv", leaf, "/docs/renamed")]),
+-        "mix-inner-copy": (rebuilt, [("mv", leaf, "/out"), ("write", leaf, b"again")]),
+-        "mix-listed-edit-move": (rebuilt, add + modify + [("mv", leaf, "/out")]),
+-        "mix-edited-rename": (rebuilt, modify + [("mv", leaf, SUB + "/renamed")]),
+-        "mix-edited-shallow": (rebuilt, edit + [("mv", draft, "/out")]),
+-        "mix-edited-gone": (RECREATE, modify + [("mv", leaf, "/out")]),
+-        "mix-move-modified": (rebuilt, [("mv", leaf, "/out"), ("write", "/out", b"peer")]),
+-        "mix-move-match": (rebuilt, [("write", leaf, b"replaced"), ("mv", leaf, "/out")]),
+-        "mix-move-gone": (RECREATE + [("mkdir", SUB)], modify + [("mv", leaf, "/out")]),
+-        "mix-move-empty": (RECREATE, [("write", leaf, b""), ("mv", leaf, "/out")]),
+-        "mix-move-original": (RECREATE, [("write", leaf, BASE[leaf]), ("mv", leaf, "/out")]),
+-        "mix-move-delete": ([("rm", leaf)], modify + [("mv", leaf, "/out")]),
+-        "mix-move-file": ([("rm", leaf), ("write", leaf, b"fresh")],
+-                          modify + [("mv", leaf, "/out")]),
+-        "mix-move-file-unchanged": ([("rm", leaf), ("write", leaf, BASE[leaf])],
+-                                    modify + [("mv", leaf, "/out")]),
+-    }
+-
+-
+-def cases(nested=False, identical=False, mixed=False):
++def cases(nested=False):
+     """Use a real delete, not a rename. Exercise both directions for every fixture."""
+     new = RECREATE + [("write", "/docs/new", b"new")]
+     add = [("write", "/docs/more", b"more")]
+@@ -188,10 +115,6 @@
+     }
+     if nested:
+         scenarios = nested_cases()
+-    if identical:
+-        scenarios = identical_cases()
+-    if mixed:
+-        scenarios = mixed_cases()
+     for label, pair in scenarios.items():
+         for split in (False, True):
+             for reverse in (False, True):
+@@ -248,7 +171,7 @@
+     """Preserve exported fixtures on mismatch and permit resuming new stores by ordinal."""
+     failures = []
+     refused = []
+-    selected = list(cases(args.nested, args.identical, args.mixed))[args.start:args.stop]
++    selected = list(cases(args.nested))[args.start:args.stop]
+     if not selected:
+         raise ValueError("No selected cases")
+     args.output.mkdir()
+@@ -282,12 +205,7 @@
+     parser.add_argument("output", type=Path)
+     parser.add_argument("--replay", type=Path, help="A prior export with all input and output trees")
+     parser.add_argument("--jobs", type=int, default=3)
+-    corpus = parser.add_mutually_exclusive_group()
+-    corpus.add_argument("--nested", action="store_true", help="Test inner directory replacements")
+-    corpus.add_argument("--identical", action="store_true",
+-                        help="Restore all original paths and bytes after recursive deletion")
+-    corpus.add_argument("--mixed", action="store_true",
+-                        help="Combine concurrent moves, listing changes and file edits")
++    parser.add_argument("--nested", action="store_true", help="Test inner directory replacements")
+     parser.add_argument("--start", type=int, default=0)
+     parser.add_argument("--stop", type=int)
+     args = parser.parse_args()
+@@ -299,7 +217,7 @@
+         if args.sdk or args.layerfs:
+             parser.error("Pass only the Strata executable and output with --replay")
+         args.replay = json.loads(args.replay.read_text())
+-        if set(args.replay) != {label for label, _, _ in cases(args.nested, args.identical, args.mixed)}:
++        if set(args.replay) != {label for label, _, _ in cases(args.nested)}:
+             raise ValueError("Incomplete or stale recreation corpus")
+         execute(args, None)
+     else:
+--- a/benchmark/strata/pressure.cc
++++ b/benchmark/strata/pressure.cc
+@@ -39,11 +39,6 @@
+ constexpr int kSmallGroup = 67;
+ 
+ /**
+- * @brief Force two private checkpoints and an ordered tail in a small fault fixture.
+- */
+-constexpr int kCheckpointGroup = 37;
+-
+-/**
+  * @brief Preserve the original whole-group recovery test regardless of the current defaults.
+  */
+ constexpr int kWideGroup = 4096;
+@@ -156,9 +151,6 @@
+     WorkspaceFixture session;
+     Volume           volume;
+     auto             options = Policy(limit);
+-    if (limit == kCheckpointGroup) {
+-        options.metadata_checkpoint_bytes_ = 4096;
+-    }
+     if (timed) {
+         options.writeback_files_       = 2 * limit + 1;
+         options.writeback_slice_files_ = limit;
+@@ -219,13 +211,9 @@
+         if (limit == kSmallGroup) {
+             PRESSURE_CHECK(profile.wal_appends_ > 0);
+         }
+-        if (limit == kCheckpointGroup) {
+-            PRESSURE_CHECK(
+-                profile.private_commits_ == 2 && !profile.wal_appends_ && !profile.syncs_);
+-        }
+ #endif
+     }
+-    if (prefix || limit == kCheckpointGroup) {
++    if (prefix) {
+         /*
+          * Dirty and published paths must agree with the model even with
+          * stale descriptor hints pointing into the relocated tail.
+@@ -812,13 +800,6 @@
+     }
+     PRESSURE_CHECK(mode == "verify");
+     const auto prefix = Recover(path, base, limit, boundary);
+-    if (limit == kCheckpointGroup) {
+-        /*
+-         * Neither private descriptor is recoverable. A restart must see
+-         * the seeded root or the complete tail, even after a torn write.
+-         */
+-        PRESSURE_CHECK(!prefix || prefix == 2 * limit + 1);
+-    }
+     PRESSURE_CHECK(prefix == Recover(path, base, limit, boundary));
+     Inspect(path);
+     std::puts(
+@@ -840,17 +821,13 @@
+ int main(int argc, char** argv) {
+ #ifdef STRATA_TEST_FORK
+     if (argc == 4 && std::string_view(argv[1]) == "fault") {
+-        const std::string_view job        = argv[3];
+-        const int              boundary   = job == "sliced-spill"   ? kSmallGroup
+-                                            : job == "linked-spill" ? kSmallGroup + 2
+-                                                                    : 0;
+-        const bool             timed      = job == "timed-spill";
+-        const bool             checkpoint = job == "checkpoint-spill";
+-        PRESSURE_CHECK(job == "spill" || job == "wide-spill" || checkpoint || boundary || timed);
+-        const int limit = checkpoint            ? kCheckpointGroup
+-                          : job == "wide-spill" ? kWideGroup
+-                                                : kSmallGroup;
+-        Fault(argv[2], limit, boundary, timed);
++        const std::string_view job      = argv[3];
++        const int              boundary = job == "sliced-spill"   ? kSmallGroup
++                                          : job == "linked-spill" ? kSmallGroup + 2
++                                                                  : 0;
++        const bool             timed    = job == "timed-spill";
++        PRESSURE_CHECK(job == "spill" || job == "wide-spill" || boundary || timed);
++        Fault(argv[2], job == "wide-spill" ? kWideGroup : kSmallGroup, boundary, timed);
+         return 0;
+     }
+ #endif
+@@ -887,14 +864,6 @@
+     Promotion(root / "promote-image", true);
+     Promotion(root / "promote-fragments", false);
+     if (!TestOptions().log_wal_) {
+-        if (TestOptions().metadata_backend_ == MetadataBackend::LOG) {
+-            const auto checkpoint = root / "checkpoint";
+-            const auto stable     = Seed(checkpoint, kCheckpointGroup);
+-            Spill(checkpoint, kCheckpointGroup, false);
+-            PRESSURE_CHECK(
+-                Recover(checkpoint, stable, kCheckpointGroup) == 2 * kCheckpointGroup + 1);
+-            Inspect(checkpoint);
+-        }
+         Schedule(root / "bytes", 11, false);
+         Schedule(root / "whole", 0, false);
+         Schedule(root / "timer", 11, true);
+--- a/benchmark/strata/reference-faults.py
++++ b/benchmark/strata/reference-faults.py
+@@ -15,7 +15,7 @@
+ 
+ 
+ JOBS = ("republish", "forward", "replace", "rollback", "trim", "compact", "merge")
+-SPILLS = ("spill", "wide-spill", "sliced-spill", "linked-spill", "timed-spill", "checkpoint-spill")
++SPILLS = ("spill", "wide-spill", "sliced-spill", "linked-spill", "timed-spill")
+ 
+ 
+ def check(binary, folder, job, environment):
+@@ -23,8 +23,7 @@
+     result = subprocess.run([binary, "fault", "verify", job], cwd=folder, env=environment,
+                             capture_output=True, text=True, timeout=90)
+     state = result.stdout.strip()
+-    partial = job in SPILLS and job != "checkpoint-spill"
+-    allowed = ("old", "first", "second", "new") if partial else ("old", "new")
++    allowed = ("old", "first", "second", "new") if job in SPILLS else ("old", "new")
+     if result.returncode or state not in allowed:
+         raise ValueError(f"invalid recovery {state!r} {result.stderr[:160]}")
+     return state
+--- a/benchmark/strata/versions.cc
++++ b/benchmark/strata/versions.cc
+@@ -40,11 +40,11 @@
+ #define STRATA_EXPECT(expr) Check((expr), __LINE__)
+ 
+ /**
+- * @brief Check directory and file births independently of their byte-identical contents.
++ * @brief A rebuilt directory has a new binding even when its entire listing is restored.
+  * @param file Fresh test volume for checked snapshots and two cold opens.
+  */
+ void DirectoryIdentity(const std::filesystem::path& file) {
+-    std::int64_t base = 0, rebuilt = 0, replaced = 0;
++    std::int64_t base = 0, rebuilt = 0;
+     const auto   options = TestOptions();
+     const auto   create  = [](Volume& volume) {
+         STRATA_EXPECT(volume.Mkdir("/parent/sub") == 0);
+@@ -74,11 +74,6 @@
+     STRATA_EXPECT(fd >= 0 && volume.Pwrite(fd, "in", 2, 0) == 2 && volume.Close(fd) == 0);
+     std::int64_t unchanged = -1;
+     STRATA_EXPECT(volume.CreateSnapshot(unchanged) < 0 && errno == EALREADY && unchanged == -1);
+-    STRATA_EXPECT(volume.Unlink("/parent/sub/in") == 0);
+-    const int next = volume.Open("/parent/sub/in", O_CREAT | O_EXCL | O_RDWR);
+-    STRATA_EXPECT(next >= 0 && volume.Write(next, "in", 2) == 2 && volume.Close(next) == 0);
+-    STRATA_EXPECT(volume.HasChanges(changed) == 0 && changed);
+-    STRATA_EXPECT(volume.CreateSnapshot(replaced) == 0 && replaced > rebuilt);
+     STRATA_EXPECT(volume.Flush() == 0 && volume.Shutdown() == 0);
+ 
+     Volume reader;
+@@ -88,32 +83,18 @@
+     STRATA_EXPECT(reader.StatVersion("/parent/sub", rebuilt, replacement) == 0);
+     STRATA_EXPECT(
+         original.identity_ && replacement.identity_ && original.identity_ != replacement.identity_);
+-    const std::vector<std::string> expected{"/parent/sub", "/parent/sub/in"};
++    const std::vector<std::string> expected{"/parent/sub"};
+     std::vector<std::string>       paths;
+     STRATA_EXPECT(reader.Diff(base, rebuilt, paths) == 0 && paths == expected);
+     STRATA_EXPECT(reader.Diff(rebuilt, base, paths) == 0 && paths == expected);
+     bool more = true;
+     STRATA_EXPECT(
+         reader.PreviewDiff(base, rebuilt, paths, more) == 0 && !more && paths == expected);
+-    const std::vector<std::string> onlyFile{"/parent/sub/in"};
+-    STRATA_EXPECT(reader.Diff(rebuilt, replaced, paths) == 0 && paths == onlyFile);
+-    STRATA_EXPECT(reader.Diff(replaced, rebuilt, paths) == 0 && paths == onlyFile);
+-    Version first, second, third;
+-    STRATA_EXPECT(reader.StatVersion("/parent/sub/in", base, first) == 0);
+-    STRATA_EXPECT(reader.StatVersion("/parent/sub/in", rebuilt, second) == 0);
+-    STRATA_EXPECT(reader.StatVersion("/parent/sub/in", replaced, third) == 0);
+-    STRATA_EXPECT(first.identity_ && second.identity_ && third.identity_);
+-    STRATA_EXPECT(
+-        first.identity_ != second.identity_ && second.identity_ != third.identity_ &&
+-        first.identity_ != third.identity_);
+-    for (const auto id : {base, rebuilt, replaced, rebuilt}) {
++    for (const auto id : {base, rebuilt}) {
+         STRATA_EXPECT(reader.Rollback(id) == 0 && reader.HasChanges(changed) == 0 && !changed);
+         Version selected;
+         STRATA_EXPECT(reader.Stat("/parent/sub", selected) == 0);
+         STRATA_EXPECT(selected.identity_ == (id == base ? original : replacement).identity_);
+-        STRATA_EXPECT(reader.Stat("/parent/sub/in", selected) == 0);
+-        const auto& child = id == base ? first : id == rebuilt ? second : third;
+-        STRATA_EXPECT(selected.identity_ == child.identity_);
+         Bytes image;
+         STRATA_EXPECT(reader.ReadFile("/parent/sub/in", image) == 0);
+         STRATA_EXPECT(image.size() == 2 && image[0] == 'i' && image[1] == 'n');
+--- a/benchmark/strata/wal-perf.cc
++++ b/benchmark/strata/wal-perf.cc
+@@ -290,7 +290,7 @@
+          * Include such stalls in both the per-pair latency and foreground rate.
+          */
+         if (spill) {
+-            STRATA_CHECK((early || profile.private_commits_) && profile.commits_ > 1);
++            STRATA_CHECK(early && profile.commits_ > 1);
+         } else {
+             STRATA_CHECK(!early && profile.commits_ == 1);
+         }
+@@ -337,16 +337,6 @@
+     const double submit = std::chrono::duration<double>(submitted - start).count();
+     const double total  = std::chrono::duration<double>(finished - start).count();
+     if (mixed && !native && std::getenv("STRATA_TEST_STAGE_TIMES")) {
+-        if (profile.private_commits_) {
+-            std::fprintf(
+-                stderr,
+-                "private,%s,%d,%d,%llu\n",
+-                cold ? "reopen" : "warm",
+-                trial,
+-                files,
+-                static_cast<unsigned long long>(profile.private_commits_));
+-        }
+-
+         /*
+          * Report outside the timed region. The native sync and metadata
+          * merge counters are contained in the pager commit interval.
+--- a/benchmark/strata/wal.cc
++++ b/benchmark/strata/wal.cc
+@@ -574,95 +574,6 @@
+     }
+     STRATA_CHECK(!db.Read(Data(Table::REVOKE, 1), row) && !db.error_);
+     STRATA_CHECK(db.End(true) == SQLITE_OK);
+-}
+-
+-/**
+- * @brief Keep a replayable WAL prefix intact across private merges, undo and restart.
+- * @param root Isolated directory for independent replay and barrier outcomes.
+- */
+-void PrivateRoots(const Path& root) {
+-    using namespace XOS::Strata::Detail;
+-    for (int outcome = 0; outcome < 4; ++outcome) {
+-        const auto path    = (root / ("private-" + std::to_string(outcome))).string();
+-        auto       options = Settings();
+-        options.log_wal_   = false;
+-        options.metadata_checkpoint_bytes_ = 32768;
+-        options.packed_log_                = outcome % 2 == 0;
+-        Database db;
+-        int      fresh = 0;
+-        STRATA_CHECK(db.Open(path.c_str(), RegisterContainer(), options, fresh) && fresh);
+-        db.ArmBranches(true);
+-        db.Put("stable", "anchor");
+-        STRATA_CHECK(db.End(true) == SQLITE_OK);
+-        constexpr Number  kWidth  = 4096;
+-        constexpr Number  kBudget = 5 * kWidth;
+-        const std::string value(3971, 'p');
+-        auto              append = [&](int step, int keys) {
+-            STRATA_CHECK(db.Begin(true, kBudget) == SQLITE_OK);
+-            Bytes data(kWidth, static_cast<unsigned char>(step + 10));
+-            STRATA_CHECK(
+-                Backing(db).Transfer(false, true, data.data(), kWidth, step * kWidth) == SQLITE_OK);
+-            db.Put("head", Data(step));
+-            for (int i = 0; i < keys; ++i) {
+-                db.Put(Data(Table::CONFIG, step, i), value);
+-            }
+-            STRATA_CHECK(!db.error_ && db.End(true, true, true) == SQLITE_OK);
+-        };
+-        append(0, 0);
+-        STRATA_CHECK(db.PendingWal() && !db.PrivateCheckpoint());
+-        append(1, 16);
+-        append(2, 16);
+-        append(3, 0);
+-        STRATA_CHECK(db.PendingWal() && db.PrivateCheckpoint());
+-
+-        /*
+-         * Force an arena spill. Undo must restore the private tree and its
+-         * unmarked journal without losing the original on-disk WAL prefix.
+-         */
+-        STRATA_CHECK(db.Begin(true) == SQLITE_OK);
+-        for (int i = 0; i < 6700; ++i) {
+-            db.Put(Data(Table::REVOKE, i), value);
+-        }
+-        STRATA_CHECK(!db.error_ && db.End(false) == SQLITE_OK && db.PrivateCheckpoint());
+-        Row row;
+-        STRATA_CHECK(db.Read("head", row) && row.Int() == 3);
+-        STRATA_CHECK(!db.Read(Data(Table::REVOKE, 1), row) && !db.error_);
+-        int expected = 0;
+-        if (outcome == 1) {
+-            STRATA_CHECK(db.Seal() == SQLITE_OK);
+-            expected = 3;
+-        } else if (outcome == 2) {
+-            append(4, 16);
+-            STRATA_CHECK(db.PrivateCheckpoint());
+-            append(5, 16);
+-            expected = 5;
+-        } else if (outcome == 3) {
+-            STRATA_CHECK(db.Begin(true) == SQLITE_OK);
+-            db.Put("head", Data(4));
+-            STRATA_CHECK(db.End(true) == SQLITE_OK);
+-            expected = 4;
+-        }
+-        STRATA_CHECK(db.PendingWal() == !expected && db.PrivateCheckpoint() == !expected);
+-        db.Close();
+-        STRATA_CHECK(db.Open(path.c_str(), RegisterContainer(), options, fresh) && !fresh);
+-        STRATA_CHECK(!db.PendingWal() && !db.PrivateCheckpoint());
+-        STRATA_CHECK(db.Read("stable", row) && row.Value() == "anchor");
+-        STRATA_CHECK(db.Read("head", row) && row.Int() == expected);
+-        for (int step : {1, 2, 4, 5}) {
+-            const bool kept = step < 3 ? expected != 0 : expected == 5;
+-            for (int i = 0; i < 16; ++i) {
+-                STRATA_CHECK(db.Read(Data(Table::CONFIG, step, i), row) == kept);
+-                STRATA_CHECK(!db.error_ && (!kept || row.Value() == value));
+-            }
+-        }
+-        for (int i = 0; i <= (outcome == 3 ? 3 : expected); ++i) {
+-            Bytes data(kWidth);
+-            STRATA_CHECK(
+-                Backing(db).Transfer(false, false, data.data(), kWidth, i * kWidth) == SQLITE_OK);
+-            STRATA_CHECK(data == Bytes(kWidth, static_cast<unsigned char>(i + 10)));
+-        }
+-        STRATA_CHECK(db.End(true) == SQLITE_OK);
+-    }
+ }
+ 
+ /**
+@@ -1205,7 +1116,6 @@
+     Boundaries(root / "boundaries");
+     Limits(root / "limits");
+     Barriers(root / "barriers");
+-    PrivateRoots(root);
+     Epochs(root / "epochs");
+     StableDamage(root);
+     Stripes(root);
+--- a/components/strata/BRANCHES.md
++++ b/components/strata/BRANCHES.md
+@@ -114,9 +114,7 @@
+ - 仅一侧改动时采用该侧。两边内容完全相同可直接接受。改名后分别编辑同一文件时，用共同祖先的原路径和两边的实际路径读取内容，再做三方合并。
+ - 新建目录记录创建时的编号，移动、检出和更新子项保留该编号。另一边在原目录下增删或修改子项时，这些改动会随目录进入新位置。移动后在原路径新建目录时，两棵目录独立处理。旧卷中没有编号的目录沿用按路径判断的方式。复杂嵌套移位和跨组规则仍有边界，不能据此推断任意改名都能自动合并。
+ - 删除后新建同名目录会产生新的目录编号，合并方向会影响结果。假设 `/docs/draft` 原有三行 `a、b、c`。一边删掉整个 `/docs`，再建同名目录和同名文件，写入 `A、b、c`。另一边只把旧文件第三行改为 `C`。合入重建侧时保留 `A、b、c`。从重建侧合入旧目录时得到 `A、b、C`。如果另一边还直接增删了子项，则按名字逐项合并。删除与重建之间是否打版本不改变这个例子的结果。
+-- 删除文件或目录后，即使在一次提交内用原名和完全相同的内容重建，身份也已改变。`HasChanges`、`CreateVersion`、`DiffVersions` 和差异预览会识别这次重建。重建目录及其中的同名文件会分别列出两条路径。原地写回相同字节不会生成新版本。
+-- 如果目标分支重建了 `/docs`、`/docs/sub` 和 `/docs/sub/in`，来源分支把旧文件改写并移到 `/out`，且没有改变 `/docs` 的直接子项，则目标保留新文件并接收移出的 `/out`。交换方向时会报告 `/docs/sub/in` 和 `/out` 两个冲突。可以对前者选 `TAKE_SOURCE`，对后者选 `KEEP_DESTINATION` 来同时保留两份。若旧文件只移动而没有修改，不会因移出动作本身在新位置增加冲突。见[两种方向的逐项结果](../../benchmark/strata/results/20261216-writeback/mixed.csv)。
+-- 若一侧删除了原文件，另一侧修改后移动到新位置，默认对新位置报告冲突。只解决部分冲突时不修改目标。重试需要重新提供全部选择。
++- 删除目录后，即使在一次提交内用原名和完全相同的子项重建，目录身份也已改变。`HasChanges`、`CreateVersion`、`DiffVersions` 和差异预览会识别这次重建。原地写回相同字节不会生成新版本。
+ - 若目标分支删除了 `/docs`，来源分支保留 `/docs` 并将 `/docs/sub` 删除后重建，合入时保留原身份的空 `/docs`。原先的 `sub` 及已删除的兄弟文件都不恢复。交换来源和目标时，删除生效，`/docs` 也不存在。两种方向均有[对照样本](../../benchmark/strata/results/20261216-compact-writers/nested.csv)。
+ - 对方已删除或移走原目录时，不在失去父目录的原路径遗留新子项。双方均重建时按名称比较内容。若需要同时恢复缺失的父目录并改写同级条目，或无法安全判断同名替换的归属，默认返回 `CONFLICT`，目标分支不变。对照中 LayerFS 自身报错的情况单独列出，不能据此保证错误码相同。
+ - 同一目录被移到两个不同位置时报告目录冲突。普通文件被独立改成两个未占用的名字时，先合并内容，再给第二份分配独立的文件编号，底层共享可复用的数据块。合并时出现受保护的文件、已有同名项或互相重叠的改动时，可能需要调用方处理冲突。
+--- a/components/strata/OPTIONS.md
++++ b/components/strata/OPTIONS.md
+@@ -108,17 +108,13 @@
+ 
+ 普通缓冲写按首次写入的先后顺序排列。达到文件数、字节或缓存限制时优先提交最早的一批。如果剩余空间仍然不足，同一个请求可能需要提交多批。定时写回在各批之间释放卷锁，剩余批次沿用最初的截止时间。为控制移动和重新索引的开销，每次至少处理积压文件的十六分之一，向上取整。
+ 
+-达到写回上限时，默认 LOG 会尽量把多批文件合在一次持久化确认中。小批可写入带校验的 WAL。较大的批次可能先写卷内的私有检查点，释放写缓存，让同一工作区后续读写使用新内容。私有检查点的根描述符只在进程中保存。即使正文已经写给宿主，进程强杀也可能丢掉整段尚未发布的修改。重开时使用已确认的根和之前连续通过校验的 WAL。其间不能复用原根和可重放事务仍依赖的空间。
+-
+-显式同步仍会等待正文、元数据和新根有序落盘。大批写入的等待可能集中在最后一次同步，同时卷的临时占用可能更高。希望在写满时立即完成有序提交，可将 `spill_wal_bytes_` 设为 0。希望普通写入逐笔生成可恢复日志，可使用 `log_wal_ = true`。两种配置的持久化边界仍以同步接口成功返回为准。见[私有检查点的范围](fs/metadata/README.md)。
+-
+ 假设批量目标为 1，依次写入 A、B、A、C、B、D。最后一次写 A 时 B 已存在，最后一次写 B 时 C 已存在，第一批会把 A、B、C 一起提交。关闭单个写入句柄后，剩余队列可能重排，此时已有文件一起处理。实际批量可能超过目标。显式 `Flush`、`Fsync`、创建快照和切换版本会处理所有剩余写入。需要多次操作整体成功或失败时使用 `Batch`。如果希望限制显式同步时的积压，可以把 `writeback_files_` 降到 16,384。将 `writeback_files_` 调回 4,096 并将 `writeback_slice_files_` 设为 0 可以恢复此前的整组策略。这两个选项均不改变卷格式。
+ 
+ 对尚未排序的稀疏写片段，如果本次覆盖范围完全落在最新片段中，直接替换对应的待写字节。跨出片段、跨页或者已经排过序时仍按原顺序追加记录。
+ 
+ 同一文件的多个普通写句柄共用一份待提交内容，每个句柄保留自己的访问权限、游标和追加标志。只读或未参与本批写入的句柄关闭时不会触发这批普通数据写回。关闭任意参与写入的句柄会提交这个文件。显式 `Flush` 和 `Fsync` 仍是可检查的持久化边界。写回额度紧张时，普通单文件和多文件都可以先回收被覆盖的写入。私有顺序前缀保持原有提交规则。
+ 
+-后台提交的预算、内容缓存、元数据预算、私有前缀和应用层输出不构成进程内存硬上限。检查 `PendingBytes` 和 `GetUsage` 的 `wal_transactions_` 可以观察不同阶段的积压。后者同时计入等待根发布的私有批次，不能当成重开时一定能回放的事务数。两个计数为零也不能代替检查同步返回值。
++后台提交的预算、内容缓存、元数据预算、私有前缀和应用层输出不构成进程内存硬上限。检查 `PendingBytes` 和 `GetUsage` 的 `wal_transactions_` 可以观察不同阶段的积压。两个计数为零也不能代替检查同步返回值。
+ 
+ ## 故障处理与构建
+ 
+--- a/components/strata/fs/branch-merge.cc
++++ b/components/strata/fs/branch-merge.cc
+@@ -295,22 +295,10 @@
+         }
+         const auto base =
+             mapped && !original.empty() ? Find(engine, original, result.base_) : Version{};
+-        const bool local  = mapped ? !Equivalent(engine, original, base, left, destination)
+-                                   : std::binary_search(ours.begin(), ours.end(), path);
+-        const bool remote = mapped ? !Equivalent(engine, original, base, right, source)
+-                                   : std::binary_search(theirs.begin(), theirs.end(), path);
+-        /*
+-         * Only the moved binding survived. A pure move keeps the moved
+-         * file. A content edit against the deleted serial must instead
+-         * follow the normal conflict and explicit resolution rules below.
+-         */
+-        if (mapped && !original.empty() && (destination.empty() || source.empty()) &&
+-            (!local || !remote)) {
+-            if (right.mode_) {
+-                changes.insert_or_assign(path, std::move(right));
+-            }
+-            continue;
+-        }
++        const bool  local    = mapped ? !Equivalent(engine, original, base, left, destination)
++                                      : std::binary_search(ours.begin(), ours.end(), path);
++        const bool  remote   = mapped ? !Equivalent(engine, original, base, right, source)
++                                      : std::binary_search(theirs.begin(), theirs.end(), path);
+         const auto& conflict = left.mode_ ? destination : path;
+         /*
+          * Identical bytes cannot prove a shared file identity. When a new
+--- a/components/strata/fs/branch-moves.cc
++++ b/components/strata/fs/branch-moves.cc
+@@ -155,10 +155,9 @@
+         }
+         for (auto entry = first; entry != last && !engine.db_.error_; ++entry) {
+             const auto& path   = *entry;
+-            const auto  slash  = path.find('/', prefix.size());
+             const auto  before = Find(engine, path, result.base_);
+             const auto  peer   = Find(engine, path, oldHead);
+-            if (!before.mode_ && peer.mode_ && slash != std::string::npos) {
++            if (!before.mode_ && peer.mode_ && path.find('/', prefix.size()) != std::string::npos) {
+                 if (listed && revive) {
+                     /*
+                      * Reviving a missing parent while also rebinding its
+@@ -175,25 +174,8 @@
+             if (incoming && revive && !before.mode_ && !peer.mode_) {
+                 decisions_.try_emplace(path, Binding::KEEP);
+             }
+-            if (!before.identity_ || IsDirectory(before)) {
++            if (!before.identity_ || IsDirectory(before) || peer.identity_ != before.identity_) {
+                 continue;
+-            }
+-            if (peer.identity_ != before.identity_) {
+-                /*
+-                 * A rename or removal under the old child directory cannot
+-                 * unbind a new destination file. If both sides replaced the
+-                 * child, reconcile their names normally. An unchanged listing
+-                 * can hide the child itself from the content diff.
+-                 */
+-                if (incoming || slash == std::string::npos) {
+-                    continue;
+-                }
+-                const auto child = rebuilt_.find(View(path).substr(0, slash));
+-                if (child == rebuilt_.end() ||
+-                    Find(engine, child->first, oldHead).identity_ !=
+-                        Find(engine, child->first, result.base_).identity_) {
+-                    continue;
+-                }
+             }
+             const auto replacement = Find(engine, path, newHead);
+             if (replacement.identity_ > result.base_) {
+@@ -264,7 +246,7 @@
+ 
+         /*
+          * A re-used destination is decided by ordinary name conflict rules.
+-         * A move opposed by deletion retains an unchanged moved entry.
++         * A move opposed by deletion retains the explicitly moved entry.
+          */
+         const auto& target = local.empty() ? remote : local;
+         const auto  base   = Find(engine, old, result.base_);
+@@ -273,20 +255,8 @@
+         }
+         if (local.empty() || remote.empty()) {
+             const auto peer = local.empty() ? result.previous_ : result.source_;
+-            if (Find(engine, target, peer).mode_) {
+-                continue;
+-            }
+-            const auto original = Find(engine, old, peer);
+-            if (original.identity_ != base.identity_) {
+-                /*
+-                 * The original serial is gone. Compare the moved file at its
+-                 * new path against its own base, separately from any conflict
+-                 * at the old name. An existing replacement at the destination
+-                 * owns the old name when the move arrives from the source.
+-                 */
+-                if (!IsDirectory(base) && (!original.mode_ || !local.empty())) {
+-                    roots_.emplace(target, *candidate);
+-                }
++            if (Find(engine, target, peer).mode_ ||
++                Find(engine, old, peer).identity_ != base.identity_) {
+                 continue;
+             }
+         } else if (local != remote) {
+--- a/components/strata/fs/branch-moves.h
++++ b/components/strata/fs/branch-moves.h
+@@ -131,7 +131,7 @@
+     /**
+      * @brief Replaced directory paths, true for a replacement first seen at the source.
+      */
+-    std::map<std::string, bool, std::less<>> rebuilt_;
++    std::map<std::string, bool> rebuilt_;
+ 
+     /**
+      * @brief Per-descendant decisions for this merge only, with ancestor precedence.
+--- a/components/strata/fs/checkout.cc
++++ b/components/strata/fs/checkout.cc
+@@ -31,7 +31,7 @@
+     const Number prior = row.Int(1);
+     const Number different =
+         saved.mode_ != live.mode_ || saved.size_ != live.size_ || saved.key_ != live.key_ ||
+-        Rebound(saved, live) ||
++        RebuiltDirectory(saved, live) ||
+         (live.mode_ && !IsDirectory(live) && live.size_ && saved.version_ != live.version_ &&
+          !SameContent(engine, path, saved, live));
+     if (different != prior) {
+--- a/components/strata/fs/compare.cc
++++ b/components/strata/fs/compare.cc
+@@ -129,13 +129,13 @@
+                 moves->Record(name, left, right, low, incoming);
+             }
+             /*
+-             * A file or listing can be byte-identical after deletion and recreation.
++             * A listing can be byte-identical after deletion and recreation.
+              * Public diffs and publication must see that replacement. A two-sided
+              * merge already handles it in the binding pass above. Feeding it to
+              * content reconciliation a second time can revive a removed parent.
+              */
+             bool differs = left.mode_ != right.mode_ || left.size_ != right.size_ ||
+-                           left.key_ != right.key_ || (!moves && Rebound(left, right));
++                           left.key_ != right.key_ || (!moves && RebuiltDirectory(left, right));
+             if (!differs && left.mode_ && !IsDirectory(left) && left.size_ &&
+                 left.version_ != right.version_) {
+                 if (truncated) {
+--- a/components/strata/fs/database/database.h
++++ b/components/strata/fs/database/database.h
+@@ -220,32 +220,18 @@
+      * @brief Publish or roll back the active transaction.
+      * @param commit True to publish, false to discard.
+      * @param defer Permit an asynchronous LOG commit when the session opted in.
+-     * @param pressure Permit private checkpoints only for bounded multi-file writeback.
+      * @return Storage status.
+      */
+-    [[nodiscard]] int
+-    End(bool commit, [[maybe_unused]] bool defer = false, [[maybe_unused]] bool pressure = false) {
+-#ifndef STRATA_NO_METADATA
+-        if (log_) {
+-            return log_->End(commit, defer, pressure);
++    [[nodiscard]] int End(bool commit, [[maybe_unused]] bool defer = false) {
++#ifndef STRATA_NO_METADATA
++        if (log_) {
++            return log_->End(commit, defer);
+         }
+ #endif
+ #ifndef STRATA_NO_SQLITE
+         return StrataEnd(tree_, commit);
+ #else
+         return SQLITE_MISUSE;
+-#endif
+-    }
+-
+-    /**
+-     * @brief Identify a private writeback checkpoint for performance accounting.
+-     * @return True while the protected root must remain intact until publication.
+-     */
+-    [[nodiscard]] bool PrivateCheckpoint() const noexcept {
+-#ifndef STRATA_NO_METADATA
+-        return log_ && log_->PrivateCheckpoint();
+-#else
+-        return false;
+ #endif
+     }
+ 
+--- a/components/strata/fs/engine.cc
++++ b/components/strata/fs/engine.cc
+@@ -502,7 +502,7 @@
+     if (trim) {
+         Backing(db_).trim_on_commit_ = tail_;
+     }
+-    const auto status = db_.End(true, journal, spill && !allowWal);
++    const auto status = db_.End(true, journal);
+     if (trim) {
+         Backing(db_).trim_on_commit_ = -1;
+     }
+@@ -540,9 +540,7 @@
+     if (current_profile) {
+         current_profile->commit_ += Timestamp() - commitStart;
+         ++current_profile->commits_;
+-        if (db_.PrivateCheckpoint()) {
+-            ++current_profile->private_commits_;
+-        } else if (db_.PendingWal()) {
++        if (db_.PendingWal()) {
+             ++current_profile->wal_appends_;
+         }
+     }
+--- a/components/strata/fs/history.cc
++++ b/components/strata/fs/history.cc
+@@ -533,21 +533,18 @@
+  * @param path Absolute path within the volume.
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+- * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+  */
+ void Publish(
+     Engine&            engine,
+     const std::string& path,
+     const Version&     info,
+-    const std::string& from,
+-    const Version*     captured) {
++    const std::string& from) {
+     auto& db = engine.db_;
+     if (db.error_) {
+         return;
+     }
+-    const auto  current = captured ? Version{} : Find(engine, path);
+-    const auto& old     = captured ? *captured : current;
+-    auto        regular = info.mode_ && !IsDirectory(info);
++    auto old     = Find(engine, path);
++    auto regular = info.mode_ && !IsDirectory(info);
+     if (regular && info.size_ > engine.options_.max_file_size_) {
+         db.Fail(EFBIG);
+         return;
+@@ -608,27 +605,14 @@
+             move && engine.options_.reclaim_segments_ && path.starts_with('/') &&
+             old.key_.empty() && tail && info.size_ < old.size_ &&
+             (tail + leaf - 1) / leaf * leaf < std::min(block, tail + old.size_ - info.size_);
+-        if (move && !split && old.size_ <= block) {
+-            /*
+-             * At most one link can exist. Transfer it directly, including
+-             * the all-hole case where there is no link to move.
+-             */
+-            Row        row;
+-            const Data key(Table::LINK, path, old.version_, 0);
+-            if (db.Read(key, row)) {
+-                db.Put(Data(Table::LINK, path, engine.seq_, 0), row.Value());
+-                db.Erase(key);
+-            }
+-        } else {
+-            ShareBlocks(
+-                engine,
+-                path,
+-                from.empty() ? path : from,
+-                info.version_,
+-                (info.size_ - 1) / block,
+-                move,
+-                split);
+-        }
++        ShareBlocks(
++            engine,
++            path,
++            from.empty() ? path : from,
++            info.version_,
++            (info.size_ - 1) / block,
++            move,
++            split);
+     }
+ 
+     /*
+--- a/components/strata/fs/history.h
++++ b/components/strata/fs/history.h
+@@ -85,14 +85,12 @@
+  * @param path Absolute path within the volume.
+  * @param info Metadata of the referenced state.
+  * @param from Source path for shared links, empty for the destination itself.
+- * @param captured Unchanged live head captured under the writeback lock, or null to look it up.
+  */
+ void Publish(
+     Engine&            engine,
+     const std::string& path,
+     const Version&     info,
+-    const std::string& from     = {},
+-    const Version*     captured = nullptr);
++    const std::string& from = {});
+ 
+ /**
+  * @brief Advance every affected ancestor exactly once in this revision.
+@@ -132,13 +130,13 @@
+ bool IsDirectory(const Version& info);
+ 
+ /**
+- * @brief Identify a replacement even if the final bytes or listing are unchanged.
++ * @brief Check for a replaced directory independently of its final listing.
+  * @param left First binding at a canonical path.
+  * @param right Second binding at that path.
+- * @return True for distinct live bindings, ignoring projection and touch revisions.
+- */
+-[[nodiscard]] inline bool Rebound(const Version& left, const Version& right) {
+-    return left.identity_ != right.identity_ && left.mode_ && right.mode_;
++ * @return True for distinct directory births, ignoring projection and touch revisions.
++ */
++[[nodiscard]] inline bool RebuiltDirectory(const Version& left, const Version& right) {
++    return left.identity_ != right.identity_ && IsDirectory(left) && IsDirectory(right);
+ }
+ 
+ /**
+--- a/components/strata/fs/links.cc
++++ b/components/strata/fs/links.cc
+@@ -238,16 +238,9 @@
+  * @param version Exact file revision.
+  * @param page First requested page.
+  * @param ids Destination for adjacent payload identities.
+- * @param delta Optional mapping of the first requested page, valid for an immediate delta.
+  * @return True when a single allocated leaf covers the entire request.
+  */
+-bool ResolvePages(
+-    Engine&           engine,
+-    View              path,
+-    Number            version,
+-    Number            page,
+-    std::span<Number> ids,
+-    DeltaMap*         delta) {
++bool ResolvePages(Engine& engine, View path, Number version, Number page, std::span<Number> ids) {
+     auto&      db     = engine.db_;
+     auto       span   = engine.options_.block_size_ / engine.options_.page_size_;
+     const auto within = page % span;
+@@ -273,12 +266,6 @@
+      */
+     for (std::size_t i = 0; i < ids.size(); ++i) {
+         ids[i] = row.Int(2 + index + i);
+-    }
+-    if (delta && !ids.empty()) {
+-        delta->segment_ = segment;
+-        delta->leaf_    = leaf;
+-        delta->base_    = ids.front();
+-        std::memcpy(delta->bytes_.data(), row.Value().data(), kLeafBytes);
+     }
+     return true;
+ }
+@@ -398,22 +385,15 @@
+  * @param page Page being replaced.
+  * @param payload New data identifier or zero for a hole.
+  * @param truncate Drop every later page in the same segment.
+- * @param delta Prior mapping when the replacement is a delta with a precharged leaf edge.
+- */
+-void MapPage(
+-    Engine&         engine,
+-    View            path,
+-    Number          page,
+-    Number          payload,
+-    bool            truncate,
+-    const DeltaMap* delta) {
++ */
++void MapPage(Engine& engine, View path, Number page, Number payload, bool truncate) {
+     auto&  db     = engine.db_;
+     auto   span   = engine.options_.block_size_ / engine.options_.page_size_;
+     auto   bucket = page % span / kFanout;
+     auto   index  = page % span % kFanout;
+     Data   slot(Table::LINK, path, engine.seq_, page / span);
+     Row    row;
+-    Number segment = delta ? delta->segment_ : db.Read(slot, row) ? row.Int() : 0;
++    Number segment = db.Read(slot, row) ? row.Int() : 0;
+     if (segment && !db.Need(Data(Table::SEGMENT, segment), row, 16)) {
+         return;
+     }
+@@ -470,25 +450,15 @@
+         Link(engine, edge, Table::LEAF, 0);
+         return;
+     }
+-    Number                       leaf = 0;
++    Number leaf = db.Read(edge, row) ? row.Int() : 0;
++    if (leaf && !db.Need(Data(Table::LEAF, leaf), row, kLeafBytes)) {
++        return;
++    }
++    bool                         clone = !leaf || (row.Int(1) != engine.seq_ && row.Int() != 1);
+     std::array<char, kLeafBytes> bytes{};
+-    if (delta && segment == delta->segment_) {
+-        /*
+-         * The segment kept its layout. A copied segment must read the
+-         * new reference count after acquiring all its children above.
+-         */
+-        leaf  = delta->leaf_;
+-        bytes = delta->bytes_;
+-    } else if (db.Read(edge, row)) {
+-        leaf = row.Int();
+-        if (!leaf || !db.Need(Data(Table::LEAF, leaf), row, kLeafBytes)) {
+-            db.Fail(EIO);
+-            return;
+-        }
++    if (leaf) {
+         std::memcpy(bytes.data(), row.Value().data(), bytes.size());
+     }
+-    const View record(bytes.data(), bytes.size());
+-    const bool clone = !leaf || (Field(record, 8) != engine.seq_ && Field(record) != 1);
+     if (clone) {
+         leaf = NewId(engine);
+         SetField(bytes.data(), 0);
+@@ -503,21 +473,6 @@
+         auto position = bytes.data() + 16 + 8 * i;
+         auto old      = Field({position, 8});
+         auto next     = i == index ? payload : truncate && i > index ? 0 : old;
+-        if (delta && i == index) {
+-            /*
+-             * A private leaf transfers its existing edge to the new delta.
+-             * A cloned leaf leaves the old edge intact and needs one more.
+-             */
+-            if (old != delta->base_ || !payload || truncate) {
+-                db.Fail(EIO);
+-                return;
+-            }
+-            if (clone) {
+-                Adjust(engine, Table::PAYLOAD, old, 1);
+-            }
+-            SetField(position, payload);
+-            continue;
+-        }
+         if (next && (clone || old != next)) {
+             Adjust(engine, Table::PAYLOAD, next, 1);
+         }
+--- a/components/strata/fs/links.h
++++ b/components/strata/fs/links.h
+@@ -8,29 +8,12 @@
+ 
+ #include "engine.h"
+ 
+-#include <array>
+-
+ namespace XOS::Strata::Detail {
+ 
+ /**
+  * @brief Number of payload identifiers in each persisted layout leaf.
+  */
+ inline constexpr Number kFanout = 16;
+-
+-/**
+- * @brief Mapping resolved under the same writer lock as the next delta installation.
+- */
+-struct DeltaMap {
+-    /**
+-     * @brief Physical segment, leaf and base payload before this delta.
+-     */
+-    Number segment_ = 0, leaf_ = 0, base_ = 0;
+-
+-    /**
+-     * @brief Independent copy of the immutable leaf before metadata allocations.
+-     */
+-    std::array<char, 8 * (kFanout + 2)> bytes_;
+-};
+ 
+ /**
+  * @brief Allocate a unique node identity within the transaction.
+@@ -114,16 +97,9 @@
+  * @param version Exact file revision.
+  * @param page First requested page.
+  * @param ids Destination for adjacent payload identities.
+- * @param delta Optional mapping of the first requested page, valid for an immediate delta.
+  * @return True when a single allocated leaf covers the entire request.
+  */
+-bool ResolvePages(
+-    Engine&           engine,
+-    View              path,
+-    Number            version,
+-    Number            page,
+-    std::span<Number> ids,
+-    DeltaMap*         delta = nullptr);
++bool ResolvePages(Engine& engine, View path, Number version, Number page, std::span<Number> ids);
+ 
+ /**
+  * @brief Compare visible bytes by walking only allocated mappings and differing leaves.
+@@ -148,15 +124,8 @@
+  * @param page Page being replaced.
+  * @param payload New data identifier or zero for a hole.
+  * @param truncate Drop every later page in the same segment.
+- * @param delta Prior mapping when the replacement is a delta with a precharged leaf edge.
+  */
+-void MapPage(
+-    Engine&         engine,
+-    View            path,
+-    Number          page,
+-    Number          payload,
+-    bool            truncate,
+-    const DeltaMap* delta = nullptr);
++void MapPage(Engine& engine, View path, Number page, Number payload, bool truncate);
+ 
+ }
+ 
+--- a/components/strata/fs/metadata/README.md
++++ b/components/strata/fs/metadata/README.md
+@@ -22,25 +22,12 @@
+ - [日志](journal.cc) 每次只追加本事务每个键的最终操作。记录不跨帧，帧按 4 KiB 对齐，最多 64 KiB，采用链式 CRC32C。默认在本次提交将使有效日志达到 4 MiB 时转成树，也可通过 `metadata_checkpoint_bytes_` 调低阈值，零取 4 MiB 上限。内存区达到 20 MiB 时也会在提交时转换。
+ - [合并](merge.cc) 按新到旧选择大小接近的前缀。普通检查点按 160 MiB 和存量树页数的十二分之一中较大者限制估算规模。描述符满 28 棵树时至少合并第一棵。估算未覆盖页内空隙和额外索引层，不能保证单批耗时上限。顺序写出叶页时同步生成首层索引，最多暂存八个 32 KiB 页。分隔键过长导致暂存区不足时，整层回到按页校验重读。只有合并已覆盖全部旧树时才丢弃删除标记。已失效的树页和旧日志区从下一次提交开始可重用。逻辑失效不会安全擦除原字节。`Reclaim` 会合并所有树并尝试缩短容器。执行期间需要新旧两份树共存的空间，自动合并也可能占用前台卷锁。
+ 
+-点查询按键的首字节在每棵树内保留 16 个叶页位置提示。只有对应的已校验页面仍驻留、查询落在完整键范围内时才可直接返回。连续编号先探测相邻槽位，其余键在该页二分查找。未命中时回到原来的索引路径。切换不可变树或回退到原根时清空提示。提示不持有页指针，也不触发额外的预读。
+-
+ ## 提交和重启
+ 
+ 1. 在卷锁内写入新正文、日志或独立的新树，保留本次启动所依赖的每一个已提交范围。新事务只写入当前提交未引用的空间。
+ 2. 请求完整同步。成功后交替写入物理偏移 0 或 4096 的 4 KiB 根槽。两端各存一份独立校验的 512 字节描述符，包含代号、日志范围、校验值和树清单。再次同步成功才确认这次提交。
+ 3. 重开时分别验证两槽，要求代号相邻，选择最近提交。校验树根和已发布日志，再按需校验读入的子页。仅带 WAL 标志的代次允许尝试恢复日志尾部。开启自动 GC 时，重启发现卷文件超出已提交范围，会提前调度维护，重新确认边界后尝试截短。缺失一个描述符副本时，先确认完整日志和剩余副本，再单独重写破损副本并同步。无法判断最新提交或校验失败会返回错误。
+ 4. 若任一道提交同步或根写入失败，原连接停止接收变更。调用方使用新实例重开，核对最后一次业务操作。只有发布前明确的空间不足可按接口状态重试。新卷首次创建尚未完成时没有可承诺的历史状态，残缺文件会被拒绝打开。
+-
+-## 多文件写满时的私有检查点
+-
+-普通 LOG 缓冲写在多文件队列写满时，优先追加可重放的 WAL。涉及树合并时无法用原有的增量日志描述整棵新树。此时可以把[新根](journal.cc)保存在内存中，写入未发布的树页。若当前无法追加可重放日志，单批连续正文达到 4 MiB 时也可使用此路径。这个值来自日志区上限。配置的元数据合并阈值可以更低。正文必须连续、非空、没有缩短已提交尾部，累计字节受 `spill_wal_bytes_` 和写回预算约束。逐请求 WAL、分支事务、容量受限卷、显式回收和同步接口不会申请这种延迟发布。
+-
+-1. 第一批私有更新记下此前根和已接受 WAL 的元数据最高位置。后续[树页分配](merge.cc)和新日志起点都避开受保护的前缀。原有正文也继续受写时复制和空闲区保留规则保护。
+-2. 临时根沿用磁盘代号，禁止在其上生成可单独重放的提交标记。工作区内读取使用最新的完整树。若下一批在合并期间失败，撤销时从最新已接受的私有树和日志区间还原，并保留磁盘根需要的文件长度。
+-3. 预算不足、定时写回或显式同步时，按原有顺序发布整组。只有有序同步成功后才放开旧区间。发布前中断会放弃整个私有后缀。之前通过校验的 WAL 仍可重放。重开程序无需认识任何新格式。
+-4. 若启用 WAL 的根恰好写满当前 M4 元数据区，且还有可用区位，发布根时预先映射下一帧的首扇区。已有内容地址不变。日志仍只能使用已发布映射内的字节。
+-
+-[检查点强杀用例](../../../../benchmark/strata/pressure.cc)分别在独立卷和共享卷检查不可分割的私有后缀。[元数据回退用例](../../../../benchmark/strata/wal.cc)在可重放 WAL 之后连续合并，再强制一次超出内存区的撤销，分别验证直接重开、显式同步、超预算发布和普通提交。
+ 
+ ## WAL 如何防止元数据指向半写的正文
+ 
+--- a/components/strata/fs/metadata/cursor.h
++++ b/components/strata/fs/metadata/cursor.h
+@@ -43,13 +43,6 @@
+     std::array<std::array<char, 64>, 2> gaps_;
+     std::array<unsigned, 2>             lower_size_{}, ceiling_size_{};
+     unsigned                            victim_ = 0;
+-
+-    /**
+-     * @brief Last verified leaf and slot per key namespace. A zero page disables the hint.
+-     * @details Store page numbers plus one. Lookups require the original
+-     * immutable run, a resident frame and a complete key comparison.
+-     */
+-    std::array<unsigned, 16> leaves_{}, positions_{};
+ 
+     /**
+      * @brief Test whether an inclusive predecessor search can skip this run.
+--- a/components/strata/fs/metadata/journal.cc
++++ b/components/strata/fs/metadata/journal.cc
+@@ -483,10 +483,9 @@
+ /**
+  * @brief Append a transaction or checkpoint and decide whether to seal the group.
+  * @param defer Allow a WAL commit if all content and metadata fit the recovery limits.
+- * @param pressure Permit a private checkpoint only for a bounded group of buffered files.
+  * @return First storage error. The owner disconnects on ambiguous publication.
+  */
+-int Store::Publish(bool defer, bool pressure) {
++int Store::Publish(bool defer) {
+     if (root_.sequence_ == UINT64_MAX) {
+         return SQLITE_FULL;
+     }
+@@ -554,7 +553,7 @@
+             next_.sequence_ = root_.sequence_ + 1;
+         } else {
+             if (next_.start_ == next_.end_) {
+-                next_.start_ = next_.end_ = next_.LogStart(protected_end_);
++                next_.start_ = next_.end_ = next_.LogStart();
+             }
+             for (auto* item = tree_.head_; item; item = item->previous_) {
+                 if (item->current_) {
+@@ -590,30 +589,6 @@
+     }
+ 
+     /*
+-     * Keep full checkpoints private. When WAL replay is unavailable, also
+-     * avoid arming a new generation just to drain a batch whose payload is
+-     * already as large as the redo region. Keep the resulting
+-     * descriptor private and protect the old trees and all earlier WAL frames.
+-     * Subsequent batches see the private tree, while a crash can only recover
+-     * the old root and its checked WAL prefix. Never advance the on-disk
+-     * sequence or authorize replay of a delta based on an unpublished tree.
+-     */
+-    if (pressure && defer && spill_limit_ && !checkpoint_ && root_.sequence_ &&
+-        (staged_ || protected_end_ || payload_.length_ >= kLogLimit) && payload_.length_ > 0 &&
+-        payload_.length_ <= spill_limit_ - pending_bytes_) {
+-        if (!protected_end_) {
+-            protected_end_ = root_.Limit();
+-        }
+-        next_.sequence_ = root_.sequence_;
+-        next_.wal_      = false;
+-        next_.layout_   = reinterpret_cast<Container*>(file_)->layout_;
+-        root_           = next_;
+-        ++pending_;
+-        pending_bytes_ += payload_.length_;
+-        return SQLITE_OK;
+-    }
+-
+-    /*
+      * Arm replay in a durable root before accepting the first spill marker.
+      * Clean opens of ordinary LOG volumes do not need an extra recovery pass.
+      */
+@@ -647,16 +622,8 @@
+ int Store::Rotate(bool spill) {
+     auto& container = *reinterpret_cast<Container*>(file_);
+     next_.wal_      = wal_limit_ != 0 || spill || branch_wal_;
+-    /*
+-     * At an exact extent boundary an armed WAL would have no space for
+-     * even its first sector. Publish its mapping with the arming root.
+-     */
+-    if (next_.wal_ && container.layout_.count_ && container.layout_.count_ < Layout::limit_ &&
+-        next_.end_ == Layout::Boundary(container.layout_.count_)) {
+-        container.layout_.Grow(next_.end_ + kSector, container.content_end_);
+-    }
+-    next_.layout_ = container.layout_;
+-    int status    = SQLITE_OK;
++    next_.layout_   = container.layout_;
++    int status      = SQLITE_OK;
+     if (!root_.sequence_) {
+         /*
+          * Seed both copies of the inactive slot before the first publication.
+@@ -718,7 +685,6 @@
+         publishing_      = false;
+         pending_         = 0;
+         pending_bytes_   = 0;
+-        protected_end_   = 0;
+         container.index_ = root_.Limit();
+     } else {
+         publication_error_ = status;
+--- a/components/strata/fs/metadata/merge.cc
++++ b/components/strata/fs/metadata/merge.cc
+@@ -26,12 +26,10 @@
+ 
+ /**
+  * @brief Choose the first page-aligned hole large enough for a complete journal.
+- * @param floor Exclusive end of the protected metadata prefix, zero when absent.
+  * @return First writable log position, checked against capacity before writing.
+  */
+-Number Root::LogStart(Number floor) const noexcept {
+-    Number first = kPageBase +
+-                   (std::max<Number>(0, floor - kPageBase) + kPageSize - 1) / kPageSize * kPageSize;
++Number Root::LogStart() const noexcept {
++    Number first = kPageBase;
+     for (;;) {
+         const auto previous = first;
+         for (unsigned i = 0; i < count_; ++i) {
+@@ -174,14 +172,8 @@
+      * transaction spills are protected. Reuse an earlier hole when possible.
+      */
+     constexpr unsigned kLimit = static_cast<unsigned>((kIndexCapacity - kPageBase) / kPageSize);
+-    std::array<Run, 2 * kRuns + 2> live;
++    std::array<Run, 2 * kRuns + 1> live;
+     unsigned                       count = 0;
+-    if (protected_end_ > kPageBase) {
+-        auto& prior  = live[count++];
+-        prior.first_ = 0;
+-        prior.pages_ =
+-            static_cast<unsigned>((protected_end_ - kPageBase + kPageSize - 1) / kPageSize);
+-    }
+     if (root_.start_ < root_.end_) {
+         auto& log  = live[count++];
+         log.first_ = static_cast<unsigned>((root_.start_ - kPageBase) / kPageSize);
+--- a/components/strata/fs/metadata/pages.cc
++++ b/components/strata/fs/metadata/pages.cc
+@@ -50,10 +50,9 @@
+ /**
+  * @brief Use the full page budget even when many hot addresses share a hash bucket.
+  * @param number Absolute page number.
+- * @param reserve Allocate on a miss, or return empty_ without evicting a frame.
+  * @return Frame index, or empty_ when the next slab cannot be allocated.
+  */
+-unsigned Pages::Slot(unsigned number, bool reserve) noexcept {
++unsigned Pages::Slot(unsigned number) noexcept {
+     /*
+      * The ring closes at the hottest frame. A hit at either end needs no relinking.
+      */
+@@ -74,9 +73,6 @@
+         frames_[frame.older_].newer_ = frame.newer_;
+         frames_[frame.newer_].older_ = frame.older_;
+     } else {
+-        if (!reserve) {
+-            return empty_;
+-        }
+         if (count_ < capacity_ && count_ == allocated_ * per_slab_ &&
+             (!shared_ || shared_->Claim(slab_bytes_))) {
+             auto* slab = new (std::nothrow) Page[per_slab_];
+@@ -194,37 +190,6 @@
+ }
+ 
+ /**
+- * @brief Reuse the last leaf for each interleaved stream of increasing node IDs.
+- * @param key Requested binary key.
+- * @param hint Namespace slot in the immutable run cursor.
+- * @param cursor Receives the exact result, including a tombstone or proven absence.
+- * @return True only for a verified answer without any additional host read.
+- */
+-bool Pages::SeekCached(View key, std::size_t hint, Cursor& cursor) noexcept {
+-    const auto leaf  = cursor.leaves_[hint] - 1;
+-    const auto frame = Slot(leaf, false);
+-    if (frame == empty_ || !frames_[frame].ready_) {
+-        return false;
+-    }
+-    const auto& cached = At(frame);
+-    const auto  count  = cached.Count();
+-    auto        pos    = cursor.positions_[hint] + 1;
+-    if (pos >= count || cached.Key(pos) != key) {
+-        if (key < cached.Key(0) || key > cached.Key(count - 1)) {
+-            return false;
+-        }
+-        pos = cached.Bound(key, false);
+-        if (pos == count || cached.Key(pos) != key) {
+-            return true;
+-        }
+-    }
+-    cursor.page_ = leaf;
+-    cursor.slot_ = cursor.positions_[hint] = pos;
+-    cached.Copy(cursor);
+-    return true;
+-}
+-
+-/**
+  * @brief Seek via the last separator no greater than the requested key.
+  * @param run Immutable table.
+  * @param key Binary probe.
+@@ -243,11 +208,6 @@
+     }
+     cursor.upper_size_   = 0;
+     cursor.row_.key_size = 0;
+-    const auto hint =
+-        key.empty() ? 0U : static_cast<unsigned char>(key.front()) % cursor.leaves_.size();
+-    if (!direction && cursor.leaves_[hint] && SeekCached(key, hint, cursor)) {
+-        return SQLITE_OK;
+-    }
+     unsigned    number   = run.first_ + run.pages_ - 1;
+     unsigned    checksum = run.checksum_;
+     unsigned    level    = UINT32_MAX;
+@@ -302,8 +262,6 @@
+         }
+         --position;
+     } else if (!direction) {
+-        cursor.leaves_[hint]    = number + 1;
+-        cursor.positions_[hint] = position;
+         if (position == page->Count() || page->Key(position) != key) {
+             return SQLITE_OK;
+         }
+--- a/components/strata/fs/metadata/pages.h
++++ b/components/strata/fs/metadata/pages.h
+@@ -136,19 +136,9 @@
+     /**
+      * @brief Promote a matching frame or reserve the globally oldest frame.
+      * @param number Absolute page number.
+-     * @param reserve Allocate on a miss. When false, a miss always returns empty_.
+      * @return Frame index, uncached_ for a full shared budget or empty_ on allocation failure.
+      */
+-    unsigned Slot(unsigned number, bool reserve = true) noexcept;
+-
+-    /**
+-     * @brief Answer a point probe from a previously verified resident leaf.
+-     * @param key Requested binary key.
+-     * @param hint Namespace slot owned by the immutable run cursor.
+-     * @param cursor Receives a matching record or an empty key for a proven miss.
+-     * @return False when a normal separator descent is needed.
+-     */
+-    [[nodiscard]] bool SeekCached(View key, std::size_t hint, Cursor& cursor) noexcept;
++    unsigned Slot(unsigned number) noexcept;
+ 
+     /**
+      * @brief Read a verified frame and check the caller's page interval.
+--- a/components/strata/fs/metadata/store.cc
++++ b/components/strata/fs/metadata/store.cc
+@@ -127,10 +127,9 @@
+  * @brief Resolve an ordinary WAL append or a full synchronous publication.
+  * @param commit True for publication, false to undo all pending work.
+  * @param defer Allow the enabled WAL writer to defer the root barriers.
+- * @param pressure Permit private checkpoints for multi-file writeback.
+- * @return Storage status.
+- */
+-int Store::End(bool commit, bool defer, bool pressure) {
++ * @return Storage status.
++ */
++int Store::End(bool commit, bool defer) {
+     if (commit && publication_error_ != SQLITE_OK) {
+         return publication_error_;
+     }
+@@ -140,7 +139,7 @@
+     auto& file = *reinterpret_cast<Container*>(file_);
+     file.wal_  = nullptr;
+     if (commit && (tree_.head_ || checkpoint_ || staged_)) {
+-        const int status = Publish(defer, pressure);
++        const int status = Publish(defer);
+         if (status != SQLITE_OK) {
+             return status;
+         }
+@@ -149,7 +148,7 @@
+             active_ = root_;
+         }
+     } else if (!commit) {
+-        file.index_  = std::max(protected_end_, root_.Limit());
++        file.index_  = root_.Limit();
+         file.layout_ = root_.layout_;
+         if (staged_) {
+             /*
+--- a/components/strata/fs/metadata/store.h
++++ b/components/strata/fs/metadata/store.h
+@@ -59,10 +59,9 @@
+ 
+     /**
+      * @brief Reserve a continuous redo interval outside all published tree pages.
+-     * @param floor Protected metadata prefix from an earlier checkpoint, zero when absent.
+      * @return First safe journal byte or an out-of-capacity offset.
+      */
+-    Number LogStart(Number floor = 0) const noexcept;
++    Number LogStart() const noexcept;
+ 
+     /**
+      * @brief Select a newest-first prefix for an automatic foreground merge.
+@@ -129,18 +128,9 @@
+      * @brief Publish staged records or restore the pre-transaction tree.
+      * @param commit True to publish. A failed publication requires close and reopen.
+      * @param defer Allow a WAL marker instead of rotating the durable root immediately.
+-     * @param pressure Allow privately staged checkpoints for multi-file writeback.
+-     * @return Storage status.
+-     */
+-    [[nodiscard]] int End(bool commit, bool defer = false, bool pressure = false);
+-
+-    /**
+-     * @brief Distinguish an in-process checkpoint from a replayable WAL suffix.
+-     * @return True until a root barrier publishes or discards the private interval.
+-     */
+-    [[nodiscard]] bool PrivateCheckpoint() const noexcept {
+-        return protected_end_ != 0;
+-    }
++     * @return Storage status.
++     */
++    [[nodiscard]] int End(bool commit, bool defer = false);
+ 
+     /**
+      * @brief Report complete transactions after the last durable root.
+@@ -151,7 +141,7 @@
+     }
+ 
+     /**
+-     * @brief Count pending WAL records and private writeback batches.
++     * @brief Measure complete WAL records awaiting durable acknowledgement.
+      * @return Logical transaction count excluding the last stable root.
+      */
+     [[nodiscard]] Number PendingTransactions() const noexcept {
+@@ -159,7 +149,7 @@
+     }
+ 
+     /**
+-     * @brief Publish all accepted WAL records and private batches without an empty record.
++     * @brief Make all accepted WAL transactions durable without adding an empty record.
+      * @return Storage status. Reopen after an ambiguous failure.
+      */
+     [[nodiscard]] int Seal();
+@@ -261,7 +251,6 @@
+         for (auto& cursor : cursors_) {
+             cursor.upper_size_ = 0;
+             cursor.lower_size_.fill(0);
+-            cursor.leaves_.fill(0);
+         }
+     }
+ 
+@@ -320,10 +309,9 @@
+     /**
+      * @brief Append a delta or disjoint checkpoint before publishing the alternate root.
+      * @param defer Allow recoverable WAL appends on ordinary, non-shrinking writes.
+-     * @param pressure Permit private checkpoints under bounded writeback pressure.
+      * @return First failure from serialization or either durability barrier.
+      */
+-    [[nodiscard]] int Publish(bool defer, bool pressure);
++    [[nodiscard]] int Publish(bool defer);
+ 
+     /**
+      * @brief Read one bounded, checksummed frame into reusable scratch space.
+@@ -379,11 +367,6 @@
+     Number threshold_ = 0;
+ 
+     /**
+-     * @brief Exclusive end of the durable trees and accepted WAL before the first private root.
+-     */
+-    Number protected_end_ = 0;
+-
+-    /**
+      * @brief Checksum, pending bytes, per-write and pressure limits, then transaction count.
+      */
+     WalPayload payload_;
+--- a/components/strata/fs/options.h
++++ b/components/strata/fs/options.h
+@@ -242,13 +242,11 @@
+     std::int64_t writeback_files_ = default_cache_bytes_ / 4096;
+ 
+     /**
+-     * @brief Maximum unpublished payload for LOG spills and branch changes.
++     * @brief Maximum checksum-protected payload for LOG spills and branch changes.
+      * @details Ordinary spills use at most four writeback buffers and require a
+      * budget of at least one. Buffered branch operations may use any positive
+      * budget. Zero disables both paths without disabling explicit per-request WAL.
+-     * Large spills can stage private trees whose unsynchronized tail is
+-     * discarded on restart. This does not reserve payload RAM. Flush, Fsync
+-     * and shutdown seal the group.
++     * This does not reserve payload RAM. Flush, Fsync and shutdown seal the group.
+      */
+     std::int64_t spill_wal_bytes_ = 256LL << 20;
+ 
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -357,19 +357,16 @@
+  * @param span Exact logical length of each page.
+  * @return False on any decoder error, leaving the speculative window unpublished.
+  */
+-bool ExpandGroup(
+-    Engine&                                        engine,
+-    unsigned char*                                 data,
+-    const std::array<std::size_t, kPageGroup + 1>& starts,
+-    std::size_t                                    span) {
++bool ExpandGroup(Engine& engine, unsigned char* data,
++                 const std::array<std::size_t, kPageGroup + 1>& starts, std::size_t span) {
+     /*
+      * Every stored length is at most one page. Expanding backward preserves
+      * all unread frames. A decoder must never see overlapping input and output.
+      */
+     for (std::size_t i = kPageGroup; i-- > 0;) {
+-        const auto  size        = starts[i + 1] - starts[i];
++        const auto size = starts[i + 1] - starts[i];
+         auto* const destination = data + i * span;
+-        const auto* source      = data + starts[i];
++        const auto* source = data + starts[i];
+         if (size == span) {
+             if (source != destination) {
+                 std::memmove(destination, source, span);
+@@ -411,11 +408,11 @@
+     if (!SliceRecord::Supports(span) || !ResolvePages(engine, path, version, page, ids)) {
+         return nullptr;
+     }
+-    std::array<Patches, kPageGroup>         patches;
+-    std::array<Number, kPageGroup>          depths{};
++    std::array<Patches, kPageGroup> patches;
++    std::array<Number, kPageGroup>  depths{};
+     std::array<std::size_t, kPageGroup + 1> starts{};
+-    Number                                  offset = 0;
+-    Row                                     row;
++    Number                          offset = 0;
++    Row                             row;
+     for (std::size_t i = 0; i < ids.size(); ++i) {
+         if (!ids[i] || !engine.db_.Read(Data(Table::PAYLOAD, ids[i]), row) ||
+             row.Value().size() != 40) {
+@@ -424,10 +421,10 @@
+         if (row.Int(2) < 0) {
+             depths[i] = ResolveDeltas(engine, ids[i], row, patches[i]);
+         }
+-        const auto stored  = row.Int(4);
++        const auto stored = row.Int(4);
+         const auto address = row.Int(1);
+-        if (depths[i] < 0 || row.Int(2) != span || stored <= 0 || stored > span || address < 0 ||
+-            address > engine.tail_ - stored) {
++        if (depths[i] < 0 || row.Int(2) != span || stored <= 0 || stored > span ||
++            address < 0 || address > engine.tail_ - stored) {
+             return nullptr;
+         }
+         if (stored != span) {
+@@ -445,7 +442,7 @@
+             return nullptr;
+         }
+         starts[i + 1] = starts[i] + static_cast<std::size_t>(stored);
+-        expected[i]   = row.Int(3);
++        expected[i] = row.Int(3);
+     }
+ 
+     /*
+@@ -576,10 +573,9 @@
+         bytes.size() > static_cast<std::size_t>(engine.options_.page_size_ / 8)) {
+         return false;
+     }
+-    auto&    db = engine.db_;
+-    DeltaMap delta;
+-    Number   base = 0;
+-    if (!ResolvePages(engine, path, engine.seq_, page, {&base, 1}, &delta) || !base) {
++    auto& db   = engine.db_;
++    auto  base = ResolvePage(engine, path, engine.seq_, page);
++    if (!base) {
+         return db.error_ != 0;
+     }
+     Row row;
+@@ -587,26 +583,22 @@
+         return true;
+     }
+     auto depth = Depth(row.Int(2));
+-    if (row.Int() <= 0 || row.Int() == kMax) {
+-        db.Fail(EIO);
+-        return true;
+-    }
+     if (depth >= kDeltaLimit || !row.Int(2)) {
+         return false;
+     }
+ 
+     /*
+-     * Charge the new leaf edge once. MapPage transfers the original base
+-     * reference or acquires a new one when the inherited leaf is shared.
++     * Acquire the base edge before MapPage can detach an inherited leaf. The
++     * next full replacement bounds read amplification and makes old runs reclaimable.
+      */
+     auto id     = NewId(engine);
+     auto offset = Allocate(engine, bytes);
+     if (!db.error_) {
+         auto tag = -((depth + 1) * kDeltaUnit + start);
+-        db.Put(Data(Table::PAYLOAD, id), Data(1, offset, tag, Fingerprint(bytes), bytes.size()));
++        db.Put(Data(Table::PAYLOAD, id), Data(0, offset, tag, Fingerprint(bytes), bytes.size()));
+         db.Put(Data(Table::OFFSET, offset), Data(id));
+-        db.Put(Data(Table::BASE, id), Data(base));
+-        MapPage(engine, path, page, id, false, &delta);
++        Link(engine, Data(Table::BASE, id), Table::PAYLOAD, base);
++        MapPage(engine, path, page, id, false);
+     }
+     return true;
+ }
+--- a/components/strata/fs/profile.h
++++ b/components/strata/fs/profile.h
+@@ -73,11 +73,6 @@
+     std::uint64_t wal_appends_ = 0;
+ 
+     /**
+-     * @brief Pressure batches held behind an unpublished checkpoint until a barrier.
+-     */
+-    std::uint64_t private_commits_ = 0;
+-
+-    /**
+      * @brief Sparse writes removed by newer edits and complete pages rebuilt without base reads.
+      */
+     std::uint64_t shadowed_ = 0, covered_ = 0;
+--- a/components/strata/fs/space.h
++++ b/components/strata/fs/space.h
+@@ -62,8 +62,7 @@
+     std::int64_t metadata_memory_ = 0;
+ 
+     /**
+-     * @brief LOG transactions awaiting root publication, zero for SQLite.
+-     * @details Includes private writeback batches that cannot be replayed after a restart.
++     * @brief Complete LOG WAL transactions awaiting a durable root, zero for SQLite.
+      */
+     std::int64_t wal_transactions_ = 0;
+ };
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -848,25 +848,16 @@
+         read_cache_.DetachRange(prior);
+     }
+ #endif
+-    editing_          = true;
+-    const auto parent = [](View path) { return path.substr(0, path.rfind('/')); };
+-    for (std::size_t i = 0; i < files.size(); ++i) {
+-        auto& file = files[i];
++    editing_ = true;
++    for (auto& file : files) {
+         file.IndexStream(options_.page_size_);
+         Mutate([&] {
+             auto info = file.Head();
+             if (continuing) {
+                 info.version_ = prefixVersion;
+             }
+-
+-            /*
+-             * Ordinary writeback slots retain the descriptor's live head.
+-             * Namespace changes drain these slots first. A private stream
+-             * prefix, however, has already installed a different head.
+-             */
+-            auto original = file.Head();
+-            original.size_ -= file.growth_;
+-            Publish(*this, file.path_, info, {}, continuing ? nullptr : &original);
++            info.source_ = 0;
++            Publish(*this, file.path_, info);
+             info.version_ = 0;
+             FileEdit edit(
+                 *this,
+@@ -885,13 +876,7 @@
+                 if (!borrowed_.empty()) {
+                     FlushContent(*this);
+                 }
+-
+-                /*
+-                 * Only the final sibling in this transaction needs to advance
+-                 * its ancestors. Every file still receives a distinct revision.
+-                 */
+-                if (!db_.error_ &&
+-                    (i + 1 == files.size() || parent(file.path_) != parent(files[i + 1].path_))) {
++                if (!db_.error_) {
+                     Touch(*this, file.path_);
+                 }
+             }

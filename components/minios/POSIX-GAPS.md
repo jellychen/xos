@@ -58,8 +58,8 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 | 目标 | 匹配的函数式名称 | 静态库未匹配 |
 |---|---:|---:|
-| AArch64 | 352 | 875 |
-| 其余七架构各自 | 262 | 965 |
+| AArch64 | 356 | 871 |
+| 其余七架构各自 | 271 | 956 |
 
 名称可能属于宏、内联接口、可选组或独立的 C 运行库。匹配不会验证签名、结构布局、错误码、取消点或并发行为。未匹配项也不能直接等同于缺少的必选功能。尚需按标准选项分类，验证各架构的头文件和运行行为，以及 Shell 和实用程序。未完成完整符合性认证。
 
@@ -67,11 +67,11 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 在本目录执行 `make ARCH=x86 user-sdk` 可生成目标对应的 `user/libminios-posix.a`。运行 `python3 ../../benchmark/minios/sdk-parity.py --list-missing` 逐目标构建静态库并列出缺项。加 `--strict` 时，只要八个库导出集合存在差异就返回失败。
 
-[检查脚本](../../benchmark/minios/sdk-parity.py)统计用户头文件中出现的函数名与静态库外部 T、W 符号的交集，排除 MiniOS 前缀和双下划线开头的内部名字。AArch64 匹配 384 个，ARMv6、ARMv7、ARMv7 Thumb、x86、x64、MIPS、MIPSel 各匹配 267 个，各缺 117 个。计数包含扩展，无法判断签名、宏、内联函数和错误语义是否符合标准。
+[检查脚本](../../benchmark/minios/sdk-parity.py)统计用户头文件中出现的函数名与静态库外部 T、W 符号的交集，排除 MiniOS 前缀和双下划线开头的内部名字。AArch64 匹配 388 个，ARMv6、ARMv7、ARMv7 Thumb、x86、x64、MIPS、MIPSel 各匹配 276 个，各缺 112 个。计数包含扩展，无法判断签名、宏、内联函数和错误语义是否符合标准。
 
 ### 七架构共同缺少的导出名
 
-运行 `python3 ../../benchmark/minios/sdk-parity.py --group-missing --strict` 可复测。当前严格核对返回 1。七个前台目标缺少相同的 117 个名字，分布在 20 个公开头文件。按声明所在文件列出，多个头文件同时声明的名字只计一次。这里包括系统扩展，未包含八个目标都缺少的标准接口。
+运行 `python3 ../../benchmark/minios/sdk-parity.py --group-missing --strict` 可复测。当前严格核对返回 1。七个前台目标缺少相同的 112 个名字，分布在 20 个公开头文件。按声明所在文件列出，多个头文件同时声明的名字只计一次。这里包括系统扩展，未包含八个目标都缺少的标准接口。
 
 | 头文件 | 数量 | 相对 AArch64 缺少的名字 |
 |---|---:|---|
@@ -80,7 +80,6 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | unistd.h | 17 | close_range, getentropy, getpgid, getpgrp, getsid, isatty, minios_container_fork, minios_suspend, pause, readlink, readlinkat, setpgid, setsid, symlink, symlinkat, tcgetpgrp, tcsetpgrp |
 | mqueue.h | 10 | mq_close, mq_getattr, mq_notify, mq_open, mq_receive, mq_send, mq_setattr, mq_timedreceive, mq_timedsend, mq_unlink |
 | sys/epoll.h | 6 | epoll_create, epoll_create1, epoll_ctl, epoll_pwait, epoll_pwait2, epoll_wait |
-| sys/mman.h | 6 | madvise, mlock, msync, munlock, shm_open, shm_unlink |
 | sys/resource.h | 5 | getpriority, getrlimit, prlimit, setpriority, setrlimit |
 | stdlib.h | 5 | grantpt, posix_openpt, ptsname, ptsname_r, unlockpt |
 | termios.h | 5 | tcdrain, tcflush, tcgetattr, tcgetsid, tcsetattr |
@@ -93,8 +92,34 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | sys/select.h | 2 | pselect, select |
 | fcntl.h | 2 | splice, tee |
 | sys/ioctl.h | 1 | ioctl |
+| sys/mman.h | 1 | madvise |
 | poll.h | 1 | ppoll |
 | sys/sysctl.h | 1 | sysctlbyname |
+
+### 映射截断与锁页
+
+八架构完整构建均导出 `mlock`、`munlock` 和 `msync`，并已加入[共享接口检查](../../benchmark/minios/sdk-parity.py)。七个前台目标在 sys/mman.h 中相对 AArch64 还缺 madvise。下表按照实际测到的行为记录，标准允许实现选择或没有规定的结果只作为项目回归条件。复测环境和原始数据见[映射测试记录](../../benchmark/minios/kernel-comparison.md#映射截断与锁页)。
+
+| 测试与接口 | 已验证的行为 | 尚未验证或实现 |
+|---|---|---|
+| [截断与重新映射](../../benchmark/minios/thread-truncate.cc)涉及 [ftruncate](https://pubs.opengroup.org/onlinepubs/9799919799/functions/ftruncate.html)、mmap、shm_open | 零长度对象可先保留地址。截短移除的整页不可读写，重新扩展后读取零。父子进程的共享与私有映射均失效。每轮用 waitpid 核对五次 SIGBUS 和一次 PROT_NONE 引发的 SIGSEGV。覆盖 O_TRUNC、尾页清零、文件位置、失败回滚和两个线程交替读写 | 七个前台目标仅核对默认终止，尚缺用户信号处理器及 siginfo_t。屏障安排访问次序，不能覆盖无同步的并发访问与截断 |
+| [锁页和解除](../../benchmark/minios/thread-residency.cc)涉及 [mlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mlock.html) 和 [munlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/munlock.html) | 非对齐范围覆盖首尾页，重复锁页后一次解除生效。保护变更保留锁，fork 不继承锁，解除映射后锁不残留。跨空洞失败不改变已映射部分的锁，整页超出对象的锁定请求返回 EAGAIN | 七个前台目标的映射常驻内存，锁只跟踪进程虚拟页。尚缺 mlockall、munlockall 和跨架构锁页额度一致性验证 |
+| [同步与重启](../../benchmark/minios/mapping-writeback.cc)涉及 [msync](https://pubs.opengroup.org/onlinepubs/9799919799/functions/msync.html) | 原生接口校验地址、同步模式、未知标志和映射空洞。MS_INVALIDATE 遇到本进程锁定的目标虚拟页返回 EBUSY。AArch64 单核与四核 8 MiB 测到异步写回共享数据，重启后读回，私有修改未进入磁盘 | 共享视图使用同一缓存页。未验证外部修改后的缓存失效、异步持久化故障和所有信号中断情形。其他七架构未测磁盘写回 |
+
+16 个进程和线程程序在 22 种配置上各运行三次，合计通过 1056/1056 次。另一次并行回归中，截断专项在 MIPSel 八核触发一次看门狗，首轮通过 439/440 次。保留原限时的独立重跑通过 100/100 次，随后八架构重跑通过 440/440 次。超时原因待查。锁页专项通过 440/440 次，仅禁用具名共享和关闭所有可选分组时各通过 44/44 次。
+
+### 跨进程共享内存
+
+完整构建在八个架构上均有匿名共享映射和具名共享内存。ARMv6 验证单核，其余七个目标验证单核、四核、八核，均使用 8 MiB RAM。[匿名映射](../../benchmark/minios/thread-shared.cc)和[具名对象](../../benchmark/minios/thread-named.cc)各运行 440 次。参见[运行记录](../../benchmark/minios/kernel-comparison.md#跨进程共享内存)和 [C17 函数签名](../../benchmark/minios/thread-headers.h)。
+
+| 标准接口 | 已验证的行为 | 仍未覆盖的范围 |
+|---|---|---|
+| [mmap](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mmap.html)、munmap、mprotect | 共享匿名页经 fork 保持别名，父进程只读不影响子进程写入。部分解除、重新申请、原对象最后引用回收。只读描述符不能建立可写共享映射，权限升级返回 EACCES | 七个前台目标仍用 128 KiB 用户窗口，不支持普通文件映射。已验证截断后整页失效和默认终止，尚缺可捕获的信号处理及全部截断竞争测试 |
+| [shm_open](https://pubs.opengroup.org/onlinepubs/9799919799/functions/shm_open.html)、[shm_unlink](https://pubs.opengroup.org/onlinepubs/9799919799/functions/shm_unlink.html) | 新对象长度为零，FD_CLOEXEC、独占创建、名称隔离、跨页读写、按偏移重开、关闭后保留映射、删除名称后重建不串数据。描述符满时创建及截断均不生效，前台物理页耗尽回滚后还能扩展 | 名称采用斜杠开头的单分量，含终止符最多 64 字节。未验证全部并发创建与删除交错、所有截断边界及权限组合 |
+| [互斥锁共享属性](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutexattr_getpshared.html)、[条件变量共享属性](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_condattr_getpshared.html) | getpshared 和 setpshared 共四个接口。默认私有，设置共享不改变互斥锁类型或条件时钟。无效值返回 EINVAL，原值和 errno 不变。父子进程使用单调时钟通知与广播，超时返回前重新持锁 | 未完成持锁进程异常退出恢复、优先级协议、跨进程取消及所有时钟边界验证 |
+| 共享读写锁、屏障与 [sem_init](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_init.html) | 写锁与读锁互斥、父子进程屏障、匿名页信号量、同一具名对象在不同虚拟地址的双向信号量唤醒 | 共享内存中的无名信号量与 sem_open 的具名信号量分别验收。后者在七个前台目标仍缺失 |
+
+`io.named_memory` 控制具名对象。关闭后八架构各少 shm_open 和 shm_unlink 两个导出，重新启用恢复原集合。仅关闭具名对象、关闭全部可选分组后，匿名共享用例分别通过 44 次。全裁剪 AArch64 使用临时测试镜像直接加载该程序，未验证 Shell。旧版平铺和分组配置若无此字段，默认开启，仍受 io 分组总开关控制。
 
 ### 私有映射与用户堆
 
@@ -102,7 +127,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 | 接口 | 已验证的行为 | 尚有限制 |
 |---|---|---|
-| mmap、munmap、mprotect | 匿名私有页清零、非整页长度、部分解除、跨空洞回滚、只读及不可访问页、子进程越权读写终止、父进程恢复、内核拷贝失败保留管道数据 | 前台窗口 32 页，每页 4096 字节。代码、数据和带保护页的栈占用其中一部分。映射立即取得物理页，地址提示可忽略。仅接受无权限、只读、读写。缺共享和文件映射、按需提交、固定地址及任意可执行权限 |
+| mmap、munmap、mprotect | 匿名私有页清零、非整页长度、部分解除、跨空洞回滚、只读及不可访问页、子进程越权读写终止、父进程恢复、内核拷贝失败保留管道数据 | 前台窗口 32 页，每页 4096 字节。代码、数据和带保护页的栈占用其中一部分。映射立即取得物理页，地址提示可忽略。仅接受无权限、只读、读写。缺普通文件映射、按需提交、固定地址及任意可执行权限 |
 | malloc、free、calloc、realloc、aligned_alloc、posix_memalign | 溢出、清零、扩容失败保留旧值、跨线程释放、工作线程退出后保留活动对象、对齐、错误码 | 线程缓存和栈竞争同一前台窗口。虚拟连续区耗尽时返回 ENOMEM。未系统验证所有边界尺寸及异步取消 |
 | strdup、strndup、setenv、putenv、unsetenv、clearenv | 长度截断、借用和复制、覆盖控制、非法键、派生隔离。七个前台目标另验耗尽时保留原值 | 环境并发修改需应用同步。执行新程序时仍受启动参数总量和单项长度限制 |
 | getaddrinfo、freeaddrinfo、getnameinfo、gai_strerror | 本机名、数字地址、IPv4 映射、IPv6 数字作用域、服务、短缓冲区及错误结果 | 七个前台目标仅有本地数据库，无外部 DNS 或套接字收发。未逐项验证所有标志组合 |
@@ -187,7 +212,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 ### 无名信号量与公开限值
 
-完整构建中八个目标均可链接 sem_init、sem_destroy、sem_wait、sem_trywait、sem_post、sem_getvalue、sem_timedwait 和 sem_clockwait。七个前台目标仅支持进程私有信号量。详见[逐次数据](../../benchmark/minios/kernel-comparison.md#无名信号量与公开限值)。
+完整构建中八个目标均可链接 sem_init、sem_destroy、sem_wait、sem_trywait、sem_post、sem_getvalue、sem_timedwait 和 sem_clockwait。进程共享对象须放在共享映射中，验证范围见[跨进程共享内存](#跨进程共享内存)。详见[逐次数据](../../benchmark/minios/kernel-comparison.md#无名信号量与公开限值)。
 
 | 核对依据 | 实测范围 |
 |---|---|
@@ -196,7 +221,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | [并发程序](../../benchmark/minios/thread-sem.cc) | 每轮先发一个令牌并核对成功次数，再发三个。四个工作线程重复八轮，检查负载可见性、返回值、errno、最终计数和回收 |
 | [limits.h](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/limits.h.html)与[头文件检查](../../benchmark/minios/thread-headers.h) | C17 编译核对整数范围、线程与信号量限值、向量容量、原生 sem_t 大小及 13 个函数签名。C++20 运行核对 sysconf(_SC_SEM_VALUE_MAX) 与 SEM_VALUE_MAX 一致 |
 
-七个前台目标对进程共享初始化返回 ENOTSUP，仍缺有名信号量，取消已覆盖私有等待和令牌保留。32 位目标会唤醒所有竞争者重新争用令牌，尚未验证优先级唤醒、异步信号处理及全部中断路径。limits.h 仍缺完整的系统与路径相关限值，不能据此声明标准符合性。
+七个前台目标仍缺有名信号量。取消已覆盖私有等待和令牌保留。32 位目标会唤醒所有竞争者重新争用令牌，尚未验证优先级唤醒、异步信号处理及全部中断路径。limits.h 仍缺完整的系统与路径相关限值，不能据此声明标准符合性。
 
 ### 线程特定数据与系统配置
 
@@ -222,7 +247,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | [读写锁](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_rwlock_rdlock.html)和[屏障](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_barrier_wait.html) | 持读锁时尝试写锁失败。四线程六轮校验写入总数，十二次屏障各选出一个串行线程 |
 | 一次初始化与清理 | 首次初始化调用 pthread_exit，后续四个调用者只完成一次初始化并观察相同数据，各自退出时执行清理回调 |
 
-[测试程序](../../benchmark/minios/thread-sync.cc)和[逐次数据](../../benchmark/minios/kernel-comparison.md#八架构线程同步)覆盖 22 种配置。前台用例另检查等待值失配、未对齐地址、空地址和无等待者的唤醒，并验证设置共享属性失败后仍保留私有模式。未验证全部属性组合、取消点、公平性或优先级协议。七个前台目标的读写锁与屏障共享属性返回 ENOTSUP。正值绝对期限的覆盖范围见[时钟与阻塞期限](#时钟与阻塞期限)。32 位屏障最多接受 65535 个参与者，实际并发量还受栈窗口限制。进程内全部线程阻塞且没有定时或输入唤醒来源时，前台程序以 124 结束。以上限制仍保留在兼容性缺口中。
+[测试程序](../../benchmark/minios/thread-sync.cc)和[逐次数据](../../benchmark/minios/kernel-comparison.md#八架构线程同步)覆盖 22 种配置。前台用例另检查等待值失配、未对齐地址、空地址和无等待者的唤醒。八架构验证读写锁与屏障能设置共享属性，非法值返回 EINVAL 且保留原设置。未验证全部属性组合、取消点、公平性或优先级协议。正值绝对期限的覆盖范围见[时钟与阻塞期限](#时钟与阻塞期限)。32 位屏障最多接受 65535 个参与者，实际并发量还受栈窗口限制。进程内全部线程阻塞且没有定时或输入唤醒来源时，前台程序以 124 结束。以上限制仍保留在兼容性缺口中。
 
 ### 线程生命周期与属性
 
@@ -288,7 +313,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 |---|---|
 | 线程 | 兼容 ABI 的取消语义、读写锁的实时优先级排序、异步取消时一次初始化的完整性验证 |
 | 进程与资源 | 参数和环境各限 12 项，脚本回退仅支持现有 Shell 子集。16 类限制已验证跨进程交换。转储只含寄存器，驻留集按映射计数。尚缺 mlockall、阻塞式 F_SETLKW、非 SEEK_SET 区间和用户或进程组优先级选择器。NPROC 和消息队列按进程计费 |
-| IPC | mq_notify 尚缺 SIGEV_THREAD。共享内存使用可写卷的容量额度。有名 IPC 尚无多用户权限检查 |
+| IPC | mq_notify 尚缺 SIGEV_THREAD。AArch64 具名共享内存受可写卷容量限制，七个前台目标受内核页池与用户窗口限制。有名 IPC 尚无多用户权限检查 |
 | 网络 | IPv6 DNS 服务器传输、跨响应 CNAME 追查、AI_ADDRCONFIG、完整服务和协议数据库、接口名作用域、本地域名配置、Unix 域地址的 getnameinfo、Unix 域抽象地址与路径数据报、凭据、本地套接字作为 SCM_RIGHTS 附件、网络辅助控制消息、套接字接收低水位、通用 IPv6 路由及 IPv6 TCP 回环 |
 | 运行库 | 进程环境并发修改需要应用同步。setlocale、完整区域设置及多字节字符处理 |
 

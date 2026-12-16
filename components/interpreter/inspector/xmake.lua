@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("inspector")
+end
+
 local build = XOS_INTERPRETER_TARGET
 local http_sdk = build.civetweb
 local inspector_headers = build.inspector_headers
@@ -6,7 +10,7 @@ if build.inspector and not http_sdk then
     add_requires("civetweb v1.15", {system = false})
 end
 
-target("interpreter_inspector")
+target("inspector")
     add_files("system-support.cc")
     add_defines("XOS_INTERPRETER_HAS_INSPECTOR=" .. (build.inspector and "1" or "0"), {public = true})
     add_headerfiles("(system-support.h)", {prefixdir = "components/interpreter/inspector"})

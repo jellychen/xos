@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_seal")
+    set_project("seal")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
     includes("../crypto/options.lua")
@@ -20,15 +20,14 @@ if not XOS_CRYPTO_NATIVE or not CRYPTO_ALGORITHMS.hash or not CRYPTO_ALGORITHMS.
 end
 
 target("seal")
-    set_kind("static")
-    set_basename("xos_seal")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
     set_exceptions("cxx")
     add_deps("crypto", {public = true})
     add_includedirs("..", {public = true})
     add_headerfiles("(seal.h)", "(signed-string.h)", {prefixdir = "seal"})
     add_files("seal.cc", "file.cc", "signed-string.cc")
-    if not standalone and not has_config("seal_only") and XOS_COMPONENTS and
+    if not standalone and not has_config("seal_only") and not has_config("hardware_code_only") and XOS_COMPONENTS and
         XOS_COMPONENTS.common and get_config("common") ~= false then
         add_deps("common")
     else

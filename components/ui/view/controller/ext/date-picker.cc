@@ -11,7 +11,7 @@
 #include "i18n/localization-manager.h"
 #include "renderer/control-glyph.h"
 #include "renderer/paint-border-style.h"
-#include "view/container/popup.h"
+#include "view/interaction/popup.h"
 
 #include "include/core/SkCanvas.h"
 

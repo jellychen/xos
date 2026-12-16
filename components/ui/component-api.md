@@ -94,6 +94,32 @@ TreeView 的其他语义事件包括节点数据的 `nodes-changed`、`node-enab
 
 专属通知的覆盖范围取决于组件。RichEditor 发出选区变化事件，基础 TextField 的选区变化钩子目前留给派生类。ImageView 和 SvgView 提供同步加载结果。部分 setter 有意静默，例如 CheckBox::SetChecked 更新状态，用户改变勾选时才发出 checked-changed，双向绑定可以据此避免反馈循环。注册表支持列举标签，当前公开 API 尚不能枚举一个组件的全部属性、事件名和载荷类型。上表列出常用入口，精确参数和返回值以对应头文件为准。
 
+## 折叠面板与像素对齐
+
+C++ 页面可用 `UI::SlidingPane` 在水平布局中折叠侧栏。外层控制可见宽度，内层保持展开时的尺寸，文字和图像在动画中保持原有排版。父容器需要在动画期间留在视图树中。
+
+```cpp
+auto pane = std::make_shared<UI::SlidingPane>(240, true);
+row->AddChild(pane);
+
+auto body = std::make_shared<UI::ElementGroup>();
+body->SetSize("240", "100%");
+body->SetAttribute("position", "absolute");
+body->SetAttribute("top", "0");
+body->SetAttribute("right", "0");
+pane->AddChild(body);
+
+pane->Show(expanded, allowMotion);
+```
+
+左栏内层锚定右边，右栏内层锚定左边。用户中途反向操作时可再次调用 `Show`，动画从当前边缘继续。启用减少动态效果时传入 `false` 作为第二个参数。临时隐藏面板可调用 `SetAvailable(false)`，恢复可用性时保留用户的展开偏好。整个页面重建时，对相同展开宽度的新面板调用 `Resume(*oldPane)` 可接续动画。
+
+`SetOnExtentChanged` 提供布局实际使用的宽度。需要同步其他控件时共享这个值，避免分别取整。`SetOnPresentationChanged` 用于展开前准备内容和完全收起后释放内容。回调中请弱引用宿主，防止互相持有。
+
+`UI::Hairline(color, vertical, dashed)` 在一个逻辑单位的布局槽内绘制一个物理像素的分隔线。水平线设置宽度，竖线设置高度。最后两个参数默认均为 `false`。
+
+`xmake build ui_motion_tests` 和 `xmake run ui_motion_tests` 验证不同刷新率、额外绘制、反向切换、缩放比例和分隔线。
+
 ## 原生窗口与弹层
 
 | 服务 | 打开与控制 | XML 如何参与 |

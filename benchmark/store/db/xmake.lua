@@ -1,6 +1,6 @@
 if not XOS_STORE_DB_BUILD.native then
     includes("../support.lua")
-    xos_store_support_test(XOS_STORE_DB_BUILD, "store_db", path.join(os.scriptdir(), ".."))
+    xos_store_support_test(XOS_STORE_DB_BUILD, "store_db", "db", path.join(os.scriptdir(), ".."))
     return
 end
 
@@ -9,7 +9,7 @@ target("store_db_tests")
     set_default(false)
     set_languages("cxx20")
     set_exceptions("cxx")
-    add_deps("store_db")
+    add_deps("db")
     add_files("db-tests.cc", "orm-tests.cc")
     if is_plat("android") then
         set_runtimes("c++_shared")
@@ -24,7 +24,7 @@ target("store_db_example")
     set_default(false)
     set_languages("cxx20")
     set_exceptions("cxx")
-    add_deps("store_db")
+    add_deps("db")
     add_files("db-example.cc")
     if is_plat("android") then
         set_runtimes("c++_shared")
@@ -37,7 +37,7 @@ if is_plat("macosx", "linux", "bsd", "windows", "mingw") then
         set_default(false)
         set_languages("cxx20")
         set_exceptions("cxx")
-        add_deps("store_db")
+        add_deps("db")
         add_files("db-bench.cc")
     target_end()
 
@@ -46,7 +46,7 @@ if is_plat("macosx", "linux", "bsd", "windows", "mingw") then
         set_default(false)
         set_languages("cxx20")
         set_exceptions("cxx")
-        add_deps("store_db")
+        add_deps("db")
         add_files("db-workload-bench.cc")
     target_end()
 end

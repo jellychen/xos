@@ -1,22 +1,22 @@
 # 系统操作后端
 
-`platform_backend` 是独立的 C++20 系统操作库。宿主链接这个目标，包含 `<platform/adapter.h>`，再调用 `XOS::Platform::CreateBackend()`。用 `System()` 读取运行时标识，用 `Query(...)` 判断当前设备、权限和会话支持的操作。没有实现的操作返回 `ErrorCode::UNSUPPORTED`，对应能力为 `Availability::UNSUPPORTED`。共享后端的系统可以有不同的设备能力。
+`platform` 是独立的 C++20 系统操作库。宿主链接这个目标，包含 `<platform/adapter.h>`，再调用 `XOS::Platform::CreateBackend()`。用 `System()` 读取运行时标识，用 `Query(...)` 判断当前设备、权限和会话支持的操作。没有实现的操作返回 `ErrorCode::UNSUPPORTED`，对应能力为 `Availability::UNSUPPORTED`。共享后端的系统可以有不同的设备能力。
 
 ```lua
-add_deps("platform_backend")
+add_deps("platform")
 ```
 
-原生后端依赖 Common，静态 SDK 会包含所需的 Common 库。Unix 后备、Emscripten、WASI 与 Generic 独立构建只编入路径和 UTF-8 校验代码，无需安装 Abseil。使用 xmake 的 `add_deps("platform_backend")` 或下文的 CMake 导入目标可传递依赖。
+原生后端依赖 Common，静态 SDK 会包含所需的 Common 库。Unix 后备、Emscripten、WASI 与 Generic 独立构建只编入路径和 UTF-8 校验代码，无需安装 Abseil。使用 xmake 的 `add_deps("platform")` 或下文的 CMake 导入目标可传递依赖。
 
 从仓库根目录可以单独构建并安装平台模块。
 
 ```sh
 xmake f -P components/platform -m release
-xmake build -P components/platform platform_backend
-xmake install -P components/platform -o /path/to/sdk platform_backend
+xmake build -P components/platform platform
+xmake install -P components/platform -o /path/to/sdk platform
 ```
 
-独立 CMake 项目可以通过 `find_package(NXRPlatform 0.1 CONFIG REQUIRED)` 导入 SDK，再链接 `NXR::platform_backend`。将安装前缀加入 `CMAKE_PREFIX_PATH`。导入目标会传递 C++20 和该构建所需的系统库及框架。附带 Common 静态库的构建还会加载 Abseil。启用了 Linux 托盘的 SDK 通过 `pkg-config` 查找构建时选用的 GIO 组件。
+独立 CMake 项目可以通过 `find_package(NXRPlatform 0.1 CONFIG REQUIRED)` 导入 SDK，再链接 `NXR::platform`。将安装前缀加入 `CMAKE_PREFIX_PATH`。导入目标会传递 C++20 和该构建所需的系统库及框架。附带 Common 静态库的构建还会加载 Abseil。启用了 Linux 托盘的 SDK 通过 `pkg-config` 查找构建时选用的 GIO 组件。
 
 ```cpp
 #include <platform/adapter.h>
@@ -186,14 +186,14 @@ if (const auto* error = std::get_if<XOS::Platform::Error>(&instance)) {
 
 ## 移动端宿主
 
-Android 把后端构建为 `libplatform_backend.so`。安装后的 `share/nxr/platform/android-host` 包含宿主 Gradle 库、manifest 和 R8 规则。该库注册启动组件来加载原生库并保存应用上下文。业务 C++ 通过 `CreateBackend()` 调用共享库公开的适配器接口。
+Android 把后端构建为 `libplatform.so`。安装后的 `share/nxr/platform/android-host` 包含宿主 Gradle 库、manifest 和 R8 规则。该库注册启动组件来加载原生库并保存应用上下文。业务 C++ 通过 `CreateBackend()` 调用共享库公开的适配器接口。
 
 配置发行构建时指定共享 C++ 运行库。将 `arm64-v8a` 替换为宿主需要打包的 ABI。
 
 ```sh
 xmake f -P components/platform -p android -a arm64-v8a --ndk=/path/to/ndk --runtimes=c++_shared -m release
-xmake build -P components/platform platform_backend
-xmake install -P components/platform -o /path/to/android-sdk platform_backend
+xmake build -P components/platform platform
+xmake install -P components/platform -o /path/to/android-sdk platform
 ```
 
 在宿主项目的 `settings.gradle.kts` 加入模块路径，并在应用的 `build.gradle.kts` 依赖该模块。使用宿主配置的 Android Gradle 插件版本。
@@ -209,7 +209,7 @@ dependencies {
 }
 ```
 
-宿主应用按 ABI 打包 xmake 构建的 `libplatform_backend.so` 和同一套 NDK 的 `libc++_shared.so`。宿主其他链接该库的 native 目标也使用 `c++_shared`。打开网页和设置时，宿主应用应处于可见状态。Android 的临时目录使用私有缓存目录。
+宿主应用按 ABI 打包 xmake 构建的 `libplatform.so` 和同一套 NDK 的 `libc++_shared.so`。宿主其他链接该库的 native 目标也使用 `c++_shared`。打开网页和设置时，宿主应用应处于可见状态。Android 的临时目录使用私有缓存目录。
 
 iPhone 和 iPad 共享 iOS 后端和设备 SDK，`System()` 在两者上均返回 `OperatingSystem::IOS`。iOS、iPadOS 和 visionOS 的网页和本应用设置入口在应用活跃时由后端提交给系统。从后台线程调用时，后端会把请求投递到主线程。基础信息和沙盒目录可通过默认工厂查询。
 
@@ -225,11 +225,11 @@ watchOS、tvOS 和 visionOS 分别使用其 Xcode SDK 构建。以下命令面�
 
 ```sh
 xmake f -P components/platform -p watchos -a arm64_32 --appledev=watchtv --target_minver=9.0 -m release
-xmake build -P components/platform platform_backend
+xmake build -P components/platform platform
 xmake f -P components/platform -p applexros -a arm64 --target_minver=1.0 -m release
-xmake build -P components/platform platform_backend
+xmake build -P components/platform platform
 xmake f -P components/platform -p appletvos -a arm64 --appledev=appletv --target_minver=15.0 -m release
-xmake build -P components/platform platform_backend
+xmake build -P components/platform platform
 ```
 
 Garmin Connect IQ、Fitbit OS 等使用各自应用运行时的设备需要独立宿主。当前的 C++ 静态库无法直接部署到这些运行时。Tizen 穿戴设备尚无专用后端。
@@ -469,7 +469,7 @@ auto item = system->AddTrayItem(tray, [](const TrayEvent& event) {
 
 ```sh
 xmake f -P components/platform -p harmony -a arm64-v8a --toolchain=hdk --sdk=/path/to/harmony/native
-xmake build -P components/platform platform_backend
+xmake build -P components/platform platform
 ```
 
 如果 SDK 将 libc++ 头文件放在 `native/llvm/include/libcxx-ohos/include/c++/v1` 且编译器无法自动找到该目录，可在配置时通过 `--cxflags` 添加对应的 `-isystem` 搜索路径。
@@ -478,7 +478,7 @@ xmake build -P components/platform platform_backend
 
 本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 蓝牙状态、电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙原生通知与开关确认通过 [ArkTS 宿主](#蓝牙) 接入。Wi‑Fi、屏幕亮度、日历与提醒当前返回 `UNSUPPORTED`。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
 
-鸿蒙桌面快捷方式需要 Stage 模型宿主接入一次。SDK 安装后的 `share/nxr/platform/harmonyos-host/desktop-shortcuts.ets` 提供 `CreateDesktopShortcutHandler`，由前台 `UIAbility` 传入上下文、沙盒内不超过 100 KB 的 PNG 或 WebP 图标路径和最终结果回调。应用已有的 Node-API 模块链接同一个 `NXR::platform_backend`，使用 `<platform/backend/impls/harmonyos/host/desktop-shortcut-binding.h>` 中的 `BindHarmonyDesktopShortcuts` 暴露绑定入口，并传入 ArkTS 处理函数和 `SupportsDesktopShortcutLookup()` 的结果。ArkTS 宿主使用 API 24 或以上 SDK 编译，按运行时实际功能查询。传入工厂返回的 `null` 表示设备不支持，Ability 离开前台时传入 `undefined` 解除绑定。业务层仍调用统一的 `CreateDesktopShortcut()` 和 `HasDesktopShortcut()`。宿主创建回调收到 AppGallery Kit 的最终结果码，零表示系统确认已添加。 [HarmonyOS AppGallery Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
+鸿蒙桌面快捷方式需要 Stage 模型宿主接入一次。SDK 安装后的 `share/nxr/platform/harmonyos-host/desktop-shortcuts.ets` 提供 `CreateDesktopShortcutHandler`，由前台 `UIAbility` 传入上下文、沙盒内不超过 100 KB 的 PNG 或 WebP 图标路径和最终结果回调。应用已有的 Node-API 模块链接同一个 `NXR::platform`，使用 `<platform/backend/impls/harmonyos/host/desktop-shortcut-binding.h>` 中的 `BindHarmonyDesktopShortcuts` 暴露绑定入口，并传入 ArkTS 处理函数和 `SupportsDesktopShortcutLookup()` 的结果。ArkTS 宿主使用 API 24 或以上 SDK 编译，按运行时实际功能查询。传入工厂返回的 `null` 表示设备不支持，Ability 离开前台时传入 `undefined` 解除绑定。业务层仍调用统一的 `CreateDesktopShortcut()` 和 `HasDesktopShortcut()`。宿主创建回调收到 AppGallery Kit 的最终结果码，零表示系统确认已添加。 [HarmonyOS AppGallery Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
 
 ## 验证
 

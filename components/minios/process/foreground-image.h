@@ -11,6 +11,8 @@
 
 namespace XOS::MiniOS::Detail {
 
+struct ForegroundMemoryView;
+
 /**
  * @brief Describes a live or unpublished image. The initial program may borrow static frames.
  */
@@ -26,14 +28,31 @@ struct ForegroundImage {
     bool writable_[kForegroundPageCount];
 
     /**
-     * @brief User-created private mappings eligible for protection changes and removal.
+     * @brief One non-inherited residency guarantee per virtual page, including program data.
      */
-    bool anonymous_[kForegroundPageCount];
+    uint32_t locked_;
+
+    /**
+     * @brief User-created mappings eligible for protection changes and removal.
+     */
+    bool mapped_[kForegroundPageCount];
+
+    /**
+     * @brief Shared views opened read-only cannot acquire write access via mprotect.
+     */
+    bool read_only_[kForegroundPageCount];
 
     /**
      * @brief Shared frame owner, null for private mappings and program storage.
      */
     ForegroundSharedPage* shared_[kForegroundPageCount];
+
+#if MINIOS_MODULE_named_memory
+    /**
+     * @brief Named backing reservations survive removal of their physical frames.
+     */
+    ForegroundMemoryView* views_[kForegroundPageCount];
+#endif
 
     /**
      * @brief Retained frames with no user translation while protection is disabled.

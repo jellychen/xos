@@ -1,0 +1,6 @@
+Incomplete decision comparison due to LayerFS errors
+320 comparisons, 0 different, 20 upstream errors with unchanged destination
+replay exit 3
+SQLite branch tests passed
+Per-request WAL tests passed
+Removed temporary test build.

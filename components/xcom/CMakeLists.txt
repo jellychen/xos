@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(XCOM LANGUAGES CXX)
+project(xcom LANGUAGES CXX)
 
 add_library(xcom_sdk INTERFACE)
 add_library(XCOM::sdk ALIAS xcom_sdk)

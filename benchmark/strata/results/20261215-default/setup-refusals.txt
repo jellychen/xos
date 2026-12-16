@@ -1,0 +1,20 @@
+paired
+
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+
+supplement
+
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+
+points-recheck
+
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+
+boundaries
+
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}
+store.create {"refused":{"error":"Failed","message":"the Store could not be made: the Store refused it: seal allocation extent transfer: EPERM: Operation not permitted"}}

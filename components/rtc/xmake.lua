@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("rtc")
+end
+
 if not XOS_RTC_TARGET.stub then
     includes("webrtc-package.lua")
 end

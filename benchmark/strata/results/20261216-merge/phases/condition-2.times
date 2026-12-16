@@ -1,0 +1,6 @@
+phase native 1 foreground_ms=358.131 last_start_ms=0.506 after_work_ms=0.280 lane_mean_ms=338.909
+phase grouped 1 foreground_ms=150.061 last_start_ms=0.678 after_work_ms=0.173 lane_mean_ms=147.413
+phase grouped 2 foreground_ms=144.838 last_start_ms=0.723 after_work_ms=0.155 lane_mean_ms=142.145
+phase native 2 foreground_ms=359.199 last_start_ms=0.878 after_work_ms=0.282 lane_mean_ms=347.208
+phase native 3 foreground_ms=362.857 last_start_ms=0.484 after_work_ms=0.329 lane_mean_ms=343.165
+phase grouped 3 foreground_ms=145.775 last_start_ms=0.613 after_work_ms=0.176 lane_mean_ms=143.196

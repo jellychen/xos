@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("printer-slicer")
+end
+
 option("printer_slicer_glm_include")
     set_showmenu(true)
     set_description("Use an installed GLM include directory for printer-slicer")

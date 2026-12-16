@@ -45,6 +45,7 @@ inline constexpr char kStatusNotifierXml[] = R"NXRSNI(
     <property name="WindowId" type="u" access="read"/>
     <property name="IconThemePath" type="s" access="read"/>
     <property name="IconName" type="s" access="read"/>
+    <signal name="NewIcon"/>
     <property name="IconPixmap" type="a(iiay)" access="read"/>
     <property name="OverlayIconName" type="s" access="read"/>
     <property name="OverlayIconPixmap" type="a(iiay)" access="read"/>

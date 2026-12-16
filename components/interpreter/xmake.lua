@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("interpreter")
+end
+
 local build = XOS_INTERPRETER_TARGET
 local sdk = build.sdk
 local node_include = build.node_include
@@ -108,7 +112,7 @@ if build.quickjs and is_plat("windows", "macosx", "linux") then
             set_exceptions("cxx")
             add_files("quickjs/tools/" .. operation .. ".cc")
             if operation == "run" and XOS_COMPONENTS["interpreter-binding"] then
-                add_deps("interpreter_binding")
+                add_deps("interpreter-binding")
                 add_defines("XOS_QJS_TOOL_BINDINGS")
             else
                 add_deps("interpreter")

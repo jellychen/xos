@@ -6,6 +6,7 @@
 #include "metal-renderer.h"
 
 #include "appkit-window.h"
+#include "appkit-shared-raster.h"
 #if defined(XOS_UI_HAS_VIDEO)
 #include "video/metal-video-importer.h"
 #endif
@@ -18,6 +19,7 @@
 #include "include/gpu/ganesh/mtl/GrMtlDirectContext.h"
 
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
 #import <QuartzCore/CATransaction.h>
 #import <dispatch/dispatch.h>
 
@@ -118,6 +120,107 @@ void MetalRenderer::UpdateGeometry(WindowMetrics metrics, CGRect bounds) noexcep
 }
 
 /**
+ * @brief One acquisition in flight. Only the UI thread updates pending_. The semaphore
+ * publishes the drawable from the pool worker before the UI thread reads or clears it.
+ */
+struct MetalRenderer::DrawableRequest {
+    dispatch_semaphore_t ready_ = dispatch_semaphore_create(0);
+    id<CAMetalDrawable> drawable_ = nil;
+    bool pending_ = false;
+};
+
+/**
+ * @brief Bound AppKit's wait for a busy drawable pool.
+ * @details A resize may hold a transaction that releases a previous drawable. Waiting
+ * for nextDrawable on that same thread can stall input until the Metal timeout. The
+ * worker retains only the layer and request, even when the window closes mid-acquire.
+ * @param metrics Pixel dimensions expected by the current frame.
+ * @return Available drawable or nil to let the native transaction complete first.
+ */
+id<CAMetalDrawable> MetalRenderer::NextDrawable(WindowMetrics metrics) {
+    if (!request_) {
+        // The first acquisition has no in-flight drawable and precedes window visibility.
+        request_ = std::make_shared<DrawableRequest>();
+        return [layer_ nextDrawable];
+    }
+    // If the previous tick timed out, its result can already be the wrong size.
+    // Discard it and permit one fresh request within the same UI time budget.
+    const bool retry = request_->pending_;
+    const auto deadline = dispatch_time(DISPATCH_TIME_NOW, (retry ? 4 : 3) * NSEC_PER_MSEC);
+    for (unsigned attempt = 0; attempt < (retry ? 2u : 1u); ++attempt) {
+        if (!request_->pending_) {
+            request_->pending_ = true;
+            const auto slot = request_;
+            CAMetalLayer* layer = layer_;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+              @autoreleasepool {
+                  slot->drawable_ = [layer nextDrawable];
+                  dispatch_semaphore_signal(slot->ready_);
+              }
+            });
+        }
+        if (dispatch_semaphore_wait(request_->ready_, deadline)) {
+            return nil;
+        }
+        request_->pending_ = false;
+        id<CAMetalDrawable> drawable = request_->drawable_;
+        request_->drawable_ = nil;
+        if (drawable && drawable.texture.width == static_cast<NSUInteger>(metrics.pixel_width_) &&
+            drawable.texture.height == static_cast<NSUInteger>(metrics.pixel_height_)) {
+            return drawable;
+        }
+    }
+    return nil;
+}
+
+/**
+ * @brief Back a size-changing frame with its own storage. Reconfiguring a visible
+ * CAMetalLayer can invalidate the front drawable before its replacement is ready.
+ * @param metrics Physical target dimensions.
+ * @return A Metal render target whose storage Core Animation can retain.
+ */
+id<MTLTexture> MetalRenderer::ResizeTexture(WindowMetrics metrics) const {
+    auto storage = CreateDisplaySurface(metrics.pixel_width_, metrics.pixel_height_, false);
+    if (!storage) {
+        return nil;
+    }
+    auto format = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:layer_.pixelFormat
+                                                                   width:metrics.pixel_width_
+                                                                  height:metrics.pixel_height_
+                                                               mipmapped:NO];
+    format.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    format.storageMode = MTLStorageModeShared;
+    auto texture = [layer_.device newTextureWithDescriptor:format iosurface:storage plane:0];
+    CFRelease(storage);
+    return texture;
+}
+
+/**
+ * @brief Pair completed GPU pixels and AppKit's new window frame in one transaction.
+ * @param commands Fence queued after Skia's rendering commands on the same queue.
+ * @return True when the compositor has taken ownership of the new frame.
+ */
+bool MetalRenderer::PresentResize(id<MTLCommandBuffer> commands) {
+    const auto ready = dispatch_semaphore_create(0);
+    [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+      dispatch_semaphore_signal(ready);
+    }];
+    [commands commit];
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC))) {
+        return false;
+    }
+    if (commands.status != MTLCommandBufferStatusCompleted) {
+        Invalidate();
+        return false;
+    }
+    auto parent = layer_.superlayer;
+    parent.contentsScale = layer_.contentsScale;
+    parent.contents = (__bridge id)resize_texture_.iosurface;
+    layer_.hidden = YES;
+    return true;
+}
+
+/**
  * @brief Acquire an attachment of the current backing dimensions for Ganesh.
  * @param metrics Current client geometry in physical pixels.
  * @param bounds Current AppKit content bounds in logical coordinates.
@@ -129,14 +232,18 @@ sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds, bo
         return nullptr;
     }
     UpdateGeometry(metrics, bounds);
-    if (layer_.presentsWithTransaction != synchronize) {
-        layer_.presentsWithTransaction = synchronize;
+    if (synchronize) {
+        resize_texture_ = ResizeTexture(metrics);
     }
-    auto drawable = [layer_ nextDrawable];
-    if (!drawable) {
+    const bool transactional = !resize_texture_ && (synchronize || layer_.hidden);
+    if (!resize_texture_ && layer_.presentsWithTransaction != transactional) {
+        layer_.presentsWithTransaction = transactional;
+    }
+    auto drawable = resize_texture_ ? nil : NextDrawable(metrics);
+    auto texture = resize_texture_ ?: drawable.texture;
+    if (!drawable && !resize_texture_) {
         return nullptr;
     }
-    auto texture = drawable.texture;
     if (!texture) {
         Invalidate();
         return nullptr;
@@ -177,6 +284,9 @@ bool MetalRenderer::Present(
     if (!commands) {
         Invalidate();
         return false;
+    }
+    if (resize_texture_) {
+        return PresentResize(commands);
     }
     if (@available(macOS 10.15.4, *)) {
         if (initial) {
@@ -223,7 +333,14 @@ bool MetalRenderer::Present(
         if (dispatch_semaphore_wait(scheduled, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_MSEC))) {
             return false;
         }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         [drawable_ present];
+        if (layer_.hidden) {
+            layer_.hidden = NO;
+            layer_.superlayer.contents = nil;
+        }
+        [CATransaction commit];
     }
     return true;
 }
@@ -233,6 +350,7 @@ bool MetalRenderer::Present(
  */
 void MetalRenderer::Finish() noexcept {
     drawable_ = nil;
+    resize_texture_ = nil;
 }
 
 /**

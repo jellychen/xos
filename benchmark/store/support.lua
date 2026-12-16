@@ -1,14 +1,14 @@
 -- Keep the dependency-free test runnable with a native compiler, Emscripten or WASI.
-function xos_store_support_test(build, library, path_to_tests)
+function xos_store_support_test(build, test_name, library, path_to_tests)
     local wasi = build.system == "wasi"
-    target(library .. "_unsupported_tests")
+    target(test_name .. "_unsupported_tests")
         set_kind("binary")
         set_default(false)
         set_languages("cxx20")
         set_exceptions("no-cxx")
         add_deps(library)
         add_files(path.join(path_to_tests, "tests/unsupported.cc"))
-        if library == "store_db" then
+        if library == "db" then
             add_defines("XOS_STORE_TEST_DB")
         end
         if is_plat("android") then

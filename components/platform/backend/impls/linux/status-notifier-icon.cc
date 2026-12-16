@@ -41,7 +41,7 @@ constexpr int         kTrayPixmapSize       = 48;
 void PrepareSize(GdkPixbufLoader* loader, int width, int height, gpointer data) {
     auto& accepted = *static_cast<std::optional<bool>*>(data);
     accepted       = accepted.value_or(true) && width > 0 && height > 0 &&
-               width <= kMaximumIconDimension && height <= kMaximumIconDimension;
+                     width <= kMaximumIconDimension && height <= kMaximumIconDimension;
     if (!*accepted) {
         // The loader can continue until the current chunk returns to our caller.
         gdk_pixbuf_loader_set_size(loader, 1, 1);
@@ -158,6 +158,32 @@ Result<NotifierVariant> ReadStatusNotifierIcon(const std::filesystem::path& path
     return Error{
         ErrorCode::UNSUPPORTED, "A custom Linux tray icon requires GdkPixbuf at build time"};
 #endif
+}
+
+/**
+ * @brief Validate each square frame before copying it into an immutable GLib variant.
+ * @param art ARGB bytes in network order.
+ * @return Encoded frames or the first validation error.
+ */
+Result<std::vector<NotifierVariant>> EncodeStatusNotifierFrames(const TrayAnimation& art) {
+    if (!art.side_ || art.side_ > 128 || art.frames_.empty() || art.frames_.size() > 64) {
+        return Error{ErrorCode::INVALID_ARGUMENT, "Invalid status notifier animation"};
+    }
+    std::vector<NotifierVariant> frames;
+    frames.reserve(art.frames_.size());
+    const int side = static_cast<int>(art.side_);
+    for (const auto& bytes : art.frames_) {
+        if (bytes.size() != 4 * art.side_ * art.side_) {
+            return Error{ErrorCode::INVALID_ARGUMENT, "Invalid status notifier ARGB byte count"};
+        }
+        auto* pixels =
+            g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, bytes.data(), bytes.size(), 1);
+        auto* entry = g_variant_new("(ii@ay)", side, side, pixels);
+        frames.emplace_back(
+            g_variant_ref_sink(g_variant_new_array(G_VARIANT_TYPE("(iiay)"), &entry, 1)),
+            g_variant_unref);
+    }
+    return frames;
 }
 
 }  // namespace XOS::Platform::Internal

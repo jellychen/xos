@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("link-probe")
+end
+
 includes("../../common/platform.lua")
 includes("targets.lua")
 
@@ -41,7 +45,6 @@ end
 
 target("link-probe")
     set_kind("static")
-    set_basename("xos_link_probe")
     set_languages("cxx20")
     set_exceptions(platform.system == "wasi" and "no-cxx" or "cxx")
     add_includedirs("..", "../..", {public = true})

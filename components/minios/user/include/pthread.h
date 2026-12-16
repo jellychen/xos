@@ -1,6 +1,6 @@
 /**
  * @file pthread.h
- * @brief POSIX thread lifecycle and process-private synchronization.
+ * @brief POSIX thread lifecycle and synchronization within and across processes.
  */
 
 #ifndef MINIOS_USER_PTHREAD_H
@@ -263,7 +263,24 @@ int pthread_mutexattr_gettype(const pthread_mutexattr_t* attributes, int* kind)
 int pthread_mutexattr_settype(pthread_mutexattr_t* attributes, int kind) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Initializes a process-private mutex.
+ * @brief Reads the process scope of a mutex.
+ * @param attributes Initialized attributes.
+ * @param scope Receives PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+int pthread_mutexattr_getpshared(const pthread_mutexattr_t* attributes, int* scope)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Selects the process scope of a mutex.
+ * @param attributes Initialized attributes.
+ * @param scope PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+int pthread_mutexattr_setpshared(pthread_mutexattr_t* attributes, int scope) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Initializes a mutex with the requested process scope.
  * @param mutex Writable mutex storage.
  * @param attributes Optional initialized attributes.
  * @return Zero or a positive error number.
@@ -353,7 +370,24 @@ int pthread_condattr_setclock(pthread_condattr_t* attributes, clockid_t clock)
     MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Initializes a process-private condition variable.
+ * @brief Reads the process scope of a condition variable.
+ * @param attributes Initialized attributes.
+ * @param scope Receives PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+int pthread_condattr_getpshared(const pthread_condattr_t* attributes, int* scope)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Selects the process scope of a condition variable.
+ * @param attributes Initialized attributes.
+ * @param scope PTHREAD_PROCESS_PRIVATE or PTHREAD_PROCESS_SHARED.
+ * @return Zero or a positive error number.
+ */
+int pthread_condattr_setpshared(pthread_condattr_t* attributes, int scope) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Initializes a condition variable with the requested process scope.
  * @param condition Writable condition storage.
  * @param attributes Optional initialized attributes.
  * @return Zero or a positive error number.

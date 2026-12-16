@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("crash-catcher")
+end
+
 includes("../../common/platform.lua")
 local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
     get_config("toolchain")).system

@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("lanhello")
+end
+
 -- Resolve cross builds from the target OS, including Wear OS, iPadOS and OpenHarmony aliases.
 includes("../../common/platform.lua")
 local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
@@ -26,7 +30,6 @@ end
 
 target("lanhello")
     set_kind("static")
-    set_basename("xos_lanhello")
     set_languages("cxx20")
     set_exceptions(build.portable and "no-cxx" or "cxx")
     add_includedirs("..", "../..", {public = true})

@@ -1,0 +1,8 @@
+inner-same-one-source shared=0 prior exit=-6 Tree merge failed on line 106, errno 37
+inner-same-one-source shared=0 current exit=0 conflict	1	/docs/sub/in
+inner-same-one-source shared=1 prior exit=-6 Tree merge failed on line 106, errno 37
+inner-same-one-source shared=1 current exit=0 conflict	1	/docs/sub/in
+inner-same-one-target shared=0 prior exit=-6 Tree merge failed on line 106, errno 37
+inner-same-one-target shared=0 current exit=0 clean	0
+inner-same-one-target shared=1 prior exit=-6 Tree merge failed on line 106, errno 37
+inner-same-one-target shared=1 current exit=0 clean	0

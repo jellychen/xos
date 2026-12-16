@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("ipc")
+end
+
 local platform = get_config("plat") or os.host()
 local target_os = get_config("target_os") or ""
 if is_plat("cross") then
@@ -49,7 +53,6 @@ target("ipc")
     add_headerfiles("(system-support.h)", {prefixdir = "ipc"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
-    set_basename("xos_ipc")
     set_languages("cxx20")
     add_includedirs("..", "../..", {public = true})
     add_files("async-request.cc", "channel.cc", "listener.cc", "text-server.cc",

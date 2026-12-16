@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(link_probe VERSION 0.1.0 LANGUAGES CXX)
+project(link-probe VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -16,7 +16,7 @@ target_include_directories(link-probe PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 set_target_properties(link-probe PROPERTIES
-    EXPORT_NAME LinkProbe OUTPUT_NAME xos_link_probe
+    EXPORT_NAME LinkProbe
     CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" link_probe_system)

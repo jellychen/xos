@@ -507,6 +507,7 @@ void WaylandWindow::OnToplevelConfigure(
     });
 
     auto& self              = *static_cast<WaylandWindow*>(data);
+    self.maximized_ = std::ranges::find(stateValues, kMaximized) != stateValues.end();
     self.pending_configure_ = ToplevelConfiguration{width, height, constrained};
     if (std::ranges::find(stateValues, kActivated) != stateValues.end()) {
         self.minimize_requested_ = false;
@@ -1076,7 +1077,8 @@ void WaylandWindow::DestroyNative() noexcept {
  */
 bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
     if (overlay_) {
-        return action == WindowFrameAction::BRING_TO_TOP && RequestActivation();
+        return (action == WindowFrameAction::BRING_TO_TOP ||
+                action == WindowFrameAction::ACTIVATE) && RequestActivation();
     }
     if (!toplevel_) {
         return false;
@@ -1097,6 +1099,11 @@ bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
             return RequestActivation();
         }
         XdgShell::Maximize(toplevel_, false);
+        return true;
+    case WindowFrameAction::ACTIVATE: return RequestActivation();
+    case WindowFrameAction::HIDE: return false;
+    case WindowFrameAction::TOGGLE_MAXIMIZE:
+        XdgShell::Maximize(toplevel_, !maximized_);
         return true;
     case WindowFrameAction::BRING_TO_TOP: return RequestActivation();
     case WindowFrameAction::CLOSE:        return false;

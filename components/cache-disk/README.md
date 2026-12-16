@@ -4,7 +4,7 @@
 
 ## 接入 xmake
 
-仓库根项目已经注册 `cache_disk`。在使用缓存的目标中加入以下配置。
+仓库根项目已经注册 `cache-disk`。在使用缓存的目标中加入以下配置。
 
 ```lua
 target("my_app")
@@ -12,7 +12,7 @@ target("my_app")
     set_languages("cxx20")
     set_exceptions("cxx")
     add_files("main.cc")
-    add_deps("cache_disk")
+    add_deps("cache-disk")
 target_end()
 ```
 
@@ -183,7 +183,7 @@ while (auto item = cursor.Next()) {
 ```sh
 python3 benchmark/run-clean.py --cache_disk_only=y
 xmake f --cache_disk_only=y
-xmake build cache_disk
+xmake build cache-disk
 ```
 
 只验证模块自己的 xmake 入口时，在仓库根目录运行以下命令。

@@ -1,0 +1,369 @@
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -12,7 +12,6 @@
+ #include "frame-pool.h"
+ #include "dirty-page.h"
+ #include "read-cache.h"
+-#include "payload-slices.h"
+ #include "node-cache.h"
+ #include "pack-cursor.h"
+ #include "database/database.h"
+@@ -465,11 +464,6 @@
+      * @brief Recently decoded pages sharing the remaining file cache budget.
+      */
+     ReadCache read_cache_;
+-
+-    /**
+-     * @brief Verified raw spans shared across active files, charged to cached_.
+-     */
+-    PayloadSlices payload_slices_;
+ #endif
+ 
+     /**
+@@ -491,13 +485,12 @@
+         encoded_.clear();
+ #ifndef STRATA_NO_CACHE
+         frames_.Clear();
+-        payload_slices_.Clear();
+ #endif
+         cached_ = 0;
+     }
+ 
+     /**
+-     * @brief Sum of decoded images, compressed entries and shared hash checkpoints.
++     * @brief Sum of decoded image lengths and compressed entry charges.
+      */
+     Number cached_ = 0;
+ 
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -32,45 +32,6 @@
+     }
+     return handle;
+ }
+-
+-#ifndef STRATA_NO_CACHE
+-namespace {
+-
+-/**
+- * @brief Retain hash checkpoints when alternating between more bytes than the cache can hold.
+- * @param engine Locked workspace with an eligible ordinary read.
+- */
+-void ReserveCheckpoints(Engine& engine) {
+-    const auto limit = engine.CacheLimit();
+-    const auto span  = engine.options_.page_size_;
+-    if (engine.payload_slices_.Active() || engine.handles_.Active().size() < 2 ||
+-        limit < 32 * span || engine.bytes_ <= limit || engine.buffered_.pending_) {
+-        return;
+-    }
+-
+-    /*
+-     * Dedicate at most 1/32 of the existing grant to the index. A batch of
+-     * complete file images can otherwise leave zero free page slots. Bound
+-     * eviction per call, and never evict dirty or private writeback images.
+-     */
+-    const auto budget    = std::min<Number>(8 << 20, limit / 32);
+-    auto       freeBytes = limit - engine.cached_ - engine.buffered_.images_;
+-    for (unsigned i = 0; i < 32 && freeBytes < budget && !engine.cache_.empty(); ++i) {
+-        const auto entry  = engine.cache_.begin();
+-        const auto length = static_cast<Number>(entry->second.size());
+-        engine.cached_ -= length;
+-        freeBytes += length;
+-        engine.cache_.erase(entry);
+-    }
+-    if (freeBytes >= budget) {
+-        const auto charge = engine.payload_slices_.Reserve(budget);
+-        engine.cached_ += charge;
+-        engine.read_cache_.Trim((freeBytes - charge) / span);
+-    }
+-}
+-
+-}
+-#endif
+ 
+ /**
+  * @brief Route an operation across page boundaries using a single revision.
+@@ -284,11 +245,6 @@
+              std::min<Number>(engine.bytes_, 8 << 20)});
+         engine.CacheLimit(engine.cached_ + engine.buffered_.images_ + bytes);
+     }
+-    if (!writing && info.size_ >= engine.options_.page_size_ && info.key_.empty() &&
+-        path.starts_with('/') && SliceRecord::Supports(engine.options_.page_size_) &&
+-        !(engine.epoch_.load(std::memory_order_relaxed) & 1) && engine.Output().empty()) {
+-        ReserveCheckpoints(engine);
+-    }
+     auto       available   = engine.CacheLimit() - engine.cached_ - engine.buffered_.images_;
+     auto       slots       = !writing && info.key_.empty() && path.starts_with('/')
+                                  ? static_cast<std::size_t>(available / engine.options_.page_size_)
+@@ -344,17 +300,8 @@
+                  * Collection may move an immutable page without changing the
+                  * file revision. Only use addresses from this even write epoch.
+                  */
+-                if (!data && indexSlices &&
+-                    (!engine.payload_slices_.Active() ||
+-                     length == static_cast<std::size_t>(span))) {
+-                    slices = recent.Slices(
+-                        path,
+-                        info.version_,
+-                        page,
+-                        span,
+-                        slots,
+-                        engine.payload_slices_.Active() &&
+-                            length == static_cast<std::size_t>(span));
++                if (!data && indexSlices) {
++                    slices           = recent.Slices(path, info.version_, page, span, slots);
+                     auto&      index = recent.slices_;
+                     const bool sequential =
+                         index.Advance(page, length == static_cast<std::size_t>(span));
+@@ -401,10 +348,7 @@
+                                       engine.Output().empty();
+ #endif
+                 if (!data) {
+-                    PageRange range{
+-                        start, {static_cast<unsigned char*>(output) + done, length}
+-                    };
+-                    auto loaded = Load(
++                    bytes = Load(
+                         engine,
+                         path,
+                         info.version_,
+@@ -412,14 +356,8 @@
+                         info.key_,
+                         slices,
+                         small ? &encoded : nullptr,
+-                        locate || small ? &address : nullptr,
+-                        info.key_.empty() && path.starts_with('/') ? &range : nullptr);
+-                    if (range.served_) {
+-                        done += length;
+-                        continue;
+-                    }
+-                    bytes = std::move(loaded);
+-                    data  = &bytes;
++                        locate || small ? &address : nullptr);
++                    data = &bytes;
+                 }
+ 
+                 auto destination = static_cast<unsigned char*>(output) + done;
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -167,44 +167,15 @@
+  * @param engine Locked reader or transaction.
+  * @param id Current payload identity.
+  * @param row Payload record overwritten with each predecessor.
+- * @param range Optional interval eligible for a read from a single verified patch.
+- * @return Verified bytes or an empty vector on direct delivery or failure.
+- */
+-Bytes Replay(Engine& engine, Number id, Row& row, PageRange* range = nullptr) {
++ * @return Verified bytes or an empty vector on failure.
++ */
++Bytes Replay(Engine& engine, Number id, Row& row) {
+     Patches    patches;
+     auto&      db    = engine.db_;
+     const auto depth = ResolveDeltas(engine, id, row, patches);
+     if (depth < 0) {
+         db.Fail(EIO);
+         return {};
+-    }
+-
+-    /*
+-     * Inspect the newest overlapping patch first. Partial coverage requires
+-     * full replay, even if an older patch would cover the entire request.
+-     * Verify the whole selected patch before touching the caller's buffer.
+-     */
+-    if (range && !range->output_.empty()) {
+-        for (Number i = depth; i > 0; --i) {
+-            const auto [offset, size, start, checksum] = patches[i - 1];
+-            const auto first                           = static_cast<std::size_t>(start);
+-            const auto end                             = static_cast<std::size_t>(start + size);
+-            const auto count                           = range->output_.size();
+-            if (range->start_ >= end || (range->start_ < first && count <= first - range->start_)) {
+-                continue;
+-            }
+-            if (range->start_ < first || count > end - range->start_) {
+-                break;
+-            }
+-            const auto patch = Fetch(engine, offset, size);
+-            if (db.error_ || Fingerprint(patch) != checksum) {
+-                db.Fail(EIO);
+-                return {};
+-            }
+-            std::memcpy(range->output_.data(), patch.data() + (range->start_ - first), count);
+-            range->served_ = true;
+-            return {};
+-        }
+     }
+ 
+     /*
+@@ -565,12 +536,6 @@
+         records[i]->epoch_  = epoch;
+         records[i]->offset_ = offset + static_cast<Number>(starts[i]);
+         records[i]->page_   = page + static_cast<Number>(i);
+-#ifndef STRATA_NO_CACHE
+-        if (auto* slot = engine.payload_slices_.Slot(ids[i], epoch)) {
+-            *slot       = *records[i];
+-            slot->page_ = ids[i];
+-        }
+-#endif
+     }
+     index.Publish(page);
+ #ifndef STRATA_NO_PERF
+@@ -684,8 +649,7 @@
+  * @param slices Optional destination for a validated raw page's intermediate hashes.
+  * @param encoded Optional owner for a verified independent compressed frame.
+  * @param location Optional physical location of an independently verified full page.
+- * @param range Optional ordinary read. A served range must never enter the full-page LRU.
+- * @return Decoded prefix, empty for a hole, a directly served range or failure.
++ * @return Decoded page prefix, empty for a hole.
+  */
+ Bytes Load(
+     Engine&            engine,
+@@ -695,10 +659,9 @@
+     const std::string& id,
+     SliceRecord*       slices,
+     Bytes*             encoded,
+-    PageLocation*      location,
+-    PageRange*         range) {
++    PageLocation*      location) {
+     STRATA_IO_STAGE(PAGE);
+ 
+     auto& db      = engine.db_;
+     auto  payload = ResolvePage(engine, path, version, page);
+     Row   row;
+@@ -720,31 +683,8 @@
+         return plain;
+     }
+     if (row.Int(2) < 0) {
+-        return Replay(engine, payload, row, range);
+-    }
+-#ifndef STRATA_NO_CACHE
+-    /*
+-     * A payload ID is scoped to its volume generation. Check the physical
+-     * location and final hash as well. Composite, trimmed and compressed
+-     * frames must never be interpreted as linear raw storage.
+-     */
+-    if (range && engine.payload_slices_.Active() && row.Int(2) == engine.options_.page_size_ &&
+-        row.Int(4) == row.Int(2) && SliceRecord::Supports(row.Int(2)) && engine.Output().empty()) {
+-        const auto epoch = engine.epoch_.load(std::memory_order_relaxed);
+-        if (auto* slot = engine.payload_slices_.Slot(payload, epoch)) {
+-            const auto last = static_cast<std::size_t>(row.Int(2)) / SliceRecord::width_ - 1;
+-            if (slot->page_ == payload && slot->offset_ == row.Int(1) &&
+-                slot->states_[last] == static_cast<std::uint64_t>(row.Int(3)) &&
+-                range->output_.size() <= static_cast<std::size_t>(row.Int(2) / 2)) {
+-                range->served_ = ReadSlices(
+-                    engine, *slot, range->start_, range->output_.size(), range->output_.data());
+-                return {};
+-            }
+-            slices = slot;
+-            page   = payload;
+-        }
+-    }
+-#endif
++        return Replay(engine, payload, row);
++    }
+     auto result = Decode(engine, row, slices, page, encoded);
+     if (location && !db.error_ && row.Int(2) < SpanIndex::unit_) {
+         location->offset_      = row.Int(1);
+--- a/components/strata/fs/pages.h
++++ b/components/strata/fs/pages.h
+@@ -8,25 +8,7 @@
+ 
+ #include "engine.h"
+ 
+-#include <span>
+-
+ namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Subrange of an ordinary descriptor read that can bypass full-page materialization.
+- */
+-struct PageRange {
+-    /**
+-     * @brief In-page byte offset and exact destination, clipped to the file size by Transfer.
+-     */
+-    std::size_t              start_ = 0;
+-    std::span<unsigned char> output_;
+-
+-    /**
+-     * @brief True only after all requested bytes have been checked and copied.
+-     */
+-    bool served_ = false;
+-};
+ 
+ /**
+  * @brief Load one independent ordinary page, excluding deltas, composites and ciphertext.
+@@ -56,8 +38,7 @@
+  * @param slices Optional destination for a validated raw page's intermediate hashes.
+  * @param encoded Optional owner for the stored bytes of a verified independent frame.
+  * @param location Optional physical location of an independently verified full page.
+- * @param range Optional ordinary read. A served range must never enter the full-page LRU.
+- * @return Decoded prefix, empty for a hole, a directly served range or failure.
++ * @return Decoded page prefix, empty for a hole.
+  */
+ Bytes Load(
+     Engine&            engine,
+@@ -67,8 +48,7 @@
+     const std::string& id,
+     SliceRecord*       slices   = nullptr,
+     Bytes*             encoded  = nullptr,
+-    PageLocation*      location = nullptr,
+-    PageRange*         range    = nullptr);
++    PageLocation*      location = nullptr);
+ 
+ /**
+  * @brief Read the covering slices and verify the rolling hash before exposing their bytes.
+--- a/components/strata/fs/read-cache.h
++++ b/components/strata/fs/read-cache.h
+@@ -396,16 +396,10 @@
+      * @param page Logical page index.
+      * @param span Page size supporting slice verification.
+      * @param limit Content budget in pages after complete file images.
+-     * @param streaming Allow an aligned stream to reclaim slots after scattered reads.
+      * @return Borrowed candidate. A different page number indicates a collision or a cold record.
+      */
+-    SliceRecord* Slices(
+-        const std::string& path,
+-        Number             version,
+-        Number             page,
+-        Number             span,
+-        std::size_t        limit,
+-        bool               streaming) {
++    SliceRecord*
++    Slices(const std::string& path, Number version, Number page, Number span, std::size_t limit) {
+         Trim(limit);
+         if (path_ != path || version_ != version) {
+             ClearRange();
+@@ -418,7 +412,7 @@
+ 
+         /*
+          * Reserve about 1/128 of the shared cache up to 1 MiB. Surrender
+-         * a dense suffix if necessary, then make room for verified read-ahead.
++         * a dense suffix if necessary. Leave existing LRU links intact.
+          */
+         const auto minimum = limit >= 64 ? kPageGroup + 1 : 1;
+         const auto pages   = std::clamp<std::size_t>(limit / 128, minimum, (1 << 20) / span);
+@@ -426,24 +420,7 @@
+         const auto release = needed > limit && ranges_.size() > 1
+                                  ? (ranges_.back().capacity() + span - 1) / span
+                                  : 0;
+-        if (needed - release > limit) {
+-            /*
+-             * Random misses may have filled every slot. Retire at most one
+-             * window from the end of the slot array. Unlink before popping
+-             * so hash chains and LRU links never point beyond the new end.
+-             */
+-            const auto excess = needed - release - limit;
+-            if (!streaming || excess > slots_.size()) {
+-                return nullptr;
+-            }
+-            for (std::size_t i = 0; i < excess; ++i) {
+-                const auto index = static_cast<int>(slots_.size() - 1);
+-                Detach(index);
+-                Unlink(index);
+-                slots_.pop_back();
+-            }
+-        }
+-        if (!slices_.Reserve(pages * span, span)) {
++        if (needed - release > limit || !slices_.Reserve(pages * span, span)) {
+             return nullptr;
+         }
+         if (release) {

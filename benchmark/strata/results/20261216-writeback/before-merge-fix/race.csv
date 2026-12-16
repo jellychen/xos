@@ -1,0 +1,5 @@
+workspace,rounds,versions,committed,retried,refused,head,node,retained,verified_bytes
+workspace-0,682,2048,682,682,2728,11984,11991,6,4941769
+workspace-1,682,2048,682,682,2728,11981,11995,6,4940783
+workspace-2,682,2048,682,682,2728,12000,12002,6,4940565
+workspace-3,682,2048,682,682,2728,12000,12002,6,4940157

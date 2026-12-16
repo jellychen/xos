@@ -1,0 +1,298 @@
+--- a/components/strata/fs/engine.cc
++++ b/components/strata/fs/engine.cc
+@@ -74,7 +74,6 @@
+         options.spill_wal_bytes_ < 0 || options.spill_wal_bytes_ > kMaxBuffer ||
+         options.writeback_bytes_ > kMaxBuffer || (options.unsafe_no_sync_ && !options.workspace_) ||
+         options.writeback_files_ < 1 || options.writeback_files_ > 65536 ||
+-        options.writeback_slice_files_ < 0 || options.writeback_slice_files_ > 65536 ||
+         options.writeback_interval_ms_ < 0 || options.writeback_interval_ms_ > INT32_MAX ||
+         options.metadata_batch_size_ < 0 || options.metadata_batch_size_ > 65536 ||
+         options.reclaim_segments_ < 0 || options.reclaim_segments_ > 65536 ||
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -235,11 +235,10 @@
+ 
+     /**
+      * @brief Commit a group, keeping every source buffer intact until publication succeeds.
+-     * @param only Optional writer to drain on close.
+-     * @param target Preferred ordered prefix length, zero for a full barrier.
++     * @param only Optional writer to drain on close, otherwise commit all pending files.
+      * @param pressure True only for a full multi-file writeback budget.
+      */
+-    void Drain(WriteRun* only = nullptr, std::size_t target = 0, bool pressure = false);
++    void Drain(WriteRun* only = nullptr, bool pressure = false);
+ 
+     /**
+      * @brief Commit pending writes at their first-write deadline under the volume lock.
+--- a/components/strata/fs/options.h
++++ b/components/strata/fs/options.h
+@@ -234,12 +234,12 @@
+     bool log_wal_ = false;
+ 
+     /**
+-     * @brief Maximum distinct pending files, from 1 through 65536.
++     * @brief Maximum distinct buffered files per transaction, from 1 through 65536.
+      * @details All files share the byte budget and deadline of the first pending write.
+-     * The default holds four 16 MiB segments of separate 4 KiB writes.
++     * The default covers one 16 MiB segment of separate 4 KiB writes.
+      * Slots and the name index grow on demand.
+      */
+-    std::int64_t writeback_files_ = 16384;
++    std::int64_t writeback_files_ = 4096;
+ 
+     /**
+      * @brief Maximum checksum-protected payload for LOG spills and branch changes.
+@@ -261,13 +261,6 @@
+      * @details Session-only. Only large sequential descriptor reads can use this path.
+      */
+     bool compressed_readahead_ = true;
+-
+-    /**
+-     * @brief Target file count per pressure or timed writeback, zero disables slicing.
+-     * @details Accepts 0 through 65536. An ordered prefix may grow to cover dependent
+-     * rewrites and at least one sixteenth of the backlog. Explicit barriers drain all.
+-     */
+-    std::int64_t writeback_slice_files_ = 4096;
+ };
+ 
+ }
+--- a/components/strata/fs/pending.cc
++++ b/components/strata/fs/pending.cc
+@@ -150,12 +150,16 @@
+          * Satisfy read-after-write probes directly when the newest fragment
+          * supplies the whole result, including repeated small random writes.
+          */
+-        if (const auto* recent = run.Recent(options_.page_size_, offset, count)) {
+-            std::memcpy(output, recent, count);
+-            if (!positioned) {
+-                handle->offset_ += count;
++        if (!run.edits_.empty() && run.sorted_ < run.edits_.size()) {
++            const auto& newest = run.edits_.back();
++            auto        base   = newest.page_ * options_.page_size_ + newest.start_;
++            if (base <= offset && offset + static_cast<Number>(count) <= base + newest.count_) {
++                std::memcpy(output, run.inputs_.data() + newest.source_ + (offset - base), count);
++                if (!positioned) {
++                    handle->offset_ += count;
++                }
++                return static_cast<Number>(count);
+             }
+-            return static_cast<Number>(count);
+         }
+         const auto source = run.Locate(options_.page_size_, offset, count);
+         if (source > 0) {
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -72,36 +72,6 @@
+         file = std::move(last);
+     }
+     files_.pop_back();
+-
+-    /*
+-     * Close can move a later writer ahead of older dependencies. Treat all
+-     * surviving slots as one interval until this reordered cohort is gone.
+-     */
+-    files_.front().followers_ = static_cast<std::uint32_t>(files_.size() - 1);
+-}
+-
+-/**
+- * @brief Keep every edit between a file's first and latest write in the same publication.
+- * @param target Desired prefix size, zero for an explicit barrier.
+- * @return A complete prefix within the pending vector.
+- */
+-std::size_t WriteBuffer::Prefix(std::size_t target) const noexcept {
+-    const auto count = files_.size();
+-    if (!target || target >= count) {
+-        return count;
+-    }
+-
+-    /*
+-     * Bound the cost of moving and reindexing the tail for tiny configured
+-     * slices. Scan any newly included slots too, closing chains such as
+-     * A B A C B. After a partial close the first slot covers the whole cohort.
+-     * Individual distances inside it can still refer to removed writers.
+-     */
+-    auto end = std::max(target, (count + 15) / 16);
+-    for (std::size_t i = 0; i < end && end < count; ++i) {
+-        end = std::max(end, i + 1 + files_[i].followers_);
+-    }
+-    return std::min(end, count);
+ }
+ 
+ /**
+@@ -206,7 +176,7 @@
+     if (dirty && now >= run.deadline_) {
+         if (db_.IsOpen()) {
+             db_.error_ = 0;
+-            Drain(nullptr, options_.writeback_slice_files_);
++            Drain();
+             run.error_ = db_.error_;
+         } else {
+             run.error_ = EIO;
+@@ -558,7 +528,7 @@
+         WriteRun* file = nullptr;
+         if (group.pending_) {
+             if (group.files_.front().shrinking_ || count > limit - group.bytes_) {
+-                Drain(nullptr, options_.writeback_slice_files_, true);
++                Drain(nullptr, true);
+                 if (db_.error_) {
+                     return -1;
+                 }
+@@ -590,7 +560,7 @@
+                      * Reaching the file limit is also memory pressure. Append
+                      * the same recoverable WAL group used for a byte spill.
+                      */
+-                    Drain(nullptr, options_.writeback_slice_files_, true);
++                    Drain(nullptr, true);
+                     if (db_.error_) {
+                         return -1;
+                     }
+@@ -626,16 +596,7 @@
+         const bool linear  = aligned && offset == size && (!file || file->linear_ >= 0);
+         const auto pages   = (offset % span + count - 1) / span + 1;
+         const auto prefix  = file && file->linear_ >= 0 ? file->inputs_.size() / span : 0;
+-
+-        /*
+-         * No later edit can shadow the last unsorted fragment. Reusing its
+-         * bytes keeps sparse overwrite traffic within the original charge
+-         * without changing its source offsets or the cell index.
+-         */
+-        auto*      recent = file && !dense && !linear ? file->Recent(span, offset, count) : nullptr;
+-        const auto cost   = recent            ? 0
+-                            : dense || linear ? count
+-                                              : count + (prefix + pages) * sizeof(EditRecord);
++        const auto cost = dense || linear ? count : count + (prefix + pages) * sizeof(EditRecord);
+         if (cost > limit) {
+             return direct();
+         }
+@@ -643,7 +604,7 @@
+             group.ReclaimOverwrites(span);
+         }
+         if (cost > limit - group.bytes_ || (dense && growth > CacheLimit() - group.images_)) {
+-            Drain(nullptr, options_.writeback_slice_files_, cost > limit - group.bytes_);
++            Drain(nullptr, cost > limit - group.bytes_);
+             if (db_.error_) {
+                 return -1;
+             }
+@@ -731,8 +692,6 @@
+                 read_cache_.Trim((room - cached_) / span);
+ #endif
+             }
+-        } else if (recent) {
+-            std::memcpy(recent, buffer, count);
+         } else {
+             if (!linear) {
+                 file->IndexStream(span);
+@@ -759,12 +718,6 @@
+             }
+             group.writers_[static_cast<unsigned>(fd) % group.writers_.size()] = handle->slot_;
+         }
+-
+-        /*
+-         * A retry must never publish a later overwrite ahead of the slots
+-         * already present when we accepted that overwrite.
+-         */
+-        file->followers_ = static_cast<std::uint32_t>(&group.files_.back() - file);
+         file->head_.size_ += growth;
+         file->growth_ += growth;
+         file->bytes_ += cost;
+@@ -776,11 +729,10 @@
+ 
+ /**
+  * @brief Commit a group, keeping every source buffer intact until publication succeeds.
+- * @param only Optional writer to drain on close.
+- * @param target Preferred number of files, zero to drain the entire buffer.
++ * @param only Optional writer to drain on close, otherwise commit all pending files.
+  * @param pressure Permit a recoverable grouped WAL append at the memory limit.
+  */
+-void Engine::Drain(WriteRun* only, std::size_t target, bool pressure) {
++void Engine::Drain(WriteRun* only, bool pressure) {
+     auto& group = buffered_;
+     if (!group.pending_ || db_.error_) {
+         return;
+@@ -827,8 +779,7 @@
+         }
+     }
+     const auto prefixVersion = seq_;
+-    auto       files         = only ? std::span<WriteRun>(only, 1)
+-                                    : std::span<WriteRun>(group.files_).first(group.Prefix(target));
++    auto       files = only ? std::span<WriteRun>(only, 1) : std::span<WriteRun>(group.files_);
+ #ifndef STRATA_NO_CACHE
+     ReadCache prior;
+     auto&     last = files.back();
+@@ -938,18 +889,6 @@
+         group.Remove(*only);
+         return;
+     }
+-    if (files.size() < group.files_.size()) {
+-        /*
+-         * Rebuild slot links only after publication. Hints are checked against
+-         * the descriptor or path on every lookup. Preserve the first deadline
+-         * so a stream of new writers cannot starve the remaining prefix.
+-         */
+-        group.files_.erase(group.files_.begin(), group.files_.begin() + files.size());
+-        group.paths_.clear();
+-        group.IndexLast();
+-        group.error_ = 0;
+-        return;
+-    }
+     group.paths_.clear();
+     group.files_.resize(1);
+     first.ResetWriter(-1);
+--- a/components/strata/fs/write-buffer.h
++++ b/components/strata/fs/write-buffer.h
+@@ -63,13 +63,6 @@
+      * @param file Borrowed slot in a group of at least two pending files.
+      */
+     void Remove(WriteRun& file) noexcept;
+-
+-    /**
+-     * @brief Select the oldest prefix closed under interleaved writes.
+-     * @param target Preferred file count, zero to include all files.
+-     * @return Number of files to publish in a single transaction.
+-     */
+-    [[nodiscard]] std::size_t Prefix(std::size_t target) const noexcept;
+ 
+     /**
+      * @brief Resolve the last slot for a private writer, including after a partial close.
+--- a/components/strata/fs/write-run.h
++++ b/components/strata/fs/write-run.h
+@@ -35,12 +35,6 @@
+      * @brief Next one-based slot in the buffered path index. Zero ends a collision chain.
+      */
+     std::uint32_t next_path_ = 0;
+-
+-    /**
+-     * @brief Number of later slots already present at this file's most recent write.
+-     * @details A relative distance survives removal of earlier committed prefixes.
+-     */
+-    std::uint32_t followers_ = 0;
+ 
+     /**
+      * @brief Bind a fresh run, discarding all previous descriptor identities.
+@@ -118,26 +112,6 @@
+     std::size_t                indexed_ = 0;
+ 
+     /**
+-     * @brief Find bytes covered entirely by the newest unsorted fragment.
+-     * @param span Logical page size in bytes.
+-     * @param offset Nonnegative logical position.
+-     * @param count Nonzero byte length within the checked file bounds.
+-     * @return Borrowed bytes until the next mutation, null for a miss or a sorted tail.
+-     */
+-    [[nodiscard]] unsigned char* Recent(Number span, Number offset, std::size_t count) noexcept {
+-        if (sorted_ >= edits_.size()) {
+-            return nullptr;
+-        }
+-        const auto& edit  = edits_.back();
+-        const auto  delta = offset - (edit.page_ * span + edit.start_);
+-        if (delta < 0 || delta > edit.count_ ||
+-            count > static_cast<std::size_t>(edit.count_ - delta)) {
+-            return nullptr;
+-        }
+-        return inputs_.data() + edit.source_ + delta;
+-    }
+-
+-    /**
+      * @brief Resolve a read within one aligned cell without replaying the entire run.
+      * @param span Logical page size.
+      * @param offset Absolute read position within the file.

@@ -1,0 +1,25 @@
+profile buffered total-us 9483.25 commits 1 commit-us 9063.96 writes 5 bytes 516096 content-us 69.62 syncs 2 sync-us 8903.42
+profile batch total-us 8967.79 commits 1 commit-us 8016.50 writes 5 bytes 524288 content-us 255.79 syncs 2 sync-us 7953.54
+profile edit total-us 8357.92 commits 1 commit-us 7676.71 writes 5 bytes 516096 content-us 158.62 syncs 2 sync-us 6984.25
+profile buffered total-us 14224.46 commits 1 commit-us 13638.79 writes 5 bytes 516096 content-us 125.87 syncs 2 sync-us 13486.21
+profile batch total-us 8306.67 commits 1 commit-us 7530.92 writes 5 bytes 524288 content-us 73.37 syncs 2 sync-us 7493.71
+profile edit total-us 9102.92 commits 1 commit-us 8413.96 writes 5 bytes 516096 content-us 110.29 syncs 2 sync-us 8210.54
+profile batch total-us 9078.62 commits 1 commit-us 8475.00 writes 5 bytes 524288 content-us 63.08 syncs 2 sync-us 8441.29
+profile edit total-us 9727.58 commits 1 commit-us 9112.29 writes 5 bytes 516096 content-us 104.12 syncs 2 sync-us 8928.04
+profile buffered total-us 8386.04 commits 1 commit-us 8004.96 writes 5 bytes 516096 content-us 53.88 syncs 2 sync-us 7843.87
+group-sync median          native      buffered         batch         edit buffered/x      edit/x
+create                  11331.2       16316.5       16344.4      15930.9     1.4400      1.4059
+stat                   320728.7    45426819.1    40705590.1   35184167.1   141.6363    109.7007
+readdir-128             20104.4      516562.3      411190.8     319135.1    25.6939     15.8739
+rename                  11945.9       16349.0       16528.9      15206.9     1.3686      1.2730
+unlink                  18234.9       18299.8       21355.6      18301.8     1.0036      1.0037
+modify-1B               34892.4       17047.0       13579.9      16896.7     0.4886      0.4843
+append-4K               25563.6       18293.2       14207.9      16093.6     0.7156      0.6296
+seq-W MiB/s               895.8         418.9         362.6        419.5     0.4676      0.4682
+seq-R MiB/s             32801.8       31390.5       35252.6      27860.5     0.9570      0.8494
+rand-W 4K               22239.0       13497.5       14273.3      14061.4     0.6069      0.6323
+rand-R 4K             2722425.0    10599947.7     8945672.9    8442453.8     3.8936      3.1011
+truncate                25717.9       16061.2        9829.0       9186.3     0.6245      0.3572
+clear                     232.9         132.0         153.8        123.8     0.5666      0.5314
+reclaim                   212.1          44.0          43.6         42.5     0.2074      0.2003
+hot-read-file          116635.4     4356032.5     7997600.7    7066303.8    37.3474     60.5845

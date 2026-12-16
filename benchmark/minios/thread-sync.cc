@@ -133,16 +133,23 @@ void Errors() noexcept {
         _exit(81);
     }
 
+#endif
+    int                   scope = -1;
     pthread_barrierattr_t barrier{};
     pthread_rwlockattr_t  rwlock{};
     if (pthread_barrierattr_init(&barrier) || pthread_rwlockattr_init(&rwlock) ||
-        pthread_barrierattr_setpshared(&barrier, PTHREAD_PROCESS_SHARED) != ENOTSUP ||
-        pthread_rwlockattr_setpshared(&rwlock, PTHREAD_PROCESS_SHARED) != ENOTSUP ||
-        barrier != PTHREAD_PROCESS_PRIVATE || rwlock != PTHREAD_PROCESS_PRIVATE ||
+        pthread_barrierattr_getpshared(&barrier, &scope) || scope != PTHREAD_PROCESS_PRIVATE ||
+        pthread_rwlockattr_getpshared(&rwlock, &scope) || scope != PTHREAD_PROCESS_PRIVATE ||
+        pthread_barrierattr_setpshared(&barrier, PTHREAD_PROCESS_SHARED) ||
+        pthread_rwlockattr_setpshared(&rwlock, PTHREAD_PROCESS_SHARED) ||
+        pthread_barrierattr_setpshared(&barrier, -1) != EINVAL ||
+        pthread_rwlockattr_setpshared(&rwlock, -1) != EINVAL ||
+        pthread_barrierattr_getpshared(&barrier, &scope) || scope != PTHREAD_PROCESS_SHARED ||
+        pthread_rwlockattr_getpshared(&rwlock, &scope) || scope != PTHREAD_PROCESS_SHARED ||
         pthread_barrierattr_destroy(&barrier) || pthread_rwlockattr_destroy(&rwlock)) {
         _exit(82);
     }
-#endif
+
     errno = EIO;
     pthread_mutexattr_t attr{};
     pthread_mutex_t     mutex{};

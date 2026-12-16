@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("av")
+end
+
 target("av")
     set_kind("static")
     set_languages("cxx20")

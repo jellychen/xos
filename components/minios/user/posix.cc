@@ -370,7 +370,7 @@ extern "C" pid_t waitpid(pid_t pid, int* status, int options) noexcept {
 }
 
 /**
- * @brief Requests a private anonymous or file-backed mapping.
+ * @brief Requests a private or shared anonymous or file-backed mapping.
  * @param address Null address for placement chosen by the kernel.
  * @param length Size in bytes.
  * @param protection POSIX protection bits.
@@ -392,7 +392,11 @@ mmap(void* address, size_t length, int protection, int flags, int fd, off_t offs
 }
 
 /**
- * @brief Flushes a mapped interval using the filesystem snapshot operation.
+ * @brief Synchronizes shared pages and checks for locks before cache invalidation.
+ * @param address Page-aligned beginning of the mapping.
+ * @param length Number of bytes, rounded up to include the final page.
+ * @param flags MS_SYNC or MS_ASYNC, optionally combined with MS_INVALIDATE.
+ * @return Zero on success or -1 with errno set.
  */
 extern "C" int msync(void* address, size_t length, int flags) noexcept {
     return static_cast<int>(
@@ -2399,13 +2403,27 @@ extern "C" ssize_t mq_timedreceive(
         reinterpret_cast<uintptr_t>(deadline)));
 }
 
+#if MINIOS_MODULE_named_memory
+/**
+ * @brief Opens shared storage outside the regular directory namespace.
+ * @param name Slash-prefixed single-component object name.
+ * @param flags Access and creation flags.
+ * @param mode Permissions recorded at creation.
+ * @return Close-on-exec descriptor or minus one with errno set.
+ */
 extern "C" int shm_open(const char* name, int flags, mode_t mode) noexcept {
     return PosixResult(Invoke(Syscall::SHM_OPEN, reinterpret_cast<uintptr_t>(name), flags, mode));
 }
 
+/**
+ * @brief Detaches a name while retaining existing views and descriptors.
+ * @param name Slash-prefixed object name.
+ * @return Zero or minus one with errno set.
+ */
 extern "C" int shm_unlink(const char* name) noexcept {
     return PosixResult(Invoke(Syscall::SHM_UNLINK, reinterpret_cast<uintptr_t>(name)));
 }
+#endif
 
 extern "C" int mq_getattr(mqd_t queue, mq_attr* attr) noexcept {
     return PosixResult(Invoke(Syscall::MQ_ATTR, queue, 0, reinterpret_cast<uintptr_t>(attr)));

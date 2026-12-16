@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(XOSIpc VERSION 0.1.0 LANGUAGES CXX)
+project(ipc VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -8,7 +8,7 @@ option(XOS_IPC_STUB "Build IPC with the unsupported backend" OFF)
 add_library(ipc STATIC async-request.cc channel.cc listener.cc system-support.cc text-server.cc
     backend/posix.cc backend/windows.cc backend/unsupported.cc)
 add_library(XOS::Ipc ALIAS ipc)
-set_target_properties(ipc PROPERTIES OUTPUT_NAME xos_ipc EXPORT_NAME Ipc)
+set_target_properties(ipc PROPERTIES EXPORT_NAME Ipc)
 target_compile_features(ipc PUBLIC cxx_std_20)
 if(UNIX AND NOT CMAKE_SYSTEM_NAME MATCHES "^(WASI|Emscripten)$")
     set_property(TARGET ipc PROPERTY POSITION_INDEPENDENT_CODE ON)

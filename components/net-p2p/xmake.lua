@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_net_p2p")
+    set_project("net-p2p")
     set_xmakever("3.0.0")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
@@ -60,7 +60,7 @@ elseif native then
 end
 profile.available = native or false
 
-target("net_p2p")
+target("net-p2p")
     if standalone then
         before_build(function (target)
             -- Top-level source files have no intermediate dependency directory.
@@ -68,7 +68,6 @@ target("net_p2p")
         end)
     end
     set_kind("static")
-    set_basename("xos_net_p2p")
     set_languages("cxx20")
     set_exceptions(profile.system == "wasi" and "no-cxx" or "cxx")
     add_includedirs("../..", "..", {public = true})

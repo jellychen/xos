@@ -1,0 +1,28 @@
+Release, safety checks enabled
+sqlite grouped passed
+log grouped passed
+report of tests:
+[  7%]: strata_create/default .. passed 0.605s
+[ 15%]: strata_database/default  passed 0.867s
+[ 23%]: strata_dev/default ..... passed 0.587s
+[ 30%]: strata_grouped/default . passed 2.679s
+[ 38%]: strata_log/default ..... passed 1.261s
+[ 46%]: strata_macos/default ... passed 0.493s
+[ 53%]: strata_mapping/default . passed 1.092s
+[ 61%]: strata_recovery/default  passed 64.776s
+[ 69%]: strata_restore/default . passed 2.223s
+[ 76%]: strata_slices/default .. passed 2.579s
+[ 84%]: strata_tests/default ... passed 12.917s
+[ 92%]: strata_versions/default  passed 13.859s
+[100%]: strata_wal/default ..... passed 2.276s
+
+100% tests passed, 0 test(s) failed out of 13, spent 106.222s
+LOG tests passed
+
+Clang 21 ASan and UBSan, mimalloc off, leak checks off
+sqlite grouped passed
+log grouped passed
+
+Release, strata_cache=n
+sqlite grouped passed
+log grouped passed

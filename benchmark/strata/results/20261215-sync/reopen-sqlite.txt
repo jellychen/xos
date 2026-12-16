@@ -1,0 +1,24 @@
+bulk apfs-sync 1 seq-W 1463.954
+bulk apfs-sync 1 first 574687.324
+bulk apfs-sync 1 repeat 682143.235
+bulk strata-sync 1 seq-W 742.765
+bulk strata-sync 1 first 108358.415
+traffic strata-sync 1 first 4952 238878712 1264
+bulk strata-sync 1 repeat 784874.758
+traffic strata-sync 1 repeat 3409 14000127 3402
+bulk apfs-sync 2 seq-W 1335.186
+bulk apfs-sync 2 first 575801.506
+bulk apfs-sync 2 repeat 604040.702
+bulk strata-sync 2 seq-W 913.081
+bulk strata-sync 2 first 127531.307
+traffic strata-sync 2 first 4952 238878712 1264
+bulk strata-sync 2 repeat 962707.653
+traffic strata-sync 2 repeat 3409 14000127 3402
+bulk strata-sync 3 seq-W 906.097
+bulk strata-sync 3 first 124860.363
+traffic strata-sync 3 first 4952 238878712 1264
+bulk strata-sync 3 repeat 896010.500
+traffic strata-sync 3 repeat 3409 14000127 3402
+bulk apfs-sync 3 seq-W 1345.420
+bulk apfs-sync 3 first 629693.685
+bulk apfs-sync 3 repeat 700417.882

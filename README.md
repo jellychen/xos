@@ -6,7 +6,11 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 独立使用网络库请参阅 [Net 快速开始](components/net/README.md#快速开始)，可以直接运行本机示例和协议验收。
 
+[SME 跨进程共享内存](components/sme/README.md) 提供 C++20 发布订阅、请求响应、事件和黑板。可从[两个进程传递一帧 4K 图像](components/sme/README.md#大数据直接写入共享内存)开始。
+
 [Cache Disk 磁盘缓存](components/cache-disk/README.md) 提供持久化键值缓存、LRU 淘汰、分块读写和断点续传所需的稀疏区间查询。
+
+[MMKV 应用设置](components/mmkv/README.md) 提供 `Set`、`Get`、`Remove`，支持自动初始化、指定目录和带类型的持久化读写。
 
 [Link Probe](components/link-probe/README.md) 是项目的网络诊断入口，提供 IPv4/IPv6 Ping、逐跳追踪和 TCP 端口探测，支持同步和异步调用。
 
@@ -25,6 +29,8 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 使用 `python3 benchmark/run-clean.py --common_only=y -- xmake test common_tests/common` 可在每轮独立的临时目录配置、编译和执行测试。正常结束、测试失败或按 Ctrl+C 中断后，脚本会清理该轮的构建目录、包编译缓存、Clang 模块缓存和子进程临时文件。分隔符前接受 xmake 配置参数，后面可以指定测试或样例命令。采集后立即对比的截图可写入 `$NXR_TEST_RUN_DIR`，要保留的截图或报告可显式写入 `build/model-reference/` 等持久目录。
 
 ## 选择参与构建的组件
+
+组件的工程名、主构建目标和库名取所在目录名，保留连字符。例如 `components/net-p2p` 使用 `add_deps("net-p2p")`，`components/store/db` 使用 `add_deps("db")`。与第三方库同名时，只给组件库文件的基础名加尾部下划线。OpenSSL 和 ONNX 对应的组件库分别为 `crypto_` 和 `onnx_`，上游 zlib 使用 `zlib.lib` 的 Windows 工具链生成 `zlib_.lib`。配置开关沿用原名，例如 `--net_p2p_only=y`。
 
 在根目录的 [xmake.config.lua](xmake.config.lua) 中修改 `XOS_COMPONENTS`。默认全部为 `true`。例如把 `ui` 设为 `false`，再运行 `xmake f --check`，会移除 UI 及其样例和测试目标。已有的命令行开关仍可临时关闭组件，例如 `xmake f --ui=n`。
 
@@ -1704,7 +1710,7 @@ Apple M4 上的 Metal、ANGLE GLES 和 Vulkan/MoltenVK 均通过 Skia View Tree�
 
 ## 构建和测试
 
-系统操作由独立的 `platform_backend` 提供。集成方式和各平台能力见 [系统操作后端](components/platform/README.md)。
+系统操作由独立的 `platform` 提供。集成方式和各平台能力见 [系统操作后端](components/platform/README.md)。
 
 `nerion` 是静态库，由 `xmake build nerion` 构建。xmake 默认从包仓库解析 oneTBB、GLM 和 stb。已有安装时可用 `--tbb_root=/path/to/oneTBB`、`--glm_root=/path/to/glm` 和 `--stb_root=/path/to/stb`。stb 的路径包含 `include/stb/stb_image.h`。cgltf 与 Draco 随 NXR 源码静态编译。
 

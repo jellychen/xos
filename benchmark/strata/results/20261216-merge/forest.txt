@@ -1,0 +1,40 @@
+retention at=25 cap=16 visible=16 expired=9 queued=8
+retention at=48 cap=64 visible=16 expired=32 queued=16
+retention at=74 cap=12 visible=12 expired=62 queued=24
+retention at=104 cap=128 visible=12 expired=92 queued=32
+retention at=132 cap=32 visible=32 expired=100 queued=40
+retention at=156 cap=512 visible=32 expired=124 queued=48
+retention at=176 cap=24 visible=1 expired=175 queued=56
+retention at=205 cap=96 visible=24 expired=181 queued=64
+retention at=230 cap=2048 visible=49 expired=181 queued=72
+retention at=256 cap=16 visible=16 expired=240 queued=80
+shard=0 view=history count=1 id=46681 files=20074 bytes=35048653 ms=92.101
+shard=1 view=history count=1 id=46722 files=20076 bytes=35358279 ms=100.268
+shard=3 view=history count=1 id=46752 files=20074 bytes=36239613 ms=96.847
+shard=2 view=history count=1 id=46749 files=20075 bytes=35571935 ms=89.936
+shard=0 view=history count=2 id=46784 files=20072 bytes=36388724 ms=97.949
+shard=1 view=history count=2 id=46821 files=20075 bytes=36561055 ms=91.094
+shard=3 view=history count=2 id=46904 files=20078 bytes=36261754 ms=94.415
+shard=2 view=history count=2 id=46867 files=20079 bytes=36869293 ms=91.029
+shard=0 view=history count=3 id=46942 files=20076 bytes=36427977 ms=88.506
+shard=1 view=history count=3 id=46975 files=20079 bytes=36714684 ms=93.411
+shard=2 view=history count=3 id=46978 files=20084 bytes=37344570 ms=79.105
+shard=3 view=history count=3 id=47021 files=20085 bytes=37570501 ms=92.522
+shard=1 view=live count=1 id=0 files=20079 bytes=36714684 ms=72.277
+shard=0 view=live count=1 id=0 files=20074 bytes=35048653 ms=83.416
+shard=3 view=live count=1 id=0 files=20078 bytes=36261754 ms=78.522
+shard=2 view=live count=1 id=0 files=20079 bytes=36869293 ms=81.035
+shard=1 view=live count=2 id=0 files=20076 bytes=35358279 ms=86.370
+shard=0 view=live count=2 id=0 files=20086 bytes=37603839 ms=87.215
+shard=2 view=live count=2 id=0 files=20084 bytes=37344570 ms=84.400
+shard=3 view=live count=2 id=0 files=20085 bytes=37570501 ms=84.475
+shard=1 view=live count=3 id=0 files=20086 bytes=37620106 ms=57.693
+shard=0 view=live count=3 id=0 files=20072 bytes=36388724 ms=67.977
+shard=2 view=live count=3 id=0 files=20083 bytes=37439425 ms=62.790
+shard=3 view=live count=3 id=0 files=20074 bytes=36239613 ms=74.924
+shard=1 complete history=4 live=4 files-per-pass=80316 bytes-per-pass=146254124
+shard=0 complete history=4 live=4 files-per-pass=80308 bytes-per-pass=145469193
+shard=2 complete history=4 live=4 files-per-pass=80321 bytes-per-pass=147225223
+shard=3 complete history=4 live=4 files-per-pass=80322 bytes-per-pass=147786829
+adjustments=11 refused=8 maintenance=80 expired=240 retained=16
+passed files=20000 versions=256 reads=734441 bytes=1387997952 forks=80 merges=40 conflicts=27 rollbacks=16 volume=51646464 ops 509 390 394 449 399 416 425 435 427 397 413

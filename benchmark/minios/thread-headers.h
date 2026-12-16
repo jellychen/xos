@@ -39,6 +39,10 @@ _Static_assert((ssize_t)SSIZE_MAX > 0 && (size_t)SSIZE_MAX == (size_t)-1 / 2, "s
 MINIOS_SIGNATURE(clock_gettime, int (*)(clockid_t, struct timespec*));
 MINIOS_SIGNATURE(clock_getres, int (*)(clockid_t, struct timespec*));
 MINIOS_SIGNATURE(nanosleep, int (*)(const struct timespec*, struct timespec*));
+MINIOS_SIGNATURE(pthread_mutexattr_getpshared, int (*)(const pthread_mutexattr_t*, int*));
+MINIOS_SIGNATURE(pthread_mutexattr_setpshared, int (*)(pthread_mutexattr_t*, int));
+MINIOS_SIGNATURE(pthread_condattr_getpshared, int (*)(const pthread_condattr_t*, int*));
+MINIOS_SIGNATURE(pthread_condattr_setpshared, int (*)(pthread_condattr_t*, int));
 MINIOS_SIGNATURE(pthread_getschedparam, int (*)(pthread_t, int*, struct sched_param*));
 MINIOS_SIGNATURE(pthread_setschedparam, int (*)(pthread_t, int, const struct sched_param*));
 MINIOS_SIGNATURE(sched_getscheduler, int (*)(pid_t));
@@ -140,9 +144,15 @@ MINIOS_SIGNATURE(setenv, int (*)(const char*, const char*, int));
 MINIOS_SIGNATURE(putenv, int (*)(char*));
 MINIOS_SIGNATURE(unsetenv, int (*)(const char*));
 MINIOS_SIGNATURE(clearenv, int (*)(void));
+MINIOS_SIGNATURE(ftruncate, int (*)(int, off_t));
+MINIOS_SIGNATURE(shm_open, int (*)(const char*, int, mode_t));
+MINIOS_SIGNATURE(shm_unlink, int (*)(const char*));
 MINIOS_SIGNATURE(mmap, void* (*)(void*, size_t, int, int, int, off_t));
 MINIOS_SIGNATURE(mprotect, int (*)(void*, size_t, int));
 MINIOS_SIGNATURE(munmap, int (*)(void*, size_t));
+MINIOS_SIGNATURE(mlock, int (*)(const void*, size_t));
+MINIOS_SIGNATURE(munlock, int (*)(const void*, size_t));
+MINIOS_SIGNATURE(msync, int (*)(void*, size_t, int));
 
 MINIOS_SIGNATURE(
     getaddrinfo,

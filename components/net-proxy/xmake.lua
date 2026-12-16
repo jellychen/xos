@@ -1,7 +1,7 @@
 local standalone = os.projectdir() == os.scriptdir()
 local version = "0.2.0"
 if standalone then
-    set_project("xos_net_proxy")
+    set_project("net-proxy")
     set_xmakever("3.0.0")
     add_rules("mode.debug", "mode.release")
 end
@@ -88,7 +88,6 @@ rule_end()
 
 target("net-proxy")
     set_kind("static")
-    set_basename("xos_net_proxy")
     set_version(version)
     add_rules("xos.net-proxy.sdk")
     set_languages("cxx20")

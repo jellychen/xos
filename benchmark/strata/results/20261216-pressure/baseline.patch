@@ -1,0 +1,305 @@
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -563,11 +563,6 @@
+     std::map<int, Handle> handles_;
+ 
+     /**
+-     * @brief All private descriptors below this candidate are in use, starting at three.
+-     */
+-    int next_descriptor_ = 3;
+-
+-    /**
+      * @brief An exclusive external user holds the volume open across independent calls.
+      */
+     bool leased_ = false;
+--- a/components/strata/fs/options.h
++++ b/components/strata/fs/options.h
+@@ -236,10 +236,8 @@
+     /**
+      * @brief Maximum distinct buffered files per transaction, from 1 through 65536.
+      * @details All files share the byte budget and deadline of the first pending write.
+-     * The default covers one 16 MiB segment of separate 4 KiB writes.
+-     * Slots and the name index grow on demand.
+-     */
+-    std::int64_t writeback_files_ = 4096;
++     */
++    std::int64_t writeback_files_ = 64;
+ 
+     /**
+      * @brief Maximum checksum-protected payload for LOG spills and branch changes.
+--- a/components/strata/fs/shutdown.cc
++++ b/components/strata/fs/shutdown.cc
+@@ -139,7 +139,6 @@
+     read_cache_.Clear();
+ #endif
+     handles_.clear();
+-    next_descriptor_ = 3;
+     if (group_) {
+         cache_.clear();
+         cached_ = 0;
+--- a/components/strata/fs/volume.cc
++++ b/components/strata/fs/volume.cc
+@@ -257,10 +257,9 @@
+             }
+ 
+             /*
+-             * Close lowers the candidate when it frees an earlier slot. A
+-             * contiguous sequence of opens never rescans the occupied prefix.
++             * Reuse the lowest available descriptor above the standard streams.
+              */
+-            int fd = engine.next_descriptor_;
++            int fd = 3;
+             while (engine.handles_.contains(fd)) {
+                 if (fd == INT32_MAX) {
+                     return engine_->db_.Fail(EMFILE);
+@@ -294,7 +293,6 @@
+                 return -1;
+             }
+             engine.handles_.emplace(fd, Handle{std::move(name), flags, 0});
+-            engine.next_descriptor_ = fd == INT32_MAX ? fd : fd + 1;
+ 
+             return fd;
+         },
+@@ -346,7 +344,6 @@
+                 }
+             }
+             engine.handles_.erase(fd);
+-            engine.next_descriptor_ = std::min(fd, engine.next_descriptor_);
+             return 0;
+         },
+         true,
+@@ -1157,18 +1154,16 @@
+         /*
+          * Preserve all cursors until the commit is known to be durable.
+          */
+-        auto       handles        = engine.handles_;
+-        const auto nextDescriptor = engine.next_descriptor_;
+-        engine.batch_             = true;
+-        int result                = action(context, *this);
+-        engine.batch_             = false;
++        auto handles  = engine.handles_;
++        engine.batch_ = true;
++        int result    = action(context, *this);
++        engine.batch_ = false;
+         if (result) {
+             engine.db_.Fail(ECANCELED);
+         }
+         engine.Finish();
+         if (engine.db_.error_) {
+             engine.handles_.swap(handles);
+-            engine.next_descriptor_ = nextDescriptor;
+         }
+         return 0;
+     });
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -18,61 +18,6 @@
+ #include <fcntl.h>
+ 
+ namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Add the newest canonical path after its writer has acquired a slot.
+- */
+-void WriteBuffer::IndexLast() {
+-    /*
+-     * Small groups use inline hints and a scan. Rehash only at powers of
+-     * two, retaining bucket storage across commits without retaining names.
+-     */
+-    const auto count = files_.size();
+-    if (count <= writers_.size()) {
+-        return;
+-    }
+-    auto first = count - 1;
+-    if (paths_.size() < count) {
+-        paths_.assign(std::bit_ceil(count), 0);
+-        first = 0;
+-    }
+-    for (auto i = first; i < count; ++i) {
+-        auto& head           = Bucket(files_[i].path_);
+-        files_[i].next_path_ = head;
+-        head                 = static_cast<std::uint32_t>(i + 1);
+-    }
+-}
+-
+-/**
+- * @brief Unlink a committed writer and preserve the index of all remaining files.
+- * @param file Slot to remove from a multi-file group after successful publication.
+- */
+-void WriteBuffer::Remove(WriteRun& file) noexcept {
+-    auto& last = files_.back();
+-    if (files_.size() == writers_.size() + 1) {
+-        paths_.clear();
+-    } else if (!paths_.empty()) {
+-        /*
+-         * Resolve the second link only after unlinking the first. The
+-         * removed writer can precede the moved writer in the same bucket.
+-         */
+-        const auto link = [&](WriteRun& item) -> std::uint32_t& {
+-            auto* entry = &Bucket(item.path_);
+-            while (&files_[*entry - 1] != &item) {
+-                entry = &files_[*entry - 1].next_path_;
+-            }
+-            return *entry;
+-        };
+-        link(file) = file.next_path_;
+-        if (&file != &last) {
+-            link(last) = static_cast<std::uint32_t>(&file - files_.data() + 1);
+-        }
+-    }
+-    if (&file != &last) {
+-        file = std::move(last);
+-    }
+-    files_.pop_back();
+-}
+ 
+ /**
+  * @brief Start the shared background worker once with the volume mutex held.
+@@ -556,11 +501,7 @@
+             if (!file) {
+                 if (group.pending_ &&
+                     group.files_.size() >= static_cast<std::size_t>(options_.writeback_files_)) {
+-                    /*
+-                     * Reaching the file limit is also memory pressure. Append
+-                     * the same recoverable WAL group used for a byte spill.
+-                     */
+-                    Drain(nullptr, true);
++                    Drain();
+                     if (db_.error_) {
+                         return -1;
+                     }
+@@ -621,13 +562,12 @@
+             }
+             const bool first = !group.pending_;
+             file             = first ? &group.files_.front() : &group.files_.emplace_back();
+-            handle->slot_    = group.files_.size() - 1;
+-            group.writers_[static_cast<unsigned>(fd) % group.writers_.size()] = handle->slot_;
++            group.writers_[static_cast<unsigned>(fd) % group.writers_.size()] =
++                group.files_.size() - 1;
+             file->dirty_.clear();
+             file->indexed_ = 0;
+             file->ResetWriter(fd);
+             file->path_ = handle->path_;
+-            group.IndexLast();
+             file->head_ = std::move(original);
+             if (auto image = cache_.extract(handle->path_)) {
+                 cached_ -= image.mapped().size();
+@@ -713,9 +653,7 @@
+             file->inputs_.insert(file->inputs_.end(), data, data + count);
+         }
+         if (handle && file->fd_ != fd) {
+-            if (!file->Owns(fd)) {
+-                file->Join(fd);
+-            }
++            file->Join(fd);
+             group.writers_[static_cast<unsigned>(fd) % group.writers_.size()] = handle->slot_;
+         }
+         file->head_.size_ += growth;
+@@ -886,10 +824,12 @@
+     }
+ #endif
+     if (only && group.files_.size() > 1) {
+-        group.Remove(*only);
++        if (only != &group.files_.back()) {
++            *only = std::move(group.files_.back());
++        }
++        group.files_.pop_back();
+         return;
+     }
+-    group.paths_.clear();
+     group.files_.resize(1);
+     first.ResetWriter(-1);
+     first.bytes_ = first.growth_ = 0;
+--- a/components/strata/fs/write-buffer.h
++++ b/components/strata/fs/write-buffer.h
+@@ -14,7 +14,6 @@
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+-#include <functional>
+ #include <semaphore>
+ 
+ namespace XOS::Strata::Detail {
+@@ -34,35 +33,9 @@
+     std::vector<WriteRun> files_{1};
+ 
+     /**
+-     * @brief Direct-mapped writer hints. A miss in a large group uses the descriptor and path.
++     * @brief Direct-mapped writer hints. A stale entry only causes a bounded scan.
+      */
+     std::array<std::size_t, 64> writers_{};
+-
+-    /**
+-     * @brief One-based heads of path chains for groups larger than the writer hint table.
+-     * @details Slot numbers survive vector growth. No path string is copied or borrowed.
+-     */
+-    std::vector<std::uint32_t> paths_;
+-
+-    /**
+-     * @brief Look up a bucket while the power-of-two index is active.
+-     * @param path Canonical live path.
+-     * @return Mutable one-based head, or zero for an empty bucket.
+-     */
+-    std::uint32_t& Bucket(const std::string& path) noexcept {
+-        return paths_[std::hash<std::string>{}(path) & (paths_.size() - 1)];
+-    }
+-
+-    /**
+-     * @brief Index the last writer, growing on demand only for wide groups.
+-     */
+-    void IndexLast();
+-
+-    /**
+-     * @brief Remove a published slot, moving the last writer into the gap.
+-     * @param file Borrowed slot in a group of at least two pending files.
+-     */
+-    void Remove(WriteRun& file) noexcept;
+ 
+     /**
+      * @brief Resolve the last slot for a private writer, including after a partial close.
+@@ -73,9 +46,6 @@
+         auto& slot = writers_[static_cast<unsigned>(fd) % writers_.size()];
+         if (slot < files_.size() && files_[slot].Owns(fd)) {
+             return &files_[slot];
+-        }
+-        if (!paths_.empty()) {
+-            return nullptr;
+         }
+         for (std::size_t i = 0; i < files_.size(); ++i) {
+             if (files_[i].Owns(fd)) {
+@@ -125,21 +95,6 @@
+         if (pending_.load(std::memory_order_relaxed)) {
+             if (hint && *hint < files_.size() && files_[*hint].path_ == path) {
+                 return &files_[*hint];
+-            }
+-            if (!paths_.empty()) {
+-                /*
+-                 * A hash collision never authorizes a different path. The
+-                 * descriptor hint is refreshed only after an exact match.
+-                 */
+-                for (auto id = Bucket(path); id; id = files_[id - 1].next_path_) {
+-                    if (files_[id - 1].path_ == path) {
+-                        if (hint) {
+-                            *hint = id - 1;
+-                        }
+-                        return &files_[id - 1];
+-                    }
+-                }
+-                return nullptr;
+             }
+             for (auto& file : files_) {
+                 if (file.path_ == path) {
+--- a/components/strata/fs/write-run.h
++++ b/components/strata/fs/write-run.h
+@@ -30,11 +30,6 @@
+      */
+     int              second_ = -1;
+     std::vector<int> others_;
+-
+-    /**
+-     * @brief Next one-based slot in the buffered path index. Zero ends a collision chain.
+-     */
+-    std::uint32_t next_path_ = 0;
+ 
+     /**
+      * @brief Bind a fresh run, discarding all previous descriptor identities.

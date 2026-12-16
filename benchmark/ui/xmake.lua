@@ -9,6 +9,8 @@ if not is_plat("macosx", "windows", "linux") then
     return
 end
 
+includes("motion.lua")
+
 local function has_views(...)
     for _, name in ipairs({...}) do
         if not XOS_UI_ENABLED_VIEWS[name] then

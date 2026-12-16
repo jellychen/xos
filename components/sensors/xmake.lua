@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_sensors")
+    set_project("sensors")
     set_xmakever("3.0.0")
     add_rules("mode.debug", "mode.release")
     option("target_os")
@@ -23,7 +23,6 @@ local platform, runtime = xos_sensors_platform(get_config("plat") or os.host(),
 
 target("sensors")
     set_kind("static")
-    set_basename("xos_sensors")
     set_languages("cxx20")
     set_values("sensors.platform", platform)
     set_exceptions(platform == "wasi" and "no-cxx" or "cxx")

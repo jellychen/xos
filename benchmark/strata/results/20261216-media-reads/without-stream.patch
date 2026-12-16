@@ -1,0 +1,74 @@
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -347,14 +347,7 @@
+                 if (!data && indexSlices &&
+                     (!engine.payload_slices_.Active() ||
+                      length == static_cast<std::size_t>(span))) {
+-                    slices = recent.Slices(
+-                        path,
+-                        info.version_,
+-                        page,
+-                        span,
+-                        slots,
+-                        engine.payload_slices_.Active() &&
+-                            length == static_cast<std::size_t>(span));
++                    slices           = recent.Slices(path, info.version_, page, span, slots);
+                     auto&      index = recent.slices_;
+                     const bool sequential =
+                         index.Advance(page, length == static_cast<std::size_t>(span));
+--- a/components/strata/fs/read-cache.h
++++ b/components/strata/fs/read-cache.h
+@@ -396,16 +396,10 @@
+      * @param page Logical page index.
+      * @param span Page size supporting slice verification.
+      * @param limit Content budget in pages after complete file images.
+-     * @param streaming Allow an aligned stream to reclaim slots after scattered reads.
+      * @return Borrowed candidate. A different page number indicates a collision or a cold record.
+      */
+-    SliceRecord* Slices(
+-        const std::string& path,
+-        Number             version,
+-        Number             page,
+-        Number             span,
+-        std::size_t        limit,
+-        bool               streaming) {
++    SliceRecord*
++    Slices(const std::string& path, Number version, Number page, Number span, std::size_t limit) {
+         Trim(limit);
+         if (path_ != path || version_ != version) {
+             ClearRange();
+@@ -418,7 +412,7 @@
+ 
+         /*
+          * Reserve about 1/128 of the shared cache up to 1 MiB. Surrender
+-         * a dense suffix if necessary, then make room for verified read-ahead.
++         * a dense suffix if necessary. Leave existing LRU links intact.
+          */
+         const auto minimum = limit >= 64 ? kPageGroup + 1 : 1;
+         const auto pages   = std::clamp<std::size_t>(limit / 128, minimum, (1 << 20) / span);
+@@ -426,24 +420,7 @@
+         const auto release = needed > limit && ranges_.size() > 1
+                                  ? (ranges_.back().capacity() + span - 1) / span
+                                  : 0;
+-        if (needed - release > limit) {
+-            /*
+-             * Random misses may have filled every slot. Retire at most one
+-             * window from the end of the slot array. Unlink before popping
+-             * so hash chains and LRU links never point beyond the new end.
+-             */
+-            const auto excess = needed - release - limit;
+-            if (!streaming || excess > slots_.size()) {
+-                return nullptr;
+-            }
+-            for (std::size_t i = 0; i < excess; ++i) {
+-                const auto index = static_cast<int>(slots_.size() - 1);
+-                Detach(index);
+-                Unlink(index);
+-                slots_.pop_back();
+-            }
+-        }
+-        if (!slices_.Reserve(pages * span, span)) {
++        if (needed - release > limit || !slices_.Reserve(pages * span, span)) {
+             return nullptr;
+         }
+         if (release) {

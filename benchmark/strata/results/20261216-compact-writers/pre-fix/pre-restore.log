@@ -1,0 +1,2 @@
+192 comparisons, 4 different, 12 upstream errors with unchanged destination
+Different results in [('inner-outer-drop-one-source', 'standalone'), ('inner-outer-drop-one-source', 'workspace'), ('inner-outer-drop-split-source', 'standalone'), ('inner-outer-drop-split-source', 'workspace')]

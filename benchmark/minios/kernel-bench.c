@@ -125,6 +125,8 @@ static void ExpiredBootTimer(void) {
 void MeasureResources(void (*measure)(const char*, void (*)(void)));
 void MeasureDetach(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureSync(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureResize(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureShared(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureFork(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureCancel(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void CheckReplacement(int argc, char** argv, char** envp);
@@ -1168,6 +1170,8 @@ static int Run(void) {
 #else
     MeasureExec(MeasureBatches, "/proc/self/exe");
 #endif
+    MeasureShared(MeasureBatches);
+    MeasureResize(MeasureBatches);
     return 0;
 }
 

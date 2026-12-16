@@ -1,0 +1,12 @@
+read-profile strata-sync 1 seq-R reads=0 bytes=0 groups=0
+read-profile strata-sync 1 rand-R reads=0 bytes=0 groups=0
+read-profile strata-sync 1 rand-after reads=0 bytes=0 groups=0
+read-profile strata-sync 1 scan-after reads=0 bytes=0 groups=0
+read-profile strata-sync 2 seq-R reads=0 bytes=0 groups=0
+read-profile strata-sync 2 rand-R reads=0 bytes=0 groups=0
+read-profile strata-sync 2 rand-after reads=0 bytes=0 groups=0
+read-profile strata-sync 2 scan-after reads=0 bytes=0 groups=0
+read-profile strata-sync 3 seq-R reads=0 bytes=0 groups=0
+read-profile strata-sync 3 rand-R reads=0 bytes=0 groups=0
+read-profile strata-sync 3 rand-after reads=0 bytes=0 groups=0
+read-profile strata-sync 3 scan-after reads=0 bytes=0 groups=0

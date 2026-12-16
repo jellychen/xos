@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>时光小口袋 · 桌面设计预览</title>
+<link rel="icon" href="assets/pocket-folder.png">
+<style>
+:root{color-scheme:dark;--line:#303030;color:#d8d8d8;background:#181818;font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template-columns:204px 1fr;grid-template-rows:54px 1fr;overflow:hidden}
+button,a{font:inherit;color:inherit;background:none;border:none;text-decoration:none;cursor:pointer;outline-offset:3px}
+button:hover,a:hover{filter:brightness(1.25)}
+header,nav,div,.action,footer{display:flex;align-items:center}
+header{grid-column:1/-1;border-bottom:1px solid var(--line);padding:0 25px;gap:12px;background:#1e1e1e}
+header img{width:37px}
+header strong{font-size:18px;letter-spacing:.2px}
+header span{font-size:13px;color:#969696;padding-left:17px;border-left:1px solid #ffffff22;margin-left:6px}
+nav{margin-left:auto;background:#181818;padding:3px;border-radius:10px}
+nav button{padding:5px 17px;font-size:13px;border-radius:7px;color:#969696}
+nav .chosen{background:#373737;color:white}
+.action{background:#3079ec;padding:8px 15px;border-radius:8px;font-weight:500;font-size:13px;gap:8px}
+aside{background:#1e1e1e;border-right:1px solid var(--line);overflow:auto;padding:0 13px 25px;scrollbar-width:thin;scrollbar-color:#ffffff2e transparent}
+h3{font-size:12px;margin:23px 11px 7px;color:#969696;font-weight:500}
+aside button{display:flex;align-items:center;text-align:left;gap:12px;width:100%;padding:5px 11px;border-radius:7px;color:#d8d8d8}
+aside button:hover{background:#2b2b2b}
+aside button.chosen{background:#303030;color:#fff;font-weight:530}
+aside button span{font-size:11px;font-variant-numeric:tabular-nums;opacity:.66}
+main{display:flex;min-width:0;min-height:0;flex-direction:column;padding:0 clamp(16px,3vw,48px)}
+#caption{justify-content:space-between;padding:18px 0;gap:12px}
+h1{font-size:20px;letter-spacing:.2px;margin:0}
+#actual{display:inline-flex;align-items:center;gap:8px;color:#969696;font-size:13px}
+.stage{flex:1;min-height:0;justify-content:center;cursor:zoom-in}
+.stage img{max-width:100%;max-height:100%;border-radius:10px;outline:1px solid var(--line)}
+footer{min-height:76px;gap:10px;color:#969696;font-size:13px}
+footer p{margin-right:auto}
+footer button{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line);border-radius:8px;background:#ffffff08}
+footer span{margin:0 5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.zoom .stage{position:fixed;z-index:4;inset:0;background:#090b10;cursor:zoom-out}
+.zoom .stage img{width:100vw;height:100vh;object-fit:contain}
+@media(max-width:930px){body{grid-template-columns:175px 1fr}header span{display:none}aside button{padding:7px;font-size:13px;gap:8px}main{padding:0 13px}}
+@media(max-width:700px){body{grid-template-columns:100%;grid-template-rows:55px auto 1fr}header{padding:0 10px;gap:7px}header img{width:29px}header strong{font-size:14px}nav button{padding:4px 6px;font-size:12px}.action{font-size:12px;padding:5px 7px}aside{display:flex;overflow-x:auto;padding:8px;gap:6px}aside button{white-space:nowrap;width:auto}h3{display:none}footer p{font-size:12px}.action svg{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <img src="assets/pocket-folder.png" alt=""><strong>PocketFolder</strong><span>时光小口袋 · 界面预览</span>
+  <nav><button id="mac">macOS</button><button id="win">Windows</button></nav>
+  <a id="launch" class="action" href="index.html" target="_blank" rel="noopener">打开交互原型 <svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9" stroke="currentColor" fill="none" stroke-width="1.5"/></svg></a>
+</header>
+<aside id="pages"></aside>
+<main>
+  <div id="caption"><h1 id="page-name"></h1><a id="actual" href="#" target="_blank" rel="noopener">查看原图 ↗</a></div>
+  <div class="stage" role="button" tabindex="0" aria-label="放大或缩小截图"><img id="screen" alt="预览"></div>
+  <footer><p id="hint"></p><button id="prev" title="上一张" aria-label="上一张">←</button><span id="number"></span><button id="next" title="下一张" aria-label="下一张">→</button></footer>
+</main>
+<script>
+const sections={
+ '工作区':[
+  ['','主窗体','双击在系统中打开。蓝点表示有改动，可一次保存当前盘的所有改动。'],
+  ['hover','悬停反馈','移到工作区上显示行尾菜单，已选工作区和右侧详情保持不变。','home'],
+  ['search','搜索工作区','按 ⌘ F 或 Ctrl F 搜索，上下键选择，回车打开，Esc 清除。','home'],
+  ['grid','网格视图','通过图标识别工作区，蓝点表示有改动，灰点表示无改动。'],
+  ['menu','快捷菜单','右键工作区或单击行末的更多按钮。'],
+  ['new-workspace','新建工作区','在当前卷内新建独立工作区，可选择创建后直接打开。'],
+  ['rename','重命名','更改名称和图标，保留文件、历史和版本号。'],
+  ['duplicate','重名提示','同一存储卷中不允许重复名称。其他卷可以使用相同名称。'],
+  ['delete','永久删除','先断开桌面连接，再输入工作区名称。此操作也会删除该工作区的全部版本。']
+ ],
+ '存储盘与授权':[
+  ['doctor','存储盘体检','已连接时可以直接确认断开并体检，完成后一次点击恢复桌面文件夹。'],
+  ['report','体检报告','演示检查结果与可复用空间。','doctor'],
+  ['plans','版本与激活','Plus 和 Pro 一次买断。两种货币分别标价，待配置购买地址。'],
+  ['activate','激活码','单独的激活窗体，桌面应用验证签名后更新版本。','plans'],
+  ['types','文件与文件夹图标','统一蓝色工作区，包含无扩展名、未知类型与文件缺失的图标。'],
+  ['tray','系统托盘菜单','点击硬盘图标打开菜单，选择主窗口或桌面文件夹。']
+ ],
+ '偏好设置':[
+  ['settings','工作区设置','右上角选择工作区。版本保留上限和恢复设置只对选中的工作区生效。'],
+  ['general','通用','设置应用启动和关闭行为，也可以在这里切换系统预览。'],
+  ['retention','减少保留数量','确认目标数量和要移除的版本数后才应用。','settings'],
+  ['storage','存储与维护','内容和元数据页缓存按卷管理。手动整理与后台整理使用同一入口。'],
+  ['about','关于','显示产品名称、版本和激活入口。']
+ ],
+ '存储卷':[
+  ['welcome','首次启动','输入名称后创建并打开，自动显示在桌面。'],
+  ['new-volume','新建存储卷','给存储卷选定保存位置，可同时创建第一个工作区。'],
+  ['open-volume','打开已有卷','已添加的卷可以直接切换。'],
+  ['volume-info','存储卷详情','区分 .strata 文件所在位置和桌面文件夹。关闭卷会保留文件。'],
+  ['empty','空卷','从空卷开始新建第一个工作区。']
+ ],
+ '文件与历史':[
+  ['files','文件浏览','浏览工作区内的文件，选中后可以查看单个文件的历史。'],
+  ['save','保存版本','有改动时可填写日志，也可直接保存。批量保存会跳过无改动的工作区。'],
+  ['history','版本历史','沿暖彩时间线移动预览游标。金色虚线标记尚未保存的文件，预览不会覆盖文件。'],
+  ['read-only','只读浏览','查看指定版本的文件，不切换当前工作状态。','history'],
+  ['file-history','文件历史','从选定文件查询可用的历史记录。','files'],
+  ['preview','历史文件预览','核对版本与内容，再决定是否导出。','files'],
+  ['export','导出副本','保存为独立文件，当前工作区的内容保持原样。','files'],
+  ['restore','恢复工作区','恢复范围为整个工作区，必要时先保存恢复前的改动。','history']
+ ],
+ '桌面文件夹':[
+  ['mount','在桌面显示','点击一次，在桌面显示整个盘的文件夹。'],
+  ['mount-all','已连接','所有工作区都在同一个桌面文件夹里。','mount'],
+  ['unmount','断开确认','只移除桌面入口，文件和历史版本都会保留。','mount']
+ ]
+};
+const $=id=>document.getElementById(id);
+const items=Object.values(sections).flat();
+const start=new URLSearchParams(location.search);
+let position=Math.max(0,items.findIndex(i=>i[0]===start.get('page')));
+let isWin=start.has('os')?start.get('os')==='win':!/Mac/.test(navigator.platform);
+const fmt=i=>String(i).padStart(2,'0');
+let i=0;
+$('pages').innerHTML=Object.entries(sections).map(([name,rows])=>'<h3>'+name+'</h3>'+rows.map(row=>
+  `<button data-index="${i}"><span>${fmt(++i)}</span>${row[1]}</button>`).join('')).join('');
+function show(n){
+  position=(n+items.length)%items.length;
+  const [key,title,hint,source]=items[position];
+  for(const btn of $('pages').querySelectorAll('button')){
+    const selected=Number(btn.dataset.index)===position;
+    btn.classList.toggle('chosen',selected);
+    if(selected)btn.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  $('mac').classList.toggle('chosen',!isWin);
+  $('win').classList.toggle('chosen',isWin);
+  const image=`preview/${isWin?'windows':'macos'}${key?'-'+key:''}.png`;
+  $('actual').href=image;$('screen').src=image;
+  $('screen').alt=title;
+  $('page-name').textContent=title;
+  $('hint').textContent=hint;
+  $('number').textContent=fmt(position+1)+' / '+items.length;
+  const view=source||key;
+  const pref=['storage','general','about'].includes(view);
+  const screen=pref?'settings&tab='+view:['files','mount','history','settings','welcome','plans','doctor','types','tray'].includes(view)?view:'home';
+  $('launch').href='index.html?os='+(isWin?'win':'mac')+'&view='+screen+(key==='grid'?'&grid=1':['mount-all','unmount'].includes(key)?'&connected=1':'');
+}
+$('mac').onclick=()=>{isWin=false;show(position)};
+$('win').onclick=()=>{isWin=true;show(position)};
+$('prev').onclick=()=>show(position-1);
+$('next').onclick=()=>show(position+1);
+$('pages').onclick=e=>{const b=e.target.closest('button');if(b)show(+b.dataset.index)};
+document.querySelector('.stage').onclick=()=>document.body.classList.toggle('zoom');
+document.onkeydown=e=>{
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(position+(e.key==='ArrowLeft'?-1:1))}
+  if(e.key==='Escape')document.body.classList.remove('zoom');
+  if(e.key==='Enter'&&e.target.matches('.stage'))e.target.click();
+};
+show(position);
+</script>
+</body>
+</html>

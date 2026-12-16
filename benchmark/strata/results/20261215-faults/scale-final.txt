@@ -1,0 +1,230 @@
+slow_batch end 72000 ms 1637.269 commit_ms 1633.684 main_sync_ms 252.192
+files 100000 create 15589/s elapsed 6.41 s volume 72294400 free 33601630208
+peak_rss_bytes writer 50118656
+slow_batch end 144000 ms 2969.463 commit_ms 2965.171 main_sync_ms 87.282
+files 200000 create 16731/s elapsed 11.95 s volume 136486912 free 33545048064
+peak_rss_bytes writer 82493440
+slow_batch end 216000 ms 1499.836 commit_ms 1496.174 main_sync_ms 281.537
+slow_batch end 288000 ms 5510.301 commit_ms 5507.040 main_sync_ms 66.392
+files 300000 create 13860/s elapsed 21.64 s volume 300228608 free 33321472000
+peak_rss_bytes writer 117473280
+files 400000 create 16351/s elapsed 24.46 s volume 300228608 free 33323646976
+peak_rss_bytes writer 117473280
+files 500000 create 18316/s elapsed 27.30 s volume 300228608 free 33295319040
+peak_rss_bytes writer 117473280
+slow_batch end 576000 ms 12261.058 commit_ms 12258.363 main_sync_ms 80.902
+files 600000 create 14153/s elapsed 42.39 s volume 553656320 free 33042120704
+peak_rss_bytes writer 117473280
+files 700000 create 15433/s elapsed 45.36 s volume 553656320 free 33035620352
+peak_rss_bytes writer 117473280
+files 800000 create 16541/s elapsed 48.36 s volume 553656320 free 33060057088
+peak_rss_bytes writer 117473280
+files 900000 create 17455/s elapsed 51.56 s volume 553656320 free 33090871296
+peak_rss_bytes writer 117473280
+files 1000000 create 18408/s elapsed 54.32 s volume 553656320 free 33082527744
+peak_rss_bytes writer 117473280
+files 1100000 create 19011/s elapsed 57.86 s volume 553656320 free 33157345280
+peak_rss_bytes writer 117473280
+slow_batch end 1152000 ms 22133.955 commit_ms 22128.306 main_sync_ms 73.554
+files 1200000 create 14521/s elapsed 82.64 s volume 1059364864 free 32637100032
+peak_rss_bytes writer 117473280
+files 1300000 create 15264/s elapsed 85.17 s volume 1059364864 free 32632754176
+peak_rss_bytes writer 117473280
+files 1400000 create 15887/s elapsed 88.12 s volume 1059364864 free 32587247616
+peak_rss_bytes writer 117473280
+files 1500000 create 16283/s elapsed 92.12 s volume 1059364864 free 32618250240
+peak_rss_bytes writer 117473280
+files 1600000 create 16841/s elapsed 95.00 s volume 1059364864 free 32597397504
+peak_rss_bytes writer 117473280
+files 1700000 create 17378/s elapsed 97.82 s volume 1059364864 free 32581533696
+peak_rss_bytes writer 117473280
+slow_batch end 1728000 ms 18099.076 commit_ms 18094.562 main_sync_ms 60.797
+files 1800000 create 15214/s elapsed 118.31 s volume 1357324288 free 32268726272
+peak_rss_bytes writer 117473280
+files 1900000 create 15695/s elapsed 121.06 s volume 1357324288 free 32252211200
+peak_rss_bytes writer 117473280
+files 2000000 create 16168/s elapsed 123.70 s volume 1357324288 free 32238112768
+peak_rss_bytes writer 117473280
+files 2100000 create 16549/s elapsed 126.90 s volume 1357324288 free 32224047104
+peak_rss_bytes writer 117473280
+files 2200000 create 16862/s elapsed 130.47 s volume 1357324288 free 32208896000
+peak_rss_bytes writer 117473280
+files 2300000 create 17282/s elapsed 133.09 s volume 1357324288 free 32184975360
+peak_rss_bytes writer 117473280
+slow_batch end 2304000 ms 58717.956 commit_ms 58715.084 main_sync_ms 55.794
+files 2400000 create 12300/s elapsed 195.12 s volume 2368675840 free 30938857472
+peak_rss_bytes writer 117473280
+files 2500000 create 12607/s elapsed 198.30 s volume 2368675840 free 30934831104
+peak_rss_bytes writer 117473280
+files 2600000 create 12867/s elapsed 202.06 s volume 2368675840 free 30928887808
+peak_rss_bytes writer 117473280
+files 2700000 create 13198/s elapsed 204.58 s volume 2368675840 free 30922645504
+peak_rss_bytes writer 117473280
+files 2800000 create 13510/s elapsed 207.25 s volume 2368675840 free 30925590528
+peak_rss_bytes writer 117473280
+files 2900000 create 13784/s elapsed 210.38 s volume 2368675840 free 30900707328
+peak_rss_bytes writer 117473280
+files 3000000 create 14087/s elapsed 212.96 s volume 2368675840 free 30896742400
+peak_rss_bytes writer 117473280
+files 3100000 create 14376/s elapsed 215.64 s volume 2368675840 free 30891200512
+peak_rss_bytes writer 117473280
+files 3200000 create 14652/s elapsed 218.40 s volume 2368675840 free 30884442112
+peak_rss_bytes writer 117473280
+files 3300000 create 14939/s elapsed 220.90 s volume 2368675840 free 30881501184
+peak_rss_bytes writer 117473280
+files 3400000 create 15216/s elapsed 223.45 s volume 2368675840 free 30871719936
+peak_rss_bytes writer 117473280
+slow_batch end 3456000 ms 1396.047 commit_ms 1391.133 main_sync_ms 821.381
+files 3500000 create 15416/s elapsed 227.03 s volume 2368675840 free 30852448256
+peak_rss_bytes writer 117473280
+files 3600000 create 15692/s elapsed 229.41 s volume 2368675840 free 30829912064
+peak_rss_bytes writer 117473280
+files 3700000 create 15896/s elapsed 232.76 s volume 2368675840 free 30789382144
+peak_rss_bytes writer 117473280
+files 3800000 create 16141/s elapsed 235.42 s volume 2368675840 free 30765142016
+peak_rss_bytes writer 117473280
+files 3900000 create 16364/s elapsed 238.33 s volume 2368675840 free 30734036992
+peak_rss_bytes writer 117473280
+files 4000000 create 16538/s elapsed 241.87 s volume 2368675840 free 30699933696
+peak_rss_bytes writer 117473280
+files 4100000 create 16731/s elapsed 245.05 s volume 2368675840 free 30699098112
+peak_rss_bytes writer 117473280
+files 4200000 create 16951/s elapsed 247.78 s volume 2368675840 free 30684078080
+peak_rss_bytes writer 117473280
+files 4300000 create 17176/s elapsed 250.35 s volume 2368675840 free 30666096640
+peak_rss_bytes writer 117473280
+files 4400000 create 17379/s elapsed 253.19 s volume 2368675840 free 30650888192
+peak_rss_bytes writer 117473280
+files 4500000 create 17598/s elapsed 255.72 s volume 2368675840 free 30643703808
+peak_rss_bytes writer 117473280
+files 4600000 create 17805/s elapsed 258.35 s volume 2368675840 free 30631374848
+peak_rss_bytes writer 117473280
+slow_batch end 4608000 ms 104003.285 commit_ms 103997.341 main_sync_ms 31.890
+files 4700000 create 12873/s elapsed 365.09 s volume 4392361984 free 27808501760
+peak_rss_bytes writer 117473280
+files 4800000 create 13023/s elapsed 368.57 s volume 4392361984 free 27790426112
+peak_rss_bytes writer 117473280
+slow_batch end 4896000 ms 1453.828 commit_ms 1450.274 main_sync_ms 304.133
+files 4900000 create 13141/s elapsed 372.88 s volume 4392361984 free 27811848192
+peak_rss_bytes writer 117473280
+files 5000000 create 13314/s elapsed 375.55 s volume 4392361984 free 27830452224
+peak_rss_bytes writer 117473280
+files 5100000 create 13449/s elapsed 379.22 s volume 4392361984 free 27826778112
+peak_rss_bytes writer 117473280
+slow_batch end 5184000 ms 1489.548 commit_ms 1484.325 main_sync_ms 471.743
+files 5200000 create 13568/s elapsed 383.27 s volume 4392361984 free 27808563200
+peak_rss_bytes writer 117473280
+files 5300000 create 13698/s elapsed 386.91 s volume 4392361984 free 27798761472
+peak_rss_bytes writer 117473280
+files 5400000 create 13817/s elapsed 390.81 s volume 4392361984 free 27781455872
+peak_rss_bytes writer 117473280
+files 5500000 create 13973/s elapsed 393.61 s volume 4392361984 free 27787481088
+peak_rss_bytes writer 117473280
+files 5600000 create 14104/s elapsed 397.04 s volume 4392361984 free 27765706752
+peak_rss_bytes writer 117473280
+files 5700000 create 14261/s elapsed 399.69 s volume 4392361984 free 27757248512
+peak_rss_bytes writer 117473280
+slow_batch end 5760000 ms 3192.865 commit_ms 3185.329 main_sync_ms 1135.187
+files 5800000 create 14293/s elapsed 405.79 s volume 4392361984 free 28614451200
+peak_rss_bytes writer 117473280
+files 5900000 create 14465/s elapsed 407.87 s volume 4392361984 free 28592291840
+peak_rss_bytes writer 117473280
+files 6000000 create 14632/s elapsed 410.07 s volume 4392361984 free 28570775552
+peak_rss_bytes writer 117473280
+files 6100000 create 14799/s elapsed 412.19 s volume 4392361984 free 28562522112
+peak_rss_bytes writer 117473280
+files 6200000 create 14962/s elapsed 414.39 s volume 4392361984 free 28539273216
+peak_rss_bytes writer 117473280
+files 6300000 create 15114/s elapsed 416.84 s volume 4392361984 free 28520083456
+peak_rss_bytes writer 117473280
+files 6400000 create 15267/s elapsed 419.20 s volume 4392361984 free 28487880704
+peak_rss_bytes writer 117473280
+files 6500000 create 15435/s elapsed 421.12 s volume 4392361984 free 28470714368
+peak_rss_bytes writer 117473280
+files 6600000 create 15608/s elapsed 422.86 s volume 4392361984 free 28443783168
+peak_rss_bytes writer 117473280
+files 6700000 create 15761/s elapsed 425.09 s volume 4392361984 free 28422004736
+peak_rss_bytes writer 117473280
+files 6800000 create 15929/s elapsed 426.90 s volume 4392361984 free 28397387776
+peak_rss_bytes writer 117473280
+files 6900000 create 16087/s elapsed 428.92 s volume 4392361984 free 28373045248
+peak_rss_bytes writer 117473280
+slow_batch end 6912000 ms 9182.804 commit_ms 9180.041 main_sync_ms 38.732
+files 7000000 create 15916/s elapsed 439.82 s volume 5585051648 free 28622458880
+peak_rss_bytes writer 117473280
+files 7100000 create 16052/s elapsed 442.31 s volume 5585051648 free 28596781056
+peak_rss_bytes writer 117473280
+files 7200000 create 16183/s elapsed 444.91 s volume 5585051648 free 28620312576
+peak_rss_bytes writer 117473280
+files 7300000 create 16338/s elapsed 446.81 s volume 5585051648 free 28619116544
+peak_rss_bytes writer 117473280
+files 7400000 create 16472/s elapsed 449.23 s volume 5585051648 free 28608360448
+peak_rss_bytes writer 117473280
+files 7500000 create 16583/s elapsed 452.26 s volume 5585051648 free 28602265600
+peak_rss_bytes writer 117473280
+files 7600000 create 16692/s elapsed 455.31 s volume 5585051648 free 28607987712
+peak_rss_bytes writer 117473280
+files 7700000 create 16829/s elapsed 457.56 s volume 5585051648 free 28583268352
+peak_rss_bytes writer 117473280
+files 7800000 create 16955/s elapsed 460.05 s volume 5585051648 free 28622102528
+peak_rss_bytes writer 117473280
+files 7900000 create 17071/s elapsed 462.76 s volume 5585051648 free 28621389824
+peak_rss_bytes writer 117473280
+files 8000000 create 17187/s elapsed 465.47 s volume 5585051648 free 28620918784
+peak_rss_bytes writer 117473280
+slow_batch end 8064000 ms 2166.081 commit_ms 2158.185 main_sync_ms 802.730
+files 8100000 create 17229/s elapsed 470.13 s volume 5585051648 free 28616626176
+peak_rss_bytes writer 117473280
+files 8200000 create 17371/s elapsed 472.06 s volume 5585051648 free 28615438336
+peak_rss_bytes writer 117473280
+files 8300000 create 17503/s elapsed 474.20 s volume 5585051648 free 28622241792
+peak_rss_bytes writer 117473280
+files 8400000 create 17629/s elapsed 476.48 s volume 5585051648 free 28618575872
+peak_rss_bytes writer 117473280
+files 8500000 create 17753/s elapsed 478.79 s volume 5585051648 free 28614963200
+peak_rss_bytes writer 117473280
+files 8600000 create 17884/s elapsed 480.87 s volume 5585051648 free 28615811072
+peak_rss_bytes writer 117473280
+files 8700000 create 17992/s elapsed 483.55 s volume 5585051648 free 28615565312
+peak_rss_bytes writer 117473280
+files 8800000 create 18080/s elapsed 486.72 s volume 5585051648 free 28613423104
+peak_rss_bytes writer 117473280
+files 8900000 create 18208/s elapsed 488.79 s volume 5585051648 free 28612026368
+peak_rss_bytes writer 117473280
+files 9000000 create 18277/s elapsed 492.42 s volume 5585051648 free 28611813376
+peak_rss_bytes writer 117473280
+files 9100000 create 18388/s elapsed 494.90 s volume 5585051648 free 28610400256
+peak_rss_bytes writer 117473280
+files 9200000 create 18488/s elapsed 497.62 s volume 5585051648 free 28610486272
+peak_rss_bytes writer 117473280
+slow_batch end 9216000 ms 32459.643 commit_ms 32454.912 main_sync_ms 21.069
+files 9300000 create 17490/s elapsed 531.74 s volume 9632358400 free 24601026560
+peak_rss_bytes writer 117473280
+files 9400000 create 17613/s elapsed 533.68 s volume 9632358400 free 24600891392
+peak_rss_bytes writer 117473280
+files 9500000 create 17755/s elapsed 535.07 s volume 9632358400 free 24600891392
+peak_rss_bytes writer 117473280
+files 9600000 create 17873/s elapsed 537.11 s volume 9632358400 free 24600911872
+peak_rss_bytes writer 117473280
+files 9700000 create 18010/s elapsed 538.60 s volume 9632358400 free 24600911872
+peak_rss_bytes writer 117473280
+files 9800000 create 18116/s elapsed 540.97 s volume 9632358400 free 24600911872
+peak_rss_bytes writer 117473280
+files 9900000 create 18243/s elapsed 542.67 s volume 9632358400 free 24600903680
+peak_rss_bytes writer 117473280
+files 10000000 create 18380/s elapsed 544.06 s volume 9632358400 free 24600707072
+peak_rss_bytes writer 117473280
+longest_batch end 4608000 ms 104003.285
+writer exited after flush without close
+reopen 20.176 ms, workspace off
+peak_rss_bytes attach 12828672
+reopen random stat 81208/s
+repeat random stat 98865/s
+hot-256 random stat 5574770/s
+snapshot 9999.959 us rollback-100 8044.834 us
+metadata bytes 128380968 pages 2223964160 log 2551808
+verified 10000000 files
+peak_rss_bytes verified 112607232
+clean_attach_ms 1 26.249
+clean_attach_ms 2 13.652
+clean_attach_ms 3 22.524

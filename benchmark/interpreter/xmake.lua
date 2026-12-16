@@ -8,7 +8,7 @@ target("interpreter_support_tests")
     add_deps("interpreter")
     add_files("support-tests.cc")
     if with_inspector then
-        add_deps("interpreter_inspector")
+        add_deps("inspector")
         add_defines("XOS_INTERPRETER_TEST_INSPECTOR")
     end
     if build.system == "emscripten" then
@@ -25,7 +25,7 @@ if not XOS_COMPONENTS or XOS_COMPONENTS["interpreter-binding"] then
     target("interpreter_binding_tests")
         set_kind("binary")
         set_default(false)
-        add_deps("interpreter_binding")
+        add_deps("interpreter-binding")
         if build.native then
             set_exceptions("cxx")
             add_files("binding-tests.cc")
@@ -85,7 +85,7 @@ if with_inspector and build.inspector then
         set_kind("binary")
         set_default(false)
         set_exceptions("cxx")
-        add_deps("interpreter_inspector")
+        add_deps("inspector")
         add_files("inspector/inspect-demo.cc")
         add_tests("devtools", {timeout = 35})
         on_test(function (target)

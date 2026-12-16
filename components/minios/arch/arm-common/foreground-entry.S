@@ -74,6 +74,15 @@ MiniOSArmForegroundSvc:
 .global MiniOSArmForegroundFault
 .type MiniOSArmForegroundFault, %function
 MiniOSArmForegroundFault:
+    mov r2, #0
+    b .Lforeground_fault
+
+/* Only data aborts have a meaningful data fault address. */
+.global MiniOSArmDataAbort
+.type MiniOSArmDataAbort, %function
+MiniOSArmDataAbort:
+    mrc p15, 0, r2, c6, c0, 0
+.Lforeground_fault:
     mrs r0, spsr
     and r0, r0, #31
     cmp r0, #0x10
@@ -82,6 +91,7 @@ MiniOSArmForegroundFault:
     cpsid if
     cps #0x13
     sub sp, sp, #72
+    str r2, [sp]
     mov r0, sp
     mov r1, #2
     bl MiniOSForegroundGate
@@ -153,7 +163,7 @@ MiniOSArmSecondary:
     b .Lworker_fault
     b .Lworker_svc
     b .Lworker_fault
-    b .Lworker_fault
+    b .Lworker_abort
     b .
     b .Lworker_irq
     b .
@@ -180,7 +190,14 @@ MiniOSArmSlice:
     mov r0, #1
     b .Lworker_save
 .Lworker_fault:
+    mov r2, #0
+    b .Lworker_report
+.Lworker_abort:
+    mrc p15, 0, r2, c6, c0, 0
+.Lworker_report:
     cpsid if, #0x13
+    ldr r1, [sp]
+    str r2, [r1]
     mov r0, #2
     pop {r1, r4-r11, pc}
 .Lworker_svc:

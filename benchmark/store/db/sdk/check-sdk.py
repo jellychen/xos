@@ -17,8 +17,8 @@ def main() -> None:
         moved = scratch / "relocated prefix"
         consumer = scratch / "consumer"
 
-        subprocess.run(["xmake", "build", "store_db"], check=True)
-        subprocess.run(["xmake", "install", "-o", str(prefix), "store_db"], check=True)
+        subprocess.run(["xmake", "build", "db"], check=True)
+        subprocess.run(["xmake", "install", "-o", str(prefix), "db"], check=True)
         prefix.rename(moved)
         subprocess.run(
             ["cmake", "-S", str(root), "-B", str(consumer), f"-DCMAKE_PREFIX_PATH={moved}",
@@ -32,7 +32,7 @@ def main() -> None:
         )
 
         subprocess.run(
-            ["xmake", "uninstall", f"--installdir={moved}", "store_db"], check=True
+            ["xmake", "uninstall", f"--installdir={moved}", "db"], check=True
         )
         remaining = sorted(str(path.relative_to(moved)) for path in moved.rglob("*") if path.is_file())
         if remaining:

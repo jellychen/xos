@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("nxr_os")
+    set_project("os")
     set_xmakever("3.0.0")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")

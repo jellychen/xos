@@ -8,6 +8,7 @@
 #include "common/files/temporary-directory.h"
 #include "ui/animation/affine-interpolation.h"
 #include "ui/animation/animation-timeline.h"
+#include "ui/animation/frame-clock.h"
 #include "ui/attr/desktop-theme.h"
 #include "ui/attr/theme-bindings.h"
 #include "ui/view/controller/ext/sublime-editor-theme.h"
@@ -865,6 +866,16 @@ void Require(bool passed, std::string_view issue) {
 /** @brief Preserve a 60-to-120 Hz monitor transition under irregular message delivery. */
 void CheckDisplayClock() {
     using namespace std::chrono_literals;
+    Detail::FrameClock animation;
+    const auto origin = Window::Clock::time_point{} + 1s;
+    Require(animation.Sample(origin, origin + 5ms, true) == origin &&
+            animation.Sample({}, origin + 18ms, true) == origin &&
+            animation.Sample(origin + 16ms, origin + 20ms, true) == origin + 16ms,
+            "an extra native paint must not run ahead of the next display sample");
+    Require(animation.Sample({}, origin + 100ms, true) == origin + 100ms &&
+            animation.Sample(origin + 90ms, origin + 101ms, true) == origin + 100ms &&
+            animation.Sample({}, origin + 102ms, false) == origin + 102ms,
+            "animation time stays monotonic after missed ticks and clock loss");
     Detail::DisplayClock clock;
     const auto start = Window::Clock::time_point{} + 4s;
     Require(clock.Sample(2000000, start) == start &&

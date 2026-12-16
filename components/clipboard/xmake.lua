@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_clipboard")
+    set_project("clipboard")
     set_xmakever("3.0.0")
     add_rules("mode.debug", "mode.release")
     option("target_os")
@@ -23,8 +23,7 @@ local unix = targets("linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly"
 local wasi = targets("wasi") or table.contains(table.wrap(get_config("toolchain")), "wasi")
 
 target("clipboard")
-    set_kind("static")
-    set_basename("xos_clipboard")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
     set_exceptions(wasi and "no-cxx" or "cxx")
     add_includedirs("../..", {public = true})

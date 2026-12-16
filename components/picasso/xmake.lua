@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_picasso")
+    set_project("picasso")
     set_xmakever("3.0.0")
     add_rules("mode.debug", "mode.release")
     option("target_os")
@@ -78,7 +78,6 @@ XOS_PICASSO_XPU.enabled = exceptions and XOS_PICASSO_XPU.available
 
 target("picasso")
     set_kind("static")
-    set_basename("xos_picasso")
     add_installfiles("geometry/boolean/LICENSE", {prefixdir = "share/licenses/picasso/boolean"})
     add_files("geometry/boolean/*.cc", "geometry/boolean/curve/*.cc",
         "geometry/boolean/graph/*.cc", "geometry/boolean/intersection/*.cc",

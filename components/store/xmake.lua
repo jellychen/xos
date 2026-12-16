@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("local-store")
+    set_project("store")
     add_rules("mode.debug", "mode.release")
     includes("../../common/build-options.lua")
     includes("../../common/platform.lua")
@@ -24,8 +24,8 @@ elseif build.probe then
 end
 XOS_STORE_KV_BUILD = build
 
-target("local_store")
-    set_kind("static")
+target("store")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", "(kv.h)", {prefixdir = "components/store"})

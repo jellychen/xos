@@ -1,0 +1,901 @@
+{
+  "file-binary-overlap-forward": {
+    "conflicts": [
+      "/new"
+    ],
+    "program": "80e1eb93e6ae60719ac6fb221bc19d75249aa77c9db0754c7fd681dc0774df91",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "7800",
+      "/other": "726f6f74"
+    }
+  },
+  "file-binary-overlap-reverse": {
+    "conflicts": [
+      "/docs/draft"
+    ],
+    "program": "1e7e805bfb4c13da56b05023c90826d616f9c6d4240bc1ab15c0989acc6d86b9",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "7900",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "file-collision-forward": {
+    "conflicts": [
+      "/new"
+    ],
+    "program": "1058107a079fefb1261be1fe20e307de209aa1db53aa9a7af558faa39b30e3ab",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74"
+    }
+  },
+  "file-collision-reverse": {
+    "conflicts": [
+      "/new"
+    ],
+    "program": "84423c02f5334a10732f0b48f6e21aaf9f1dfc1d1c30c599abf53d76d319b205",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a630a",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "68656c6c6f",
+      "/other": "726f6f74"
+    }
+  },
+  "file-delete-forward": {
+    "conflicts": [],
+    "program": "a5d0e7a2e7931864adcafcb785b105661611c1a7a8c74c05682f68f0f031665d",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-delete-reverse": {
+    "conflicts": [],
+    "program": "2699f22c36c15758e58977383c2be03d42dc36c0c764b5311d864d2fc63befe1",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-edit-forward": {
+    "conflicts": [],
+    "program": "88da0713f17f06dbb5249cd24913623494c34f82b049443e5c49706f805d23b0",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-edit-reverse": {
+    "conflicts": [],
+    "program": "2f3c67f1d4cdbb7ef26050438992d9a0ab0895a4c1058209fc6a953bc369a149",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-same-move-forward": {
+    "conflicts": [],
+    "program": "826d79efe14a2376672b00b2ceae0da1b64c3a8d3342b361e4978f9b9441f641",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-same-move-reverse": {
+    "conflicts": [],
+    "program": "51e2481817391b31732211c3da310effb5daa295556dd088c8768f3fb6c2e508",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-same-move-text-forward": {
+    "conflicts": [],
+    "program": "0df5ddcc1f3adba4954904bf54b7963450bd535b25dd26ce8f70c0166fa40932",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-same-move-text-reverse": {
+    "conflicts": [],
+    "program": "63800386593c40c00c4fc8c94aa242230b1e6fa230b597948f875321f380ef0d",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-text-forward": {
+    "conflicts": [],
+    "program": "23b7c34f2bf423fd0afca3f6fc41c38fb3451fd0d94c8bc5493c9613bf3ca34e",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-text-overlap-forward": {
+    "conflicts": [
+      "/new"
+    ],
+    "program": "975980ed937fae9fff5aa860372135bd3f71a1a85c0e84dc3294fa6c67c33b2b",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "780a",
+      "/other": "726f6f74"
+    }
+  },
+  "file-text-overlap-reverse": {
+    "conflicts": [
+      "/docs/draft"
+    ],
+    "program": "ad3de9896a9af4a29eb404a69211aecfa6768c435e8cb6d1f5033729e9cb1566",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a430a",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "file-text-reverse": {
+    "conflicts": [],
+    "program": "5f8e827a4f0b4db85c66c2f7bbd40d281b7211201ee03da66b07b1d743a79147",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "file-two-names-conflict-forward": {
+    "conflicts": [
+      "/new"
+    ],
+    "program": "6211e7719a0f3b99abb2c78d75a5e5e009fa796e14d580aa7e226e3e2475ee66",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a630a",
+      "/other": "726f6f74"
+    }
+  },
+  "file-two-names-conflict-reverse": {
+    "conflicts": [
+      "/third"
+    ],
+    "program": "c745d12c4cb0fd09228220ceaec21cefc333641b03ad8651aeeb4c29899dc2c6",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/third": "746f74616c6c79"
+    }
+  },
+  "file-two-names-edited-forward": {
+    "conflicts": [],
+    "program": "cdfc9b8358fa02832551acb128b1628f2f8641a48e8e601a8628a2f066664bef",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "410a620a430a"
+    }
+  },
+  "file-two-names-edited-reverse": {
+    "conflicts": [],
+    "program": "b58ac196872cc22aff83c6afc69dedfe9d9bfb942b1bd3cc52af584e6c0bce85",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "410a620a430a",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "410a620a430a"
+    }
+  },
+  "file-two-names-forward": {
+    "conflicts": [],
+    "program": "89398d4e78657a776fd805890d645f367fa260459c2354dc678b8c447dd21b63",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "610a620a630a"
+    }
+  },
+  "file-two-names-reverse": {
+    "conflicts": [],
+    "program": "8078230eff14fb2ab91b84843e79a89a1f7bdc74f3b62b34481f505e9131f6d5",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "610a620a630a"
+    }
+  },
+  "folder-add-forward": {
+    "conflicts": [],
+    "program": "cc47c5555e4285f88d9e3bb61078257f5d2c7c8546582beb34ac9ece1726986b",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-add-nested-forward": {
+    "conflicts": [],
+    "program": "4b10bdae94736c3492fe62f38717a843158597b89084c2029da6105852d41f2d",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/next/sub/part": "62696e00617279",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-add-nested-reverse": {
+    "conflicts": [],
+    "program": "49bc9454797a0fc0959478dce0b14878f11b561ca3a9abdbc9bdc8c9c2e1fbab",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/next/sub/part": "62696e00617279",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-add-reverse": {
+    "conflicts": [],
+    "program": "e10ed920e7b123a86f6ab200ff086652e9464783e5d049cc34f9db6595734eb9",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-content-forward": {
+    "conflicts": [],
+    "program": "4068457360bd63605ca156b9268f64992d65ae8a10e792c3401a44c385704908",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "410a620a430a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-content-reverse": {
+    "conflicts": [],
+    "program": "f02072e328a523950dc3678cd8ebf6744e7a6dc490869c326e7b254bb63f4672",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "410a620a430a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-add-forward": {
+    "conflicts": [],
+    "program": "cfe8a3cb482e04f76bfa500501e3049e5d7ad1fcb6d6d8d8b1382125122e9777",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/more": "6d6f7265",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-add-reverse": {
+    "conflicts": [],
+    "program": "1d1776cf19fd7b4a06e1acdb305292b9a69d69626ec125f07c66262243709f8e",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/more": "6d6f7265",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-all-forward": {
+    "conflicts": [],
+    "program": "2ca0feb76423ff7d7f7d02edcb18470f5ca81e68ff96cf77ce9e0f744ab66a40",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-all-reverse": {
+    "conflicts": [],
+    "program": "8c3a7eba92b858c38c0c85707144e8582c87cd215fa77561eca2f4a13916e3e6",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-child-forward": {
+    "conflicts": [],
+    "program": "b6a711599389977203521046673cd98743624865d9ce110224334ac39ee36fa2",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-child-reverse": {
+    "conflicts": [],
+    "program": "574b3b008cd135c03ddf290d94bfca18a7a12e9c52c97cefd445db91b55502ba",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-edit-forward": {
+    "conflicts": [
+      "/docs/draft"
+    ],
+    "program": "774ed244d6c1d87e3a209859e4d7cd31721c5167f0c2077b7ee100f79a0a0d1b",
+    "status": "conflict",
+    "tree": {
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-delete-edit-reverse": {
+    "conflicts": [
+      "/docs/draft"
+    ],
+    "program": "0b943e8e53b551c08a24eb07d75079c263bb0b1b3ca3b0e3ccacfbfc823c5c2c",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a430a",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-delete-extract-forward": {
+    "conflicts": [],
+    "program": "3f062c5285e64aea97a5ffc482fd5dd9503f9b9105eca04fcabc57b959bab188",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-extract-reverse": {
+    "conflicts": [],
+    "program": "9ded23df57749c21537435c1bd423c4162832e2153a0be9d13259a1a7c469c73",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/new": "610a620a630a",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-nested-add-forward": {
+    "conflicts": [],
+    "program": "2ef3e5a1bbff780dfc5b3ef78b201f3b52fa7f1c93f357121c315b49e3fdc21b",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/sub": null,
+      "/docs/sub/empty": "",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-delete-nested-add-reverse": {
+    "conflicts": [],
+    "program": "91c35875645b9ab05e8990a71a7ca0fb6bc7a5a1abed0359c202e4d67b432e5c",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/sub": null,
+      "/docs/sub/empty": "",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-duplicate-add-forward": {
+    "conflicts": [
+      "/next/more"
+    ],
+    "program": "10d4dd146d02a482a558dada5a87f5718563740f838a1c1d0cdcbfc896f0ab10",
+    "status": "conflict",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/more": "6c6f63616c",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-duplicate-add-reverse": {
+    "conflicts": [
+      "/docs/more"
+    ],
+    "program": "86685c9f0bcd514ec268cdd4aaf4f7cbe126ae593138eb6b34e89086f141411b",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a630a",
+      "/docs/keep": "6b656570",
+      "/docs/more": "6d6f7265",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-edit-delete-forward": {
+    "conflicts": [
+      "/next/draft"
+    ],
+    "program": "136ad47726bb4d5ac3e55e756c7e4b33491758fbdf4e0cbf083741cfd3027a7f",
+    "status": "conflict",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "410a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-edit-delete-reverse": {
+    "conflicts": [
+      "/next/draft"
+    ],
+    "program": "1b376f9aa2b75c378c0022481c0b2113c331152161eec0f76b67ac42bf21029e",
+    "status": "conflict",
+    "tree": {
+      "/docs": null,
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-edit-forward": {
+    "conflicts": [],
+    "program": "18f49263f5a6bbc3b6b251c423096919c9edfa42980d2739afcbabef8adca39e",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a430a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-edit-reverse": {
+    "conflicts": [],
+    "program": "d8581582cd2ee5675cb62e0012932e61b2b512d5342084f2be8bf8395d085229",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a430a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-extract-forward": {
+    "conflicts": [],
+    "program": "502e667b941d279ea9523843ec68b63c17479fa6d4b9477b4c958fbe3259a695",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "6b656570"
+    }
+  },
+  "folder-extract-reverse": {
+    "conflicts": [],
+    "program": "da33abdc1932ecd727ed963d29b1088772770728cb74856120d721e9d1ea2d3d",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": "6b656570"
+    }
+  },
+  "folder-recreate-forward": {
+    "conflicts": [],
+    "program": "eb00084bb2d1b5ff757846e3852f1ae8a485f38107bd4b056d1fcd0b9eed3b92",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/local": "6f6b",
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-recreate-reverse": {
+    "conflicts": [],
+    "program": "4f96d9f14d3e66c995187799d80ab004ebbe3f2316471a9936bfbfbeb071b948",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/local": "6f6b",
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/more": "6d6f7265",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-replace-add-forward": {
+    "conflicts": [],
+    "program": "b401bfb2dff85e801a24f0b8e3d11da4e97b771599a3d73c67f8c50a1da214dc",
+    "status": "clean",
+    "tree": {
+      "/docs": "68656c6c6f",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-replace-add-reverse": {
+    "conflicts": [],
+    "program": "976b2edf1b014a6cf65b444f32f983dcbe2ddb05c72213fc6a273f6096f007dc",
+    "status": "clean",
+    "tree": {
+      "/docs": "68656c6c6f",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-same-replace-forward": {
+    "conflicts": [],
+    "program": "427ebcc7a4b9165e882f576acbebc05339aec57c7e4bdf60a399432d7d0c8779",
+    "status": "clean",
+    "tree": {
+      "/docs": "68656c6c6f",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-same-replace-reverse": {
+    "conflicts": [],
+    "program": "427ebcc7a4b9165e882f576acbebc05339aec57c7e4bdf60a399432d7d0c8779",
+    "status": "clean",
+    "tree": {
+      "/docs": "68656c6c6f",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874"
+    }
+  },
+  "folder-two-names-forward": {
+    "conflicts": [
+      "/next"
+    ],
+    "program": "971eadec5a8a23a3ec462d99054b0d53c1ff85a27c3cbe2694f2fadb279e9f55",
+    "status": "conflict",
+    "tree": {
+      "/left": "6c656674",
+      "/next": null,
+      "/next/draft": "610a620a630a",
+      "/next/keep": "6b656570",
+      "/next/sub": null,
+      "/next/sub/in": "696e",
+      "/other": "726f6f74"
+    }
+  },
+  "folder-two-names-reverse": {
+    "conflicts": [
+      "/third"
+    ],
+    "program": "c503866dcfdd0e354d7a6285bb2cc0255c65f99eb90253c40fd03d707eff8b0e",
+    "status": "conflict",
+    "tree": {
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/third": null,
+      "/third/draft": "610a620a630a",
+      "/third/keep": "6b656570",
+      "/third/sub": null,
+      "/third/sub/in": "696e"
+    }
+  },
+  "folder-two-steps-forward": {
+    "conflicts": [],
+    "program": "00c736cfe15da4c393a3fa368eb086e8a0439944e6563a6ec4e2eadbe47192f1",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": null,
+      "/third/keep": "6b656570",
+      "/third/more": "6d6f7265",
+      "/third/sub": null,
+      "/third/sub/in": "696e"
+    }
+  },
+  "folder-two-steps-reverse": {
+    "conflicts": [],
+    "program": "786657b45bf1ac628d661547a87a930bfc1a89d68b0002f6933824dc7c63ab8a",
+    "status": "clean",
+    "tree": {
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/third": null,
+      "/third/keep": "6b656570",
+      "/third/more": "6d6f7265",
+      "/third/sub": null,
+      "/third/sub/in": "696e"
+    }
+  },
+  "parallel-directories-forward": {
+    "conflicts": [],
+    "program": "99794c4713414edd5d4553fac3aad6d691f6dc41d8d4212cdfd4ce2146ed5c5f",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a630a",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/shared": null,
+      "/shared/a": "31",
+      "/shared/b": "32"
+    }
+  },
+  "parallel-directories-reverse": {
+    "conflicts": [],
+    "program": "79fa8efd4fdfea0f29a18a91ce5306b3c7057b0f95e82ba1ef0255ba9e9459bd",
+    "status": "clean",
+    "tree": {
+      "/docs": null,
+      "/docs/draft": "610a620a630a",
+      "/docs/keep": "6b656570",
+      "/docs/sub": null,
+      "/docs/sub/in": "696e",
+      "/left": "6c656674",
+      "/other": "726f6f74",
+      "/right": "7269676874",
+      "/shared": null,
+      "/shared/a": "31",
+      "/shared/b": "32"
+    }
+  }
+}

@@ -1,0 +1,75 @@
+profile buffered total-us 11360.00 commits 1 commit-us 10729.25 writes 5 bytes 516096 content-us 182.62 syncs 2 sync-us 10491.62
+profile batch total-us 10701.38 commits 1 commit-us 9543.46 writes 5 bytes 524288 content-us 161.96 syncs 2 sync-us 9498.54
+profile edit total-us 14670.92 commits 1 commit-us 13871.83 writes 5 bytes 516096 content-us 106.71 syncs 2 sync-us 13499.62
+profile buffered total-us 14389.38 commits 1 commit-us 13601.04 writes 5 bytes 516096 content-us 105.17 syncs 2 sync-us 12837.29
+profile batch total-us 14226.58 commits 1 commit-us 13137.54 writes 5 bytes 524288 content-us 96.13 syncs 2 sync-us 13095.04
+profile edit total-us 15738.58 commits 1 commit-us 14695.29 writes 5 bytes 516096 content-us 106.96 syncs 2 sync-us 13507.17
+profile batch total-us 14260.88 commits 1 commit-us 13500.38 writes 5 bytes 524288 content-us 102.00 syncs 2 sync-us 13473.83
+profile edit total-us 11263.17 commits 1 commit-us 10294.79 writes 5 bytes 516096 content-us 144.67 syncs 2 sync-us 10057.67
+profile buffered total-us 11099.29 commits 1 commit-us 10624.33 writes 5 bytes 516096 content-us 80.96 syncs 2 sync-us 10451.08
+group-sync median          native      buffered         batch         edit buffered/x      edit/x
+create                   9329.0       16030.5       15825.8      14193.1     1.7183      1.5214
+stat                   283935.1    47604658.2    34252360.3   22433510.1   167.6604     79.0093
+readdir-128             18373.0      525309.2      317617.9     206604.2    28.5914     11.2450
+rename                   9993.0       14595.1       14789.4      13999.8     1.4605      1.4010
+unlink                  19202.8       15933.0       15952.1      15962.1     0.8297      0.8312
+modify-1B               30973.7       16189.3        9955.7      16141.7     0.5227      0.5211
+append-4K               25813.2       14435.1       12746.8      14249.0     0.5592      0.5520
+seq-W MiB/s               334.3         156.6         148.1        153.9     0.4685      0.4602
+seq-R MiB/s             23641.3       24729.3       29694.5      23250.9     1.0460      0.9835
+rand-W 4K               14304.1       11267.6        8997.2       8724.7     0.7877      0.6099
+rand-R 4K             2430621.1     9633884.2     6377161.8    4892691.7     3.9635      2.0129
+truncate                25598.3       16032.5        4731.4       4245.8     0.6263      0.1659
+clear                     238.4         123.9         134.5        125.5     0.5200      0.5266
+reclaim                   169.9          41.5          41.5         40.9     0.2444      0.2410
+hot-read-file          111275.2     3082257.8     5531355.9    6315954.4    27.6994     56.7598
+profile buffered total-us 11110.50 commits 1 commit-us 10590.71 writes 5 bytes 516096 content-us 83.08 syncs 2 sync-us 10389.96
+profile batch total-us 12223.67 commits 1 commit-us 10996.62 writes 5 bytes 524288 content-us 113.25 syncs 2 sync-us 10956.87
+profile edit total-us 11457.21 commits 1 commit-us 10550.25 writes 5 bytes 516096 content-us 103.08 syncs 2 sync-us 9974.96
+profile buffered total-us 11211.88 commits 1 commit-us 10430.29 writes 5 bytes 516096 content-us 100.29 syncs 2 sync-us 10137.25
+profile batch total-us 11302.83 commits 1 commit-us 10077.92 writes 5 bytes 524288 content-us 127.83 syncs 2 sync-us 10032.08
+profile edit total-us 11486.83 commits 1 commit-us 10466.54 writes 5 bytes 516096 content-us 130.42 syncs 2 sync-us 10281.29
+profile batch total-us 13519.42 commits 1 commit-us 12762.75 writes 5 bytes 524288 content-us 89.63 syncs 2 sync-us 12731.04
+profile edit total-us 14486.04 commits 1 commit-us 13421.50 writes 5 bytes 516096 content-us 117.37 syncs 2 sync-us 12894.17
+profile buffered total-us 13160.46 commits 1 commit-us 12664.00 writes 5 bytes 516096 content-us 74.21 syncs 2 sync-us 11493.38
+group-sync median          native      buffered         batch         edit buffered/x      edit/x
+create                  10669.1       14350.6       16048.6      14280.9     1.3451      1.3385
+stat                   284194.5    43516600.3    30787501.6   23467131.1   153.1226     82.5742
+readdir-128             18199.9      539610.8      283918.2     209292.9    29.6491     11.4997
+rename                  11155.0       14734.3       14802.5      13857.6     1.3209      1.2423
+unlink                  18353.6       15978.3       16060.6      14260.1     0.8706      0.7770
+modify-1B               30388.2       17029.2        9750.0      16066.4     0.5604      0.5287
+append-4K               25801.2       14323.8       12748.7      14199.3     0.5552      0.5503
+seq-W MiB/s               301.6         150.7         140.3        151.0     0.4995      0.5005
+seq-R MiB/s             25200.4       27205.7       28261.1      23574.9     1.0796      0.9355
+rand-W 4K               14053.0       11416.5       10471.5      11143.2     0.8124      0.7929
+rand-R 4K             2451838.7     9845159.9     6648001.6    5757863.3     4.0154      2.3484
+truncate                25634.2       16122.9        4398.7       4003.0     0.6290      0.1562
+clear                     234.2         123.1         124.2        122.5     0.5256      0.5231
+reclaim                   226.2          40.8          41.7         41.1     0.1803      0.1815
+hot-read-file          109005.8     2962231.8     5523208.0    6272215.4    27.1750     57.5402
+profile buffered total-us 11170.04 commits 1 commit-us 10631.50 writes 5 bytes 516096 content-us 91.58 syncs 2 sync-us 10313.92
+profile batch total-us 13036.38 commits 1 commit-us 11933.04 writes 5 bytes 524288 content-us 87.54 syncs 2 sync-us 11897.62
+profile edit total-us 14292.92 commits 1 commit-us 13692.21 writes 5 bytes 516096 content-us 117.54 syncs 2 sync-us 11721.75
+profile buffered total-us 13067.33 commits 1 commit-us 12139.17 writes 5 bytes 516096 content-us 131.38 syncs 2 sync-us 10235.33
+profile batch total-us 19119.67 commits 1 commit-us 17874.79 writes 5 bytes 524288 content-us 115.37 syncs 2 sync-us 17834.08
+profile edit total-us 11533.92 commits 1 commit-us 10635.12 writes 5 bytes 516096 content-us 108.62 syncs 2 sync-us 10402.50
+profile batch total-us 10730.42 commits 1 commit-us 9983.46 writes 5 bytes 524288 content-us 82.92 syncs 2 sync-us 9951.04
+profile edit total-us 11121.62 commits 1 commit-us 10184.83 writes 5 bytes 516096 content-us 130.50 syncs 2 sync-us 9953.42
+profile buffered total-us 11443.92 commits 1 commit-us 10976.96 writes 5 bytes 516096 content-us 73.87 syncs 2 sync-us 10793.96
+group-sync median          native      buffered         batch         edit buffered/x      edit/x
+create                   9974.7       16029.8       16112.3      15083.2     1.6070      1.5121
+stat                   271158.0    46173443.5    33312187.9   27095860.9   170.2824     99.9265
+readdir-128             17670.8      515177.6      316505.0     245524.5    29.1542     13.8943
+rename                  11136.8       14692.2       14123.2      13799.2     1.3193      1.2391
+unlink                  18169.9       14276.1       15968.0      14269.1     0.7857      0.7853
+modify-1B               30493.4       15982.7        9920.3      15682.8     0.5241      0.5143
+append-4K               25738.3       14152.6       11658.5      14227.5     0.5499      0.5528
+seq-W MiB/s               325.3         150.7         137.9        153.6     0.4634      0.4723
+seq-R MiB/s             23970.3       25386.2       27817.4      21289.6     1.0591      0.8882
+rand-W 4K               14643.1       11185.0        9818.7      11097.7     0.7638      0.7579
+rand-R 4K             2341686.1     9571032.7     6616675.4    5911950.0     4.0872      2.5247
+truncate                25567.6       16014.3        4006.0       4257.6     0.6264      0.1665
+clear                     232.0         127.7         122.4        131.0     0.5507      0.5646
+reclaim                   214.8          41.1          41.4         41.5     0.1913      0.1932
+hot-read-file          111370.6     2779966.2     5497903.9    5234689.4    24.9614     47.0024

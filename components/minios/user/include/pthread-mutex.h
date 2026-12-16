@@ -9,11 +9,11 @@
 #include <stdint.h>
 
 /**
- * @brief Process-private pthread mutex with a futex-addressable owner word.
+ * @brief Pthread mutex with a futex-addressable owner word.
  */
 typedef struct MiniOSPthreadMutex {
     /**
-     * @brief Owner TID or zero, and number of threads in the blocking acquisition path.
+     * @brief Owning thread ID, or zero while unlocked.
      */
     uint32_t owner_;
 
@@ -23,7 +23,7 @@ typedef struct MiniOSPthreadMutex {
     uint32_t waiters_;
 
     /**
-     * @brief Mutex type and owner-only recursion depth.
+     * @brief Mutex type and process sharing flag.
      */
     int kind_;
 

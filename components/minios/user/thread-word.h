@@ -18,6 +18,8 @@ namespace XOS::MiniOS::User {
  * @param expected Value to compare before parking.
  * @param deadline Absolute expiration time, or null.
  * @param clock Clock of the optional deadline.
+ * @param shared Match the mapped word across processes.
+ * @param cancellable Allow thread cancellation while parked.
  * @return Zero after a wake or a positive error number.
  */
 int WaitThreadWord(
@@ -29,9 +31,10 @@ int WaitThreadWord(
     bool            cancellable = false) noexcept;
 
 /**
- * @brief Notifies up to count waiters in the current process.
+ * @brief Notifies up to count waiters on the selected word.
  * @param word Naturally aligned user word.
  * @param count Maximum number of threads to wake.
+ * @param shared Match the mapped word across processes.
  */
 void WakeThreadWord(const uint32_t* word, unsigned count, bool shared = false) noexcept;
 

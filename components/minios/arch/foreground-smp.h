@@ -48,7 +48,8 @@ void DispatchForegroundSlice(unsigned cpu, uintptr_t* frame, unsigned id) noexce
 /**
  * @brief Reacquire the frame after the worker stops using it.
  * @param cpu CPU with an outstanding slice.
- * @return Zero for a syscall, one for preemption, two for a user fault.
+ * @return Zero for a syscall, one for preemption, two for a fault. On a fault, frame word
+ * zero carries the data address or zero for a non-memory exception.
  */
 [[nodiscard]] unsigned FinishForegroundSlice(unsigned cpu) noexcept;
 

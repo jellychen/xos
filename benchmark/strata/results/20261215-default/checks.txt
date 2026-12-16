@@ -1,0 +1,265 @@
+running tests ...
+[  0%]: running.test strata_create/default
+[  7%]: running.test strata_database/default
+[ 14%]: running.test strata_dev-cxx/default
+[ 21%]: running.test strata_dev/default
+[ 28%]: running.test strata_grouped/default
+[ 35%]: running.test strata_log/default
+[ 42%]: running.test strata_macos/default
+[ 50%]: running.test strata_mapping/default
+[ 57%]: running.test strata_recovery/default
+[ 64%]: running.test strata_restore/default
+[ 71%]: running.test strata_slices/default
+[ 78%]: running.test strata_tests/default
+[ 85%]: running.test strata_versions/default
+[ 92%]: running.test strata_wal/default
+
+report of tests:
+[  7%]: strata_create/default .. passed 0.669s
+[ 14%]: strata_database/default  passed 0.875s
+[ 21%]: strata_dev-cxx/default . passed 0.971s
+[ 28%]: strata_dev/default ..... passed 0.305s
+[ 35%]: strata_grouped/default . passed 3.293s
+[ 42%]: strata_log/default ..... passed 2.462s
+[ 50%]: strata_macos/default ... passed 0.432s
+[ 57%]: strata_mapping/default . passed 1.111s
+stdout: mapping 1 2097152 3429.260 217.623
+mapping 1 0 3578.718 277.624
+mapping 2 0 3520.933 277.365
+mapping 2 2097152 3376.151 217.158
+mapping 3 2097152 3530.061 217.558
+mapping 3 0 3571.794 270.825
+mapping 4 0 3809.184 279.340
+mapping 4 2097152 3518.400 216.542
+mapping 5 2097152 3526.511 208.568
+mapping 5 0 3693.835 278.066
+
+[ 64%]: strata_recovery/default  passed 79.926s
+stdout: Recovered 17 interrupted write boundaries in three crash models.
+Recovered 7 interrupted replay boundaries in three crash models.
+Recovered 16 interrupted group boundaries in three crash models.
+Recovered 32 interrupted stream boundaries in three crash models.
+Recovered 32 interrupted multi boundaries in three crash models.
+Recovered 21 interrupted shrink boundaries in three crash models.
+Recovered 20 interrupted zero boundaries in three crash models.
+Recovered 62 interrupted gc boundaries in three crash models.
+Recovered 18 interrupted shutdown boundaries in three crash models.
+Checking LOG WAL recovery
+Recovered 11 interrupted write boundaries in three crash models.
+Recovered 5 interrupted replay boundaries in three crash models.
+Recovered 11 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 24 interrupted gc boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Checking log metadata recovery
+Recovered 6 interrupted write boundaries in three crash models.
+Recovered 5 interrupted group boundaries in three crash models.
+Recovered 7 interrupted stream boundaries in three crash models.
+Recovered 7 interrupted multi boundaries in three crash models.
+Recovered 6 interrupted shrink boundaries in three crash models.
+Recovered 5 interrupted zero boundaries in three crash models.
+Recovered 20 interrupted gc boundaries in three crash models.
+Recovered 6 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 5 interrupted repair boundaries in three crash models.
+Recovered 15 interrupted rotate boundaries in three crash models.
+Recovered 16 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 16 interrupted rollback boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 28 interrupted fork boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 16 interrupted prune boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Recovered 16 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 16 interrupted clear boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 17 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+Recovered 17 interrupted tail boundaries in three crash models.
+Recovered 6 interrupted tail boundaries in three crash models.
+
+[ 71%]: strata_restore/default . passed 2.013s
+stdout: Verified SQLite with seven versions and twelve durable switches.
+Verified LOG with seven versions and twelve durable switches.
+
+[ 78%]: strata_slices/default .. passed 2.405s
+stdout: page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+
+[ 85%]: strata_tests/default ... passed 12.743s
+[ 92%]: strata_versions/default  passed 13.779s
+stdout: Verified seed 497 in 64 reopened generations.
+
+stderr: branch seed=497 cache=1 round=0
+branch seed=497 cache=1 round=1
+branch seed=497 cache=1 round=2
+branch seed=497 cache=1 round=3
+branch seed=497 cache=1 round=4
+branch seed=497 cache=1 round=5
+branch seed=497 cache=1 round=6
+branch seed=497 cache=1 round=7
+branch seed=497 cache=1 round=8
+branch seed=497 cache=1 round=9
+branch seed=497 cache=1 round=10
+branch seed=497 cache=1 round=11
+branch seed=497 cache=1 round=12
+branch seed=497 cache=1 round=13
+branch seed=497 cache=1 round=14
+branch seed=497 cache=1 round=15
+branch seed=497 cache=1 round=16
+branch seed=497 cache=1 round=17
+branch seed=497 cache=1 round=18
+branch seed=497 cache=1 round=19
+branch seed=497 cache=1 round=20
+branch seed=497 cache=1 round=21
+branch seed=497 cache=1 round=22
+branch seed=497 cache=1 round=23
+branch seed=497 cache=1 round=24
+branch seed=497 cache=1 round=25
+branch seed=497 cache=1 round=26
+branch seed=497 cache=1 round=27
+branch seed=497 cache=1 round=28
+branch seed=497 cache=1 round=29
+branch seed=497 cache=1 round=30
+branch seed=497 cache=1 round=31
+branch seed=497 cache=0 round=0
+branch seed=497 cache=0 round=1
+branch seed=497 cache=0 round=2
+branch seed=497 cache=0 round=3
+branch seed=497 cache=0 round=4
+branch seed=497 cache=0 round=5
+branch seed=497 cache=0 round=6
+branch seed=497 cache=0 round=7
+branch seed=497 cache=0 round=8
+branch seed=497 cache=0 round=9
+branch seed=497 cache=0 round=10
+branch seed=497 cache=0 round=11
+branch seed=497 cache=0 round=12
+branch seed=497 cache=0 round=13
+branch seed=497 cache=0 round=14
+branch seed=497 cache=0 round=15
+branch seed=497 cache=0 round=16
+branch seed=497 cache=0 round=17
+branch seed=497 cache=0 round=18
+branch seed=497 cache=0 round=19
+branch seed=497 cache=0 round=20
+branch seed=497 cache=0 round=21
+branch seed=497 cache=0 round=22
+branch seed=497 cache=0 round=23
+branch seed=497 cache=0 round=24
+branch seed=497 cache=0 round=25
+branch seed=497 cache=0 round=26
+branch seed=497 cache=0 round=27
+branch seed=497 cache=0 round=28
+branch seed=497 cache=0 round=29
+branch seed=497 cache=0 round=30
+branch seed=497 cache=0 round=31
+
+[100%]: strata_wal/default ..... passed 2.788s
+stdout: storm 1 7836 16 16
+storm 2 2153 40 40
+storm 3 11356 6 7
+storm 4 12905 38 38
+
+
+100% tests passed, 0 test(s) failed out of 14, spent 123.777s
+default tests passed
+branch seed=497 cache=1 round=0
+branch seed=497 cache=1 round=1
+branch seed=497 cache=1 round=2
+branch seed=497 cache=1 round=3
+branch seed=497 cache=1 round=4
+branch seed=497 cache=1 round=5
+branch seed=497 cache=1 round=6
+branch seed=497 cache=1 round=7
+branch seed=497 cache=1 round=8
+branch seed=497 cache=1 round=9
+branch seed=497 cache=1 round=10
+branch seed=497 cache=1 round=11
+branch seed=497 cache=1 round=12
+branch seed=497 cache=1 round=13
+branch seed=497 cache=1 round=14
+branch seed=497 cache=1 round=15
+branch seed=497 cache=1 round=16
+branch seed=497 cache=1 round=17
+branch seed=497 cache=1 round=18
+branch seed=497 cache=1 round=19
+branch seed=497 cache=1 round=20
+branch seed=497 cache=1 round=21
+branch seed=497 cache=1 round=22
+branch seed=497 cache=1 round=23
+branch seed=497 cache=1 round=24
+branch seed=497 cache=1 round=25
+branch seed=497 cache=1 round=26
+branch seed=497 cache=1 round=27
+branch seed=497 cache=1 round=28
+branch seed=497 cache=1 round=29
+branch seed=497 cache=1 round=30
+branch seed=497 cache=1 round=31
+branch seed=497 cache=0 round=0
+branch seed=497 cache=0 round=1
+branch seed=497 cache=0 round=2
+branch seed=497 cache=0 round=3
+branch seed=497 cache=0 round=4
+branch seed=497 cache=0 round=5
+branch seed=497 cache=0 round=6
+branch seed=497 cache=0 round=7
+branch seed=497 cache=0 round=8
+branch seed=497 cache=0 round=9
+branch seed=497 cache=0 round=10
+branch seed=497 cache=0 round=11
+branch seed=497 cache=0 round=12
+branch seed=497 cache=0 round=13
+branch seed=497 cache=0 round=14
+branch seed=497 cache=0 round=15
+branch seed=497 cache=0 round=16
+branch seed=497 cache=0 round=17
+branch seed=497 cache=0 round=18
+branch seed=497 cache=0 round=19
+branch seed=497 cache=0 round=20
+branch seed=497 cache=0 round=21
+branch seed=497 cache=0 round=22
+branch seed=497 cache=0 round=23
+branch seed=497 cache=0 round=24
+branch seed=497 cache=0 round=25
+branch seed=497 cache=0 round=26
+branch seed=497 cache=0 round=27
+branch seed=497 cache=0 round=28
+branch seed=497 cache=0 round=29
+branch seed=497 cache=0 round=30
+branch seed=497 cache=0 round=31
+Verified seed 497 in 64 reopened generations.
+default versions passed
+default grouped passed
+storm 1 7836 16 16
+storm 2 2153 39 39
+storm 3 11356 6 7
+storm 4 12905 40 40
+storm 5 3722 15 15
+storm 6 10220 40 40
+storm 7 420 35 35
+storm 8 11761 31 31
+storm 9 595 38 38
+storm 10 8236 24 24
+storm 11 6498 5 6
+storm 12 314 31 31
+storm 13 103 16 16
+storm 14 8026 6 6
+storm 15 10696 26 26
+storm 16 8936 40 40
+WAL variants passed

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(XOSClipboard LANGUAGES CXX)
+project(clipboard LANGUAGES CXX)
 
 set(XOS_CLIPBOARD_BACKEND "auto" CACHE STRING "System clipboard backend")
 set_property(CACHE XOS_CLIPBOARD_BACKEND PROPERTY STRINGS auto none)
@@ -9,7 +9,7 @@ endif()
 
 add_library(clipboard STATIC async-queue.cc clipboard.cc data.cc system-support.cc ../../common/strings/utf8.cc)
 add_library(XOS::Clipboard ALIAS clipboard)
-set_target_properties(clipboard PROPERTIES OUTPUT_NAME xos_clipboard CXX_EXTENSIONS OFF)
+set_target_properties(clipboard PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_features(clipboard PUBLIC cxx_std_20)
 target_include_directories(clipboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(CMAKE_SYSTEM_NAME STREQUAL "WASI")

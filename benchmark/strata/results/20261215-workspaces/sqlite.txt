@@ -1,0 +1,1 @@
+ws-verify-min exit=0

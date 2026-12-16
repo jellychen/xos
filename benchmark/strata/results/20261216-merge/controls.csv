@@ -1,0 +1,5 @@
+tampered,case,exit,standalone,shared
+other-direction,reused-leaf-one-target,1,merged|checkout|restored,merged|checkout|restored
+revive-old,reused-leaf-split-source,1,merged|checkout|restored,merged|checkout|restored
+swap-type,reused-leaf-split-target,1,merged|checkout|restored,merged|checkout|restored
+wrong-conflict,both-conflict-one-target,1,paths,paths

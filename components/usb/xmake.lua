@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_usb")
+    set_project("usb")
     set_version("0.1.0")
     set_xmakever("3.0.0")
     set_languages("cxx20")
@@ -31,7 +31,6 @@ local backend = mode ~= "none" and native or "unsupported"
 
 target("usb")
     set_kind("static")
-    set_basename("xos_usb")
     set_languages("cxx20")
     if standalone then
         before_build(function (target)

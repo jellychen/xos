@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 #define NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 
+#include "animation/frame-clock.h"
 #include "platform/tool-popup-placement.h"
 #include "platform/window-client.h"
 #include "element-draw-timing.h"
@@ -182,6 +183,12 @@ public:
      * @return True if consumed.
      */
     bool OnKeyInput(const KeyEvent& event) override;
+
+    /**
+     * @brief Register scene shortcuts for keys left unhandled by the focused control.
+     * @param handler Optional callback. Return true to consume the key before text translation.
+     */
+    void SetShortcutHandler(std::function<bool(const KeyEvent&)> handler);
 
     /**
      * @brief Check for scene content that observes native keyboard focus.
@@ -717,6 +724,11 @@ private:
     std::optional<ElementDrawTiming> draw_timing_;
 
     /**
+     * @brief Shared sample for the root and popup even when AppKit requests an extra paint.
+     */
+    Detail::FrameClock frame_clock_;
+
+    /**
      * @brief True when the next release belongs to a discarded primary press.
      */
     bool discard_pointer_release_ = false;
@@ -770,6 +782,11 @@ private:
      * @brief Weak keyboard recipient, cleared when detached or hidden.
      */
     std::weak_ptr<Element> focused_;
+
+    /**
+     * @brief Optional scene accelerator, retained during dispatch even if the callback is replaced.
+     */
+    std::shared_ptr<std::function<bool(const KeyEvent&)>> shortcut_handler_;
 };
 
 /**

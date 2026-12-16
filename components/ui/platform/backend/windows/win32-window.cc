@@ -1615,6 +1615,15 @@ bool Win32Window::PerformNativeFrameAction(WindowFrameAction action) {
         return false;
     }
     switch (action) {
+    case WindowFrameAction::ACTIVATE:
+        ShowWindow(handle_, IsIconic(handle_) ? SW_RESTORE : SW_SHOW);
+        return SetForegroundWindow(handle_) != FALSE;
+    case WindowFrameAction::HIDE:
+        ShowWindow(handle_, SW_HIDE);
+        return !IsWindowVisible(handle_);
+    case WindowFrameAction::TOGGLE_MAXIMIZE:
+        ShowWindow(handle_, IsZoomed(handle_) ? SW_RESTORE : SW_MAXIMIZE);
+        return true;
     case WindowFrameAction::MINIMIZE: ShowWindow(handle_, SW_MINIMIZE); return true;
     case WindowFrameAction::MAXIMIZE: ShowWindow(handle_, SW_MAXIMIZE); return true;
     case WindowFrameAction::RESTORE:  ShowWindow(handle_, SW_RESTORE); return true;

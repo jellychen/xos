@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(XOSCrypto VERSION 0.1.0 LANGUAGES CXX)
+project(crypto VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -29,9 +29,9 @@ foreach(feature IN LISTS crypto_features)
 endforeach()
 configure_file(crypto-features.h.in "${CMAKE_CURRENT_BINARY_DIR}/crypto/crypto-features.h")
 
-add_library(xos_crypto STATIC system-support.cc provider.cc)
+add_library(crypto STATIC system-support.cc provider.cc)
 if(XOS_CRYPTO_HAS_BACKEND)
-    target_sources(xos_crypto PRIVATE
+    target_sources(crypto PRIVATE
         certificate.cc
         constants.cc
         jwk.cc
@@ -44,7 +44,7 @@ if(XOS_CRYPTO_HAS_BACKEND)
     )
     function(xos_crypto_group group)
         if(XOS_CRYPTO_ENABLE_${group})
-            target_sources(xos_crypto PRIVATE ${ARGN})
+            target_sources(crypto PRIVATE ${ARGN})
         endif()
     endfunction()
     xos_crypto_group(HASH hash.cc)
@@ -57,31 +57,31 @@ if(XOS_CRYPTO_HAS_BACKEND)
     xos_crypto_group(PRIME prime.cc)
 
     if(XOS_CRYPTO_ENABLE_MAC OR XOS_CRYPTO_ENABLE_CIPHER)
-        target_sources(xos_crypto PRIVATE factories.cc)
+        target_sources(crypto PRIVATE factories.cc)
     endif()
     if(XOS_CRYPTO_ENABLE_PBKDF2 OR XOS_CRYPTO_ENABLE_HKDF OR
        XOS_CRYPTO_ENABLE_SCRYPT OR XOS_CRYPTO_ENABLE_ARGON2)
-        target_sources(xos_crypto PRIVATE kdf.cc)
+        target_sources(crypto PRIVATE kdf.cc)
     endif()
     if(XOS_CRYPTO_ENABLE_KEY_AGREEMENT OR XOS_CRYPTO_ENABLE_KEM)
-        target_sources(xos_crypto PRIVATE encapsulation.cc)
+        target_sources(crypto PRIVATE encapsulation.cc)
     endif()
 endif()
-add_library(XOS::crypto ALIAS xos_crypto)
-set_target_properties(xos_crypto PROPERTIES
+add_library(XOS::crypto ALIAS crypto)
+set_target_properties(crypto PROPERTIES
     CXX_EXTENSIONS OFF
-    EXPORT_NAME crypto
+    OUTPUT_NAME crypto_
     POSITION_INDEPENDENT_CODE ON
 )
-target_compile_features(xos_crypto PUBLIC cxx_std_20)
-target_include_directories(xos_crypto PUBLIC
+target_compile_features(crypto PUBLIC cxx_std_20)
+target_include_directories(crypto PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/crypto>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 if(XOS_CRYPTO_HAS_BACKEND)
-    target_link_libraries(xos_crypto PRIVATE OpenSSL::Crypto PUBLIC Threads::Threads)
+    target_link_libraries(crypto PRIVATE OpenSSL::Crypto PUBLIC Threads::Threads)
 
     # A prebuilt archive expects the OpenSSL ABI used at build time.
     string(REGEX MATCH "^([0-9]+)[.]([0-9]+)" openssl_series "${OPENSSL_VERSION}")
@@ -93,7 +93,7 @@ configure_package_config_file(cmake/XOSCryptoConfig.cmake.in XOSCryptoConfig.cma
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/XOSCrypto
 )
 write_basic_package_version_file(XOSCryptoConfigVersion.cmake COMPATIBILITY SameMinorVersion)
-install(TARGETS xos_crypto EXPORT XOSCryptoTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS crypto EXPORT XOSCryptoTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(EXPORT XOSCryptoTargets NAMESPACE XOS:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/XOSCrypto)
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/XOSCryptoConfig.cmake"
@@ -115,26 +115,26 @@ if(XOS_CRYPTO_BUILD_TESTS)
     add_test(NAME crypto_platforms COMMAND "${CMAKE_COMMAND}" -P
         "${CMAKE_CURRENT_SOURCE_DIR}/../../benchmark/crypto/platform-tests.cmake")
     if(NOT XOS_CRYPTO_HAS_BACKEND)
-        add_executable(xos_crypto_tests ../../benchmark/crypto/unsupported-tests.cc)
-        target_link_libraries(xos_crypto_tests PRIVATE XOS::crypto)
-        add_test(NAME crypto_unsupported COMMAND xos_crypto_tests)
+        add_executable(crypto_tests ../../benchmark/crypto/unsupported-tests.cc)
+        target_link_libraries(crypto_tests PRIVATE XOS::crypto)
+        add_test(NAME crypto_unsupported COMMAND crypto_tests)
         return()
     endif()
-    add_executable(xos_crypto_tests ../../benchmark/crypto/crypto-tests.cc)
-    target_link_libraries(xos_crypto_tests PRIVATE XOS::crypto)
-    add_test(NAME crypto COMMAND xos_crypto_tests)
+    add_executable(crypto_tests ../../benchmark/crypto/crypto-tests.cc)
+    target_link_libraries(crypto_tests PRIVATE XOS::crypto)
+    add_test(NAME crypto COMMAND crypto_tests)
     set_tests_properties(crypto PROPERTIES TIMEOUT 60)
     if(NOT CMAKE_CROSSCOMPILING)
-        add_test(NAME crypto_no_provider COMMAND xos_crypto_tests --no-provider)
+        add_test(NAME crypto_no_provider COMMAND crypto_tests --no-provider)
         set_tests_properties(crypto_no_provider PROPERTIES TIMEOUT 10
             ENVIRONMENT "OPENSSL_CONF=${CMAKE_CURRENT_SOURCE_DIR}/../../benchmark/crypto/null-provider.cnf")
     endif()
 
-    add_executable(xos_crypto_provider_tests ../../benchmark/crypto/crypto-provider-tests.cc)
-    target_link_libraries(xos_crypto_provider_tests PRIVATE XOS::crypto)
-    add_test(NAME crypto_provider_catalog COMMAND xos_crypto_provider_tests)
+    add_executable(crypto_provider_tests ../../benchmark/crypto/crypto-provider-tests.cc)
+    target_link_libraries(crypto_provider_tests PRIVATE XOS::crypto)
+    add_test(NAME crypto_provider_catalog COMMAND crypto_provider_tests)
     set_tests_properties(crypto_provider_catalog PROPERTIES TIMEOUT 90)
 
-    add_executable(xos_crypto_bench EXCLUDE_FROM_ALL ../../benchmark/crypto/crypto-bench.cc)
-    target_link_libraries(xos_crypto_bench PRIVATE XOS::crypto)
+    add_executable(crypto_bench EXCLUDE_FROM_ALL ../../benchmark/crypto/crypto-bench.cc)
+    target_link_libraries(crypto_bench PRIVATE XOS::crypto)
 endif()

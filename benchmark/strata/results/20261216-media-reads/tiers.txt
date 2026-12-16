@@ -1,0 +1,22 @@
+cache tiers 128/256/512 MiB, delayed shrink and competing grants passed
+working-set budget=134217728 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=134217728 pass=2 pages=5120 fetches=4648 bytes=644329
+sparse host=10737418240 budget=134217728 reopen+history=pass
+working-set budget=268435456 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=268435456 pass=2 pages=5120 fetches=2812 bytes=390077
+sparse host=10737418241 budget=268435456 reopen+history=pass
+working-set budget=268435456 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=268435456 pass=2 pages=5120 fetches=2812 bytes=390077
+sparse host=53687091200 budget=268435456 reopen+history=pass
+working-set budget=536870912 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=536870912 pass=2 pages=5120 fetches=0 bytes=0
+sparse host=53687091201 budget=536870912 reopen+history=pass
+working-set budget=268435456 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=268435456 pass=2 pages=5120 fetches=2812 bytes=390077
+sparse host=10737418241 budget=268435456 reopen+history=pass
+working-set budget=134217728 pass=1 pages=5120 fetches=5120 bytes=709903
+working-set budget=134217728 pass=2 pages=5120 fetches=4648 bytes=644329
+sparse host=10737418240 budget=134217728 reopen+history=pass
+shared children=8 content=1048576 pages=1048576 concurrent_gc=20
+discards-and-moves=22 partial-reopen=pass
+posted=64 online-reads=201 timer=pass

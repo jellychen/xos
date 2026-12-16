@@ -1416,6 +1416,33 @@ bool X11Window::PerformNativeFrameAction(WindowFrameAction action) {
             action == WindowFrameAction::MAXIMIZE,
             backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ"),
             backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT"));
+    case WindowFrameAction::HIDE:
+        xcb_unmap_window(backend_.connection_, xid_);
+        return xcb_flush(backend_.connection_) > 0;
+    case WindowFrameAction::ACTIVATE: {
+        xcb_map_window(backend_.connection_, xid_);
+        xcb_client_message_event_t request{};
+        request.response_type = XCB_CLIENT_MESSAGE;
+        request.format = 32;
+        request.window = xid_;
+        request.type = backend_.GetAtom("_NET_ACTIVE_WINDOW");
+        request.data.data32[0] = 1;
+        request.data.data32[1] = XCB_CURRENT_TIME;
+        xcb_send_event(backend_.connection_, false, backend_.screen_->root,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       reinterpret_cast<const char*>(&request));
+        return xcb_flush(backend_.connection_) > 0;
+    }
+    case WindowFrameAction::TOGGLE_MAXIMIZE: {
+        const auto horizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
+        const auto vertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+        const auto maximized = MatchAtomList(backend_.connection_, xid_, backend_.GetAtom("_NET_WM_STATE"),
+            [&](auto first, auto last) {
+                return std::find(first, last, horizontal) != last &&
+                       std::find(first, last, vertical) != last;
+            });
+        return RequestState(!maximized, horizontal, vertical);
+    }
     case WindowFrameAction::BRING_TO_TOP: {
         const std::uint32_t mode = XCB_STACK_MODE_ABOVE;
         xcb_configure_window(backend_.connection_, xid_, XCB_CONFIG_WINDOW_STACK_MODE, &mode);

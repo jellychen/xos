@@ -2,6 +2,8 @@
 
 `XOS::Onnx` 支持从文件、内存字节或 ONNX 图创建推理会话。入口是 `components/onnx/onnx.h`。已有 xmake 目标添加 `add_deps("onnx")` 即可调用。
 
+为避免与上游 ONNX 库重名，组件的静态库文件为 `libonnx_.a` 或 `onnx_.lib`。
+
 ## 构建和运行
 
 从仓库根目录执行。

@@ -186,6 +186,13 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     BOOL live_resize_;
 
     /**
+     * @brief Requested title bar center for the three native window controls, in points.
+     */
+    CGFloat button_center_;
+    BOOL aligning_buttons_;
+    BOOL alignment_pending_;
+
+    /**
      * @brief Native wrappers allocated when an accessibility client first inspects this view.
      */
     std::unique_ptr<AppKitAccessibility> accessibility_;
@@ -855,10 +862,67 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
+ * @brief Center native buttons in a custom chrome row without replacing their hit targets.
+ */
+- (void)AlignTitlebarButtons {
+    NSWindow* window = self.window;
+    if (!window || button_center_ <= 0 || (window.styleMask & NSWindowStyleMaskFullScreen)) {
+        return;
+    }
+    aligning_buttons_ = YES;
+    // Use AppKit coordinate conversions rather than assuming a specific view hierarchy.
+    const CGFloat center = NSMaxY([self convertRect:self.bounds toView:nil]) - button_center_;
+    for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+        NSButton* button = [window standardWindowButton:type];
+        NSView* parent = button.superview;
+        if (!parent || button.hidden) {
+            continue;
+        }
+        const CGFloat y = [parent convertPoint:NSMakePoint(0, center) fromView:nil].y;
+        NSRect frame = button.frame;
+        frame.origin.y = y - NSHeight(frame) / 2;
+        if (NSContainsRect(parent.bounds, frame) && !NSEqualRects(button.frame, frame)) {
+            [button setFrameOrigin:frame.origin];
+        }
+    }
+    aligning_buttons_ = NO;
+}
+
+/**
+ * @brief Handle a deferred AppKit frame reset after a title, language or modal change.
+ * @param notification One of this window's native buttons has moved.
+ */
+- (void)titlebarButtonMoved:(NSNotification*)notification {
+    if (aligning_buttons_ || alignment_pending_ || !owner_) {
+        return;
+    }
+    alignment_pending_ = YES;
+    __weak NXRDesktopView* weakView = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NXRDesktopView* view = weakView;
+        if (view && view->owner_) {
+            view->alignment_pending_ = NO;
+            [view AlignTitlebarButtons];
+        }
+    });
+}
+
+/**
+ * @brief Restore client alignment after AppKit lays out a resized or restored title bar.
+ * @param notification Window update on the main thread.
+ */
+- (void)windowDidUpdate:(NSNotification*)notification {
+    if (button_center_ > 0) {
+        [self AlignTitlebarButtons];
+    }
+}
+
+/**
  * @brief Resume focus-dependent rendering when AppKit directs keys to the window.
  * @param notification Native focus notification.
  */
 - (void)windowDidBecomeKey:(NSNotification*)notification {
+    [self AlignTitlebarButtons];
     owner_->OnKeyboardFocusChanged(true);
 }
 
@@ -876,6 +940,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @param notification Native resize notification.
  */
 - (void)windowDidResize:(NSNotification*)notification {
+    [self AlignTitlebarButtons];
     owner_->OnGeometryChanged();
 }
 
@@ -1057,6 +1122,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (extendContent) {
         window_.titlebarAppearsTransparent = YES;
         window_.titleVisibility = NSWindowTitleHidden;
+        if (options.modal_ && !options.resizable_ && options.hide_titlebar_buttons_) {
+            [window_ standardWindowButton:NSWindowCloseButton].hidden = YES;
+            [window_ standardWindowButton:NSWindowMiniaturizeButton].hidden = YES;
+            [window_ standardWindowButton:NSWindowZoomButton].hidden = YES;
+        }
     }
     // Keep an ordered drawable for Metal and AppKit without showing an empty backing.
     window_.alphaValue = options.render_mode_ == RenderMode::EXTERNAL ? 1 : 0;
@@ -1102,6 +1172,9 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     }
 #endif
     view->owner_                = this;
+    if (extendContent && !options.modal_ && !options.tool_window_) {
+        view->button_center_ = options.titlebar_button_center_;
+    }
     if (options.render_mode_ == RenderMode::EXTERNAL) {
         CAMetalLayer* layer   = [CAMetalLayer layer];
         layer.opaque          = NO;
@@ -1152,10 +1225,26 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     }
     if (options.popup_placement_) {
         [window_ orderFront:nil];
+    } else if (options.show_in_background_) {
+        [window_ orderBack:nil];
     } else {
         [window_ makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
     }
+    if (view->button_center_ > 0) {
+        // The titlebar can be laid out independently of the content view.
+        for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+            NSButton* button = [window_ standardWindowButton:type];
+            if (button) {
+                button.postsFrameChangedNotifications = YES;
+                [NSNotificationCenter.defaultCenter addObserver:view
+                                                       selector:@selector(titlebarButtonMoved:)
+                                                           name:NSViewFrameDidChangeNotification
+                                                         object:button];
+            }
+        }
+    }
+    [view AlignTitlebarButtons];
     // The first frame is an initial geometry update and can paint without waiting for VSync.
     RequestGeometryFrame();
 }
@@ -1457,15 +1546,21 @@ void AppKitWindow::OnGeometryChanged() noexcept {
     auto* view = content_view_;
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
+        metal_geometry_pending_ = true;
         // Cover new bounds immediately, keeping old pixels anchored until presentation.
         metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
     }
 #endif
     RequestGeometryFrame();
     [view setNeedsDisplay:YES];
-    // Join AppKit's current resize transaction. Nested notifications leave the latest
-    // geometry dirty for the next update instead of reentering client drawing.
-    if (view && static_cast<NXRDesktopView*>(view)->live_resize_ &&
+    /*
+     * AppKit may resize a visible window outside the mouse tracking loop,
+     * including the first drag event and zoom. Publish matching pixels before this
+     * transaction can expose the old top-left image in a larger client rectangle.
+     * Nested changes remain dirty until the current layer update has finished.
+     */
+    const bool visible = window_.visible && !window_.miniaturized;
+    if (view && (visible || static_cast<NXRDesktopView*>(view)->live_resize_) &&
         initial_paint_requested_ && !updating_layer_ &&
         GetRequestedRenderMode() != RenderMode::EXTERNAL) {
         [view displayIfNeeded];
@@ -1541,7 +1636,11 @@ void AppKitWindow::OnPaint() noexcept {
     }
     const auto retained = weak_from_this().lock();
     updating_layer_     = true;
-    const bool synchronize = pending_live_frame_.has_value();
+    bool synchronize = pending_live_frame_.has_value();
+#if defined(NXR_UI_APPKIT_METAL)
+    synchronize = synchronize || metal_geometry_pending_ ||
+                  (metal_ && static_cast<NXRDesktopView*>(content_view_)->live_resize_);
+#endif
     if (synchronize) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -1846,15 +1945,34 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         if (metal_->IsValid()) {
-            if (auto surface = metal_->Acquire(
-                    metrics, content_view_.bounds, pending_live_frame_.has_value())) {
+            // Configure the target bounds once, before requesting the corresponding texture.
+            // A second size change after present can discard the just-submitted drawable.
+            auto bounds = content_view_.bounds;
+            if (pending_live_frame_) {
+                bounds.size.width += pending_live_frame_->size.width - window_.frame.size.width;
+                bounds.size.height += pending_live_frame_->size.height - window_.frame.size.height;
+            }
+            const bool resizing = pending_live_frame_.has_value() || metal_geometry_pending_ ||
+                                  static_cast<NXRDesktopView*>(content_view_)->live_resize_;
+            if (auto surface = metal_->Acquire(metrics, bounds, first_frame_revealed_ && resizing)) {
                 return surface;
             }
             if (metal_->IsValid()) {
                 // A busy drawable pool or obsolete size can recover at the next native tick.
                 if (!metal_retry_pending_ && window_.visible) {
-                    metal_retry_pending_ =
-                        RequestVSync([this](Clock::time_point) { metal_retry_pending_ = false; });
+                    metal_retry_pending_ = RequestVSync([this](Clock::time_point) {
+                        metal_retry_pending_ = false;
+                        RequestFrame();
+                    });
+                    if (!metal_retry_pending_) {
+                        const auto owner = weak_from_this();
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC),
+                                       dispatch_get_main_queue(), ^{
+                            if (const auto window = owner.lock()) {
+                                window->RequestFrame();
+                            }
+                        });
+                    }
                 }
                 return nullptr;
             }
@@ -1883,11 +2001,12 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
     }
     const auto initial = first_frame_revealed_ ? std::nullopt : std::optional(GetNativeMetrics());
     if (metal_->Present(surface, weak_from_this(), initial)) {
+        metal_geometry_pending_ = false;
         ApplyLiveFrame();
         return true;
     }
     if (metal_->IsValid()) {
-        // A scheduling timeout keeps the old pixels until the next paced paint.
+        // A timeout leaves the previous contents attached until the next paced paint.
         RequestFrame();
         return false;
     }
@@ -1904,6 +2023,11 @@ void AppKitWindow::FinishFrameSurface() noexcept {
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         metal_->Finish();
+        if (pending_live_frame_) {
+            // A skipped live submission must keep both the previous pixels and their geometry.
+            // The next display tick will acquire a texture for the latest pending dimensions.
+            metal_->UpdateGeometry(GetNativeMetrics(), content_view_.bounds);
+        }
         return;
     }
 #endif
@@ -2071,7 +2195,10 @@ bool AppKitWindow::PerformNativeFrameAction(WindowFrameAction action) {
             [window_ zoom:nil];
         }
         return true;
-    case WindowFrameAction::BRING_TO_TOP: [window_ orderFront:nil]; return true;
+    case WindowFrameAction::ACTIVATE:        [window_ makeKeyAndOrderFront:nil]; return true;
+    case WindowFrameAction::HIDE:            [window_ orderOut:nil]; return true;
+    case WindowFrameAction::TOGGLE_MAXIMIZE: [window_ zoom:nil]; return true;
+    case WindowFrameAction::BRING_TO_TOP:    [window_ orderFront:nil]; return true;
     case WindowFrameAction::CLOSE:        return false;
     }
     return false;

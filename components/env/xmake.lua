@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("env")
+end
+
 includes("../../common/platform.lua")
 local target_os = (get_config("target_os") or ""):lower()
 local platform = xos_common_platform(get_config("plat") or os.host(), target_os,

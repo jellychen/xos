@@ -1,0 +1,1 @@
+slices=1 barriers=2 stalled=2 transfers=114 verified=pass

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>时光小口袋 · PocketFolder</title>
+  <defs>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#169ee7"/>
+      <stop offset=".34" stop-color="#086bb7"/>
+      <stop offset="1" stop-color="#0b64a8"/>
+    </linearGradient>
+    <linearGradient id="sheet" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#c2e6f9"/>
+    </linearGradient>
+    <linearGradient id="cover" x2="0" y2="1">
+      <stop stop-color="#39b6f3"/>
+      <stop offset=".46" stop-color="#219ee0"/>
+      <stop offset="1" stop-color="#128ad3"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#a6edff"/>
+      <stop offset=".26" stop-color="#34b7f1"/>
+      <stop offset="1" stop-color="#0073bc"/>
+    </linearGradient>
+    <radialGradient id="porcelain" cx=".44" cy=".18" r=".87">
+      <stop stop-color="#fff"/>
+      <stop offset=".64" stop-color="#f9fdff"/>
+      <stop offset=".92" stop-color="#e6f4ff"/>
+      <stop offset="1" stop-color="#c5e6fc"/>
+    </radialGradient>
+    <linearGradient id="gold" x1=".2" x2=".65" y2="1">
+      <stop stop-color="#ffe598"/>
+      <stop offset=".48" stop-color="#ffca52"/>
+      <stop offset="1" stop-color="#ffae2c"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="190%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <path id="pocket" d="M58 131Q58 126 63 126H193Q198 126 198 131C196 170 166 198 128 198S60 170 58 131Z"/>
+  </defs>
+  <!-- A single tab, a stack of two sheets, and an uninterrupted blue cover. -->
+  <path fill="url(#back)" d="M9 64Q9 22 51 22H88C106 22 108 42 127 42H205Q247 42 247 84V184Q247 230 201 230H55Q9 230 9 184Z"/>
+  <path fill="#91d4f6" d="M21 88V68Q21 50 39 50H211Q230 50 230 68V88Z"/>
+  <path fill="url(#sheet)" d="M25 100V76Q25 58 43 58H215Q233 58 233 76V100Z"/>
+  <path fill="url(#cover)" stroke="url(#rim)" stroke-width="2" d="M9 98Q9 72 35 72H221Q247 72 247 98V187Q247 234 200 234H56Q9 234 9 187Z"/>
+  <!-- A small recessed opening and a porcelain lip. -->
+  <use href="#pocket" fill="#005ca5" opacity=".48" transform="translate(0 7)" filter="url(#shadow)"/>
+  <path fill="#086bb1" d="M58 131Q58 116 73 116H183Q198 116 198 131Z"/>
+  <use href="#pocket" fill="#0375c0" transform="translate(0 2)"/>
+  <use href="#pocket" fill="url(#porcelain)"/>
+  <path fill="#fff" d="M58 132Q58 126 64 126H192Q198 126 198 132Q197 129 190 129H66Q59 129 58 132Z"/>
+  <!-- The only warm accent is a bookmark tucked over the pocket. -->
+  <path fill="#437bb1" opacity=".22" d="M117 126H141V154Q141 158 137 156L129 151L121 156Q117 158 117 154Z"/>
+  <path fill="url(#gold)" d="M116 122Q116 116 122 116H134Q140 116 140 122V151Q140 154 137 153L128 147L119 153Q116 154 116 151Z"/>
+  <path fill="none" stroke="#fff1be" stroke-width="1.8" stroke-linecap="round" d="M117 124Q117 117 123 117H133Q139 117 139 124"/>
+</svg>

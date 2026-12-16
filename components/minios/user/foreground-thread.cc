@@ -146,7 +146,8 @@ int WaitThreadWord(
     clockid_t       clock,
     bool            shared,
     bool            cancellable) noexcept {
-    const unsigned flags = (shared ? 0u : Abi::kFutexPrivate) | (cancellable ? Abi::kForegroundCancellable : 0);
+    const unsigned flags =
+        (shared ? 0u : Abi::kFutexPrivate) | (cancellable ? Abi::kForegroundCancellable : 0);
     if (deadline) {
         if (deadline->tv_sec < 0) {
             return ETIMEDOUT;

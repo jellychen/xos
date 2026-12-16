@@ -1,6 +1,6 @@
 /**
  * @file file-view.h
- * @brief Shared file reservations independent of descriptors and resident pages.
+ * @brief File reservations independent of descriptors and resident pages.
  */
 
 #ifndef MINIOS_FS_FILE_VIEW_H
@@ -51,9 +51,12 @@ struct FileView {
     }
 
     /**
-     * @brief Acquires a cache frame at the current file length, zero beyond EOF or on failure.
+     * @brief Acquires a shared cache reference or a private snapshot after regrowth.
+     * @param page Aligned virtual address covered by this reservation.
+     * @param shared True for a cache alias, false for private storage.
+     * @return One owned frame or zero if unavailable or past the file end.
      */
-    [[nodiscard]] uintptr_t Load(uintptr_t page) const noexcept;
+    [[nodiscard]] uintptr_t Load(uintptr_t page, bool shared) const noexcept;
 };
 
 /**

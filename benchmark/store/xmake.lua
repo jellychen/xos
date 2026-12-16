@@ -1,6 +1,6 @@
 if not XOS_STORE_KV_BUILD.native then
     includes("support.lua")
-    xos_store_support_test(XOS_STORE_KV_BUILD, "local_store", os.scriptdir())
+    xos_store_support_test(XOS_STORE_KV_BUILD, "local_store", "store", os.scriptdir())
     return
 end
 
@@ -12,7 +12,7 @@ target("local_store_tests")
     set_default(false)
     set_languages("cxx20")
     set_exceptions("cxx")
-    add_deps("local_store")
+    add_deps("store")
     add_files("tests/kv-tests.cc")
     if desktop_posix then
         add_defines("XOS_STORE_TEST_DESKTOP_POSIX")

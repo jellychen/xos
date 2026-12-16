@@ -1,0 +1,4 @@
+Full checkpoint 400203 reads=275674
+Full checkpoint 427454 reads=544134
+Full checkpoint 455185 reads=813010
+passed files=200000 versions=2000 reads=886526 bytes=1839356427 forks=650 merges=325 conflicts=228 rollbacks=2000 volume=692776960 ops 3852 3299 3273 3274 3254 3264 3286 3276 3215 3266 3158

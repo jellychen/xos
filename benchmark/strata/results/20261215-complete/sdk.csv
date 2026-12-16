@@ -1,0 +1,13 @@
+probe,group,trial,operation,rate
+layerfs-probe,1,1,file.stat,4747.36
+layerfs-probe,1,2,file.stat,5073.57
+layerfs-probe,1,3,file.stat,4832.82
+layerfs-probe,1,1,file.read,5265.94
+layerfs-probe,1,2,file.read,4818.21
+layerfs-probe,1,3,file.read,4560.39
+layerfs-probe,1,1,file.write,67.13
+layerfs-probe,1,2,file.write,67.4
+layerfs-probe,1,3,file.write,69.01
+layerfs-probe,1,1,file.read-version,3619.82
+layerfs-probe,1,2,file.read-version,3816.21
+layerfs-probe,1,3,file.read-version,3997.8

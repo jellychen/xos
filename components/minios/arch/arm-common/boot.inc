@@ -39,7 +39,7 @@ MiniOSWaitForInterrupt:
     ldr pc, [pc, #24]
     .endr
     .word .Lfault, MiniOSArmForegroundFault, MiniOSArmForegroundSvc, MiniOSArmForegroundFault
-    .word MiniOSArmForegroundFault, .Lfault, .Lirq, .Lfault
+    .word MiniOSArmDataAbort, .Lfault, .Lirq, .Lfault
 
 .Lirq:
     push {r0}

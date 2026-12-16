@@ -1,0 +1,1 @@
+slices=3 barriers=6 stalled=0 transfers=342 verified=pass

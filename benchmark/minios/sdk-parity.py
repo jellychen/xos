@@ -54,6 +54,23 @@ def check_network_switch(build, arches, declarations, baseline):
             print(arch, "network on" if enabled else "network off", "PASS")
 
 
+def check_named_memory_switch(build, arches, declarations, baseline):
+    """Trim just the named object API and verify a full archive rebuild restores it."""
+    config = build / "memory.lua"
+    template = (MINIOS / "xmake.config.lua").read_text()
+    disabled, count = re.subn(r"(\bnamed_memory\s*=\s*)true", r"\1false", template)
+    if count != 1:
+        raise ValueError("expected one named memory option")
+    for enabled in (False, True):
+        config.write_text(template if enabled else disabled)
+        for arch in arches:
+            names = exports(build, arch, declarations, config)
+            expected = baseline[arch] if enabled else baseline[arch] - {"shm_open", "shm_unlink"}
+            if names != expected:
+                raise AssertionError((arch, "named memory exports", sorted(names ^ expected)))
+            print(arch, "named memory on" if enabled else "named memory off", "PASS")
+
+
 def function_index(path):
     """Read the Issue 8 names with parentheses, including optional groups and macros."""
     source = path.read_text(encoding="utf-8")
@@ -85,6 +102,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-network", action="store_true",
                         help="Verify network functions and IPv6 constants disappear and return")
+    parser.add_argument("--check-named-memory", action="store_true",
+                        help="Verify independent removal and restoration of named shared memory")
     parser.add_argument("--strict", action="store_true", help="Require identical symbol sets")
     parser.add_argument("--list-missing", action="store_true", help="Print missing names")
     parser.add_argument("--group-missing", action="store_true",
@@ -117,11 +136,13 @@ def main():
                    "pthread_barrierattr_init pthread_barrierattr_setpshared pthread_cond_broadcast "
                    "pthread_cond_clockwait pthread_cond_destroy pthread_cond_init "
                    "pthread_cond_signal pthread_cond_timedwait pthread_cond_wait "
-                   "pthread_condattr_destroy pthread_condattr_getclock pthread_condattr_init "
+                   "pthread_condattr_destroy pthread_condattr_getclock pthread_condattr_getpshared "
+                   "pthread_condattr_init pthread_condattr_setpshared "
                    "pthread_condattr_setclock pthread_mutex_clocklock pthread_mutex_destroy "
                    "pthread_mutex_init pthread_mutex_lock pthread_mutex_timedlock "
                    "pthread_mutex_trylock pthread_mutex_unlock pthread_mutexattr_destroy "
-                   "pthread_mutexattr_gettype pthread_mutexattr_init pthread_mutexattr_settype "
+                   "pthread_mutexattr_getpshared pthread_mutexattr_gettype pthread_mutexattr_init "
+                   "pthread_mutexattr_setpshared pthread_mutexattr_settype "
                    "clock_gettime clock_getres nanosleep clock_nanosleep "
                    "sem_init sem_destroy sem_getvalue sem_post sem_wait sem_trywait "
                    "sem_timedwait sem_clockwait "
@@ -141,7 +162,8 @@ def main():
                    "strncasecmp strcasecmp strchr strrchr strstr stpcpy strcpy stpncpy strncpy "
                    "strcat strncat strlcpy strlcat strspn strcspn strpbrk strtok_r strtok strcoll "
                    "malloc free realloc calloc aligned_alloc posix_memalign strdup strndup "
-                   "getenv setenv putenv unsetenv clearenv mmap mprotect munmap "
+                   "getenv setenv putenv unsetenv clearenv mmap mprotect munmap mlock munlock msync "
+                   "shm_open shm_unlink "
                    "strxfrm "
                    "isupper islower isalpha isdigit isalnum isblank isspace "
                    "iscntrl isgraph isprint ispunct isxdigit tolower toupper "
@@ -151,6 +173,8 @@ def main():
         libraries = {arch: exports(Path(build), arch, declarations) for arch in arches}
         if args.check_network:
             check_network_switch(Path(build), arches, declarations, libraries)
+        if args.check_named_memory:
+            check_named_memory_switch(Path(build), arches, declarations, libraries)
     required.update(NETWORK_FUNCTIONS)
     reference = libraries["arm64"]
     failed = False

@@ -1,0 +1,8 @@
+doctor mode=0 status=15 phase=1 visible=5 expected=5
+doctor mode=1 status=15 phase=1 visible=5 expected=5
+doctor mode=0 status=15 phase=1 visible=5 expected=5
+doctor mode=1 status=15 phase=1 visible=5 expected=5
+doctor mode=0 status=15 phase=1 visible=5 expected=5
+doctor mode=1 status=15 phase=1 visible=5 expected=5
+doctor mode=0 status=15 phase=1 visible=5 expected=5
+doctor mode=1 status=15 phase=1 visible=5 expected=5

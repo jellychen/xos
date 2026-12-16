@@ -1,6 +1,6 @@
 /**
  * @file foreground-shared-page.h
- * @brief Lifetime metadata for one anonymous page shared across foreground images.
+ * @brief Lifetime metadata for one physical page shared across foreground images.
  */
 
 #ifndef MINIOS_PROCESS_FOREGROUND_SHARED_PAGE_H
@@ -20,9 +20,19 @@ struct ForegroundSharedPage {
     uint64_t identity_;
 
     /**
-     * @brief Number of active and unpublished image slots retaining the frame.
+     * @brief Total references held by image slots and an optional named object.
      */
     unsigned references_;
+
+    /**
+     * @brief Supervisor address of the zero-initialized storage.
+     */
+    uintptr_t frame_;
+
+    /**
+     * @brief Next page in a named object, null for anonymous or detached pages.
+     */
+    ForegroundSharedPage* next_;
 };
 
 }  // namespace XOS::MiniOS::Detail

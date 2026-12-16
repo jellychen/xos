@@ -1,0 +1,3 @@
+build ok, spent 10.434s
+doctor: verification, cancellation, recovery and byte comparisons passed
+Removed temporary test build.

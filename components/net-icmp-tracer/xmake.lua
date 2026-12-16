@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("net-icmp-tracer")
+end
+
 local wasi = is_plat("wasi") or (is_plat("wasm", "cross") and
     (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
 
@@ -7,7 +11,6 @@ target("net-icmp-tracer")
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
-    set_basename("xos_net_icmp_tracer")
     set_languages("cxx20")
     add_includedirs("..", {public = true})
     add_headerfiles("(icmp-tracer.h)", "(trace-hop.h)", "(trace-options.h)", "(trace-result.h)",

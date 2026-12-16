@@ -190,7 +190,17 @@ MiniOSMipsForegroundException:
     b .Lrestore
     nop
 
+/* A TLB load/store exception records BadVAddr. Other traps must not reuse it. */
+.macro fault_address
+    andi $t3, $t0, 0x78
+    xori $t3, $t3, 8
+    mfc0 $t4, $8
+    movn $t4, $zero, $t3
+.endm
+
 .Lfault:
+    fault_address
+    sw $t4, 16($sp)
     /* The next runnable task may be sleeping on the console. Permit kernel IRQs. */
     mfc0 $t1, $12
     sw $t1, 148($sp)
@@ -281,9 +291,9 @@ MiniOSMipsSlice:
     beqz $t1, .Lworker_copy
     ori $v0, $zero, 1
     ori $v0, $zero, 2
-    bltz $t0, .Lworker_done
+    bltz $t0, .Lworker_fault
     ori $t3, $zero, 0x20
-    bne $t1, $t3, .Lworker_done
+    bne $t1, $t3, .Lworker_fault
     nop
     addiu $t2, $t2, 4
     move $v0, $zero
@@ -301,6 +311,12 @@ MiniOSMipsSlice:
 .Lworker_done:
     b .Lresume_kernel
     addiu $sp, $sp, 152
+
+.Lworker_fault:
+    fault_address
+    lw $t1, 196($sp)
+    b .Lworker_done
+    sw $t4, 0($t1)
 
 .section .bss.foreground, "aw", @nobits
 .balign 4

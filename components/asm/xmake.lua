@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("nxr_asm")
+    set_project("asm")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
     option("target_os")
@@ -19,7 +19,7 @@ option("asm_stub")
     set_description("Disable executable memory for restricted environments")
 option_end()
 
-target("nxr_asm")
+target("asm")
     set_kind("static")
     add_files("asm.cc", "compile.cc", "compiler.cc", "operation.cc", "translation.cc", "platform.cc", "system-support.cc")
     add_files("opt/*.cc")

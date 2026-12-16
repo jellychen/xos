@@ -133,7 +133,10 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
             return -kInvalid;
         }
 
-        return process.space_.Protect(address, 1, MemoryAccess::NONE) ? address : -kNoMemory;
+        if (const int error = process.space_.Protect(address, 1, MemoryAccess::NONE)) {
+            return error;
+        }
+        return address;
     }
     using Mapping = AddressSpace::Mapping;
     Mapping mode  = Mapping::ANONYMOUS;
@@ -180,7 +183,7 @@ int64_t Protect(Process& process, const uint64_t* args) noexcept {
     }
 
     const size_t pages = (args[1] + kUserPage - 1) / kUserPage;
-    return process.space_.Protect(args[0], pages, access) ? 0 : -kNoMemory;
+    return process.space_.Protect(args[0], pages, access);
 }
 
 /**
@@ -297,17 +300,17 @@ bool TranslateCompatSyscall(
         args[1] = 0;
         args[0] = kClockMonotonic;
         break;
-    case 113:  native = Syscall::CLOCK_GETTIME; break;
-    case 114:  native = Syscall::CLOCK_GETRES; break;
-    case 115:  native = Syscall::CLOCK_NANOSLEEP; break;
-    case 118:  native = Syscall::SCHED_SETPARAM; break;
-    case 119:  native = Syscall::SCHED_SETSCHEDULER; break;
-    case 120:  native = Syscall::SCHED_GETSCHEDULER; break;
-    case 121:  native = Syscall::SCHED_GETPARAM; break;
-    case 124:  native = Syscall::YIELD; break;
-    case 125:  native = Syscall::SCHED_GET_PRIORITY_MAX; break;
-    case 126:  native = Syscall::SCHED_GET_PRIORITY_MIN; break;
-    case 127:  native = Syscall::SCHED_RR_GET_INTERVAL; break;
+    case 113: native = Syscall::CLOCK_GETTIME; break;
+    case 114: native = Syscall::CLOCK_GETRES; break;
+    case 115: native = Syscall::CLOCK_NANOSLEEP; break;
+    case 118: native = Syscall::SCHED_SETPARAM; break;
+    case 119: native = Syscall::SCHED_SETSCHEDULER; break;
+    case 120: native = Syscall::SCHED_GETSCHEDULER; break;
+    case 121: native = Syscall::SCHED_GETPARAM; break;
+    case 124: native = Syscall::YIELD; break;
+    case 125: native = Syscall::SCHED_GET_PRIORITY_MAX; break;
+    case 126: native = Syscall::SCHED_GET_PRIORITY_MIN; break;
+    case 127: native = Syscall::SCHED_RR_GET_INTERVAL; break;
     case 180:  // mq_open receives the creation mode before the optional attributes.
         args[2] = args[3];
         native  = Syscall::MQ_OPEN;
@@ -372,7 +375,7 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
     switch (number) {
     case 163:
     case 164: return -kFault;  // Legacy getrlimit/setrlimit require a non-null argument.
-    case 24:  {                // dup3
+    case 24:  {                 // dup3
         if (args[0] == args[1] || (args[2] != 0 && args[2] != kOpenCloseOnExec)) {
             return -kInvalid;
         }

@@ -389,7 +389,9 @@ void CloseMessageDescriptor(Process& process, unsigned fd, OpenDescription& file
 }
 
 void RemoveNamedIpc(unsigned root) noexcept {
+#if MINIOS_MODULE_named_memory
     RemoveSharedMemory(root);
+#endif
     for (auto** link = &g_names; *link;) {
         if ((*link)->root_ == root) {
             Unlink(link);
@@ -424,12 +426,16 @@ int64_t DispatchNamedIpc(Thread& thread, Abi::Syscall call, const uint64_t* args
     using namespace Abi;
     Process& process = *thread.process_;
     if (call == Syscall::SHM_OPEN || call == Syscall::SHM_UNLINK) {
+#if MINIOS_MODULE_named_memory
         char name[64];
         if (int error = ReadName(process, args[0], name)) {
             return error;
         }
 
         return AccessSharedMemory(process, name, args[1], args[2], call == Syscall::SHM_UNLINK);
+#else
+        return -kNotImplemented;
+#endif
     }
     if (call == Syscall::SEM_CLOSE) {
         return CloseSemaphore(process, args[0]);

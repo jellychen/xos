@@ -1,6 +1,6 @@
 # Chrome DevTools 调试
 
-`interpreter_inspector` 是独立的可选静态库。开启后可以在 Chrome DevTools 中设置断点、查看变量和调用栈、单步进入、单步跳过和继续执行。应用使用 `add_deps("interpreter_inspector")` 接入。普通 `interpreter` 构建不包含 Inspector 和 CivetWeb。
+`inspector` 是独立的可选静态库。开启后可以在 Chrome DevTools 中设置断点、查看变量和调用栈、单步进入、单步跳过和继续执行。应用使用 `add_deps("inspector")` 接入。普通 `interpreter` 构建不包含 Inspector 和 CivetWeb。
 
 跨平台代码可用 `<components/interpreter/inspector/system-support.h>` 中的 `XOS::Interpreter::Inspector::IsCurrentSystemSupported()` 查询当前构建。缺少后端时，可选目标提供查询接口并返回 `XOS::SystemSupport::UNSUPPORTED`。`XOS_INTERPRETER_HAS_INSPECTOR` 可用来条件编译 `Server` 的接入代码。
 

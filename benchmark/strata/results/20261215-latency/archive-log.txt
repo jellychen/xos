@@ -1,0 +1,4 @@
+progress 15.055 24 4608 4608 300 160126378
+progress 30.643 54 10368 10368 1557 833019904
+progress 45.650 84 16128 16128 3714 1992782405
+verified seed 88307 seconds 57.776 sessions 4 snapshots 96 writes 18432 reads 18432 changes 391 rollbacks 124 historical_images 4992 historical_bytes 2678781603

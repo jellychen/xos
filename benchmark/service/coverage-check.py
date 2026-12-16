@@ -17,7 +17,7 @@ def llvm_tool(name: str) -> list[str]:
 
 def check_thread_imports(build: Path) -> None:
     """Reject thread creation imports in the library itself, excluding the test fixture."""
-    archive, = build.glob("*/*/*/libxos_service.a")
+    archive, = build.glob("*/*/*/libservice.a")
     undefined = subprocess.check_output([*llvm_tool("nm"), "-u", str(archive)], text=True)
     thread_apis = {"pthread_create", "thrd_create"}
     for line in undefined.splitlines():

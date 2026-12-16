@@ -2,7 +2,7 @@
 
 [全部 205 条指令的操作数与功能说明](instructions.md)
 
-C++20。在 xmake 目标中加入 `add_deps("nxr_asm")`。无需安装或链接 SLJIT。
+C++20。在 xmake 目标中加入 `add_deps("asm")`。无需安装或链接 SLJIT。
 
 ## 启用优化
 

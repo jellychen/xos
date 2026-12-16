@@ -5,7 +5,7 @@ target("cache_disk_tests")
     if is_plat("android") then
         set_runtimes("c++_shared")
     end
-    add_deps("cache_disk")
+    add_deps("cache-disk")
     add_files("cache-tests.cc")
     add_tests("default")
 target_end()

@@ -201,8 +201,8 @@ bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
         registers[0] = 0;
         return true;
     }
-    case Syscall::GETPID:        registers[0] = process.LocalId(process.id_); return true;
-    case Syscall::GETTID:        registers[0] = thread.id_; return true;
+    case Syscall::GETPID: registers[0] = process.LocalId(process.id_); return true;
+    case Syscall::GETTID: registers[0] = thread.id_; return true;
     case Syscall::CLOCK_GETTIME:
     case Syscall::CLOCK_GETRES:
         return ReadUserClock(

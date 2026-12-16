@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("minios")
+end
+
 includes("xmake.config.lua")
 
 task("minios")

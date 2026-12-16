@@ -1,7 +1,7 @@
 local standalone = os.projectdir() == os.scriptdir()
 local version = "0.1.0"
 if standalone then
-    set_project("store-db")
+    set_project("db")
     set_version(version)
     add_rules("mode.debug", "mode.release")
     includes("../../../common/build-options.lua")
@@ -82,7 +82,7 @@ rule("nxr.store_db.sdk")
     end)
 rule_end()
 
-target("store_db")
+target("db")
     set_version(version)
     add_rules("nxr.store_db.sdk")
     add_files("system-support.cc")

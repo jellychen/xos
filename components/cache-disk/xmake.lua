@@ -12,7 +12,7 @@ if not system_sqlite then
     })
 end
 
-target("cache_disk")
+target("cache-disk")
     set_kind("static")
     set_languages("cxx20")
     set_exceptions("cxx")

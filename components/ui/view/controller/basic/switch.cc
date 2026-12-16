@@ -37,6 +37,18 @@ Switch::Switch(std::string_view text) : CheckBox(text) {
 }
 
 /**
+ * @brief Construct a switch with an explicit logical track size.
+ * @param text Caption following the track.
+ * @param track Track width and height. Invalid sizes use the compact defaults.
+ */
+Switch::Switch(std::string_view text, SkSize track) : CheckBox(text) {
+    if (std::isfinite(track.width()) && track.width() > track.height() && track.height() >= 8) {
+        track_width_ = track.width();
+        indicator_height_ = track.height();
+    }
+}
+
+/**
  * @brief Apply the animated toggle preference before delegating inherited properties.
  * @param name Attribute name.
  * @param value Declarative token.
@@ -162,7 +174,7 @@ void Switch::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
  * @return Width in logical pixels.
  */
 float Switch::GetIndicatorWidth() const noexcept {
-    return 30;
+    return track_width_;
 }
 
 }

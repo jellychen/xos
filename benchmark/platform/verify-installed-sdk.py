@@ -15,10 +15,10 @@ CONSUMER = ROOT / "benchmark/tests/platform-sdk-consumer"
 def verify(directory: Path, options: argparse.Namespace) -> None:
     """Install, relocate, find and link the SDK, then run its platform checks when requested."""
     xmake = ["-P", str(PLATFORM)]
-    subprocess.run(["xmake", "build", *xmake, "platform_backend"], check=True)
+    subprocess.run(["xmake", "build", *xmake, "platform"], check=True)
     installed = directory / "initial"
     subprocess.run(
-        ["xmake", "install", *xmake, "-o", str(installed), "platform_backend"], check=True
+        ["xmake", "install", *xmake, "-o", str(installed), "platform"], check=True
     )
     sdk = directory / "relocated SDK"
     installed.rename(sdk)

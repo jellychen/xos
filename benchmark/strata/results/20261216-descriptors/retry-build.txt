@@ -1,0 +1,6 @@
+[ 86%]: <mimalloc> archiving.release libxos_mimalloc.a
+[ 90%]: <strata> archiving.release libstrata.a
+[ 92%]: <strata_grouped> linking.release strata_grouped
+[100%]: build ok, spent 11.43s
+both layouts passed
+Removed temporary test build.

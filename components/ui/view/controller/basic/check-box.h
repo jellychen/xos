@@ -51,6 +51,11 @@ public:
 protected:
 
     /**
+     * @brief Logical marker height selected by a derived control during construction.
+     */
+    float indicator_height_ = 16;
+
+    /**
      * @brief Identify this control to a native accessibility client.
      * @return The role matching this control's interaction.
      */

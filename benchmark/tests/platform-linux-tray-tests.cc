@@ -113,6 +113,26 @@ NotifierVariant Call(
  * @brief Verifies the icon and D-Bus layout without a desktop or bus daemon.
  */
 void CheckProtocolValues() {
+    TrayAnimation art;
+    art.side_ = 1;
+    art.frames_ = {{255, 18, 52, 86}, {128, 7, 8, 9}};
+    const auto frames = Value(EncodeStatusNotifierFrames(art));
+    Require(frames.size() == 2, "Expected two independent icon frames");
+    art.frames_[1].clear();
+    const auto invalid = EncodeStatusNotifierFrames(art);
+    const auto* bad = std::get_if<Error>(&invalid);
+    Require(bad && bad->code_ == ErrorCode::INVALID_ARGUMENT, "Truncated ARGB frame accepted");
+    const NotifierVariant image(g_variant_get_child_value(frames[1].get(), 0), g_variant_unref);
+    gint width = 0, height = 0;
+    GVariant* payload = nullptr;
+    g_variant_get(image.get(), "(ii@ay)", &width, &height, &payload);
+    const NotifierVariant bytes(payload, g_variant_unref);
+    gsize count = 0;
+    const auto* argb = static_cast<const guint8*>(g_variant_get_fixed_array(payload, &count, 1));
+    Require(width == 1 && height == 1 && count == 4 && argb && argb[0] == 128 &&
+            argb[1] == 7 && argb[2] == 8 && argb[3] == 9,
+            "Cached pixmap must preserve original ARGB bytes");
+
     const std::vector<TrayMenuItem> items{
         {41, "Open"},
         {87, "Disabled", false}

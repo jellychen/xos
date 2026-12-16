@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("ini")
+end
+
 includes("../../common/platform.lua")
 local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
     get_config("toolchain"))
@@ -10,7 +14,6 @@ option_end()
 
 target("ini")
     set_kind("static")
-    set_basename("xos_ini")
     if platform.system == "wasi" then
         set_exceptions("no-cxx")
     elseif platform.system == "emscripten" then

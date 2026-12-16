@@ -4,6 +4,7 @@
  */
 
 #ifdef MINIOS_NATIVE_POSIX
+#include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
 #include "user/include/semaphore.h"
@@ -13,6 +14,7 @@
 #include "user/include/time.h"
 #include "user/include/unistd.h"
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -408,6 +410,139 @@ void ForkExec() noexcept {
 }
 
 /**
+ * @brief Shared request and response published under a process-shared mutex.
+ */
+struct SharedExchange {
+    /**
+     * @brief Protects the payload and condition predicate.
+     */
+    pthread_mutex_t mutex_;
+
+    /**
+     * @brief Wakes the parent after the child publishes its reply.
+     */
+    pthread_cond_t changed_;
+
+    /**
+     * @brief Request value replaced by the child's computed result.
+     */
+    unsigned value_;
+};
+
+/*
+ * The mapping stays live between timed batches. Every operation restores
+ * the original unlocked state before handing it back to the next iteration.
+ */
+unsigned char* g_syncPage = nullptr;
+
+/**
+ * @brief Checks a conflicting invalidation followed by a successful asynchronous request.
+ */
+void SynchronizeLockedPage() noexcept {
+    constexpr int flags = MS_INVALIDATE | MS_ASYNC;
+    if (mlock(g_syncPage, 4096) || msync(g_syncPage, 4096, flags) != -1 || errno != EBUSY ||
+        munlock(g_syncPage, 4096) || msync(g_syncPage, 4096, flags) || g_syncPage[0] != 87) {
+        _exit(178);
+    }
+}
+
+/**
+ * @brief Shrinks a file and reuses shared and private virtual addresses after regrowth.
+ * @param childResize True to resize from a child while its parent retains both aliases.
+ */
+void ResizeMappedFile(bool childResize) noexcept {
+    constexpr size_t page   = 4096;
+    constexpr int    access = PROT_READ | PROT_WRITE;
+    auto*            shared =
+        static_cast<unsigned char*>(mmap(nullptr, page, access, MAP_SHARED, g_file, page));
+    auto* copy =
+        static_cast<unsigned char*>(mmap(nullptr, page, access, MAP_PRIVATE, g_file, page));
+    if (shared == MAP_FAILED || copy == MAP_FAILED) {
+        _exit(171);
+    }
+    shared[0]         = 17;
+    copy[0]           = 23;
+    const pid_t child = childResize ? fork() : 0;
+    if (!child) {
+        if (shared[0] != 17 || copy[0] != 23 || ftruncate(g_file, page) ||
+            ftruncate(g_file, 2 * page)) {
+            _exit(172);
+        }
+        if (childResize) {
+            _exit(0);
+        }
+    } else {
+        int status = 0;
+        if (child < 0 || waitpid(child, &status, 0) != child || status != 0) {
+            _exit(173);
+        }
+    }
+
+    if (shared[0] || copy[0]) {
+        _exit(174);
+    }
+    copy[0]            = 31;
+    shared[0]          = 42;
+    unsigned char byte = 0;
+    if (copy[0] != 31 || pread(g_file, &byte, 1, page) != 1 || byte != 42 || munmap(copy, page) ||
+        munmap(shared, page)) {
+        _exit(175);
+    }
+}
+
+/**
+ * @brief Times anonymous sharing, blocking handoff, child collection and final unmap.
+ */
+void SharedPageFork() noexcept {
+    constexpr size_t length = 4096;
+    auto*            page   = static_cast<SharedExchange*>(
+        mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+    pthread_mutexattr_t mutex{};
+    pthread_condattr_t  condition{};
+    if (page == MAP_FAILED || page->value_ || pthread_mutexattr_init(&mutex) ||
+        pthread_mutexattr_setpshared(&mutex, PTHREAD_PROCESS_SHARED) ||
+        pthread_mutex_init(&page->mutex_, &mutex) || pthread_mutexattr_destroy(&mutex) ||
+        pthread_condattr_init(&condition) ||
+        pthread_condattr_setpshared(&condition, PTHREAD_PROCESS_SHARED) ||
+        pthread_cond_init(&page->changed_, &condition) || pthread_condattr_destroy(&condition) ||
+        pthread_mutex_lock(&page->mutex_)) {
+        _exit(159);
+    }
+
+    /*
+     * The parent holds the mutex across fork. The child cannot publish its
+     * reply until the parent has registered for the condition notification.
+     */
+    const pid_t child = fork();
+    if (!child) {
+        if (pthread_mutex_lock(&page->mutex_) || page->value_ != 21) {
+            _exit(160);
+        }
+        page->value_ *= 2;
+        if (pthread_cond_signal(&page->changed_) || pthread_mutex_unlock(&page->mutex_)) {
+            _exit(161);
+        }
+        _exit(0);
+    }
+    if (child < 0) {
+        _exit(162);
+    }
+
+    page->value_ = 21;
+    while (page->value_ == 21) {
+        if (pthread_cond_wait(&page->changed_, &page->mutex_)) {
+            _exit(163);
+        }
+    }
+    int status = -1;
+    if (page->value_ != 42 || pthread_mutex_unlock(&page->mutex_) ||
+        waitpid(child, &status, 0) != child || status || pthread_cond_destroy(&page->changed_) ||
+        pthread_mutex_destroy(&page->mutex_) || munmap(page, length)) {
+        _exit(164);
+    }
+}
+
+/**
  * @brief Matches a complete startup string without relying on initialized libc state.
  * @param actual Borrowed startup entry.
  * @param expected Expected null-terminated bytes.
@@ -452,4 +587,37 @@ extern "C" void MeasureExec(
     const char* path) noexcept {
     g_executable = path;
     measure("fork-exec-wait", ForkExec, 4, 4);
+}
+
+/**
+ * @brief Runs the same process-shared exchange on both kernels.
+ * @param measure Batch timing callback.
+ */
+extern "C" void MeasureShared(
+    void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    measure("shared-page-fork", SharedPageFork, 4, 4);
+}
+
+/**
+ * @brief Uses a regular file on both kernels so the same executable exercises page revocation.
+ * @param measure Batch timing callback.
+ */
+extern "C" void MeasureResize(
+    void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    g_file = open("/resize-cycle", O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (g_file < 0 || unlink("/resize-cycle") || ftruncate(g_file, 8192)) {
+        _exit(176);
+    }
+    measure("truncate-refault", [] { ResizeMappedFile(false); }, 16, 16);
+    measure("truncate-fork", [] { ResizeMappedFile(true); }, 4, 4);
+    g_syncPage = static_cast<unsigned char*>(
+        mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, g_file, 0));
+    if (g_syncPage == MAP_FAILED) {
+        _exit(179);
+    }
+    g_syncPage[0] = 87;
+    measure("msync-lock-conflict", SynchronizeLockedPage, 32, 32);
+    if (munmap(g_syncPage, 4096) || close(g_file)) {
+        _exit(177);
+    }
 }

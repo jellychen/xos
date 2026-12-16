@@ -1,0 +1,126 @@
+/* The rail owns pointer scrubbing. Version buttons retain keyboard focus. */
+.showcase:before{display:none}
+.showcase .folder{filter:none}
+.history-mode aside>.nav[data-do="page:doctor"],.history-mode aside>.nav[data-do="page:mount"]{display:none}
+.history-mode aside>.nav.chosen{color:white}
+.history-mode .caption{margin-top:12px}
+.history-folders{overflow:auto;flex-shrink:1;min-height:70px}
+.timeline-folder{width:100%;gap:9px;height:33px}
+.timeline-folder .folder{width:19px}
+.timeline-folder.active{background:#ffffff0c;color:#f0f0f0}
+.timeline-folder .icon{margin-left:auto;color:#82b9ff}
+.history-mode .shell:not(.folded) aside>.nav[data-do="page:history"]{margin-bottom:3px}
+.commit-body{min-width:0}
+.commit-main{flex:1;min-width:0}
+.commit-main .title{padding:0 20px;height:66px}
+.commit-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;flex:1}
+.log-scroll{padding:0 14px 12px}
+.commit-rows{position:relative;isolation:isolate}
+.commit-day{height:30px;padding:0 14px 0 60px;display:flex;align-items:center;gap:12px;font-size:12px;color:#aaa;font-weight:500}
+.commit-day::after{content:"";height:1px;flex:1;background:#2c2c2c}
+.commit-lines,.commit-rail{position:absolute;top:0;left:0;z-index:1;pointer-events:none}
+.commit-lines{opacity:.94}
+.commit-rail{height:100%;width:52px;pointer-events:auto;cursor:grab;touch-action:none;z-index:3}
+.commit-rail.scrubbing{cursor:grabbing}
+.commit-row{width:100%;height:54px;display:flex;position:relative;align-items:center;text-align:left;justify-content:flex-start;padding:0 14px 0 60px;gap:10px;cursor:pointer;border-radius:8px;color:#dedede}
+.commit-row.selected,.commit-row.selected:hover:enabled{background:#253347;box-shadow:inset 0 0 0 1px #709ddd32;color:white}
+.commit-row:hover:enabled:not(.selected){background:#252525}
+.commit-row:focus-visible{outline:1px solid #69a4ef;outline-offset:-1px}
+.commit-title{display:flex;align-items:center;gap:8px;line-height:20px}
+.commit-title b{font-size:13px;font-weight:500}
+.selected .commit-title b{font-weight:600}
+.commit-title em{font-weight:500;line-height:18px;font-family:inherit;font-size:11px;font-style:normal;color:#77d8b5;background:#214035;padding:1px 6px;border-radius:5px}
+.commit-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.commit-info small{display:flex;align-items:center;line-height:17px;gap:7px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.commit-info small>span{color:#757575}
+.commit-info small .source{color:#84ccb9;display:flex;gap:4px;align-items:center;margin-left:4px}
+.commit-row code{color:#a3a3a3;font:12px ui-monospace,Menlo,Consolas,monospace}
+.commit-row.selected code,.selected .commit-info small{color:#accfff}
+.commit-dot{position:absolute;left:19px;top:22px;background:#181818;width:10px;height:10px;border:2px solid #81a6d7;border-radius:50%;z-index:2}
+.pending .commit-dot{border-color:#64d6ab;box-shadow:0 0 0 3px #64d6ab18}
+.commit-cursor{position:absolute;left:17px;top:-7px;width:14px;height:14px;border-radius:50%;background:#3484fa;border:2px solid #b2d6ff;box-shadow:0 0 0 4px #3484fa39;transition:transform .16s cubic-bezier(.2,.7,.25,1)}
+.commit-cursor::before{content:"";position:absolute;left:-16px;top:0;width:8px;height:10px;clip-path:polygon(0 0,100% 50%,0 100%);background:#72b1ff}
+.scrubbing .commit-cursor{transition-duration:50ms}
+.commit-details{width:300px;display:flex;flex:none;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+.compare-head{padding:0 18px;height:44px;flex:none;font-weight:550}
+.compare-head .row{font-size:12px;color:#999;gap:5px;font-weight:400}
+.commit-details .commit-scroll{padding:0 18px}
+.commit-cover,.commit-blank{width:100%;height:135px;position:relative;overflow:hidden;border-radius:9px;display:grid;place-items:center;background:#232323;padding:0}
+.commit-cover img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.commit-cover span{position:absolute;bottom:7px;right:7px;padding:5px;background:#111a;border-radius:6px;color:#fff}
+.commit-cover:hover span{background:#111e}
+.commit-blank .folder{width:92px}
+.commit-details h2{font-size:17px;margin:14px 0 4px;color:#eee;overflow-wrap:anywhere}
+.commit-log{font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:9px;color:#bcbcbc}
+.commit-details hr{margin:15px 0 13px}
+.commit-details h3 span{color:var(--dim);font-size:12px;font-weight:400;margin-left:4px}
+.commit-files{margin:8px -6px 15px}
+.commit-file{display:flex;width:100%;padding:0 6px;height:36px;align-items:center;justify-content:flex-start;gap:9px;font-size:13px}
+.commit-file .file-token,.commit-file .folder,.commit-file .file-img{width:21px;height:21px;flex:none;object-fit:cover;border-radius:4px}
+.commit-file .file-token img{width:20px;height:22px}
+.commit-file small{margin-left:auto;color:#8dbdff}
+.commit-file[data-kind="删除"] small{color:#d2afff}
+.commit-file[data-kind="新增"] small{color:#77d8b5}
+.commit-actions{display:flex;gap:8px;margin:0 18px;flex:none;padding:14px 0 15px;border-top:1px solid var(--line)}
+.commit-actions .btn{flex:1;padding:0 6px}
+.commit-actions .btn:last-child{color:#a7ccff}
+.commit-actions .primary:last-child{color:white}
+.history-mode .status .link{color:#999;font-size:12px}
+.history-mode .status .link:hover{color:#eee}
+@container desktop (max-width:880px){.history-folders{display:none}.commit-details{width:272px}}
+@container desktop (max-width:670px){.commit-body{flex-direction:column;overflow:auto}.commit-main{min-height:320px}.commit-details{width:100%;min-height:440px;border-top:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){.commit-cursor{transition:none}}
+
+/* Desktop access belongs to a volume. Edit indicators belong to workspaces. */
+.desktop-access{display:flex;align-items:center}
+.desktop-access .nav{flex:1}
+.desktop-access .ico{color:#9da8b9}
+.history-mode .desktop-access{display:none}
+.edit{color:#6addae;min-height:16px}
+.space-preview{background:var(--panel) url(assets/aurora.svg) top center / 100% auto no-repeat}
+.space-preview .inspector-top{color:#b3bdcd}
+.space-preview .detail-meta{color:#afbac9;margin-bottom:14px}
+.space-preview .reveal-btn{background:#273750;color:#c7e1ff;box-shadow:inset 0 0 0 1px #385478;margin-bottom:8px}
+.space-preview .reveal-btn:hover{background:#32496a;color:white}
+.space-preview .reveal-btn:active{background:#22334a}
+.mini-graph{gap:0}
+.mini-graph .event{height:48px;flex:none}
+.mini-graph .event .pin{margin-top:9px;border-color:#729ac5}
+.mini-graph .event:not(:last-child):after{top:15px;left:8px;background:#47617c}
+.mini-graph .event.now .pin{background:#19322e;border-color:#62dbb4;box-shadow:0 0 0 3px #45c99916}
+.mini-graph .now .clip{color:#89debf}
+.mini-graph .event.base .pin{border-color:#bbd9ff;background:#4994ff;box-shadow:0 0 0 3px #419bff30}
+.mini-graph .event.base .clip{color:#abd1ff}
+.mini-graph .event.now:after{background:repeating-linear-gradient(#527785 0 3px,transparent 3px 6px)}
+.desktop-page{flex:1;align-items:center;justify-content:center;gap:12px;padding-bottom:70px}
+.desktop-page .folder{width:100px}
+.desktop-page p{margin:0 0 8px;color:#aaa}
+.first-use{display:grid;gap:10px;width:min(338px,100%);margin-top:14px;font-size:13px;text-align:left}
+.first-use input{border-radius:8px;background:#141414;border:1px solid #404040;height:40px;padding:0 10px;color:white;font:inherit;min-width:0}
+.first-use input:focus{outline:none;border-color:#64a5ff}
+.first-use input[aria-invalid=true]{border-color:#d77a81}
+.first-use small{display:grid;place-items:center;font-size:12px;color:#a0a0a0;height:42px;text-align:center}
+.first-use input[aria-invalid=true]~small{color:#ff979d}
+.onboard .welcome .first-use .btn{width:100%;height:36px;font-size:13px}
+.welcome .row{margin:0;gap:22px}
+
+/* Version colors follow the saved ID. The arrow always identifies the preview. */
+.commit-row.selected{background:#253447;box-shadow:inset 0 0 0 1px #415570}
+.commit-row.selected:hover:enabled{background:#2c3e54}
+.commit-row:focus-visible {outline-color:var(--ink)}
+.commit-info small .source{color:#c7a5ff}
+.commit-title em{color:#ffda86;background:#48391e}
+.commit-row code,.commit-row.selected code{font-weight:500;color:var(--ink)}
+.commit-row.selected .commit-info small{color:#c4d6ea}
+.commit-dot,.pending .commit-dot{border-color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 9%,transparent)}
+.commit-cursor{background:var(--ink);border-color:color-mix(in srgb,var(--ink) 56%,white);box-shadow:0 0 0 4px color-mix(in srgb,var(--ink) 23%,transparent)}
+.commit-cursor::before{background:var(--ink)}
+.mini-graph .event.now{--ink:#ffda70}
+.mini-graph .event .pin,.mini-graph .event.now .pin,.mini-graph .event.base .pin{background:#1e1c20;border-color:var(--ink);box-shadow:none}
+.mini-graph .event.base .pin{background:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 20%,transparent)}
+.mini-graph .event.now .clip,.mini-graph .event.base .clip{color:color-mix(in srgb,var(--ink) 76%,white)}
+.mini-graph .event:not(:last-child):after{background:var(--ink);opacity:.42}
+.mini-graph .event.now:after{background:repeating-linear-gradient(var(--ink) 0 3px,transparent 3px 6px)}
+.file-graph button{position:relative;gap:12px}
+.file-graph button:before{content:"";border:2px solid var(--ink);width:6px;height:6px;border-radius:50%;flex:none}
+.file-graph button:not(:last-child):after{content:"";position:absolute;top:calc(50% + 5px);left:16px;height:calc(100% - 7px);width:1px;background:var(--ink);opacity:.5}

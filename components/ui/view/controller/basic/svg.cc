@@ -14,6 +14,7 @@
 #include "modules/svg/include/SkSVGDOM.h"
 
 #include <filesystem>
+#include <unordered_map>
 #include <utility>
 
 namespace XOS::UI {
@@ -88,6 +89,31 @@ bool SvgView::LoadFile(std::string_view path) {
     const std::string filename(path);
     SkFILEStream      stream(filename.c_str());
     return stream.isValid() && Load(stream, std::filesystem::path(filename).parent_path().string());
+}
+
+/**
+ * @brief Share parsed packaged assets without sharing a mutable SVG viewport between UI threads.
+ * @param path Absolute resource path, stable for the lifetime of the application.
+ * @return True when the icon was loaded or reused.
+ */
+bool SvgView::LoadBundledFile(std::string_view path) {
+    constexpr std::size_t kMaxIcons = 128;
+    using Asset = std::pair<sk_sp<SkSVGDOM>, SkSize>;
+    static thread_local std::unordered_map<std::string, Asset> icons;
+    std::string key(path);
+    if (const auto it = icons.find(key); it != icons.end()) {
+        document_ = it->second.first;
+        natural_  = it->second.second;
+        InvalidateMeasurement();
+        return true;
+    }
+    if (!LoadFile(path)) {
+        return false;
+    }
+    if (icons.size() < kMaxIcons && !natural_.isEmpty()) {
+        icons.emplace(std::move(key), Asset{document_, natural_});
+    }
+    return true;
 }
 
 /**

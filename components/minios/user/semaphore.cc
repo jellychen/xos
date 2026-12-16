@@ -19,7 +19,7 @@ using XOS::MiniOS::User::WakeThreadWord;
  * The high bit of the second word is immutable while the semaphore is live.
  */
 constexpr uint32_t kShared = uint32_t{1} << 31;
-constexpr uint32_t kWake = uint32_t{1} << 31;
+constexpr uint32_t kWake   = uint32_t{1} << 31;
 static_assert(SEM_VALUE_MAX == kWake - 1);
 #else
 /*
@@ -94,7 +94,8 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
      * visible to the retest or to the futex comparison.
      */
 #if UINTPTR_MAX == UINT32_MAX
-    const bool shared = (__atomic_add_fetch(&semaphore.waiters_, 1u, __ATOMIC_RELAXED) & kShared)!=0;
+    const bool shared =
+        (__atomic_add_fetch(&semaphore.waiters_, 1u, __ATOMIC_RELAXED) & kShared) != 0;
     MiniOSCleanup cleanup{
         [](void* data) {
             __atomic_sub_fetch(&static_cast<sem_t*>(data)->waiters_, 1u, __ATOMIC_RELAXED);
@@ -198,7 +199,7 @@ extern "C" int sem_post(sem_t* semaphore) noexcept {
      * Capture the mode before releasing the token. A successful waiter may
      * immediately retire the semaphore when there are no other users.
      */
-    const bool shared = (__atomic_load_n(&semaphore->waiters_, __ATOMIC_RELAXED)&kShared)!=0;
+    const bool shared = (__atomic_load_n(&semaphore->waiters_, __ATOMIC_RELAXED) & kShared) != 0;
     do {
         if ((state & SEM_VALUE_MAX) == SEM_VALUE_MAX) {
             return Fail(EOVERFLOW);

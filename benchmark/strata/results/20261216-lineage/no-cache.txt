@@ -1,0 +1,6 @@
+build ok, spent 1.337s
+3,0,0,2,23,12,23,v1,1,pass
+3,1,0,2,18,23,18,v1,1,pass
+3,0,1,2,23,12,23,v1,1,pass
+3,1,1,2,18,23,18,v1,1,pass
+Removed temporary test build.

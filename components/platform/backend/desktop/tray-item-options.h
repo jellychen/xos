@@ -7,8 +7,10 @@
 #define NXR_PLATFORM_BACKEND_DESKTOP_TRAY_ITEM_OPTIONS_H
 
 #include "tray-menu-item.h"
+#include "tray-animation.h"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,11 @@ struct TrayItemOptions {
      * @brief Actions shown by the system in the given order.
      */
     std::vector<TrayMenuItem> menu_;
+
+    /**
+     * @brief Optional live Linux pixmaps. Other backends continue using the static icon.
+     */
+    std::shared_ptr<const TrayAnimation> animation_;
 };
 
 }  // namespace XOS::Platform

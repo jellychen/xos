@@ -1,0 +1,17 @@
+trial,seed,layout,mode,groups,edits,entries,bytes,expected_conflicts,observed_conflicts,result
+0,612160,standalone,clean,32,364,1725,535940,0,0,pass
+1,612161,standalone,one,32,343,1702,535776,1,1,pass
+2,612162,standalone,clean,32,361,1720,44499,0,0,pass
+3,612163,standalone,many,32,323,1816,44598,32,32,pass
+4,612164,workspace,clean,32,353,1709,44344,0,0,pass
+5,612165,workspace,one,32,364,1650,44202,1,1,pass
+6,612166,workspace,clean,32,389,1631,11522,0,0,pass
+7,612167,workspace,many,32,322,1784,11630,32,32,pass
+8,612168,standalone,clean,32,336,1817,44611,0,0,pass
+9,612169,standalone,one,32,357,1710,44320,1,1,pass
+10,612170,standalone,clean,32,339,1738,535818,0,0,pass
+11,612171,standalone,many,32,313,1824,536050,32,32,pass
+12,612172,workspace,clean,32,353,1753,11708,0,0,pass
+13,612173,workspace,one,32,342,1734,11620,1,1,pass
+14,612174,workspace,clean,32,321,1795,12792,0,0,pass
+15,612175,workspace,many,32,324,1802,44570,32,32,pass

@@ -398,9 +398,10 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         if (root != root_) {
             return;
         }
-        const auto tick = window_->GetFrameDisplayTime();
-        timestamp = tick ? *tick : Window::Clock::now();
-        animate = root->AdvanceFrame(timestamp, window_->HasVSync(), tick.has_value());
+        const auto tick  = window_->GetFrameDisplayTime();
+        const bool paced = window_->HasVSync();
+        timestamp        = frame_clock_.Sample(tick, Window::Clock::now(), paced);
+        animate          = root->AdvanceFrame(timestamp, paced, tick.has_value());
         record(&ElementDrawTiming::frame_update_);
         if (root != root_) {
             return;
@@ -1089,8 +1090,21 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
  */
 bool ElementHost::OnKeyInput(const KeyEvent& event) {
     const auto view = focused_.lock();
-    return view && view->CanReceiveFocus() && GetTransformToWindow(*view) &&
-           view->OnKeyInput(event);
+    if (view && view->CanReceiveFocus() && GetTransformToWindow(*view) && view->OnKeyInput(event)) {
+        return true;
+    }
+    const auto handler = shortcut_handler_;
+    return handler && !popup_ && root_ && root_->IsEnabled() && !window_->IsClosed() &&
+           !window_->IsInputBlocked() && (*handler)(event);
+}
+
+/**
+ * @brief Register scene shortcuts for keys left unhandled by the focused control.
+ * @param handler Optional callback. Return true to consume the key before text translation.
+ */
+void ElementHost::SetShortcutHandler(std::function<bool(const KeyEvent&)> handler) {
+    shortcut_handler_ =
+        handler ? std::make_shared<std::function<bool(const KeyEvent&)>>(std::move(handler)) : nullptr;
 }
 
 /**

@@ -10,7 +10,7 @@ GROUPS = {
     "networking": ("network", "host"),
     "remote": ("webdav", "webdav_write", "webdav_locks"),
     "devices": ("desktop", "entropy"),
-    "io": ("select", "epoll", "kqueue", "io_uring", "splice", "file_locks"),
+    "io": ("select", "epoll", "kqueue", "io_uring", "splice", "file_locks", "named_memory"),
     "debug": ("diagnostics", "profile"),
     "runtime": ("loader", "python", "micropython"),
     "commands": ("shell", "hello", "utilities", "echo", "cat", "wc", "ls", "env",
@@ -33,6 +33,9 @@ def entries(source, expected, scope):
             raise ValueError(f"unknown or repeated option {scope}.{key}")
         fields[key] = value
         remaining = remaining[match.end():]
+    # Board files written before the named memory switch keep the default.
+    if "named_memory" in expected:
+        fields.setdefault("named_memory", "true")
     if missing := set(expected) - fields.keys():
         raise ValueError(f"missing options in {scope}: {sorted(missing)}")
     return fields

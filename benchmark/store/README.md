@@ -1,7 +1,7 @@
 # 本地存储的平台支持
 
 KV 和 [SQLite ORM](db/README.md) 独立选择后端。完整工程按需使用
-`add_deps("local_store")` 和 `add_deps("store_db")`。单独配置时可选
+`add_deps("store")` 和 `add_deps("db")`。单独配置时可选
 `--local_store_only=y` 或 `--store_db_only=y`。
 
 | 模块 | 入口头文件 | 编译开关 | 运行时查询 |

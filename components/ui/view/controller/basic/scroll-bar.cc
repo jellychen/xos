@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <utility>
 
 namespace XOS::UI {
@@ -24,6 +25,9 @@ constexpr char kThumbColorAttribute[]      = "thumb-color";
 constexpr char kTrackColorAttribute[]      = "track-color";
 constexpr char kThumbHoverColorAttribute[] = "thumb-hover-color";
 constexpr char kThumbDragColorAttribute[]  = "thumb-drag-color";
+constexpr char kThumbScrollColorAttribute[] = "thumb-scroll-color";
+constexpr auto kScrollHold = std::chrono::milliseconds(460);
+constexpr auto kScrollFade = std::chrono::milliseconds(170);
 constexpr char kContentSizeAttribute[]     = "content-size";
 constexpr char kViewportSizeAttribute[]    = "viewport-size";
 constexpr char kOffsetAttribute[]          = "offset";
@@ -75,12 +79,14 @@ bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == kThumbHoverColorAttribute || name == kThumbDragColorAttribute) {
+    if (name == kThumbHoverColorAttribute || name == kThumbDragColorAttribute ||
+        name == kThumbScrollColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color && value != kInherit) {
             return false;
         }
-        auto& target = name == kThumbHoverColorAttribute ? thumb_hover_color_ : thumb_drag_color_;
+        auto& target = name == kThumbHoverColorAttribute ? thumb_hover_color_ :
+                       name == kThumbDragColorAttribute ? thumb_drag_color_ : thumb_scroll_color_;
         if (target != color) {
             target = color;
             Invalidate();
@@ -115,11 +121,19 @@ void ScrollBar::SetMetrics(double content, double viewport, double offset) noexc
     viewport = std::max(0.0, viewport);
     offset   = std::clamp(offset, 0.0, std::max(0.0, content - viewport));
     if (content_ != content || viewport_ != viewport || offset_ != offset) {
+        if (thumb_scroll_color_ && content > viewport && content_ > viewport_ && offset != offset_) {
+            scroll_weight_ = 1;
+            fade_start_ = Window::Clock::now() + kScrollHold;
+            SetFrameUpdatesEnabled(true);
+        }
         content_  = content;
         viewport_ = viewport;
         offset_   = offset;
         if (content_ <= viewport_) {
             dragging_ = false;
+            thumb_hovered_ = false;
+            scroll_weight_ = 0;
+            SetFrameUpdatesEnabled(false);
         }
         Invalidate();
     }
@@ -219,6 +233,24 @@ void PaintScrollThumb(
 }
 
 /**
+ * @brief Sleep until the last scroll hold expires, then fade only the thumb.
+ * @param timestamp Current display time.
+ * @return True while fading.
+ */
+bool ScrollBar::OnFrame(Window::Clock::time_point timestamp) {
+    if (timestamp < fade_start_) {
+        InvalidateAt(fade_start_);
+        return false;
+    }
+    const auto elapsed = std::chrono::duration<float, std::milli>(timestamp - fade_start_).count();
+    scroll_weight_ = GetWindowAppearance().reduced_motion_ ? 0.f :
+                     std::max(0.f, 1.f - elapsed / kScrollFade.count());
+    SetFrameUpdatesEnabled(scroll_weight_ > 0);
+    Invalidate();
+    return scroll_weight_ > 0;
+}
+
+/**
  * @brief Draw the thumb only when some content is outside the viewport.
  * @param canvas Borrowed Skia canvas.
  * @param bounds Local track bounds.
@@ -227,7 +259,20 @@ void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
     const auto hover = thumb_hovered_ || dragging_ ? thumb_hover_color_ : std::nullopt;
     const auto color = dragging_ && thumb_drag_color_ ? thumb_drag_color_ : hover;
-    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, color.value_or(thumb_color_));
+    auto fill = color.value_or(thumb_color_);
+    if (thumb_scroll_color_ && !color && scroll_weight_ > 0) {
+        const auto active = *thumb_scroll_color_;
+        const auto mix = [weight = scroll_weight_](int from, int to) {
+            return static_cast<unsigned>(std::lround(from + weight * (to - from)));
+        };
+        fill = SkColorSetARGB(
+            mix(SkColorGetA(fill), SkColorGetA(active)), mix(SkColorGetR(fill), SkColorGetR(active)),
+            mix(SkColorGetG(fill), SkColorGetG(active)), mix(SkColorGetB(fill), SkColorGetB(active)));
+    }
+    if (thumb_scroll_color_ && !IsEnabled()) {
+        fill = SkColorSetA(thumb_color_, SkColorGetA(thumb_color_) / 2);
+    }
+    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, fill);
 }
 
 /**

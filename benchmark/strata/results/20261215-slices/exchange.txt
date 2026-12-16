@@ -1,0 +1,12 @@
+Exchange prior-log log phase 0 passed
+Exchange prior-log log phase 1 passed
+Exchange prior-log log phase 2 passed
+Exchange current-log log phase 0 passed
+Exchange current-log log phase 1 passed
+Exchange current-log log phase 2 passed
+Exchange prior-sqlite sqlite phase 0 passed
+Exchange prior-sqlite sqlite phase 1 passed
+Exchange prior-sqlite sqlite phase 2 passed
+Exchange current-sqlite sqlite phase 0 passed
+Exchange current-sqlite sqlite phase 1 passed
+Exchange current-sqlite sqlite phase 2 passed

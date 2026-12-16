@@ -37,6 +37,43 @@ id GetRasterColorSpace() {
 }
 
 /**
+ * @brief Publish sRGB as an IOSurface attachment, not just an allocation property.
+ * @details WindowServer reads the attachment when it composites layer contents.
+ * Without it the same RGB bytes can change color between a drawable and a shared frame.
+ */
+IOSurfaceRef CreateDisplaySurface(int width, int height, bool cpuWrites) {
+    @autoreleasepool {
+        const id colorSpace = GetRasterColorSpace();
+        if (!colorSpace || width <= 0 || height <= 0) {
+            return nullptr;
+        }
+        const auto properties = @{
+            (__bridge NSString*)kIOSurfaceWidth : @(width),
+            (__bridge NSString*)kIOSurfaceHeight : @(height),
+            (__bridge NSString*)kIOSurfaceBytesPerElement : @4,
+            (__bridge NSString*)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA)
+        };
+        IOSurfaceRef backing = nullptr;
+#if defined(__aarch64__)
+        if (cpuWrites) {
+            NSMutableDictionary* cached = [properties mutableCopy];
+            cached[(__bridge NSString*)kIOSurfaceCacheMode] = @(kIOSurfaceMapWriteThruCache);
+            backing = IOSurfaceCreate((__bridge CFDictionaryRef)cached);
+        }
+#else
+        (void)cpuWrites;
+#endif
+        if (!backing) {
+            backing = IOSurfaceCreate((__bridge CFDictionaryRef)properties);
+        }
+        if (backing) {
+            IOSurfaceSetValue(backing, kIOSurfaceColorSpace, (__bridge CFTypeRef)colorSpace);
+        }
+        return backing;
+    }
+}
+
+/**
  * @brief Release any shared image still held by this renderer.
  */
 AppKitSharedRaster::~AppKitSharedRaster() {
@@ -85,34 +122,11 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque)
         }
     }
     if (!frame_) {
-        @autoreleasepool {
-            const id colorSpace = GetRasterColorSpace();
-            if (!colorSpace) {
-                return {};
-            }
-            const auto properties = @{
-                (__bridge NSString*)kIOSurfaceWidth : @(info.width()),
-                (__bridge NSString*)kIOSurfaceHeight : @(info.height()),
-                (__bridge NSString*)kIOSurfaceBytesPerElement : @4,
-                (__bridge NSString*)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA),
-                (__bridge NSString*)kIOSurfaceColorSpace : colorSpace,
-            };
-            IOSurfaceRef backing = nullptr;
-#if defined(__aarch64__)
-            // The CPU blends into these pixels before Core Animation reads them. On Apple
-            // Silicon write-through improves this read/modify/write workload.
-            NSMutableDictionary* cached = [properties mutableCopy];
-            cached[(__bridge NSString*)kIOSurfaceCacheMode] = @(kIOSurfaceMapWriteThruCache);
-            backing = IOSurfaceCreate((__bridge CFDictionaryRef)cached);
-#endif
-            if (!backing) {
-                backing = IOSurfaceCreate((__bridge CFDictionaryRef)properties);
-            }
-            if (!backing) {
-                return {};
-            }
-            frame_ = Backing(backing, CFRelease);
+        auto backing = CreateDisplaySurface(info.width(), info.height(), true);
+        if (!backing) {
+            return {};
         }
+        frame_ = Backing(backing, CFRelease);
     }
     if (IOSurfaceLock(frame_.get(), 0, nullptr) != KERN_SUCCESS) {
         Finish();

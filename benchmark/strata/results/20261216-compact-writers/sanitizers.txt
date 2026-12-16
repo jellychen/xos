@@ -1,0 +1,14 @@
+Apple Clang 21, -fsanitize=address,undefined, Release, --mimalloc=n
+ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+Loaded ASan from CommandLineTools/usr/lib/clang/21/lib/darwin.
+standalone buffered LOG, exit 0
+shared buffered LOG, exit 0
+shared per-request WAL, exit 0
+shared 32769 files 1 byte, exit 0
+shared 32769 files 4096 bytes, exit 0
+limit,files,bytes,setup_ms,submit_ms,flush_ms,slowest_index,max_ms,early_syncs,total_syncs,commits,wal_appends,verified_bytes,slice
+32768,32769,1,656.963,175.132,691.657,32769,98.933,2,4,2,0,32769,4096
+32768,32769,4096,665.927,636.518,3533.466,32769,261.995,2,4,2,0,134221824,4096
+Release --strata_cache=n smoke
+standalone and shared, buffered and per-request WAL, 4 profiles passed

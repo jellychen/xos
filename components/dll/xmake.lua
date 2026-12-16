@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("dll")
+end
+
 includes("targets.lua")
 local platform = XOS_DLL_TARGET
 
@@ -72,7 +76,7 @@ target("dll")
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", {prefixdir = "components/dll"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    set_kind("static")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     add_includedirs("../..", {public = true})
     add_headerfiles("(error.h)", "(export.h)", "(library.h)", {prefixdir = "components/dll"})
     add_headerfiles("../../common/types/(result.h)", {prefixdir = "common/types"})

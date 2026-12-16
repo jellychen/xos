@@ -1,5 +1,5 @@
 # Imports the platform SDK from its current installation directory.
-if(TARGET NXR::platform_backend)
+if(TARGET NXR::platform)
     return()
 endif()
 
@@ -43,20 +43,20 @@ if(_nxr_desktop_packages)
     list(APPEND _nxr_dependencies PkgConfig::NXRPlatformDesktop)
 endif()
 
-add_library(NXR::platform_backend @LIBRARY_KIND@ IMPORTED)
-set_target_properties(NXR::platform_backend PROPERTIES
+add_library(NXR::platform @LIBRARY_KIND@ IMPORTED)
+set_target_properties(NXR::platform PROPERTIES
     IMPORTED_LOCATION "${_nxr_library}"
     INTERFACE_INCLUDE_DIRECTORIES "${_nxr_include}"
     INTERFACE_COMPILE_FEATURES cxx_std_20
     INTERFACE_LINK_LIBRARIES "${_nxr_dependencies}"
 )
 if(@WASI_NO_EXCEPTIONS@)
-    target_compile_options(NXR::platform_backend INTERFACE "-fno-exceptions")
+    target_compile_options(NXR::platform INTERFACE "-fno-exceptions")
 endif()
 
 set(_nxr_frameworks "@FRAMEWORKS@")
 foreach(_nxr_framework IN LISTS _nxr_frameworks)
-    target_link_options(NXR::platform_backend INTERFACE "SHELL:-framework ${_nxr_framework}")
+    target_link_options(NXR::platform INTERFACE "SHELL:-framework ${_nxr_framework}")
 endforeach()
 
 unset(_nxr_include)

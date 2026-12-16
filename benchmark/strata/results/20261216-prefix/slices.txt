@@ -1,0 +1,7 @@
+probe deflate mixed page raw 65536 legacy 1453
+probe zstd mixed page raw 65536 legacy 1048
+cross-decode 512 pages, damaged frame checks 362
+page 32768 groups 21 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 32768 groups 20 cold_bytes_per_read 32768 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 21 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024
+page 65536 groups 20 cold_bytes_per_read 65536 warm_bytes_per_read 4096 hits 1024

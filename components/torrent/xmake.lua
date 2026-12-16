@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("torrent")
+end
+
 includes("../../common/platform.lua")
 local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
     get_config("toolchain"))
@@ -40,7 +44,6 @@ XOS_TORRENT_WASM = platform.system == "wasi" or platform.system == "emscripten"
 
 target("torrent")
     set_kind("static")
-    set_basename("xos_torrent")
     set_languages("cxx20")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("(torrent.h)", "(client.h)", "(peer.h)", "(progress.h)",

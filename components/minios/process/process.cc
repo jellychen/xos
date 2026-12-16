@@ -504,7 +504,7 @@ void ArmTimer(bool handoff) noexcept {
     if (peer == &current) {
         peer = NextReadyThread(current);
     }
-    if (!TimedBudget(current) && !g_signalSelectionPending &&
+    if (!TimedBudget(current) && !g_signalSelectionPending && !HasMappingWriteback() &&
         (peer == nullptr || peer->priority_ < current.priority_)) {
         return;
     }
@@ -1818,7 +1818,7 @@ void ExitThread(Thread& thread, uintptr_t value) noexcept {
 }
 
 /**
- * @brief Maps anonymous pages or a private copy of a readable regular file.
+ * @brief Maps anonymous memory or a shared or private view of a readable object.
  * @param process Descriptor owner and recipient of the mapping.
  * @param args Address, length, protection, flags, descriptor and byte offset.
  * @return Allocated address or a negated ABI error.
@@ -1835,13 +1835,16 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
     const bool anonymous = shared || deferred || args[3] == (kMapPrivate | kMapAnonymous);
     const bool guard     = anonymous && !shared && !args[2];
     if (args[1] == 0 || args[1] > kExtendedMapEnd - kExtendedMapStart || args[0] != 0 ||
-        (!guard && args[2] != kProtRead && args[2] != (kProtRead | kProtWrite)) ||
+        (args[2] && args[2] != kProtRead && args[2] != (kProtRead | kProtWrite)) ||
         (!anonymous && args[3] != kMapPrivate && args[3] != kMapShared) ||
         (anonymous && (args[4] != UINT64_MAX || args[5] != 0)) ||
         (!anonymous && (args[5] > INT64_MAX || args[5] % kUserPage != 0))) {
         return -kInvalid;
     }
 
+    const auto     access      = !args[2]                 ? MemoryAccess::NONE
+                                 : (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE
+                                                          : MemoryAccess::READ_ONLY;
     const uint8_t* source      = nullptr;
     const size_t   pages       = (args[1] + kUserPage - 1) / kUserPage;
     size_t         initialized = 0;
@@ -1853,8 +1856,6 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
             return status;
         }
         if (args[3] == kMapShared) {
-            const auto access =
-                args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
             return MapSharedFile(process, args[4], args[5], pages, access);
         }
 
@@ -1872,27 +1873,33 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
         pastEnd = pages - (initialized + kUserPage - 1) / kUserPage;
     }
 
-    AddressSpace&      space  = process.space_;
-    const uintptr_t    start  = space.FindFree(pages);
-    const MemoryAccess access = guard                    ? MemoryAccess::NONE
-                                : (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE
-                                                         : MemoryAccess::READ_ONLY;
-    using Mapping             = AddressSpace::Mapping;
-    const auto mode           = shared      ? Mapping::SHARED
-                                : guard     ? Mapping::DEFERRED
-                                : deferred  ? Mapping::LAZY_ANONYMOUS
-                                : anonymous ? Mapping::ANONYMOUS
-                                            : Mapping::PRIVATE;
+    AddressSpace&   space = process.space_;
+    const uintptr_t start = space.FindFree(pages);
+    using Mapping         = AddressSpace::Mapping;
+    const auto mode       = shared      ? Mapping::SHARED
+                            : guard     ? Mapping::DEFERRED
+                            : deferred  ? Mapping::LAZY_ANONYMOUS
+                            : anonymous ? Mapping::ANONYMOUS
+                                        : Mapping::PRIVATE;
     if (anonymous && !shared && !guard &&
         space.AnonymousPages() + pages > process.limits_.data_.rlim_cur / kUserPage) {
         return -kNoMemory;
     }
-    if (start == 0 || !space.Map(start, pages, access, pastEnd, mode, true)) {
+    /*
+     * Populate the private snapshot through its supervisor alias in a single pass.
+     * The requested user permissions, including PROT_NONE, remain in effect.
+     */
+    const ImageRange bytes{source, initialized, 0};
+    if (start == 0 ||
+        !space.Map(start, pages, access, pastEnd, mode, true, initialized ? &bytes : nullptr)) {
         return -kNoMemory;
     }
-    if (initialized != 0 && !space.Write(start, source, initialized, true)) {
-        space.Unmap(start, pages);
-        return -kFault;
+    if (!anonymous) {
+        const unsigned inode = FileInode(*process.descriptors_[args[4]].Get());
+        if (!space.TrackFile(start, pages, inode, args[5])) {
+            space.Unmap(start, pages);
+            return -kNoMemory;
+        }
     }
 
     return start;
@@ -2934,12 +2941,12 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::SCHED_GETPARAM:
         case Syscall::SCHED_GET_PRIORITY_MAX:
         case Syscall::SCHED_GET_PRIORITY_MIN:
-        case Syscall::SCHED_RR_GET_INTERVAL: result = DispatchScheduling(thread, call, args); break;
-        case Syscall::EXIT_PROCESS: ExitProcess(process, (args[0] & 0xff) << 8); return true;
+        case Syscall::SCHED_RR_GET_INTERVAL:  result = DispatchScheduling(thread, call, args); break;
+        case Syscall::EXIT_PROCESS:           ExitProcess(process, (args[0] & 0xff) << 8); return true;
         case Syscall::SPAWN:
         case Syscall::SPAWN_WITH_ATTRIBUTES:
         case Syscall::SPAWN_CANDIDATE:
-        case Syscall::SPAWN_WITH_SCHEDULING: result = SpawnFromUser(thread, args, call); break;
+        case Syscall::SPAWN_WITH_SCHEDULING:  result = SpawnFromUser(thread, args, call); break;
         case Syscall::SEM_OPEN:
         case Syscall::SEM_CLOSE:
         case Syscall::SEM_UNLINK:
@@ -2950,8 +2957,8 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::SHM_OPEN:
         case Syscall::SHM_UNLINK:
         case Syscall::MQ_NOTIFY:
-        case Syscall::MQ_ATTR:               result = DispatchNamedIpc(thread, call, args); break;
-        case Syscall::SYSTEM_SUSPEND:        {
+        case Syscall::MQ_ATTR:                result = DispatchNamedIpc(thread, call, args); break;
+        case Syscall::SYSTEM_SUSPEND:         {
             if (process.namespace_id_ || !args[0] || args[0] > 60000) {
                 result = process.namespace_id_ ? -kPermission : -kInvalid;
                 break;
@@ -3080,13 +3087,12 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                                 : args[2] & 4          ? MemoryAccess::EXECUTE
                                 : args[2] & kProtWrite ? MemoryAccess::READ_WRITE
                                                        : MemoryAccess::READ_ONLY;
-            result = !args[1] || process.space_.Protect(
-                                     args[0], (args[1] + kUserPage - 1) / kUserPage, access)
-                         ? 0
-                         : -kNoMemory;
+            result = args[1] ? process.space_.Protect(
+                                   args[0], (args[1] + kUserPage - 1) / kUserPage, access)
+                             : 0;
             break;
         }
-        case Syscall::MSYNC:       result = SyncMapping(process.space_, args); break;
+        case Syscall::MSYNC:       result = SyncMapping(process, args); break;
         case Syscall::MMAP:        result = MapMemory(process, args); break;
         case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
         case Syscall::SOCKETPAIR:  result = OpenLocalPair(process, args); break;
@@ -3375,7 +3381,7 @@ bool TryResidentIo(const Thread& thread, uint64_t* args) noexcept {
         return TryReadResident(process, args);
     }
 
-    const int status = SyncMapping(process.space_, args, true);
+    const int status = SyncMapping(process, args, true);
     if (status == -kAgain) {
         return false;
     }
@@ -3443,7 +3449,7 @@ bool HandleUserSynchronous(
     if ((exceptionClass == 0x20 || exceptionClass == 0x24) && (syndrome & (1u << 10)) == 0) {
         address = fault;
         if (exceptionClass == 0x24 && process.space_.IsPastFileEnd(address, syndrome & (1u << 6))) {
-            signal = 7;
+            signal = kSigBus;
             cause  = 2;
         } else if ((syndrome & 0x3c) == 0x0c) {
             cause = 2;
@@ -3496,6 +3502,7 @@ const UserContext* Schedule(bool donate = false) noexcept {
     for (;;) {
         TrimTasks();
         CollectWorkers();
+        ServiceMappingWriteback();
         UpdateFairClock();
         if (PollNetwork()) {
             WakeIo();

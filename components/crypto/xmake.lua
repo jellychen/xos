@@ -1,6 +1,6 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
-    set_project("xos_crypto")
+    set_project("crypto")
     set_version("0.1.0")
     set_xmakever("3.0.0")
     set_languages("cxx20")
@@ -55,8 +55,9 @@ XOS_CRYPTO_SYSTEM = build.system
 target("crypto")
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    set_kind("static")
-    set_basename("xos_crypto")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
+    -- OpenSSL provides libcrypto.
+    set_basename("crypto_")
     set_languages("cxx20")
     set_exceptions(native and "cxx" or "no-cxx")
     add_includedirs("..", {public = true})

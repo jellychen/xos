@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("barcode-creator")
+end
+
 local wasi = is_plat("wasi") or (is_plat("wasm", "cross") and
     (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
 

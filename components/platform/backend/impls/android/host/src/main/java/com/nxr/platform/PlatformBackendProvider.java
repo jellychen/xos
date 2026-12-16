@@ -387,7 +387,7 @@ public final class PlatformBackendProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
-        System.loadLibrary("platform_backend");
+        System.loadLibrary("platform");
         Context context = getContext();
         return context != null && nativeInitialize(context.getApplicationContext());
     }

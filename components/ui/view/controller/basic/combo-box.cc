@@ -9,7 +9,7 @@
 #include "renderer/control-glyph.h"
 #include "view/base/element-group.h"
 #include "view/container/list-view.h"
-#include "view/container/popup.h"
+#include "view/interaction/popup.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

@@ -1,0 +1,4 @@
+control,expected,observed
+correct,accept,accept
+live,reject,check=bytes == replacement
+history,reject,check=bytes == original

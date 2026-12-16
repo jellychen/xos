@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("gl-context")
+end
+
 option("gl_context_profile")
     set_default("config")
     set_showmenu(true)
@@ -17,7 +21,6 @@ end
 
 target("gl-context")
     set_kind("static")
-    set_basename("xos_gl_context")
     set_languages("cxx20")
     add_includedirs("../..", {public = true})
     add_includedirs(family .. "/" .. major .. "." .. minor)

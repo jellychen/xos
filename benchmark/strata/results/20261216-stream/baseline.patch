@@ -1,0 +1,405 @@
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -231,7 +231,7 @@
+      * @brief Commit a group, keeping every source buffer intact until publication succeeds.
+      * @param only Optional writer to drain on close.
+      * @param target Preferred ordered prefix length, zero for a full barrier.
+-     * @param pressure Allow bounded LOG deferral on byte, image or writer-slot pressure.
++     * @param pressure True only for a full multi-file writeback budget.
+      */
+     void Drain(WriteRun* only = nullptr, std::size_t target = 0, bool pressure = false);
+ 
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -829,13 +829,8 @@
+         if (cost > count && cost > limit - group.bytes_) {
+             group.ReclaimOverwrites(span);
+         }
+-        /*
+-         * A resumed append can own an already committed prefix. Its image
+-         * grant can fill before the dirty-byte limit. Both are pressure
+-         * events and must share the same bounded publication policy.
+-         */
+         if (cost > limit - group.bytes_ || (dense && growth > CacheLimit() - group.images_)) {
+-            Drain(nullptr, options_.writeback_slice_files_, true);
++            Drain(nullptr, options_.writeback_slice_files_, cost > limit - group.bytes_);
+             if (db_.error_) {
+                 return -1;
+             }
+@@ -1085,20 +1080,12 @@
+      * A capacity ceiling requires unrestricted best fit. Private streams,
+      * explicit WAL and non-LOG writers keep their own publication rules.
+      */
+-    const bool wide = target && group.files_.size() > target && group.files_.size() >= 4096;
+-
+-    /*
+-     * A lone growing stream may also exhaust the grant when its cached
+-     * prefix is larger than its outstanding append. Keep private split
+-     * writers and non-extending single-file edits on their existing path.
+-     */
+-    const bool stream  = pressure && !first.Split() && first.growth_ > 0 &&
+-                         first.bytes_ == first.growth_ && first.growth_ >= options_.page_size_;
++    const bool wide    = target && group.files_.size() > target && group.files_.size() >= 4096;
+     Number     reserve = 0;
+-    if ((pressure || wide) && (group.files_.size() > 1 || stream) && !only && !group.prepared_ &&
+-        !continuing && options_.metadata_backend_ == MetadataBackend::LOG &&
+-        !options_.unsafe_no_sync_ && !options_.log_wal_ &&
+-        options_.spill_wal_bytes_ >= options_.writeback_bytes_ && !Backing(db_).limit_) {
++    if ((pressure || wide) && group.files_.size() > 1 && !only && !group.prepared_ && !continuing &&
++        options_.metadata_backend_ == MetadataBackend::LOG && !options_.unsafe_no_sync_ &&
++        !options_.log_wal_ && options_.spill_wal_bytes_ >= options_.writeback_bytes_ &&
++        !Backing(db_).limit_) {
+         reserve = std::min<Number>(options_.spill_wal_bytes_, 4 * options_.writeback_bytes_);
+     }
+     /*
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -306,23 +306,15 @@
+         !(engine.epoch_.load(std::memory_order_relaxed) & 1) && engine.Output().empty()) {
+         ReserveCheckpoints(engine);
+     }
+-    auto&      recent    = engine.read_cache_;
+-    const auto span      = engine.options_.page_size_;
+-    const auto epoch     = engine.epoch_.load(std::memory_order_relaxed);
+-    const bool eligible  = !writing && info.key_.empty() && path.starts_with('/');
+-    auto       available = engine.CacheLimit() - engine.cached_ - engine.buffered_.images_;
+-
+-    /*
+-     * A directory scan may exceed the grant while each individual file fits.
+-     * Permit read-ahead only for aligned, full-page requests. Advance still
+-     * requires two consecutive misses before issuing speculative I/O.
+-     */
+-    auto       slots  = eligible && available > 0 ? static_cast<std::size_t>(available / span) : 0;
+-    const bool shared = engine.payload_slices_.Active();
+-    const bool indexSlices = eligible && SliceRecord::Supports(span) && !(epoch & 1) &&
+-                             engine.Output().empty() &&
+-                             (shared ? info.size_ / span > static_cast<Number>(kPageGroup)
+-                                     : slots >= 32 && info.size_ > available);
++    auto       available   = engine.CacheLimit() - engine.cached_ - engine.buffered_.images_;
++    auto       slots       = !writing && info.key_.empty() && path.starts_with('/')
++                                 ? static_cast<std::size_t>(available / engine.options_.page_size_)
++                                 : 0;
++    auto&      recent      = engine.read_cache_;
++    const auto span        = engine.options_.page_size_;
++    const auto epoch       = engine.epoch_.load(std::memory_order_relaxed);
++    const bool indexSlices = slots >= 32 && info.size_ > available && SliceRecord::Supports(span) &&
++                             !(epoch & 1) && engine.Output().empty();
+ #endif
+ 
+     /*
+@@ -369,29 +361,22 @@
+                  * Collection may move an immutable page without changing the
+                  * file revision. Only use addresses from this even write epoch.
+                  */
+-                const bool full = length == static_cast<std::size_t>(span);
+-                const bool sequential =
+-                    !data && indexSlices && recent.Advance(fd, info.version_, page, full);
+-
+-                /*
+-                 * The shared index already covers the first page and random
+-                 * misses. Only reclaim clean images after observing a stream.
+-                 */
+-                if (shared && sequential && slots < kPageGroup + 1 && !engine.buffered_.pending_) {
+-                    const auto target = static_cast<Number>(kPageGroup + 1) * span;
+-                    available         = ReleaseImages(engine, available, target, 8);
+-                    slots = available > 0 ? static_cast<std::size_t>(available / span) : 0;
+-                }
+-                if (!data && indexSlices && (!shared || (sequential && slots >= kPageGroup + 1))) {
+-                    slices         = recent.Slices(path, info.version_, page, span, slots, shared);
+-                    auto& index    = recent.slices_;
++                if (!data && indexSlices &&
++                    (!engine.payload_slices_.Active() ||
++                     length == static_cast<std::size_t>(span))) {
++                    slices = recent.Slices(
++                        path,
++                        info.version_,
++                        page,
++                        span,
++                        slots,
++                        engine.payload_slices_.Active() &&
++                            length == static_cast<std::size_t>(span));
++                    auto&      index = recent.slices_;
++                    const bool sequential =
++                        index.Advance(page, length == static_cast<std::size_t>(span));
+                     auto* verified = index.Find(page, span);
+-                    /*
+-                     * Start with the second page of a scan. Retry on the aligned
+-                     * boundary when a group crosses a leaf or a fragmented page.
+-                     */
+-                    if (!verified && sequential && index.CanPrefetch() &&
+-                        (page % kPageGroup == 0 || (shared && page % kPageGroup == 1)) &&
++                    if (!verified && sequential && page % kPageGroup == 0 &&
+                         info.size_ / span - page >= static_cast<Number>(kPageGroup)) {
+                         verified = LoadGroup(engine, path, info.version_, page, index);
+                         if (engine.db_.error_) {
+--- a/components/strata/fs/read-cache.h
++++ b/components/strata/fs/read-cache.h
+@@ -49,22 +49,6 @@
+      * @brief Checkpoints and optional read-ahead window for this exact file revision.
+      */
+     SliceIndex slices_;
+-
+-    /**
+-     * @brief Detect consecutive misses without allocating a window on the first access.
+-     * @param fd Descriptor used for this request.
+-     * @param version File revision, checked again when looking up the actual window.
+-     * @param page Logical page of the miss.
+-     * @param full True only for a complete, aligned page.
+-     * @return Whether this miss continues a possible scan. This never authorizes a cache hit.
+-     */
+-    [[nodiscard]] bool Advance(int fd, Number version, Number page, bool full) noexcept {
+-        const bool next = full && fd == scan_fd_ && version == scan_version_ && page == scan_next_;
+-        scan_fd_        = fd;
+-        scan_version_   = version;
+-        scan_next_      = full ? page + 1 : -1;
+-        return next;
+-    }
+ 
+     /**
+      * @brief Count logical pages currently charged across all revisions and ranges.
+@@ -438,8 +422,7 @@
+          * Reserve about 1/128 of the shared cache up to 1 MiB. Surrender
+          * a dense suffix if necessary, then make room for verified read-ahead.
+          */
+-        const auto minimum =
+-            limit >= 64 || (streaming && limit >= kPageGroup + 1) ? kPageGroup + 1 : 1;
++        const auto minimum = limit >= 64 ? kPageGroup + 1 : 1;
+         const auto pages   = std::clamp<std::size_t>(limit / 128, minimum, (1 << 20) / span);
+         const auto needed  = reserved_ + slots_.size() + pages;
+         const auto release = needed > limit && ranges_.size() > 1
+@@ -610,12 +593,6 @@
+     }
+ 
+     /**
+-     * @brief Last miss descriptor, revision and expected next page. Negative disables prediction.
+-     */
+-    int    scan_fd_      = -1;
+-    Number scan_version_ = 0, scan_next_ = -1;
+-
+-    /**
+      * @brief Immutable edit records, source bytes and total reserved pages.
+      */
+     std::vector<EditRecord> records_;
+--- a/components/strata/fs/slice-record.h
++++ b/components/strata/fs/slice-record.h
+@@ -108,6 +108,7 @@
+         delete[] window_;
+         window_ = nullptr;
+         first_  = -1;
++        next_   = -1;
+         delete[] entries_;
+         entries_ = nullptr;
+         count_   = 0;
+@@ -155,11 +156,15 @@
+     }
+ 
+     /**
+-     * @brief Check that a complete speculative group fits in the grant.
+-     * @return True if the index owns a read-ahead window.
+-     */
+-    [[nodiscard]] bool CanPrefetch() const noexcept {
+-        return window_ != nullptr;
++     * @brief Observe a complete page request and recognize sequential access.
++     * @param page Logical page being read.
++     * @param full True for an aligned complete page.
++     * @return True when a preceding full page was just requested.
++     */
++    [[nodiscard]] bool Advance(Number page, bool full) noexcept {
++        const bool sequential = full && next_ == page;
++        next_                 = full ? page + 1 : -1;
++        return window_ && sequential;
+     }
+ 
+     /**
+@@ -195,10 +200,10 @@
+ private:
+ 
+     /**
+-     * @brief Optional sequential read buffer and verified start.
++     * @brief Optional sequential read buffer, verified start and predicted next page.
+      */
+     unsigned char* window_ = nullptr;
+-    Number         first_  = -1;
++    Number         first_ = -1, next_ = -1;
+ 
+     /**
+      * @brief Fixed-capacity owned allocation and number of direct-mapped records.
+--- a/benchmark/strata/media-io.cc
++++ b/benchmark/strata/media-io.cc
+@@ -234,8 +234,6 @@
+         IO_CHECK(!native && !diagnostic && std::getenv("STRATA_TEST_WORKSPACES"));
+         if (std::string_view(control) == "plain") {
+             options.compression_ = 0;
+-        } else if (std::string_view(control) == "spill512") {
+-            options.spill_wal_bytes_ = 512LL << 20;
+         } else if (std::string_view(control) == "whole") {
+             options.seekable_compression_ = false;
+         } else if (std::string_view(control) == "serial") {
+--- a/benchmark/strata/media-costs.py
++++ b/benchmark/strata/media-costs.py
+@@ -15,7 +15,7 @@
+             "syncs merge_ns merge_pages").split()
+ FIELDS = [field for stage in STAGES for field in (stage + "_ns", stage + "_calls")] + COUNTERS
+ CONTROLS = ("default", "plain", "index1", "release")
+-EXTRA_CONTROLS = ("whole", "serial", "histogram", "legacy", "spill512")
++CODEC_CONTROLS = ("whole", "serial", "histogram", "legacy")
+ 
+ 
+ def parse_costs(text, samples):
+@@ -51,7 +51,7 @@
+         env["MEDIA_REVISIT"] = "1"
+     if control != "release":
+         env["MEDIA_COSTS"] = "1"
+-    if control in ("plain", "index1", *EXTRA_CONTROLS):
++    if control in ("plain", "index1", *CODEC_CONTROLS):
+         env["MEDIA_CONTROL"] = control
+     binary = args.release if control == "release" else args.binary
+     with tempfile.TemporaryDirectory(dir=scratch) as temp:
+@@ -81,7 +81,7 @@
+     parser.add_argument("output", type=Path)
+     parser.add_argument("--release", type=Path, help="Uninstrumented release binary")
+     parser.add_argument("--kinds", nargs="+")
+-    parser.add_argument("--controls", nargs="+", choices=(*CONTROLS, *EXTRA_CONTROLS))
++    parser.add_argument("--controls", nargs="+", choices=(*CONTROLS, *CODEC_CONTROLS))
+     parser.add_argument("--rounds", type=int, default=3)
+     parser.add_argument("--requests", type=int, default=8192)
+     parser.add_argument("--revisit", action="store_true")
+--- a/benchmark/strata/slices.cc
++++ b/benchmark/strata/slices.cc
+@@ -479,12 +479,6 @@
+     STRATA_CHECK(cache.Slices("/video", 2, 0, span, kCapacity, false) == nullptr);
+     STRATA_CHECK(cache.Slices("/video", 2, 0, span, kCapacity, true));
+     STRATA_CHECK(cache.Occupied() == kCapacity && cache.slices_.Prepare());
+-    STRATA_CHECK(!cache.Advance(11, 42, 0, true));
+-    STRATA_CHECK(!cache.Advance(12, 42, 1, true));
+-    STRATA_CHECK(!cache.Advance(12, 43, 2, true));
+-    STRATA_CHECK(cache.Advance(12, 43, 3, true));
+-    STRATA_CHECK(!cache.Advance(12, 43, 4, false));
+-    STRATA_CHECK(!cache.Advance(12, 43, 5, true));
+     for (std::size_t i = 0; i < kCapacity; ++i) {
+         const auto* page = cache.Find("/prior", 1, i);
+         if (i < kCapacity - kPages) {
+@@ -590,22 +584,6 @@
+         STRATA_CHECK(hits.slice_hits_ >= kFiles * kPages / 2);
+         STRATA_CHECK(hits.read_bytes_ <= kFiles * kPages * kPatch);
+ #endif
+-        /*
+-         * Each file is smaller than the grant. A scan of this larger set
+-         * should still batch consecutive pages, even after alternating reads.
+-         * Crossing back to a previous descriptor must not reuse a peer window.
+-         */
+-        Detail::Profile flow;
+-        Detail::current_profile = &flow;
+-        for (std::size_t i = 0; i < kFiles; ++i) {
+-            for (std::size_t page = 0; page < kPages; ++page) {
+-                check(i, page * span, span);
+-            }
+-        }
+-        Detail::current_profile = nullptr;
+-#ifndef STRATA_NO_PERF
+-        STRATA_CHECK(flow.read_groups_ >= kFiles);
+-#endif
+         check(0, span - 9, 1024);
+         check(1, kPatch - 1, 2);
+ 
+--- a/benchmark/strata/wal.cc
++++ b/benchmark/strata/wal.cc
+@@ -396,87 +396,6 @@
+     STRATA_CHECK(volume.Compact() == 0 && volume.Shutdown() == 0);
+     verify(file, 24);
+ }
+-
+-#ifndef STRATA_NO_CACHE
+-/**
+- * @brief Fill the image grant before the dirty-byte limit and reopen both publication states.
+- * @param file Empty test volume.
+- * @param multiple Fill the same grant with two writers instead of one growing stream.
+- */
+-void ImagePressure(const Path& file, bool multiple) {
+-    constexpr std::size_t kPage   = 65536;
+-    constexpr std::size_t kGrant  = 6U << 20;
+-    auto                  options = Settings();
+-    options.log_wal_              = false;
+-    options.page_size_            = kPage;
+-    options.cache_bytes_          = kGrant;
+-    options.writeback_bytes_      = 8U << 20;
+-    options.spill_wal_bytes_      = 16U << 20;
+-    options.span_deduplication_   = false;
+-
+-    /*
+-     * A separate expected image catches stale page addresses and accidental
+-     * reuse of a previously committed file. Disable timers for a precise cut.
+-     */
+-    Bytes        model(kGrant + kPage), result;
+-    std::mt19937 random(3667);
+-    std::generate(model.begin(), model.end(), [&] { return 1 + random() % 255; });
+-    const auto split = multiple ? 1U << 20 : 0U;
+-    Volume     writer;
+-    STRATA_CHECK(writer.Attach(file, options) == 0);
+-    const int stream = writer.Open("/stream", O_RDWR | O_CREAT);
+-    const int other  = writer.Open("/other", O_RDWR | O_CREAT);
+-    STRATA_CHECK(stream >= 0 && other >= 0 && writer.Flush() == 0);
+-
+-    Detail::Profile profile;
+-    Detail::current_profile = &profile;
+-    if (split) {
+-        STRATA_CHECK(writer.Write(other, model.data(), split) == split);
+-    }
+-    for (std::size_t pos = split; pos < model.size(); pos += kPage) {
+-        STRATA_CHECK(writer.Write(stream, model.data() + pos, kPage) == kPage);
+-    }
+-    Detail::current_profile = nullptr;
+-    std::int64_t pending    = 0;
+-    STRATA_CHECK(writer.PendingBytes(pending) == 0 && pending == kPage);
+-#ifndef STRATA_NO_PERF
+-    STRATA_CHECK(profile.syncs_ == 0);
+-#endif
+-
+-    /*
+-     * The first large private checkpoint cannot replace the durable root.
+-     * A separate reader must still see both empty files before publication.
+-     */
+-    const Path cut = file.string() + ".cut";
+-    STRATA_CHECK(std::filesystem::copy_file(file, cut));
+-    Volume previous;
+-    STRATA_CHECK(previous.Attach(cut, options) == 0 && previous.VerifyStorage() == 0);
+-    STRATA_CHECK(previous.ReadFile("/stream", result) == 0 && result.empty());
+-    STRATA_CHECK(previous.ReadFile("/other", result) == 0 && result.empty());
+-    STRATA_CHECK(previous.Shutdown() == 0);
+-
+-    /*
+-     * Read across the spill before flushing. Reopen a copy taken immediately
+-     * after Fsync so that shutdown cannot hide an incomplete publication.
+-     */
+-    result.resize(2 * kPage);
+-    STRATA_CHECK(
+-        writer.Pread(stream, result.data(), result.size(), kGrant - split - kPage) == 2 * kPage);
+-    STRATA_CHECK(std::equal(result.begin(), result.end(), model.end() - 2 * kPage));
+-    STRATA_CHECK(writer.Fsync(stream) == 0 && writer.PendingBytes(pending) == 0 && !pending);
+-    const Path sealed = file.string() + ".sealed";
+-    STRATA_CHECK(std::filesystem::copy_file(file, sealed));
+-    STRATA_CHECK(writer.Close(stream) == 0 && writer.Close(other) == 0 && writer.Shutdown() == 0);
+-
+-    Volume reader;
+-    STRATA_CHECK(reader.Attach(sealed, options) == 0 && reader.VerifyStorage() == 0);
+-    STRATA_CHECK(reader.ReadFile("/other", result) == 0 && result.size() == split);
+-    STRATA_CHECK(std::equal(result.begin(), result.end(), model.begin()));
+-    STRATA_CHECK(reader.ReadFile("/stream", result) == 0 && result.size() == model.size() - split);
+-    STRATA_CHECK(std::equal(result.begin(), result.end(), model.begin() + split));
+-    STRATA_CHECK(reader.Shutdown() == 0);
+-}
+-#endif
+ 
+ /**
+  * @brief Cross the pressure boundary with a failed flush or a background timer.
+@@ -1281,10 +1200,6 @@
+     MergePrefix(root);
+ #endif
+     Pressure(root);
+-#ifndef STRATA_NO_CACHE
+-    ImagePressure(root / "image-stream", false);
+-    ImagePressure(root / "image-group", true);
+-#endif
+     SpillBoundary(root / "timed-spill", true);
+     SpillBoundary(root / "full-spill", false);
+     Boundaries(root / "boundaries");

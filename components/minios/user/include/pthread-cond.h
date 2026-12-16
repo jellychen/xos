@@ -11,11 +11,11 @@
 #include <stdint.h>
 
 /**
- * @brief Process-private condition variable with an atomic notification sequence.
+ * @brief Condition variable with an atomic notification sequence.
  */
 typedef struct MiniOSPthreadCond {
     /**
-     * @brief Futex sequence, count of waiters and clock for timed waits.
+     * @brief Notification sequence sampled before releasing the mutex.
      */
     uint32_t sequence_;
 
@@ -25,7 +25,7 @@ typedef struct MiniOSPthreadCond {
     uint32_t waiters_;
 
     /**
-     * @brief Clock used for absolute wait deadlines.
+     * @brief Clock for absolute deadlines and process sharing flag.
      */
     clockid_t clock_;
 } pthread_cond_t;

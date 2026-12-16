@@ -1,0 +1,8 @@
+layerfs-mixed p50-8-65536 18.042
+layerfs-mixed p99-8-65536 52.125
+layerfs-mixed max-8-65536 1070.875
+layerfs-mixed mixed-8-65536 49170.997
+layerfs-mixed p50-64-65536 16.625
+layerfs-mixed p99-64-65536 24.792
+layerfs-mixed max-64-65536 850.875
+layerfs-mixed mixed-64-65536 58482.895

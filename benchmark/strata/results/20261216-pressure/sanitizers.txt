@@ -1,0 +1,17 @@
+macOS arm64, Release, strata_pressure
+Controller requires zero exit status and halt_on_error=1. Only completed runs are listed here.
+
+Apple Clang 17, --strata_cache=n --cxxflags=-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE --cxflags=-fsanitize=undefined,bounds --ldflags=-fsanitize=undefined,bounds
+UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+Standalone, shared, shared default-wal, shared ceiling 1
+@rpath/libclang_rt.ubsan_osx_dynamic.dylib (compatibility version 0.0.0, current version 0.0.0)
+sanitized runs passed
+
+Apple Clang 21, --mimalloc=n --cxflags=-fsanitize=address,undefined --ldflags=-fsanitize=address,undefined
+CC, CXX, LD, MM and MXX use /Library/Developer/CommandLineTools/usr/bin/clang or clang++
+ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+/Library/Developer/CommandLineTools/usr/lib/clang/21/lib/darwin/libclang_rt.asan_osx_dynamic.dylib
+pass 0 standalone
+pass 1 shared
+pass 2 shared default-wal
+pass 3 shared ceiling 1

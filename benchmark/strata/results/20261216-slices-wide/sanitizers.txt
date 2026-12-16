@@ -1,0 +1,10 @@
+Apple Clang 21, -fsanitize=address,undefined, Release, --mimalloc=n
+ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+Verified the loaded ASan library from CommandLineTools/usr/lib/clang/21/lib/darwin.
+standalone, buffered LOG, exit 0
+shared, buffered LOG, exit 0
+shared, per-request WAL, exit 0
+shared, 32769 files, 1 byte per file, exit 0
+shared, 32769 files, 4096 bytes per file, exit 0
+No sanitizer diagnostics observed. Timings in address.csv are excluded from performance comparisons.

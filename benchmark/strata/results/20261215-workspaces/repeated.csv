@@ -1,0 +1,177 @@
+layout,measurement,unit,before,after,repeat,after_vs_before_pct,repeat_vs_before_pct
+shared,create strata_front,ms,0.0386,0.03663,0.03979,-5.12764,3.07607
+shared,stat strata_front,ms,0.07815,0.08094,0.0934,3.57152,19.51475
+shared,readdir-128 strata_front,ms,0.27598,0.28846,0.25419,4.5219,-7.89589
+shared,rename strata_front,ms,0.03165,0.03292,0.0314,4.01473,-0.79157
+shared,unlink strata_front,ms,0.01427,0.01473,0.01915,3.21643,34.16138
+shared,modify-1B strata_front,ms,0.00558,0.00581,0.00615,4.11069,10.07523
+shared,append-4K strata_front,ms,0.04452,0.04875,0.05085,9.49889,14.22475
+shared,seq-W MiB/s strata_front,ms,0.89746,0.92338,0.93715,2.88777,4.42221
+shared,seq-R MiB/s strata_front,ms,4.69644,6.24452,4.51673,32.96293,-3.82649
+shared,rand-W 4K strata_front,ms,0.04292,0.04623,0.04079,7.71848,-4.95031
+shared,rand-R 4K strata_front,ms,0.36608,0.38577,0.44162,5.37788,20.63521
+shared,truncate strata_front,ms,0.00342,0.0035,0.00552,2.42903,61.55985
+shared,clear strata_front,ms,0.00056,0.00054,0.00179,-3.64444,218.57778
+shared,reclaim strata_front,ms,24.03443,24.12254,24.12145,0.36663,0.36207
+shared,hot-read-file strata_front,ms,0.91244,1.0346,0.84044,13.38908,-7.89095
+shared,sequence strata_front,ms,31.68895,34.04786,32.39698,7.44395,2.23433
+shared,create strata_full,ms,8.01998,8.40204,7.26131,4.76389,-9.4597
+shared,stat strata_full,ms,0.07815,0.08094,0.0934,3.57152,19.51475
+shared,readdir-128 strata_full,ms,0.27598,0.28846,0.25419,4.5219,-7.89589
+shared,rename strata_full,ms,8.60183,10.59608,8.41613,23.18401,-2.15894
+shared,unlink strata_full,ms,8.03875,8.93944,7.73696,11.20433,-3.75422
+shared,modify-1B strata_full,ms,7.93077,8.463,7.53765,6.71094,-4.95696
+shared,append-4K strata_full,ms,7.99106,8.03508,6.99367,0.55088,-12.48139
+shared,seq-W MiB/s strata_full,ms,15.56352,33.95629,15.00779,118.17876,-3.57068
+shared,seq-R MiB/s strata_full,ms,4.69644,6.24452,4.51673,32.96293,-3.82649
+shared,rand-W 4K strata_full,ms,8.15192,8.64104,7.41644,6.00012,-9.02216
+shared,rand-R 4K strata_full,ms,0.36608,0.38577,0.44162,5.37788,20.63521
+shared,truncate strata_full,ms,7.9814,7.99833,8.01365,0.21222,0.40407
+shared,clear strata_full,ms,7.72346,8.30896,7.96448,7.58076,3.12063
+shared,reclaim strata_full,ms,24.03443,24.12254,24.12145,0.36663,0.36207
+shared,hot-read-file strata_full,ms,0.91244,1.0346,0.84044,13.38908,-7.89095
+shared,sequence strata_full,ms,110.56247,135.81113,108.45358,22.83656,-1.90742
+shared,create native_front,ms,5.50277,5.91621,5.09994,7.51326,-7.32056
+shared,stat native_front,ms,10.39192,10.76735,10.19483,3.61277,-1.89651
+shared,readdir-128 native_front,ms,5.46279,5.66281,5.50367,3.66152,0.74825
+shared,rename native_front,ms,6.06237,6.19377,6.44308,2.1674,6.27986
+shared,unlink native_front,ms,3.26252,3.2109,3.25369,-1.58238,-0.27074
+shared,modify-1B native_front,ms,0.12115,0.13658,0.13375,12.74294,10.40484
+shared,append-4K native_front,ms,0.59777,0.67025,0.72394,12.12497,21.10618
+shared,seq-W MiB/s native_front,ms,1.72931,1.9199,1.56579,11.02077,-9.45584
+shared,seq-R MiB/s native_front,ms,7.51504,8.29142,8.66908,10.33095,15.35642
+shared,rand-W 4K native_front,ms,0.17533,0.19606,0.18125,11.82233,3.37443
+shared,rand-R 4K native_front,ms,1.40477,1.49781,1.45187,6.62325,3.35314
+shared,truncate native_front,ms,0.78892,0.87302,0.84119,10.66076,6.62573
+shared,clear native_front,ms,0.09675,0.22781,0.25494,135.46635,163.50266
+shared,reclaim native_front,ms,4.44569,5.21869,4.80373,17.38743,8.0536
+shared,hot-read-file native_front,ms,83.93594,85.84285,91.44548,2.27187,8.94675
+shared,sequence native_front,ms,132.23933,138.23739,141.52719,4.53576,7.02352
+shared,create native_full,ms,9.54742,10.72002,9.48792,12.28191,-0.62321
+shared,stat native_full,ms,10.39192,10.76735,10.19483,3.61277,-1.89651
+shared,readdir-128 native_full,ms,5.46279,5.66281,5.50367,3.66152,0.74825
+shared,rename native_full,ms,10.40102,10.61804,10.35854,2.08653,-0.40841
+shared,unlink native_full,ms,7.00171,6.97775,7.02296,-0.34218,0.3035
+shared,modify-1B native_full,ms,4.22785,4.20069,3.96517,-0.64257,-6.21326
+shared,append-4K native_full,ms,4.97227,4.99146,4.69758,0.3859,-5.52439
+shared,seq-W MiB/s native_full,ms,8.93466,24.71541,9.46564,176.62384,5.94289
+shared,seq-R MiB/s native_full,ms,7.51504,8.29142,8.66908,10.33095,15.35642
+shared,rand-W 4K native_full,ms,6.72398,9.27123,6.55369,37.88308,-2.5326
+shared,rand-R 4K native_full,ms,1.40477,1.49781,1.45187,6.62325,3.35314
+shared,truncate native_full,ms,4.90619,5.09017,4.92912,3.74994,0.46751
+shared,clear native_full,ms,4.29454,4.33702,3.40977,0.98921,-20.60223
+shared,reclaim native_full,ms,4.44569,5.21869,4.80373,17.38743,8.0536
+shared,hot-read-file native_full,ms,83.93594,85.84285,91.44548,2.27187,8.94675
+shared,sequence native_full,ms,173.87282,199.49419,198.31984,14.7357,14.06029
+shared,random-1-128 foreground_ops_s,ops/s,2794011.809,2703021.317,3036838.7625,-3.25663,8.69098
+shared,random-1-128 through_flush_ops_s,ops/s,17077.1185,14306.2395,17165.546,-16.22568,0.51781
+shared,random-1-128 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+shared,random-1-128 flush_ms,ms,7.4765,8.8965,7.432,18.99284,-0.5952
+shared,random-1-8192 foreground_ops_s,ops/s,5294506.5885,4714216.697,5624547.449,-10.96023,6.23365
+shared,random-1-8192 through_flush_ops_s,ops/s,496444.99,247119.3315,543152.1985,-50.22221,9.40834
+shared,random-1-8192 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+shared,random-1-8192 flush_ms,ms,14.788,31.443,13.673,112.6251,-7.5399
+shared,random-8-128 foreground_ops_s,ops/s,2890934.9335,2725277.873,2795947.928,-5.73022,-3.28568
+shared,random-8-128 through_flush_ops_s,ops/s,18045.28,14248.675,16122.099,-21.03932,-10.65753
+shared,random-8-128 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+shared,random-8-128 flush_ms,ms,7.0445,8.9375,7.8785,26.87203,11.83902
+shared,random-8-8192 foreground_ops_s,ops/s,5330308.0775,4997721.895,5390945.4005,-6.23953,1.1376
+shared,random-8-8192 through_flush_ops_s,ops/s,546455.89,245366.022,582062.9035,-55.09866,6.51599
+shared,random-8-8192 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+shared,random-8-8192 flush_ms,ms,13.469,31.2285,12.548,131.85463,-6.83792
+single,create strata_front,ms,0.06754,0.07588,0.08565,12.33917,26.8052
+single,stat strata_front,ms,0.09481,0.09242,0.16648,-2.52657,75.58813
+single,readdir-128 strata_front,ms,0.29765,0.26535,0.50973,-10.84898,71.25372
+single,rename strata_front,ms,0.03442,0.0349,0.05537,1.39323,60.89666
+single,unlink strata_front,ms,0.03575,0.04977,0.05881,39.22153,64.51139
+single,modify-1B strata_front,ms,0.00615,0.00665,0.01062,8.14417,72.8826
+single,append-4K strata_front,ms,0.07613,0.07958,0.07685,4.54253,0.95698
+single,seq-W MiB/s strata_front,ms,1.4945,1.41419,1.25848,-5.37386,-15.7926
+single,seq-R MiB/s strata_front,ms,9.13065,9.39625,8.83094,2.90893,-3.28244
+single,rand-W 4K strata_front,ms,0.04525,0.04785,0.04467,5.7547,-1.2895
+single,rand-R 4K strata_front,ms,0.85406,0.82865,1.04327,-2.97595,22.15394
+single,truncate strata_front,ms,0.00921,0.00817,0.0119,-11.31563,29.18499
+single,clear strata_front,ms,0.00067,0.00067,0.00208,0.0,212.52813
+single,reclaim strata_front,ms,23.0253,24.39739,21.94524,5.95905,-4.69072
+single,hot-read-file strata_front,ms,2.49,2.4094,1.50915,-3.23711,-39.39173
+single,sequence strata_front,ms,38.33986,39.44265,35.91358,2.87636,-6.32835
+single,create strata_full,ms,7.55252,8.47015,7.88077,12.14991,4.34623
+single,stat strata_full,ms,0.09481,0.09242,0.16648,-2.52657,75.58813
+single,readdir-128 strata_full,ms,0.29765,0.26535,0.50973,-10.84898,71.25372
+single,rename strata_full,ms,8.66704,10.55348,8.5541,21.76564,-1.30307
+single,unlink strata_full,ms,7.01952,8.28379,6.05683,18.01078,-13.71444
+single,modify-1B strata_full,ms,6.97117,8.23113,7.24925,18.07386,3.98905
+single,append-4K strata_full,ms,7.97862,7.99333,7.04715,0.18434,-11.67468
+single,seq-W MiB/s strata_full,ms,14.61462,30.97372,15.45491,111.93648,5.74959
+single,seq-R MiB/s strata_full,ms,9.13065,9.39625,8.83094,2.90893,-3.28244
+single,rand-W 4K strata_full,ms,7.26606,8.87183,7.78304,22.09961,7.11498
+single,rand-R 4K strata_full,ms,0.85406,0.82865,1.04327,-2.97595,22.15394
+single,truncate strata_full,ms,8.00312,7.98988,7.99117,-0.16556,-0.14942
+single,clear strata_full,ms,7.96972,8.17452,7.92309,2.56971,-0.58516
+single,reclaim strata_full,ms,23.0253,24.39739,21.94524,5.95905,-4.69072
+single,hot-read-file strata_full,ms,2.49,2.4094,1.50915,-3.23711,-39.39173
+single,sequence strata_full,ms,113.1451,137.05014,111.76014,21.12777,-1.22406
+single,create native_front,ms,6.28894,6.01915,5.4561,-4.28993,-13.24283
+single,stat native_front,ms,11.99333,11.5675,12.56446,-3.55058,4.76202
+single,readdir-128 native_front,ms,6.18431,5.90823,5.61327,-4.46426,-9.23371
+single,rename native_front,ms,6.53381,6.54927,6.72769,0.23661,2.96727
+single,unlink native_front,ms,3.64456,3.78362,3.13488,3.81561,-13.98488
+single,modify-1B native_front,ms,0.12885,0.13425,0.13185,4.18728,2.32821
+single,append-4K native_front,ms,0.58656,0.68781,0.63577,17.26167,8.38922
+single,seq-W MiB/s native_front,ms,1.69146,1.8581,1.56981,9.85221,-7.19176
+single,seq-R MiB/s native_front,ms,7.90687,8.32077,10.46563,5.23463,32.36109
+single,rand-W 4K native_front,ms,0.18835,0.18908,0.18794,0.3873,-0.22113
+single,rand-R 4K native_front,ms,1.49275,1.52358,1.8715,2.06555,25.37263
+single,truncate native_front,ms,0.81817,0.86752,0.94854,6.03233,15.93502
+single,clear native_front,ms,0.08631,0.25667,0.27854,197.36886,222.71338
+single,reclaim native_front,ms,4.63498,5.80107,4.38918,25.15862,-5.30307
+single,hot-read-file native_front,ms,85.21154,85.81837,101.70231,0.71215,19.35274
+single,sequence native_front,ms,139.62773,140.9821,162.36492,0.96999,16.28415
+single,create native_full,ms,10.7024,11.02671,9.91942,3.03028,-7.31593
+single,stat native_full,ms,11.99333,11.5675,12.56446,-3.55058,4.76202
+single,readdir-128 native_full,ms,6.18431,5.90823,5.61327,-4.46426,-9.23371
+single,rename native_full,ms,10.70844,10.65769,10.77798,-0.47393,0.6494
+single,unlink native_full,ms,7.10623,7.45479,6.96496,4.90503,-1.98799
+single,modify-1B native_full,ms,4.23025,4.3161,4.04442,2.02953,-4.39297
+single,append-4K native_full,ms,4.89825,4.91071,4.00238,0.25434,-18.28969
+single,seq-W MiB/s native_full,ms,9.39875,24.64346,8.82469,162.19924,-6.1079
+single,seq-R MiB/s native_full,ms,7.90687,8.32077,10.46563,5.23463,32.36109
+single,rand-W 4K native_full,ms,6.60306,9.25808,6.04106,40.20893,-8.51121
+single,rand-R 4K native_full,ms,1.49275,1.52358,1.8715,2.06555,25.37263
+single,truncate native_full,ms,4.96569,5.03152,4.98852,1.32577,0.45982
+single,clear native_full,ms,3.91939,4.33485,3.41646,10.60008,-12.83189
+single,reclaim native_full,ms,4.63498,5.80107,4.38918,25.15862,-5.30307
+single,hot-read-file native_full,ms,85.21154,85.81837,101.70231,0.71215,19.35274
+single,sequence native_full,ms,181.91836,203.05742,198.64343,11.62008,9.19372
+single,random-1-128 foreground_ops_s,ops/s,1321454.127,1249472.121,1230977.531,-5.44718,-6.84675
+single,random-1-128 through_flush_ops_s,ops/s,15922.27,14253.5685,16021.749,-10.4803,0.62478
+single,random-1-128 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+single,random-1-128 flush_ms,ms,7.9465,8.8715,7.889,11.64034,-0.72359
+single,random-1-8192 foreground_ops_s,ops/s,3017313.6485,2621427.004,2962447.137,-13.1205,-1.81839
+single,random-1-8192 through_flush_ops_s,ops/s,467057.399,223621.992,456056.0025,-52.12109,-2.35547
+single,random-1-8192 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+single,random-1-8192 flush_ms,ms,14.8015,33.0775,14.7385,123.47397,-0.42563
+single,random-8-128 foreground_ops_s,ops/s,1093067.134,1185920.0555,1217364.576,8.49471,11.37144
+single,random-8-128 through_flush_ops_s,ops/s,16044.4215,14232.8315,16072.459,-11.29109,0.17475
+single,random-8-128 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+single,random-8-128 flush_ms,ms,7.867,8.8855,7.867,12.94649,0.0
+single,random-8-8192 foreground_ops_s,ops/s,3248083.4375,2469639.2375,3132162.0205,-23.96626,-3.56892
+single,random-8-8192 through_flush_ops_s,ops/s,480756.0685,233638.129,482280.178,-51.40194,0.31702
+single,random-8-8192 total_syncs,count,2.0,2.0,2.0,0.0,0.0
+single,random-8-8192 flush_ms,ms,14.8525,32.5535,14.5785,119.17859,-1.84481
+native,random-1-128 foreground_ops_s,ops/s,582810.3045,553912.7815,581597.46,-4.95831,-0.2081
+native,random-1-128 through_flush_ops_s,ops/s,21508.3235,15005.9015,21930.1885,-30.23212,1.9614
+native,random-1-128 total_syncs,count,1.0,1.0,1.0,0.0,0.0
+native,random-1-128 flush_ms,ms,5.7075,8.304,5.565,45.49277,-2.49671
+native,random-1-8192 foreground_ops_s,ops/s,929729.907,829542.1685,908844.499,-10.776,-2.2464
+native,random-1-8192 through_flush_ops_s,ops/s,507673.0865,247300.3755,511245.779,-51.28748,0.70374
+native,random-1-8192 total_syncs,count,1.0,1.0,1.0,0.0,0.0
+native,random-1-8192 flush_ms,ms,7.527,23.3415,7.1635,210.10363,-4.82928
+native,random-8-128 foreground_ops_s,ops/s,575771.601,547547.4805,580117.566,-4.90196,0.75481
+native,random-8-128 through_flush_ops_s,ops/s,4128.419,3950.24,4334.112,-4.31591,4.98237
+native,random-8-128 total_syncs,count,8.0,8.0,8.0,0.0,0.0
+native,random-8-128 flush_ms,ms,30.7985,32.1655,29.3255,4.43853,-4.7827
+native,random-8-8192 foreground_ops_s,ops/s,849329.04,799288.7285,839212.243,-5.89175,-1.19115
+native,random-8-8192 through_flush_ops_s,ops/s,199902.9105,169170.4135,195221.3615,-15.37371,-2.34191
+native,random-8-8192 total_syncs,count,8.0,8.0,8.0,0.0,0.0
+native,random-8-8192 flush_ms,ms,31.4305,37.92,31.8615,20.64714,1.37128

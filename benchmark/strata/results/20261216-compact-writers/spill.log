@@ -1,0 +1,9 @@
+single spill [0, 0, 7, 7, 2, 2, 0, 0, 7]
+single sliced-spill [0, 0, 5, 5, 2, 2, 0, 0, 5]
+single linked-spill [0, 0, 5, 5, 2, 2, 0, 0, 5]
+single timed-spill [0, 0, 9, 9, 6, 6, 0, 0, 9]
+shared spill [0, 0, 8, 8, 2, 2, 0, 0, 8]
+shared sliced-spill [0, 0, 6, 6, 2, 2, 0, 0, 6]
+shared linked-spill [0, 0, 6, 6, 2, 2, 0, 0, 6]
+shared timed-spill [0, 0, 12, 12, 6, 6, 0, 0, 12]
+230 requested cuts, 0 failures

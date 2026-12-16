@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(XosPrinterSlicer LANGUAGES CXX)
+project(printer-slicer LANGUAGES CXX)
 
 option(PRINTER_SLICER_ENABLE_PHYSICS "Build calibrated support mechanics" ON)
 option(PRINTER_SLICER_ENABLE_CORE "Build the slicing core when the target runtime supports it" ON)

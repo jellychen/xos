@@ -1,0 +1,17 @@
+files 100000 create 76056/s elapsed 1.31 s volume 72294400 free 35987185664
+files 200000 create 77308/s elapsed 2.59 s volume 136486912 free 35920068608
+files 300000 create 75932/s elapsed 3.95 s volume 300228608 free 35752275968
+files 400000 create 77162/s elapsed 5.18 s volume 300228608 free 35751776256
+files 500000 create 77545/s elapsed 6.45 s volume 300228608 free 35751776256
+files 600000 create 75951/s elapsed 7.90 s volume 553656320 free 35500105728
+files 700000 create 76329/s elapsed 9.17 s volume 553656320 free 35500097536
+files 800000 create 76732/s elapsed 10.43 s volume 553656320 free 35499610112
+files 900000 create 76629/s elapsed 11.74 s volume 553656320 free 35499610112
+files 1000000 create 76752/s elapsed 13.03 s volume 553656320 free 35499610112
+reopen 21.921 ms, workspace off
+reopen random stat 866377/s
+repeat random stat 1159364/s
+hot-256 random stat 9946990/s
+snapshot 7968.000 us rollback-100 7979.625 us
+metadata bytes 128380968 pages 233799680 log 2551808
+verified 1000000 files

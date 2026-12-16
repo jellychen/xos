@@ -51,6 +51,7 @@ void* Worker(void* argument) noexcept {
     return shared;
 }
 
+#if MINIOS_MODULE_network
 /**
  * @brief Checks UDP local delivery and the nonblocking receive error.
  * @return True when both socket directions and close worked.
@@ -110,6 +111,7 @@ int EchoUdp() noexcept {
     Print("udp echo sent\n");
     return 0;
 }
+#endif
 
 /**
  * @brief Verifies directories, file descriptors, sparse writes, metadata and unlink semantics.
@@ -456,10 +458,12 @@ int Check() noexcept {
         return 6;
     }
     Print("mmap: zero-fill, unmap and invalid user address checks OK\n");
+#if MINIOS_MODULE_network
     if (!CheckUdp()) {
         return 7;
     }
     Print("socket: UDP loopback and nonblocking recvfrom OK\n");
+#endif
     if (!CheckFiles()) {
         return 8;
     }
@@ -468,10 +472,12 @@ int Check() noexcept {
         return 12;
     }
     Print("fs: cwd, directory descriptors and atomic rename OK\n");
+#if MINIOS_MODULE_network
     if (!XOS::MiniOS::User::CheckLoopbackTcp()) {
         return 9;
     }
     Print("socket: TCP loopback, refusal and half-close OK\n");
+#endif
     if (!CheckDescriptorAliases() || !CheckPipe() || !CheckFailedExec() ||
         !CheckSpawnEnvironment()) {
         return 22;
@@ -509,9 +515,15 @@ _start(int argc, char** argv, char** envp, XOS::MiniOS::Abi::Program program) no
         const auto* kernel = reinterpret_cast<const volatile unsigned*>(0x40200000);
         _exit(static_cast<int>(*kernel));
     }
+#if MINIOS_MODULE_network
     case Program::TCP_CONNECT: _exit(argc == 2 ? XOS::MiniOS::User::RunTcpConnect(argv[1]) : 17);
     case Program::TCP_ECHO:    _exit(XOS::MiniOS::User::RunTcpEcho());
     case Program::UDP_ECHO:    _exit(EchoUdp());
+#else
+    case Program::TCP_CONNECT:
+    case Program::TCP_ECHO:
+    case Program::UDP_ECHO:    _exit(127);
+#endif
     case Program::DISK_SAVE:   _exit(SaveSnapshot(false));
     case Program::DISK_UPDATE: _exit(SaveSnapshot(true));
     case Program::DISK_READ:   _exit(ReadSnapshot());

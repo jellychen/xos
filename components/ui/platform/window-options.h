@@ -134,6 +134,24 @@ struct WindowOptions {
      *          buttons when laying out an interactive title region.
      */
     bool extend_content_into_titlebar_ = false;
+
+    /**
+     * @brief Hide standard AppKit buttons when a full-size client supplies its own close action.
+     * @details Only honored for non-resizable modal windows with an extended title bar.
+     */
+    bool hide_titlebar_buttons_ = false;
+
+    /**
+     * @brief Order an AppKit window behind other applications without requesting keyboard focus.
+     * @details Only affects initial presentation. User activation remains available afterwards.
+     */
+    bool show_in_background_ = false;
+
+    /**
+     * @brief Preferred AppKit control center measured in points from the client top.
+     * @details Zero preserves system placement. Only applies to extended main windows.
+     */
+    float titlebar_button_center_ = 0;
 };
 
 }

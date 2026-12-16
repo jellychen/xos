@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("onnx")
+end
+
 add_requires("onnx 1.18.0", {system = false, configs = {exceptions = true, registration = true}})
 
 local inference = has_config("onnx_inference")
@@ -14,7 +18,8 @@ end
 
 target("onnx")
     set_kind("static")
-    set_basename("xos-onnx")
+    -- The upstream ONNX package provides libonnx.
+    set_basename("onnx_")
     set_languages("cxx20")
     add_includedirs("../..", {public = true})
     add_headerfiles("(onnx.h)", "(model.h)", "(error.h)", {prefixdir = "components/onnx"})

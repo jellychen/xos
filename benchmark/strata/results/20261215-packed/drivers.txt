@@ -1,0 +1,5 @@
+mount.cc.o
+nfs.cc.o
+mac-fuse.cc.o
+driver.cc.o
+fskit.mm.o

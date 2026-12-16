@@ -6,6 +6,7 @@
 #include "arch/foreground.h"
 #include "abi/file.h"
 #include "abi/foreground-spawn.h"
+#include "abi/foreground-mapping.h"
 #include "user/launch.h"
 #include "abi/path-arguments.h"
 #include "abi/positioned-io.h"
@@ -124,8 +125,8 @@ extern "C" long sysconf(int name) noexcept {
     case _SC_PAGESIZE:                     return XOS::MiniOS::Detail::kForegroundPageBytes;
     case _SC_IOV_MAX:                      return IOV_MAX;
     case _SC_NPROCESSORS_CONF:
-    case _SC_NPROCESSORS_ONLN: return Result(InvokeForeground(Syscall::CPU_COUNT, 0, 0, 0));
-    default:                   return Result(-EINVAL);
+    case _SC_NPROCESSORS_ONLN:             return Result(InvokeForeground(Syscall::CPU_COUNT, 0, 0, 0));
+    default:                               return Result(-EINVAL);
     }
 }
 
@@ -726,14 +727,37 @@ extern "C" int posix_spawn(
     return result < 0 ? -result : result;
 }
 
+#if MINIOS_MODULE_named_memory
 /**
- * @brief Maps a zero-filled region in the native foreground window.
+ * @brief Opens shared storage outside the regular directory namespace.
+ * @param name Slash-prefixed single-component object name.
+ * @param flags Access and creation flags.
+ * @param mode Permissions recorded at creation.
+ * @return Close-on-exec descriptor or minus one with errno set.
+ */
+extern "C" int shm_open(const char* name, int flags, mode_t mode) noexcept {
+    return Result(
+        InvokeForeground(Syscall::SHM_OPEN, reinterpret_cast<uintptr_t>(name), flags, mode));
+}
+
+/**
+ * @brief Detaches a name while retaining existing views and descriptors.
+ * @param name Slash-prefixed object name.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int shm_unlink(const char* name) noexcept {
+    return Result(InvokeForeground(Syscall::SHM_UNLINK, reinterpret_cast<uintptr_t>(name), 0, 0));
+}
+#endif
+
+/**
+ * @brief Maps anonymous or named memory in the native foreground window.
  * @param address Optional placement hint.
  * @param length Nonzero byte count.
  * @param protection Requested data permissions.
- * @param flags Private or shared anonymous mapping flags.
- * @param fd Unused descriptor, must be minus one.
- * @param offset Anonymous mappings require a zero offset.
+ * @param flags Private or shared mode with optional anonymous storage.
+ * @param fd Shared memory descriptor or minus one for anonymous mappings.
+ * @param offset Page-aligned object offset or zero for anonymous mappings.
  * @return Page-aligned storage or MAP_FAILED with errno set.
  */
 extern "C" void*
@@ -742,6 +766,12 @@ mmap(void* address, size_t length, int protection, int flags, int fd, off_t offs
         (flags & (MAP_PRIVATE | MAP_SHARED)) == (MAP_PRIVATE | MAP_SHARED)) {
         errno = EINVAL;
         return MAP_FAILED;
+    }
+    if (flags == MAP_PRIVATE || flags == MAP_SHARED) {
+        const XOS::MiniOS::Abi::ForegroundMapping mapping{
+            static_cast<uintptr_t>(offset), fd, static_cast<unsigned>(flags)};
+        return reinterpret_cast<void*>(Result(InvokeForeground(
+            Syscall::MMAP, reinterpret_cast<uintptr_t>(&mapping), length, protection)));
     }
     if (flags != (MAP_PRIVATE | MAP_ANONYMOUS) && flags != (MAP_SHARED | MAP_ANONYMOUS)) {
         errno = ENOTSUP;
@@ -757,11 +787,45 @@ mmap(void* address, size_t length, int protection, int flags, int fd, off_t offs
      */
     static_cast<void>(address);
     return reinterpret_cast<void*>(Result(
-        InvokeForeground(Syscall::MMAP,flags & (MAP_PRIVATE|MAP_SHARED), length, protection)));
+        InvokeForeground(Syscall::MMAP, flags & (MAP_PRIVATE | MAP_SHARED), length, protection)));
 }
 
 /**
- * @brief Updates anonymous page permissions without losing page contents.
+ * @brief Keeps the covered pages resident until unlock, unmap or image replacement.
+ * @param address First user byte of the range.
+ * @param length Range length in bytes.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int mlock(const void* address, size_t length) noexcept {
+    return Result(
+        InvokeForeground(Syscall::MLOCK, reinterpret_cast<uintptr_t>(address), length, 0));
+}
+
+/**
+ * @brief Releases the residency guarantee on each page touched by the range.
+ * @param address First user byte of the range.
+ * @param length Range length in bytes.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int munlock(const void* address, size_t length) noexcept {
+    return Result(
+        InvokeForeground(Syscall::MUNLOCK, reinterpret_cast<uintptr_t>(address), length, 0));
+}
+
+/**
+ * @brief Synchronizes shared pages and checks for locks before cache invalidation.
+ * @param address Page-aligned beginning of the mapping.
+ * @param length Number of bytes, rounded up to include the final page.
+ * @param flags MS_SYNC or MS_ASYNC, optionally combined with MS_INVALIDATE.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int msync(void* address, size_t length, int flags) noexcept {
+    return Result(
+        InvokeForeground(Syscall::MSYNC, reinterpret_cast<uintptr_t>(address), length, flags));
+}
+
+/**
+ * @brief Updates mapped page permissions without losing page contents.
  * @param address Page-aligned base.
  * @param length Positive span in bytes.
  * @param protection Requested data permissions.

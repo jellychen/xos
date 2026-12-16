@@ -32,6 +32,21 @@ enum class WindowFrameAction {
      * @brief Ask the window manager to raise this window once.
      */
     BRING_TO_TOP,
+
+    /**
+     * @brief Reveal the window and request focus after an explicit user action.
+     */
+    ACTIVATE,
+
+    /**
+     * @brief Withdraw a window while keeping its session alive.
+     */
+    HIDE,
+
+    /**
+     * @brief Switch between maximized and restored geometry using native state.
+     */
+    TOGGLE_MAXIMIZE,
 };
 
 }

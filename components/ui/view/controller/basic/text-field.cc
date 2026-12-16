@@ -9,7 +9,7 @@
 #include "text-block-layout.h"
 #include "text-word-navigation.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "view/container/menu-window.h"
+#include "view/interaction/menu-window.h"
 #endif
 #include "attr/attributes.h"
 #include "renderer/text/text-layout.h"

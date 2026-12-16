@@ -1,6 +1,6 @@
 # MiniOS 与基准内核的 AArch64 对比记录
 
-共 56 项内核负载，单核、四核和八核合计 168 组对照，其中 36 组达到 3 倍。未达标 132 组。按未舍入的中位数计算，有 152/168 组的 MiniOS 耗时低于基准内核。验收脚本返回 1，make 将任务标为失败。
+本轮 AArch64 共验证 60 项内核负载，单核、四核和八核合计 180 组。MiniOS 耗时较短的有 159 组，达到 3 倍的有 45 组，另有 135 组未达标。验收脚本返回 1。详见[映射截断与锁页](#映射截断与锁页)。
 
 ## 复测
 
@@ -9,6 +9,163 @@
 ```sh
 make -C components/minios performance-check REFERENCE_IMAGE=/path/to/Image PERF_CPUS="1 4 8"
 ```
+
+## 映射截断与锁页
+
+2026-12-15 的[原始数据](mapping-samples.txt)包括修正前的失败、首次压力测试和复跑、模块与 SDK 检查、启动包摘要、两次性能验收的所有样本和未达标项。ARM32 使用 QEMU 11.1.4，其余目标使用 10.2.0。单个目标的内核和系统卷最大合计 2,372,640 字节。全裁剪 AArch64 为 1,495,936 字节的内核和 24 字节的空系统卷。
+
+### 复测映射
+
+在 components/minios 目录使用默认完整配置。索引来自 [Issue 8 函数表](https://pubs.opengroup.org/onlinepubs/9799919799/idx/functions.html)。将 xmake.config.lua 复制两份，只在第一份中关闭 io.named_memory，在第二份中关闭所有分组的 enabled，分别用于最后两条命令。严格接口检查和 3 倍性能验收仍返回失败。
+
+```sh
+python3 ../../benchmark/minios/thread-life.py --program truncate --repeat 20
+python3 ../../benchmark/minios/thread-life.py mipsel --program truncate --cores 8 --repeat 100
+python3 ../../benchmark/minios/thread-life.py --program residency --repeat 20
+python3 ../../benchmark/minios/thread-life.py --program named --repeat 20
+python3 ../../benchmark/minios/thread-life.py --program shared --repeat 20
+python3 ../../benchmark/minios/thread-life.py --repeat 3
+python3 ../../benchmark/minios/smoke.py --timeout 30 --smp-scan 257
+python3 ../../benchmark/minios/posix-conformance.py
+python3 ../../benchmark/minios/module-check.py
+python3 ../../benchmark/minios/bundle-check.py
+python3 ../../benchmark/minios/sdk-parity.py --check-network --check-named-memory --index /path/to/functions.html --group-missing --strict --require-index
+make performance-check REFERENCE_IMAGE=/path/to/Image PERF_CPUS="1 4 8"
+MODULE_CONFIG=/path/to/no-named.lua python3 ../../benchmark/minios/thread-life.py --program residency --repeat 2
+MODULE_CONFIG=/path/to/group-tiny.lua python3 ../../benchmark/minios/thread-life.py --program residency --repeat 2
+```
+
+[截断程序](thread-truncate.cc)在修正前的 x64 和 AArch64 均以 74 退出，子进程对失效映射的访问没有按预期终止。修正后每轮通过六次子进程访问检查默认信号，并在两个线程间交替截断和恢复八次。[锁页程序](thread-residency.cc)核对范围、权限、重复锁、派生、锁冲突、解除、空洞与回滚。更多边界见 [POSIX-GAPS.md](../../components/minios/POSIX-GAPS.md#映射截断与锁页)。
+
+首轮截断专项与其他构建及回归同时运行，通过 439/440 次。MIPSel 八核第 19 次由前台看门狗返回 124，串口往返 56.3485 ms。保持 50 个运行时间片的限制，单独追加 100 次全部通过，再跑全部 22 种配置通过 440/440 次。尚不能确定超时原因。锁页、匿名共享和具名共享专项分别通过 440/440 次，16 个程序的三轮回归通过 1056/1056 次。单独关闭具名共享与关闭所有分组后，锁页专项各通过 44/44 次。八架构完整回归及启动包通过，另测 AArch64 四核 48 线程和 257 核执行用户程序。
+
+下表为 8 MiB 下每种配置 20 次串口往返的中位数，单位微秒，包括程序加载、校验与回收。截断采用独立重跑，锁页采用首次运行。两者运行时的宿主负载不同。
+
+| 目标 | 核数 | 截断 | 锁页 |
+|---|---:|---:|---:|
+| armv6 | 1 | 2703.2 | 2792.2 |
+| armv7 | 1 | 2921.2 | 2601.9 |
+| armv7 | 4 | 4101.7 | 3626.4 |
+| armv7 | 8 | 5682.8 | 2760.1 |
+| armv7-thumb | 1 | 2776.6 | 3260.1 |
+| armv7-thumb | 4 | 4131.9 | 1834.5 |
+| armv7-thumb | 8 | 5702.6 | 3951.4 |
+| arm64 | 1 | 4267.8 | 2571.8 |
+| arm64 | 4 | 6453.7 | 10314.6 |
+| arm64 | 8 | 8736.2 | 14132.7 |
+| x86 | 1 | 3721.3 | 4746.0 |
+| x86 | 4 | 7944.0 | 7038.5 |
+| x86 | 8 | 9946.1 | 8416.0 |
+| x64 | 1 | 4588.3 | 1493.0 |
+| x64 | 4 | 7118.3 | 2029.3 |
+| x64 | 8 | 9022.7 | 3116.7 |
+| mips | 1 | 4848.4 | 1592.9 |
+| mips | 4 | 4367.2 | 4044.3 |
+| mips | 8 | 4434.7 | 5447.6 |
+| mipsel | 1 | 2980.9 | 3500.9 |
+| mipsel | 4 | 4417.1 | 6366.1 |
+| mipsel | 8 | 4409.1 | 1678.7 |
+
+[写回程序](mapping-writeback.cc)在 AArch64 上以空的 1 MiB 虚拟磁盘启动，检查锁冲突后发起异步请求并一直运行用户代码。宿主从收到提交前串口标记至观察到共享数据，单核与四核分别为 14.60、13.21 ms，另一次独立运行分别为 24.40、16.87 ms。两次均未观察到私有标记，重启后读回共享数据。计时包括轮询和磁盘 I/O，不能作为系统调用时延。另七个目标没有等效写回对照。
+
+### 映射性能
+
+[共用程序](resource-cycle.cc)在同一静态 musl ELF 中运行。截断负载使用已取消链接的普通文件，在共享和私有视图写入不同值，缩短、恢复、检查零值、写隔离和 pread 结果。两项分别由当前进程和子进程操作。锁冲突负载验证带 MS_INVALIDATE 的异步请求遇到锁时返回 EBUSY，解锁后成功。普通文件结果不代表具名共享对象或磁盘写回性能。
+
+最终对照使用 QEMU 10.2.0、Zig 0.17.0 和 Alpine 6.12.115-0-virt。先在单核 8 MiB 执行 MiniOS 功能验证，再使用 128 MiB、Cortex-A53、GICv3，对每种核数交替启动各五次。倍率为参考内核中位耗时除以 MiniOS 中位耗时。单核 TCG 使用单线程，多核使用多线程。纯用户态分配器不计入内核验收。早期截断版本使用另一份 ELF，40/177 组达标，仅保留为独立测试记录。
+
+| 负载 | 单核 | 四核 | 八核 |
+|---|---:|---:|---:|
+| truncate-refault | 5.13 倍 | 3.43 倍 | 3.03 倍 |
+| truncate-fork | 4.15 倍 | 2.85 倍 | 2.43 倍 |
+| msync-lock-conflict | 3.17 倍 | 3.21 倍 | 3.90 倍 |
+| mlock-pair | 7.49 倍 | 6.57 倍 | 6.77 倍 |
+| shared-page-fork | 3.42 倍 | 2.41 倍 | 2.34 倍 |
+| msync-shared-page | 2.45 倍 | 2.38 倍 | 2.32 倍 |
+| msync-store | 2.05 倍 | 1.93 倍 | 2.13 倍 |
+| msync-resident-16 | 2.21 倍 | 2.33 倍 | 2.32 倍 |
+| pageout-read-8 | 0.42 倍 | 0.08 倍 | 0.23 倍 |
+
+单核、四核、八核分别有 54、51、54 项耗时更短，其中达到 3 倍的分别有 17、13、15 项。60 项共计 180 组，45 组达到目标，135 组未达到，验收失败。页回收后读取、线程分离及取消清理在三种配置下都慢于参考内核。其他架构和真实硬件尚无同程序对照。
+
+## 跨进程共享内存
+
+2026-12-15 的[原始样本与镜像摘要](shared-memory-samples.txt)保留两次 AArch64 五轮对照、各负载中位数、未达 3 倍的名称、八架构原生用例和 SDK 检查。以下数字采用最终构建。初次对照在具名对象和只读映射错误码调整之前运行，达到 3 倍的有 37/171 组。两次对照使用相同静态程序和参考启动镜像。
+
+### 复测共享内存
+
+在 components/minios 目录运行以下命令。默认完整配置启用 `io.named_memory` 和网络组。索引文件取自 [Issue 8 函数表](https://pubs.opengroup.org/onlinepubs/9799919799/idx/functions.html)，摘要见 [POSIX-GAPS.md](../../components/minios/POSIX-GAPS.md#标准索引核对)。
+
+```sh
+python3 ../../benchmark/minios/thread-life.py --program shared --repeat 20
+python3 ../../benchmark/minios/thread-life.py --program named --repeat 20
+python3 ../../benchmark/minios/thread-life.py --repeat 3
+python3 ../../benchmark/minios/posix-conformance.py
+python3 ../../benchmark/minios/module-check.py
+python3 ../../benchmark/minios/sdk-parity.py --check-network --check-named-memory --index /path/to/functions.html --group-missing --strict --require-index
+make performance-check REFERENCE_IMAGE=/path/to/Image PERF_CPUS="1 4 8"
+```
+
+[匿名共享](thread-shared.cc)每轮三次派生，每次 16 轮双向通知，检查共享页写入、不同进程的保护属性、跨进程读写锁、屏障、超时后持锁、部分解除与页复用。[具名对象](thread-named.cc)每轮检查描述符耗尽、独占创建、跨页读写、只读升级拒绝、缩短及扩展，再执行三次异址重开、信号量同步与同名重建。七个前台目标额外强制扩展至 16 MiB，验证失败后旧长度、旧数据和后续小额分配。
+
+八个架构共 22 种 8 MiB 配置。两项各通过 440/440 次，整套 14 个线程与进程用例共通过 924/924 次。单独关闭 named_memory 后匿名共享再通过 44/44 次。下表是每个配置 20 次串口往返的中位数，单位微秒，包含装载、执行和退出。构建及其他验证可能并行，仅用于观察各目标的原生路径。
+
+| 目标 | 核数 | 匿名共享 | 具名对象 |
+|---|---:|---:|---:|
+| armv6 | 1 | 4862.40 | 3645.46 |
+| armv7 | 1 | 5307.35 | 4415.83 |
+| armv7 | 4 | 6965.85 | 5767.75 |
+| armv7 | 8 | 8909.79 | 6977.71 |
+| armv7-thumb | 1 | 5211.94 | 4506.52 |
+| armv7-thumb | 4 | 6878.40 | 5337.33 |
+| armv7-thumb | 8 | 8644.71 | 6645.77 |
+| arm64 | 1 | 7086.79 | 8459.04 |
+| arm64 | 4 | 11805.23 | 10628.90 |
+| arm64 | 8 | 14910.25 | 13427.98 |
+| x86 | 1 | 5403.50 | 4652.88 |
+| x86 | 4 | 7119.06 | 5906.33 |
+| x86 | 8 | 9274.17 | 7116.31 |
+| x64 | 1 | 4012.35 | 3092.48 |
+| x64 | 4 | 5677.58 | 4337.17 |
+| x64 | 8 | 7460.48 | 5591.96 |
+| mips | 1 | 4692.02 | 3747.79 |
+| mips | 4 | 4608.92 | 3918.46 |
+| mips | 8 | 4775.88 | 3983.42 |
+| mipsel | 1 | 4573.00 | 3891.56 |
+| mipsel | 4 | 4710.65 | 4011.08 |
+| mipsel | 8 | 4752.31 | 4251.56 |
+
+AArch64 的 [IPC 原生用例](ipc.cc)计时五次，每次创建和映射对象、关闭并删除名字、同名重建、检查旧数据并释放两个视图。单核和四核中位数为 71,008 和 86,992 ns。此项由原生 SDK 调用内核专用具名接口，参考程序没有对等的具名对象挂载环境，不计入倍率。
+
+### 回归环境
+
+上表的 22 种配置使用 QEMU 10.2.0。ARMv6 的独立数据页执行保护用例在该版本返回 5，预期 139。保留 VersatilePB、ARM1136 和测试程序，切换到 QEMU 11.1.4 后返回 139。该版本额外执行的两项共享内存用例各通过 20 次，未混入上表。使用 11.1.4 的 qemu-system-arm 和 10.2.0 的其余模拟器运行以下回归，八架构全部通过。相同组合下再跑 14 个线程与进程用例，924/924 次通过。网络回归需允许本机回环套接字。工具版本、返回状态和启动包摘要见[原始记录](shared-memory-samples.txt)。
+
+```sh
+python3 ../../benchmark/minios/smoke.py --timeout 25 --smp-scan 257
+python3 ../../benchmark/minios/smoke.py --timeout 25 --smp-scan 257 --network arm64
+```
+
+分别复制 xmake.config.lua，将 io 分组的 named_memory 设为 false，或将九个分组的 enabled 全设为 false。以下两项各通过 44/44 次。全裁剪的 AArch64 起初因缺少 Shell 无法进入测试。修正脚本后，临时测试镜像借用空闲的 /bin/sh 入口直接装载原匿名共享程序，检查与完整构建相同的退出状态。启动包保持原配置。
+
+```sh
+MODULE_CONFIG=/path/to/no-named.lua python3 ../../benchmark/minios/thread-life.py --program shared --repeat 2
+MODULE_CONFIG=/path/to/group-tiny.lua python3 ../../benchmark/minios/thread-life.py --program shared --repeat 2
+```
+
+### 共享匿名页同程序对照
+
+[共享负载](resource-cycle.cc)的 `shared-page-fork` 创建 4096 字节匿名共享页，在父进程持有共享互斥锁时派生子进程。父进程发布 21 并等待条件通知，子进程在锁内读取后翻倍并通知。父进程检查 42、退出状态、对象销毁和解除映射。每批四次。相同静态 musl ELF 先在 MiniOS 单核 8 MiB 验证，再以 128 MiB、Cortex-A53、GICv3 在两侧交替启动各五轮。单核 TCG 使用单线程，多核使用多线程。两侧使用同一份用户库，不能据此推断原生 pthread 实现的倍率。
+
+| 核数 | 参考中位数 ns/op | MiniOS 中位数 ns/op | 共享页派生倍率 | 57 项中耗时更短 | 57 项中达到 3 倍 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 798,748 | 224,000 | 3.57× | 52 | 16 |
+| 4 | 926,500 | 313,752 | 2.95× | 50 | 12 |
+| 8 | 1,138,500 | 392,748 | 2.90× | 50 | 13 |
+
+按未舍入的中位数判断，四核和八核的共享页派生未达到 3 倍。共 130/171 组内核负载未达标。静态程序的 malloc-free-64 使用自带分配器，排除在 57 项内核负载之外。复测严格接口检查和内核性能检查均返回失败。
+
+本次使用 QEMU 10.2.0、Zig 0.17.0、[Alpine v3.22 AArch64 虚拟机启动镜像](https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/vmlinuz-virt)中解出的 6.12.115-0-virt 内核。压缩镜像 SHA256 为 `ebf299aa6829b15166008db24b076ac0a8b3e778c72ed66be488742aaf05d741`，解压后的 Image 为 `ee66670649107e2efe319a436c9b9caf84b093d471f73577d54292e5c081b80b`，静态 ELF 为 `d7f08f6cc900b65d722acee8837dbf1b0a9c4f7b1c50a7361cdec48777289320`。上轮参考镜像临时目录已清空，旧数据仅作历史记录。不可由不同镜像的数字推算本次优化幅度，亦不可推断实机或其他架构的整体性能。
 
 ## 私有映射与用户堆
 

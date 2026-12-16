@@ -1,0 +1,31 @@
+Release, macOS arm64, --strata_unsafe_bench=n
+
+[  7%]: strata_create/default .. passed 0.660s
+[ 15%]: strata_database/default  passed 0.637s
+[ 23%]: strata_dev/default ..... passed 0.511s
+[ 30%]: strata_grouped/default . passed 2.107s
+[ 38%]: strata_log/default ..... passed 1.208s
+[ 46%]: strata_macos/default ... passed 0.541s
+[ 53%]: strata_mapping/default . passed 1.011s
+[ 61%]: strata_recovery/default  passed 61.237s
+[ 69%]: strata_restore/default . passed 1.918s
+[ 76%]: strata_slices/default .. passed 2.425s
+[ 84%]: strata_tests/default ... passed 13.136s
+[ 92%]: strata_versions/default  passed 13.379s
+[100%]: strata_wal/default ..... passed 1.944s
+
+100% tests passed, 0 test(s) failed out of 13, spent 100.717s
+LOG grouped passed
+LOG tests passed
+
+Apple Clang 21, C++ ASan + UBSan, --mimalloc=n, detect_leaks=0
+sqlite grouped passed
+log grouped passed
+
+--strata_cache=n --strata_perf=n
+SQLite grouped passed
+LOG grouped passed
+
+--strata_cache=n --strata_perf=n --strata_history=n --strata_compression=n --strata_deduplication=n
+SQLite grouped passed
+LOG grouped passed

@@ -81,9 +81,9 @@ javac --release 8 -cp "$android_jar" -d "$stage/classes" "$fixture/SdkProbe.java
 jar cf "$stage/classes.jar" -C "$stage/classes" .
 "$tools/d8" --min-api 21 --lib "$android_jar" --output "$stage/content" "$stage/classes.jar"
 "$tools/aapt" package -f -M "$stage/AndroidManifest.xml" -I "$android_jar" -F "$stage/unsigned.apk"
-cp "$installed/lib/libplatform_backend.so" "$runtime/libc++_shared.so" "$native/"
+cp "$installed/lib/libplatform.so" "$runtime/libc++_shared.so" "$native/"
 "$compiler" -std=c++20 -O2 -fPIC -shared -DNXR_PLATFORM_SDK_ANDROID_TEST \
-    -I"$installed/include" "$fixture/main.cc" -L"$native" -lplatform_backend \
+    -I"$installed/include" "$fixture/main.cc" -L"$native" -lplatform \
     -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$native/libsdk_probe.so"
 (cd "$stage/content" && zip -q -0 -r "$stage/unsigned.apk" classes.dex lib)
 "$tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"

@@ -1,4 +1,8 @@
-target("interpreter_binding")
+if os.projectdir() == os.scriptdir() then
+    set_project("interpreter-binding")
+end
+
+target("interpreter-binding")
     set_kind("static")
     add_deps("interpreter", {public = true})
     add_headerfiles("(system-support.h)", "(interpreter-binding.h)",

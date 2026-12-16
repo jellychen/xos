@@ -1,0 +1,1136 @@
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -144,7 +144,7 @@
+         const auto frame = engine.frames_.Find(hint.frame_, hint.stored_);
+         if (!frame.empty()) {
+             const auto error = engine.codec_.Decode(
+-                frame, {static_cast<unsigned char*>(output), hint.size_}, engine.options_);
++                frame, {static_cast<unsigned char*>(output), hint.size_}, engine.options_.zstd_);
+             if (error) {
+                 return engine.db_.Fail(error);
+             }
+@@ -194,7 +194,9 @@
+             const auto  length = static_cast<std::size_t>(entry.head_.size_);
+             if (count >= length) {
+                 const auto error = engine.codec_.Decode(
+-                    entry.bytes_, {static_cast<unsigned char*>(output), length}, engine.options_);
++                    entry.bytes_,
++                    {static_cast<unsigned char*>(output), length},
++                    engine.options_.zstd_);
+                 if (error) {
+                     return engine.db_.Fail(error);
+                 }
+@@ -224,7 +226,7 @@
+             std::memcpy(output, data.data(), location.size_);
+         } else {
+ #ifndef STRATA_NO_COMPRESSION
+-            const auto error = engine.codec_.Decode(data, destination, engine.options_);
++            const auto error = engine.codec_.Decode(data, destination, engine.options_.zstd_);
+             if (error) {
+                 return engine.db_.Fail(error);
+             }
+--- a/components/strata/fs/options.h
++++ b/components/strata/fs/options.h
+@@ -312,18 +312,6 @@
+      * @details Write preference for this session. Readers accept either representation.
+      */
+     bool seekable_compression_ = true;
+-
+-    /**
+-     * @brief Allow large independent Zstandard frames to share the host CPU pool.
+-     * @details Session-only. Hosts without parallel dispatch use the serial codec.
+-     */
+-    bool parallel_frames_ = true;
+-
+-    /**
+-     * @brief Use a 1 KiB codec probe for larger payloads and compress shorter ones once.
+-     * @details Session-only. Disable to select the legacy byte-frequency sampler.
+-     */
+-    bool prefix_probe_ = true;
+ };
+ 
+ }
+--- a/components/strata/fs/page-codec.cc
++++ b/components/strata/fs/page-codec.cc
+@@ -5,14 +5,10 @@
+ 
+ #include "page-codec.h"
+ 
+-#include "../platform/parallel.h"
+-#include "byte-scan.h"
+ #include "io-cost.h"
+ 
+ #include <algorithm>
+ #include <cerrno>
+-#include <cstring>
+-#include <new>
+ 
+ #ifndef STRATA_NO_COMPRESSION
+ #include <zlib.h>
+@@ -28,60 +24,34 @@
+  */
+ PageCodec::~PageCodec() {
+ #ifdef STRATA_HAS_ZSTD
+-    for (auto* encoder : encoders_) {
+-        ZSTD_freeCCtx(encoder);
+-    }
+-    for (auto* decoder : decoders_) {
+-        ZSTD_freeDCtx(decoder);
+-    }
+-    delete[] slots_;
++    ZSTD_freeCCtx(encoder_);
++    ZSTD_freeDCtx(decoder_);
+ #endif
+ }
+ 
+ #ifndef STRATA_NO_COMPRESSION
+-namespace {
+-
+-/**
+- * @brief Probe only the first KiB and require strictly more than 1/32 savings.
+- */
+-constexpr std::size_t kProbeBytes = 1024;
+-constexpr std::size_t kProbeLimit = kProbeBytes - kProbeBytes / 32;
+-
+-}
+-
+ /**
+  * @brief Encode one page with a reusable destination and no cross-page dictionary.
+- * @param input Nonempty source with its implicit zero suffix already removed.
+- * @param output Reusable buffer. An empty result selects the original payload.
++ * @param input Nonempty source already sampled for compressibility.
++ * @param output Scratch buffer retaining its capacity between calls.
+  * @param options Effective volume compression settings.
+  * @return Zero on success or a positive errno.
+  */
+ int PageCodec::Encode(ByteView input, Bytes& output, const Options& options) {
+     STRATA_IO_STAGE(PACK);
+ 
+-    /*
+-     * Empty on success is the raw-storage sentinel for both page and
+-     * writeback callers. Never carry a previous candidate across a refusal.
+-     */
+-    output.clear();
+-    if (!options.compression_ || input.empty() ||
+-        (!options.prefix_probe_ && !TryCompression(input))) {
+-        return 0;
+-    }
+-    const bool probe = options.prefix_probe_ && input.size() > kProbeBytes;
+-
+ #ifdef STRATA_HAS_ZSTD
+     if (options.zstd_) {
+-        if (!encoders_.front()) {
+-            encoders_.front() = ZSTD_createCCtx();
+-            if (!encoders_.front()) {
++        if (!encoder_) {
++            encoder_ = ZSTD_createCCtx();
++            if (!encoder_) {
+                 return ENOMEM;
+             }
+         }
+         const auto compress = [&](Bytes& buffer, int level) {
+             buffer.resize(ZSTD_compressBound(input.size()));
+             const auto size = ZSTD_compressCCtx(
+-                encoders_.front(), buffer.data(), buffer.size(), input.data(), input.size(), level);
++                encoder_, buffer.data(), buffer.size(), input.data(), input.size(), level);
+             if (ZSTD_isError(size)) {
+                 return false;
+             }
+@@ -104,31 +74,8 @@
+          * Large changes in ratio or codec policy force a whole-page
+          * measurement. A sampled preference expires after seven followers.
+          */
+-        const bool trial = seekable && !sample && followers_;
+-        const int  level = adaptive && !sample ? level_ : options.compression_;
+-
+-        /*
+-         * Probe at the level of the first candidate. Refused pages leave
+-         * the adaptive sampling counters and the output buffer untouched.
+-         */
+-        if (probe) {
+-            unsigned char prefix[ZSTD_COMPRESSBOUND(kProbeBytes)];
+-            const auto    size = ZSTD_compressCCtx(
+-                encoders_.front(),
+-                prefix,
+-                sizeof(prefix),
+-                input.data(),
+-                kProbeBytes,
+-                trial ? 1 : level);
+-            if (ZSTD_isError(size)) {
+-                return EIO;
+-            }
+-            if (size >= kProbeLimit) {
+-                return 0;
+-            }
+-        }
+-
+-        const bool encoded = trial && TryFrames(input, input.size() - 1, options.parallel_frames_);
++        const bool trial   = seekable && !sample && followers_;
++        const bool encoded = trial && TryFrames(input, input.size() - 1);
+         if (encoded) {
+             const auto ratio = probe_.size() * 256 / input.size();
+             if (ratio >= 64 && ratio + 32 >= frame_ratio_ && ratio <= frame_ratio_ + 32) {
+@@ -150,7 +97,7 @@
+             }
+             pending_ = 63;
+         } else {
+-            if (!compress(output, level)) {
++            if (!compress(output, adaptive ? level_ : options.compression_)) {
+                 return EIO;
+             }
+             if (adaptive) {
+@@ -164,36 +111,15 @@
+          */
+         if (seekable && output.size() >= input.size() / 4 && output.size() < input.size()) {
+             const auto limit = std::min(input.size() - 1, output.size() + output.size() / 64);
+-            if (trial ? encoded && probe_.size() <= limit
+-                      : TryFrames(input, limit, options.parallel_frames_)) {
++            if (trial ? encoded && probe_.size() <= limit : TryFrames(input, limit)) {
+                 frame_ratio_ = probe_.size() * 256 / input.size();
+                 output.swap(probe_);
+                 followers_ = 7;
+             }
+         }
+-        if (output.size() >= input.size()) {
+-            output.clear();
+-        }
+         return 0;
+     }
+ #endif
+-
+-    /*
+-     * Legacy volumes keep their DEFLATE format and use its own frame costs.
+-     */
+-    if (probe) {
+-        uLongf length = compressBound(kProbeBytes);
+-        output.resize(length);
+-        const auto status =
+-            compress2(output.data(), &length, input.data(), kProbeBytes, options.compression_);
+-        output.clear();
+-        if (status != Z_OK) {
+-            return status == Z_MEM_ERROR ? ENOMEM : EIO;
+-        }
+-        if (length >= kProbeLimit) {
+-            return 0;
+-        }
+-    }
+     uLongf length = compressBound(input.size());
+     output.resize(length);
+     const auto status =
+@@ -201,153 +127,33 @@
+     if (status != Z_OK) {
+         return status == Z_MEM_ERROR ? ENOMEM : EIO;
+     }
+-    output.resize(length < input.size() ? length : 0);
++    output.resize(length);
+     return 0;
+ }
+ 
+ #ifdef STRATA_HAS_ZSTD
+-namespace {
+-
+-/**
+- * @brief Reuse native contexts across joined batches, including partial allocation failures.
+- * @param contexts First entry is the existing serial context.
+- * @param create Native allocator returning null on failure.
+- * @return True when every lane has a private context.
+- */
+-template <typename Context, std::size_t Count>
+-bool Ready(std::array<Context*, Count>& contexts, Context* (*create)()) noexcept {
+-    for (std::size_t lane = 1; lane < Count; ++lane) {
+-        if (!contexts[lane]) {
+-            contexts[lane] = create();
+-            if (!contexts[lane]) {
+-                return false;
+-            }
+-        }
+-    }
+-    return true;
+-}
+-
+-}
+-
+-/**
+- * @brief Encode each frame independently, then concatenate in logical order.
+- * @param input A single page with at most eight frames.
+- * @param limit Strict budget for all stored bytes together.
+- * @return True when all lanes succeeded and the result fits.
+- */
+-bool PageCodec::PackFrames(ByteView input, std::size_t limit) {
+-    /*
+-     * Each slot fits the worst case even when a later frame is shorter.
+-     * Each lane exclusively owns one encoder and its strided set of slots.
+-     */
+-    constexpr auto                          kWidth  = SliceRecord::frame_bytes_;
+-    constexpr auto                          kStride = ZSTD_COMPRESSBOUND(kWidth);
+-    std::array<std::size_t, 65536 / kWidth> sizes{};
+-    const auto                              count  = (input.size() + kWidth - 1) / kWidth;
+-    auto                                    encode = [&](std::size_t lane) noexcept {
+-        for (auto i = lane; i < count; i += lanes_) {
+-            const auto pos = i * kWidth;
+-            sizes[i]       = ZSTD_compressCCtx(
+-                encoders_[lane],
+-                slots_ + i * kStride,
+-                kStride,
+-                input.data() + pos,
+-                std::min(kWidth, input.size() - pos),
+-                1);
+-        }
+-    };
+-    Platform::ParallelApply(lanes_, encode);
+-
+-    /*
+-     * The join makes every size visible. Check the whole budget before
+-     * copying any bytes into the caller-visible candidate.
+-     */
+-    std::size_t total = 0;
+-    for (std::size_t i = 0; i < count; ++i) {
+-        if (ZSTD_isError(sizes[i]) || sizes[i] > limit - total) {
+-            return false;
+-        }
+-        total += sizes[i];
+-    }
+-    probe_.resize(total);
+-    auto* out = probe_.data();
+-    for (std::size_t i = 0; i < count; ++i) {
+-        std::memcpy(out, slots_ + i * kStride, sizes[i]);
+-        out += sizes[i];
+-    }
+-    return true;
+-}
+-
+-/**
+- * @brief Verify the exact output length of every independent frame after joining.
+- * @param input Indexed page bytes, disjoint from the destination.
+- * @param output Complete unverified plaintext page.
+- * @param frames Validated byte ends in input, including any partial final frame.
+- * @return Zero or EIO. The caller still verifies the content fingerprint.
+- */
+-int PageCodec::UnpackFrames(
+-    ByteView                 input,
+-    std::span<unsigned char> output,
+-    const SliceRecord&       frames) noexcept {
+-    /*
+-     * Keep one result per lane. A failed lane cannot cancel other jobs or
+-     * release their borrowed spans before the synchronous join.
+-     */
+-    constexpr auto           kWidth = SliceRecord::frame_bytes_;
+-    std::array<bool, lanes_> valid{};
+-    auto                     decode = [&](std::size_t lane) noexcept {
+-        for (auto i = lane; i * kWidth < output.size(); i += lanes_) {
+-            const auto start  = i ? frames.ends_[i - 1] : 0;
+-            const auto size   = frames.ends_[i] - start;
+-            const auto pos    = i * kWidth;
+-            const auto length = std::min(kWidth, output.size() - pos);
+-            if (ZSTD_decompressDCtx(
+-                    decoders_[lane], output.data() + pos, length, input.data() + start, size) !=
+-                length) {
+-                return;
+-            }
+-        }
+-        valid[lane] = true;
+-    };
+-    Platform::ParallelApply(lanes_, decode);
+-    return std::all_of(valid.begin(), valid.end(), [](bool value) { return value; }) ? 0 : EIO;
+-}
+-
+ /**
+  * @brief Encode a bounded sequence of independent frames in the reusable trial buffer.
+  * @param input Page prefix between 16 KiB and 64 KiB, without a dictionary.
+  * @param limit Maximum candidate size in bytes, strictly below the raw length.
+- * @param parallel Enable independent lanes for pages large enough to fill them.
+  * @return True when the complete sequence fits. Ignore the trial buffer on failure.
+  */
+-bool PageCodec::TryFrames(ByteView input, std::size_t limit, bool parallel) {
++bool PageCodec::TryFrames(ByteView input, std::size_t limit) {
+     constexpr auto kWidth = SliceRecord::frame_bytes_;
+-    if (Platform::kParallelApply && parallel && input.size() >= lanes_ * kWidth) {
+-        if (!slots_) {
+-            slots_ = new (std::nothrow) unsigned char[65536 / kWidth * ZSTD_COMPRESSBOUND(kWidth)];
+-        }
+-        if (slots_ && Ready(encoders_, ZSTD_createCCtx)) {
+-            return PackFrames(input, limit);
+-        }
+-    }
+-
+-    /*
+-     * Give every serial frame the same output allowance as its parallel slot.
+-     * Zstandard may need temporary room beyond its final frame length. Enforce
+-     * the page limit only after the codec reports that length.
+-     */
+-    constexpr auto kStride = ZSTD_COMPRESSBOUND(kWidth);
+-    probe_.resize(limit + kStride);
++    probe_.resize(limit);
+     std::size_t used = 0;
+     for (std::size_t pos = 0; pos < input.size(); pos += kWidth) {
++        if (used == probe_.size()) {
++            return false;
++        }
+         const auto size = ZSTD_compressCCtx(
+-            encoders_.front(),
++            encoder_,
+             probe_.data() + used,
+-            kStride,
++            probe_.size() - used,
+             input.data() + pos,
+             std::min(kWidth, input.size() - pos),
+             1);
+-        if (ZSTD_isError(size) || size > limit - used) {
++        if (ZSTD_isError(size)) {
+             return false;
+         }
+         used += size;
+@@ -390,47 +196,22 @@
+  * @brief Limit decoding to a checked page size before the caller verifies its fingerprint.
+  * @param input Stored bytes of a single page.
+  * @param output Exact size established by the metadata reader.
+- * @param options Root codec and session policy for independent frames.
+- * @param slices Optional candidate index, publishable only after the caller verifies the page.
++ * @param zstd True only for an M4 root using independent Zstandard frames.
+  * @return Zero on complete decoding, otherwise a positive errno.
+  */
+-int PageCodec::Decode(
+-    ByteView                 input,
+-    std::span<unsigned char> output,
+-    const Options&           options,
+-    SliceRecord*             slices) {
++int PageCodec::Decode(ByteView input, std::span<unsigned char> output, bool zstd) {
+     STRATA_IO_STAGE(UNPACK);
+ 
+-    if (slices) {
+-        slices->ends_.front() = 0;
+-    }
+-
+-    if (options.zstd_) {
+-#ifdef STRATA_HAS_ZSTD
+-        if (!decoders_.front()) {
+-            decoders_.front() = ZSTD_createDCtx();
+-            if (!decoders_.front()) {
++    if (zstd) {
++#ifdef STRATA_HAS_ZSTD
++        if (!decoder_) {
++            decoder_ = ZSTD_createDCtx();
++            if (!decoder_) {
+                 return ENOMEM;
+             }
+         }
+-        /*
+-         * Scan the encoded boundaries once for both the range cache and the
+-         * decoder. An invalid index never bypasses normal whole-page decoding.
+-         */
+-        const bool parallel = Platform::kParallelApply && options.parallel_frames_ &&
+-                              output.size() >= lanes_ * SliceRecord::frame_bytes_;
+-        if ((parallel || slices) && output.size() <= 65536) {
+-            SliceRecord local;
+-            auto&       frames = slices ? *slices : local;
+-            frames.length_     = static_cast<std::uint32_t>(output.size());
+-            if (!IndexFrames(input, frames)) {
+-                frames.ends_.front() = 0;
+-            } else if (parallel && Ready(decoders_, ZSTD_createDCtx)) {
+-                return UnpackFrames(input, output, frames);
+-            }
+-        }
+-        const auto size = ZSTD_decompressDCtx(
+-            decoders_.front(), output.data(), output.size(), input.data(), input.size());
++        const auto size =
++            ZSTD_decompressDCtx(decoder_, output.data(), output.size(), input.data(), input.size());
+         return size == output.size() ? 0 : EIO;
+ #else
+         return ENOTSUP;
+--- a/components/strata/fs/page-codec.h
++++ b/components/strata/fs/page-codec.h
+@@ -10,7 +10,6 @@
+ #include "options.h"
+ #include "slice-record.h"
+ 
+-#include <array>
+ #include <span>
+ 
+ #ifdef STRATA_HAS_ZSTD
+@@ -53,7 +52,7 @@
+     /**
+      * @brief Try one page without retaining its source.
+      * @param input Uncompressed page.
+-     * @param output Reusable destination. Empty on success selects the original bytes.
++     * @param output Reusable compressed destination. The caller compares lengths.
+      * @param options Effective settings restored from the volume.
+      * @return Zero or a positive errno.
+      */
+@@ -63,15 +62,10 @@
+      * @brief Require exactly the declared uncompressed size.
+      * @param input Complete encoded page.
+      * @param output Bounded destination of the exact expected size.
+-     * @param options Root codec and session scheduling policy.
+-     * @param slices Optional unpublished page record. A zero first end means no frame index.
++     * @param zstd Select the codec from the validated root.
+      * @return Zero or a positive errno.
+      */
+-    [[nodiscard]] int Decode(
+-        ByteView                 input,
+-        std::span<unsigned char> output,
+-        const Options&           options,
+-        SliceRecord*             slices = nullptr);
++    [[nodiscard]] int Decode(ByteView input, std::span<unsigned char> output, bool zstd);
+ 
+ #ifdef STRATA_HAS_ZSTD
+     /**
+@@ -88,24 +82,10 @@
+ 
+ #ifdef STRATA_HAS_ZSTD
+     /**
+-     * @brief Maximum concurrent jobs on a page. Each lane processes up to two frames.
++     * @brief Lazily owned independent workspaces for writing and verifying pages.
+      */
+-    static constexpr std::size_t lanes_ = 4;
+-
+-    /**
+-     * @brief Lazily owned encoders. The first also handles serial calls under the engine lock.
+-     */
+-    std::array<ZSTD_CCtx_s*, lanes_> encoders_{};
+-
+-    /**
+-     * @brief Per-lane decoders with the first reserved for ordinary calls between batches.
+-     */
+-    std::array<ZSTD_DCtx_s*, lanes_> decoders_{};
+-
+-    /**
+-     * @brief Disjoint candidate slots allocated only on the first parallel write.
+-     */
+-    unsigned char* slots_ = nullptr;
++    ZSTD_CCtx_s* encoder_ = nullptr;
++    ZSTD_DCtx_s* decoder_ = nullptr;
+ 
+     /**
+      * @brief Reusable sample and level choice for compressible pages under the volume lock.
+@@ -116,30 +96,9 @@
+      * @brief Attempt an independently decodable sequence in the trial buffer.
+      * @param input A 16 to 64 KiB prefix from a 64 KiB page.
+      * @param limit Maximum stored bytes.
+-     * @param parallel Whether the session allows concurrent frame trials.
+      * @return True if the sequence fits the limit.
+      */
+-    [[nodiscard]] bool TryFrames(ByteView input, std::size_t limit, bool parallel);
+-
+-    /**
+-     * @brief Join frame encoders and retain only complete candidates within budget.
+-     * @param input Independent source page.
+-     * @param limit Maximum candidate size.
+-     * @return True if the trial buffer holds the concatenated result.
+-     */
+-    [[nodiscard]] bool PackFrames(ByteView input, std::size_t limit);
+-
+-    /**
+-     * @brief Decode a checked frame sequence into disjoint ranges.
+-     * @param input Compressed bytes matching the validated index.
+-     * @param output Unpublished destination with the exact declared size.
+-     * @param frames Complete index built over input.
+-     * @return Zero after all frames decode or EIO on a size or decoder error.
+-     */
+-    [[nodiscard]] int UnpackFrames(
+-        ByteView                 input,
+-        std::span<unsigned char> output,
+-        const SliceRecord&       frames) noexcept;
++    [[nodiscard]] bool TryFrames(ByteView input, std::size_t limit);
+ 
+     /**
+      * @brief Remaining trials eligible for reuse, and sampled bytes per 256 raw bytes.
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -87,10 +87,13 @@
+         db.Fail(ENOTSUP);
+         return {};
+ #else
++#ifdef STRATA_HAS_ZSTD
++        checkpoint = checkpoint && engine.options_.zstd_ && PageCodec::IndexFrames(data, *slices);
++#else
++        checkpoint = false;
++#endif
+         Bytes     plain(size);
+-        const int error =
+-            engine.codec_.Decode(data, plain, engine.options_, checkpoint ? slices : nullptr);
+-        checkpoint = checkpoint && slices->ends_.front() != 0;
++        const int error = engine.codec_.Decode(data, plain, engine.options_.zstd_);
+         if (error) {
+             db.Fail(error);
+             return {};
+@@ -285,7 +288,7 @@
+         compressed.assign(frame.begin(), frame.end());
+     }
+ #ifndef STRATA_NO_COMPRESSION
+-    else if (engine.options_.compression_) {
++    else if (engine.options_.compression_ && TryCompression(bytes)) {
+         const int error = engine.codec_.Encode(bytes, compressed, engine.options_);
+         if (error) {
+             db.Fail(error);
+@@ -407,7 +410,7 @@
+                 Backing(db).Transfer(false, false, input.data(), hi - lo, entry.offset_ + lo))) {
+             return false;
+         }
+-        if (const auto error = engine.codec_.Decode(input, bytes, engine.options_)) {
++        if (const auto error = engine.codec_.Decode(input, bytes, true)) {
+             db.Fail(error);
+             return false;
+         }
+@@ -466,7 +469,6 @@
+  * @param engine Locked reader owning the codec and one page of scratch space.
+  * @param data Unpublished group containing encoded payloads at the beginning.
+  * @param starts Per-page relative input offsets followed by the total stored size.
+- * @param records Unpublished page indices receiving any independent frame boundaries.
+  * @param span Exact logical length of each page.
+  * @return False on any decoder error, leaving the speculative window unpublished.
+  */
+@@ -474,7 +476,6 @@
+     Engine&                                        engine,
+     unsigned char*                                 data,
+     const std::array<std::size_t, kPageGroup + 1>& starts,
+-    const std::array<SliceRecord*, kPageGroup>&    records,
+     std::size_t                                    span) {
+     /*
+      * Every stored length is at most one page. Expanding backward preserves
+@@ -494,11 +495,7 @@
+             engine.compressed_.assign(source, source + size);
+             source = engine.compressed_.data();
+         }
+-        if (engine.codec_.Decode(
+-                {source, size},
+-                {destination, span},
+-                engine.options_,
+-                span == 65536 ? records[i] : nullptr)) {
++        if (engine.codec_.Decode({source, size}, {destination, span}, engine.options_.zstd_)) {
+             return false;
+         }
+     }
+@@ -579,10 +576,11 @@
+         return nullptr;
+     }
+     /*
+-     * Collect frame boundaries while expanding the window in place. Never
++     * Inspect encoded boundaries before expanding the window in place. Never
+      * publish a candidate before all page fingerprints and patches agree.
+      */
+     std::array<SliceRecord*, kPageGroup> records{};
++    std::array<bool, kPageGroup>         indexed{};
+     for (std::size_t i = 0; i < records.size(); ++i) {
+         auto& record          = records[i];
+         record                = index.Slot(page + static_cast<Number>(i));
+@@ -591,10 +589,16 @@
+         const auto size       = starts[i + 1] - starts[i];
+         record->length_       = static_cast<std::uint32_t>(span);
+         record->stored_       = static_cast<std::uint32_t>(size);
++        indexed[i]            = size == static_cast<std::size_t>(span);
++#ifdef STRATA_HAS_ZSTD
++        if (!indexed[i] && span == 65536 && engine.options_.zstd_ && !depths[i]) {
++            indexed[i] = PageCodec::IndexFrames({data + starts[i], size}, *record);
++        }
++#endif
+     }
+ #ifndef STRATA_NO_COMPRESSION
+     const bool compressed = starts.back() != static_cast<std::size_t>(length);
+-    if (compressed && !ExpandGroup(engine, data, starts, records, static_cast<std::size_t>(span))) {
++    if (compressed && !ExpandGroup(engine, data, starts, static_cast<std::size_t>(span))) {
+         return nullptr;
+     }
+ #endif
+@@ -631,8 +635,7 @@
+         /*
+          * A base with additional edits cannot represent the visible page.
+          */
+-        const auto& record = *records[i];
+-        if (depths[i] || (record.stored_ != record.length_ && !record.ends_.front())) {
++        if (depths[i] || !indexed[i]) {
+             continue;
+         }
+         records[i]->epoch_  = epoch;
+--- a/components/strata/fs/pending.cc
++++ b/components/strata/fs/pending.cc
+@@ -35,7 +35,7 @@
+             page_.resize(size);
+         }
+         auto*      bytes = count == size ? output : page_.data();
+-        const auto error = codec_.Decode(file.image_, {bytes, size}, options_);
++        const auto error = codec_.Decode(file.image_, {bytes, size}, options_.zstd_);
+         if (error) {
+             return db_.Fail(error);
+         }
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -6,6 +6,7 @@
+ #include "engine.h"
+ 
+ #include "arena.h"
++#include "byte-scan.h"
+ #include "container.h"
+ #include "history.h"
+ #include "io.h"
+@@ -751,8 +752,8 @@
+             size >= 1024 && size <= 16384 &&
+             (file ? file->packed_ : group.files_.size() >= 16384)) {
+             const ByteView input(static_cast<const unsigned char*>(buffer), count);
+-            if (!codec_.Encode(input, compressed_, options_)) {
+-                pack = !compressed_.empty() && compressed_.size() <= count / 2;
++            if (TryCompression(input) && !codec_.Encode(input, compressed_, options_)) {
++                pack = compressed_.size() <= count / 2;
+             }
+         }
+ #endif
+--- a/benchmark/strata/compression.cc
++++ b/benchmark/strata/compression.cc
+@@ -6,13 +6,10 @@
+ #include "backend.h"
+ #include "workspace-fixture.h"
+ 
+-#include <components/strata/fs/byte-scan.h>
+ #include <components/strata/fs/dev-cxx.h>
+-#include <components/strata/fs/page-codec.h>
+ #include <components/strata/fs/profile.h>
+ 
+ #include <algorithm>
+-#include <array>
+ #include <chrono>
+ #include <cstdio>
+ #include <cstring>
+@@ -46,107 +43,6 @@
+ }
+ 
+ #define STRATA_CHECK(expr) Check((expr), __LINE__)
+-
+-#ifndef STRATA_NO_COMPRESSION
+-/**
+- * @brief Measure only encoding and decoding, with a full comparison outside the timer.
+- * @param pages Stable trimmed page spans in file order.
+- * @param trial One-based round number.
+- * @param mode Low bit selects parallelism, high bit selects prefix probing.
+- */
+-void MeasureCodec(std::span<const Detail::ByteView> pages, unsigned trial, unsigned mode) {
+-    constexpr std::array<const char*, 4> kControls = {"legacy", "histogram", "serial", "default"};
+-    Options                              options;
+-    options.parallel_frames_ = mode & 1;
+-    options.prefix_probe_    = mode & 2;
+-
+-    /*
+-     * All codec workspaces and destinations are reused across file boundaries.
+-     * Raw pages contribute their full size and no decoder time.
+-     */
+-    Detail::PageCodec codec;
+-    Bytes             output, plain;
+-    std::size_t       saved = 0, bytes = 0, count = 0;
+-    Seconds           pack{}, unpack{};
+-    for (const auto page : pages) {
+-        bytes += page.size();
+-        const auto start = Clock::now();
+-        const auto error = codec.Encode(page, output, options);
+-        pack += Clock::now() - start;
+-        STRATA_CHECK(!error);
+-        if (output.empty()) {
+-            continue;
+-        }
+-        STRATA_CHECK(output.size() < page.size());
+-        ++count;
+-        saved += page.size() - output.size();
+-
+-        plain.resize(page.size());
+-        const auto decode = Clock::now();
+-        const auto status = codec.Decode(output, plain, options);
+-        unpack += Clock::now() - decode;
+-        STRATA_CHECK(!status && std::equal(plain.begin(), plain.end(), page.begin()));
+-    }
+-
+-    std::printf(
+-        "%u,%s,%zu,%zu,%zu,%zu,%.6f,%.6f,pass\n",
+-        trial,
+-        kControls[mode],
+-        pages.size(),
+-        count,
+-        bytes,
+-        bytes - saved,
+-        pack.count() * 1000,
+-        unpack.count() * 1000);
+-    std::fflush(stdout);
+-}
+-
+-/**
+- * @brief Load one staged media category, then rotate four policies over identical bytes.
+- * @param root Flat corpus no larger than one GiB. The test never writes to this directory.
+- */
+-void CompareCodecs(const std::filesystem::path& root) {
+-    /*
+-     * Bound input memory and exclude directory scans, reads and zero trimming
+-     * from both timings. Each file starts a new logical page.
+-     */
+-    constexpr std::size_t              kLimit = 1U << 30;
+-    constexpr std::size_t              kPage  = 65536;
+-    std::vector<std::filesystem::path> paths;
+-    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+-        STRATA_CHECK(entry.is_regular_file() && !entry.is_symlink());
+-        paths.push_back(entry.path());
+-    }
+-    std::sort(paths.begin(), paths.end());
+-    std::vector<Bytes>            files(paths.size());
+-    std::vector<Detail::ByteView> pages;
+-    std::size_t                   total = 0;
+-    for (std::size_t i = 0; i < paths.size(); ++i) {
+-        const auto length = std::filesystem::file_size(paths[i]);
+-        STRATA_CHECK(length && length <= kLimit - total);
+-        total += length;
+-        auto& data = files[i];
+-        data.resize(length);
+-        std::ifstream stream(paths[i], std::ios::binary);
+-        STRATA_CHECK(stream.read(reinterpret_cast<char*>(data.data()), length).good());
+-        for (std::size_t pos = 0; pos < length; pos += kPage) {
+-            const auto page =
+-                Detail::ByteView(data).subspan(pos, std::min(kPage, data.size() - pos));
+-            if (const auto size = Detail::StoredPrefix(page)) {
+-                pages.push_back(page.first(size));
+-            }
+-        }
+-    }
+-
+-    STRATA_CHECK(!pages.empty());
+-    std::puts("trial,control,pages,encoded,input_bytes,stored_bytes,pack_ms,unpack_ms,verified");
+-    for (unsigned trial = 0; trial < 8; ++trial) {
+-        for (unsigned step = 0; step < 4; ++step) {
+-            MeasureCodec(pages, trial + 1, (step + trial) % 4);
+-        }
+-    }
+-}
+-#endif
+ 
+ /**
+  * @brief Regenerate the same unique pages for every codec level and for the reader.
+@@ -422,19 +318,11 @@
+ /**
+  * @brief Compare the shipping level with uncompressed storage and a higher level.
+  * @param argc Argument count including the executable.
+- * @param argv Use --codecs with a staged flat directory to isolate codec time.
+- * Other modes use --host with a new directory, --read-groups, --timed, or --file with a source and
++ * @param argv Use --host with a new directory, --read-groups, --timed, or --file with a source and
+  * a new directory to compare the complete published files with compression disabled and enabled.
+  * @return Zero after checking the complete contents of every sample.
+  */
+ int main(int argc, char** argv) {
+-#ifndef STRATA_NO_COMPRESSION
+-    if (argc == 3 && std::string_view(argv[1]) == "--codecs") {
+-        CompareCodecs(argv[2]);
+-        return 0;
+-    }
+-#endif
+-
+     const bool keep     = argc == 3 && std::string_view(argv[1]) == "--host";
+     const bool timed    = argc == 2 && std::string_view(argv[1]) == "--timed";
+     const bool external = argc == 4 && std::string_view(argv[1]) == "--file";
+--- a/benchmark/strata/media-io.cc
++++ b/benchmark/strata/media-io.cc
+@@ -234,15 +234,6 @@
+         IO_CHECK(!native && !diagnostic && std::getenv("STRATA_TEST_WORKSPACES"));
+         if (std::string_view(control) == "plain") {
+             options.compression_ = 0;
+-        } else if (std::string_view(control) == "whole") {
+-            options.seekable_compression_ = false;
+-        } else if (std::string_view(control) == "serial") {
+-            options.parallel_frames_ = false;
+-        } else if (std::string_view(control) == "histogram") {
+-            options.prefix_probe_ = false;
+-        } else if (std::string_view(control) == "legacy") {
+-            options.prefix_probe_    = false;
+-            options.parallel_frames_ = false;
+         } else {
+             IO_CHECK(std::string_view(control) == "index1");
+             pageBudget = 1 << 20;
+--- a/benchmark/strata/media-costs.py
++++ b/benchmark/strata/media-costs.py
+@@ -15,7 +15,6 @@
+             "syncs merge_ns merge_pages").split()
+ FIELDS = [field for stage in STAGES for field in (stage + "_ns", stage + "_calls")] + COUNTERS
+ CONTROLS = ("default", "plain", "index1", "release")
+-CODEC_CONTROLS = ("whole", "serial", "histogram", "legacy")
+ 
+ 
+ def parse_costs(text, samples):
+@@ -51,7 +50,7 @@
+         env["MEDIA_REVISIT"] = "1"
+     if control != "release":
+         env["MEDIA_COSTS"] = "1"
+-    if control in ("plain", "index1", *CODEC_CONTROLS):
++    if control in ("plain", "index1"):
+         env["MEDIA_CONTROL"] = control
+     binary = args.release if control == "release" else args.binary
+     with tempfile.TemporaryDirectory(dir=scratch) as temp:
+@@ -81,7 +80,7 @@
+     parser.add_argument("output", type=Path)
+     parser.add_argument("--release", type=Path, help="Uninstrumented release binary")
+     parser.add_argument("--kinds", nargs="+")
+-    parser.add_argument("--controls", nargs="+", choices=(*CONTROLS, *CODEC_CONTROLS))
++    parser.add_argument("--controls", nargs="+", choices=CONTROLS)
+     parser.add_argument("--rounds", type=int, default=3)
+     parser.add_argument("--requests", type=int, default=8192)
+     parser.add_argument("--revisit", action="store_true")
+--- a/benchmark/strata/media-read-settings.py
++++ b/benchmark/strata/media-read-settings.py
+@@ -12,13 +12,13 @@
+ SETTINGS = ("default", "no-compression", "page32", "page16", "no-cache")
+ 
+ 
+-def run(args, compare, rows, source, trace, setting, scratch, binary):
++def run(args, compare, rows, source, trace, setting, scratch):
+     """Run one fresh volume, checking all requests, the full reopened scan and EOF."""
+     env = {key: value for key, value in os.environ.items()
+            if not key.startswith(("STRATA_", "MEDIA_"))}
+     env.update(STRATA_TEST_WORKSPACES="1", MEDIA_READ_PROFILE="1", MEDIA_REVISIT="1")
+     with tempfile.TemporaryDirectory(dir=scratch) as work:
+-        cmd = [binary, "strata", source, trace, Path(work) / "store", setting]
++        cmd = [args.binary, "strata", source, trace, Path(work) / "store", setting]
+         result = subprocess.run(cmd, cwd=work, env={**env, "TMPDIR": work}, text=True,
+                                 capture_output=True, timeout=900)
+         if result.returncode:
+@@ -44,7 +44,6 @@
+     parser.add_argument("corpus", type=Path)
+     parser.add_argument("binary", type=Path)
+     parser.add_argument("output", type=Path)
+-    parser.add_argument("--baseline", type=Path, help="Alternate two builds on every trace")
+     parser.add_argument("--rounds", type=int, default=3)
+     parser.add_argument("--requests", type=int, default=8192)
+     parser.add_argument("--settings", nargs="+", choices=SETTINGS, default=SETTINGS)
+@@ -53,19 +52,15 @@
+     if min(args.rounds, args.requests) <= 0:
+         parser.error("Positive round and request counts required")
+     args.binary = args.binary.resolve(strict=True)
+-    builds = [("after", args.binary)]
+-    if args.baseline:
+-        builds.append(("before", args.baseline.resolve(strict=True)))
+     corpus = args.corpus.resolve(strict=True)
+     compare = runpy.run_path(str(Path(__file__).with_name("compare-media-io.py")))
+     with (corpus / "manifest.csv").open() as manifest:
+         entries = list(csv.DictReader(manifest))
+     with args.output.open("x", newline="") as log, tempfile.TemporaryDirectory(dir=corpus.parent) as tmp:
+         writer = csv.writer(log, lineterminator="\n")
+-        header = ("trial seed kind setting allocated_bytes phase ops bytes seconds barrier_s "
+-                  "front with_barrier p50_us p99_us max_us content_reads content_bytes "
+-                  "slice_hits groups metadata_bytes trace_sha256 verified").split()
+-        writer.writerow(header + (["build"] if args.baseline else []))
++        writer.writerow("trial seed kind setting allocated_bytes phase ops bytes seconds barrier_s "
++                        "front with_barrier p50_us p99_us max_us content_reads content_bytes "
++                        "slice_hits groups metadata_bytes trace_sha256 verified".split())
+         for trial in range(1, args.rounds + 1):
+             seed = 6320 + trial
+             for index, kind in enumerate(args.kinds):
+@@ -74,14 +69,11 @@
+                 sha = compare["schedule"](rows, args.requests, seed, trace)
+                 start = (index + trial - 1) % len(args.settings)
+                 for setting in args.settings[start:] + args.settings[:start]:
+-                    order = builds if (index + trial) % 2 else builds[::-1]
+-                    for label, binary in order:
+-                        values = list(run(args, compare, rows, corpus / kind, trace, setting, tmp, binary))
+-                        tag = [label] if args.baseline else []
+-                        for value in values:
+-                            writer.writerow([trial, seed, kind, setting, *value, sha, "pass", *tag])
+-                        log.flush()
+-                        print(trial, kind, setting, *tag, *(r[6] for r in values), flush=True)
++                    values = list(run(args, compare, rows, corpus / kind, trace, setting, tmp))
++                    for value in values:
++                        writer.writerow([trial, seed, kind, setting, *value, sha, "pass"])
++                    log.flush()
++                    print(trial, kind, setting, *[r[6] for r in values], flush=True)
+ 
+ 
+ if __name__ == "__main__":
+--- a/benchmark/strata/slices.cc
++++ b/benchmark/strata/slices.cc
+@@ -4,7 +4,6 @@
+  */
+ 
+ #include <components/strata/fs/history.h>
+-#include <components/strata/fs/page-codec.h>
+ #include <components/strata/fs/pages.h>
+ 
+ #include <algorithm>
+@@ -145,70 +144,6 @@
+ 
+ #ifndef STRATA_NO_COMPRESSION
+ /**
+- * @brief Exercise the probe boundary with the actual codec and a compressible tail.
+- * @param zstd Whether to test Zstandard or DEFLATE.
+- */
+-void PrefixProbe(bool zstd) {
+-    Options options;
+-    options.zstd_                 = zstd;
+-    options.adaptive_compression_ = false;
+-    Detail::PageCodec codec;
+-    Bytes             input(65536, 'z'), prefix, stored, plain(input.size());
+-    std::mt19937      random(28491);
+-
+-    /*
+-     * A 1 KiB payload always gets one full trial, even if it saves only a few
+-     * bytes. The same bytes at the start of a longer page control the decision.
+-     */
+-    bool smallSaving = false;
+-    for (std::size_t count = 900; count <= 1024; ++count) {
+-        std::generate_n(input.begin(), count, [&] { return random() & 255; });
+-        STRATA_CHECK(!codec.Encode(Detail::ByteView(input).first(1024), prefix, options));
+-        STRATA_CHECK(prefix.empty() || prefix.size() < 1024);
+-        smallSaving |= prefix.size() >= 992;
+-        STRATA_CHECK(!codec.Encode(input, stored, options));
+-        if (prefix.empty() || prefix.size() >= 992) {
+-            STRATA_CHECK(stored.empty());
+-        } else {
+-            STRATA_CHECK(!stored.empty() && stored.size() < input.size());
+-            STRATA_CHECK(!codec.Decode(stored, plain, options) && plain == input);
+-        }
+-    }
+-    STRATA_CHECK(smallSaving && prefix.empty() && stored.empty());
+-
+-    /*
+-     * The legacy sampler can find the long run behind a noisy prefix. Reuse
+-     * the destination to catch stale candidates on a later refusal.
+-     */
+-    options.prefix_probe_ = false;
+-    STRATA_CHECK(!codec.Encode(input, stored, options) && !stored.empty());
+-    const auto legacy = stored.size();
+-    STRATA_CHECK(!codec.Decode(stored, plain, options) && plain == input);
+-    options.prefix_probe_ = true;
+-    STRATA_CHECK(!codec.Encode(input, stored, options) && stored.empty());
+-    std::printf(
+-        "probe %s mixed page raw %zu legacy %zu\n",
+-        zstd ? "zstd" : "deflate",
+-        input.size(),
+-        legacy);
+-
+-    std::fill(input.begin(), input.end(), 'a');
+-    for (const auto length : {1, 31, 32, 1023, 1024, 1025, 4096}) {
+-        const auto source = Detail::ByteView(input).first(length);
+-        STRATA_CHECK(!codec.Encode(source, stored, options));
+-        STRATA_CHECK(stored.empty() || stored.size() < source.size());
+-        if (length >= 31) {
+-            STRATA_CHECK(!stored.empty());
+-            plain.resize(length);
+-            STRATA_CHECK(!codec.Decode(stored, plain, options));
+-            STRATA_CHECK(std::equal(plain.begin(), plain.end(), source.begin()));
+-        }
+-    }
+-    options.compression_ = 0;
+-    STRATA_CHECK(!codec.Encode(input, stored, options) && stored.empty());
+-}
+-
+-/**
+  * @brief Verify mixed-length frames with each possible position of a compressed page.
+  * @param file Fresh host file for this geometry.
+  * @param backend Metadata implementation.
+@@ -279,57 +214,6 @@
+ #endif
+ 
+ #ifdef STRATA_HAS_ZSTD
+-/**
+- * @brief Cross-decode serial and batched frames and reject truncated or damaged inputs.
+- */
+-void FrameBatches() {
+-    Options serial, parallel;
+-    serial.parallel_frames_ = false;
+-    Detail::PageCodec single, batch;
+-    std::mt19937      random(104093);
+-    Bytes             source, first, second, output;
+-    std::size_t       indexed = 0;
+-    for (std::size_t i = 0; i < 512; ++i) {
+-        constexpr std::array<std::size_t, 8> kSizes = {
+-            16384, 32767, 32768, 32769, 49151, 49152, 65535, 65536};
+-        const auto length = i & 8 ? 16384 + random() % 49153 : kSizes[i % kSizes.size()];
+-        source.resize(length);
+-        output.resize(length);
+-        std::generate(source.begin(), source.end(), [&] { return 1 + random() % 24; });
+-        STRATA_CHECK(!single.Encode(source, first, serial) && !first.empty());
+-        STRATA_CHECK(!batch.Encode(source, second, parallel) && second == first);
+-        STRATA_CHECK(!batch.Decode(first, output, parallel) && output == source);
+-        std::fill(output.begin(), output.end(), 0);
+-        STRATA_CHECK(!single.Decode(second, output, serial) && output == source);
+-        Detail::SliceRecord frames;
+-        frames.length_ = static_cast<std::uint32_t>(length);
+-        if (length >= 32768 && Detail::PageCodec::IndexFrames(second, frames)) {
+-            ++indexed;
+-            STRATA_CHECK(
+-                batch.Decode(Detail::ByteView(second).first(second.size() - 1), output, parallel) ==
+-                EIO);
+-            second[frames.ends_.front()] ^= 255;
+-            STRATA_CHECK(batch.Decode(second, output, parallel) == EIO);
+-
+-            /*
+-             * A well-delimited frame declares 8192 bytes but its final raw
+-             * block is empty. Indexing succeeds, so a lane must report the
+-             * length error and every other lane must finish before reuse.
+-             */
+-            constexpr std::array<unsigned char, 10> kEmptyFrame = {
+-                0x28, 0xb5, 0x2f, 0xfd, 0x60, 0x00, 0x1f, 1, 0, 0};
+-            const auto at = frames.ends_.front();
+-            second.erase(second.begin() + at, second.begin() + frames.ends_[1]);
+-            second.insert(second.begin() + at, kEmptyFrame.begin(), kEmptyFrame.end());
+-            STRATA_CHECK(Detail::PageCodec::IndexFrames(second, frames));
+-            STRATA_CHECK(batch.Decode(second, output, parallel) == EIO);
+-            STRATA_CHECK(!batch.Decode(first, output, parallel) && output == source);
+-        }
+-    }
+-    STRATA_CHECK(indexed > 128);
+-    std::printf("cross-decode 512 pages, damaged frame checks %zu\n", indexed);
+-}
+-
+ /**
+  * @brief Exercise frame cuts, final short hash words and independently verified reads.
+  * @param file New packed LOG volume for the test.
+@@ -813,12 +697,7 @@
+     auto root = std::filesystem::temp_directory_path() /
+                 ("strata-slices-" + std::to_string(std::random_device{}()));
+     STRATA_CHECK(std::filesystem::create_directory(root));
+-#ifndef STRATA_NO_COMPRESSION
+-    PrefixProbe(false);
+-#endif
+ #ifdef STRATA_HAS_ZSTD
+-    PrefixProbe(true);
+-    FrameBatches();
+     FrameReads(root / "framed");
+ #endif
+     for (auto span : {32768, 65536}) {
+--- a/components/strata/platform/parallel.h
++++ /dev/null
+@@ -1,46 +0,0 @@
+-/**
+- * @file parallel.h
+- * @brief Synchronous CPU work on a host-managed pool.
+- */
+-
+-#ifndef STRATA_PLATFORM_PARALLEL_H
+-#define STRATA_PLATFORM_PARALLEL_H
+-
+-#include <cstddef>
+-
+-#if defined(__APPLE__) && defined(__MACH__)
+-#include <dispatch/dispatch.h>
+-#endif
+-
+-namespace XOS::Strata::Platform {
+-
+-/**
+- * @brief Let callers avoid parallel scratch storage on hosts using the serial fallback.
+- */
+-#if defined(__APPLE__) && defined(__MACH__)
+-inline constexpr bool kParallelApply = true;
+-#else
+-inline constexpr bool kParallelApply = false;
+-#endif
+-
+-/**
+- * @brief Run independent, nonblocking jobs and join before returning to the caller.
+- * @param count Number of zero-based jobs.
+- * @param action Borrowed callback. Jobs must never acquire the caller's locks.
+- */
+-template <typename Action>
+-inline void ParallelApply(std::size_t count, Action& action) noexcept {
+-#if defined(__APPLE__) && defined(__MACH__)
+-    dispatch_apply_f(count, DISPATCH_APPLY_AUTO, &action, [](void* context, std::size_t index) {
+-        (*static_cast<Action*>(context))(index);
+-    });
+-#else
+-    for (std::size_t index = 0; index < count; ++index) {
+-        action(index);
+-    }
+-#endif
+-}
+-
+-}
+-
+-#endif

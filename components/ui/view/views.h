@@ -9,6 +9,8 @@
 #include "animation/animate.h"
 #include "animation/timeline.h"
 #include "system-support.h"
+#include "base/hairline.h"
+#include "container/sliding-pane.h"
 #if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
 #include "container/carousel.h"
 #endif
@@ -16,16 +18,16 @@
 #include "controller/ext/charts/charts.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_FILE_PICKER)
-#include "controller/ext/file-picker-window.h"
+#include "interaction/file-picker-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_DIALOG)
-#include "container/dialog.h"
+#include "interaction/dialog.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "container/menu-window.h"
+#include "interaction/menu-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_POPUP)
-#include "container/popup.h"
+#include "interaction/popup.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SCROLL_VIEW)
 #include "container/scroll-view.h"
@@ -130,10 +132,10 @@
 #include "controller/ext/markdown-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
-#include "controller/ext/message-box.h"
+#include "interaction/message-box.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_COLOR_PICKER)
-#include "controller/ext/color-picker-window.h"
+#include "interaction/color-picker-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
 #include "controller/ext/rich-editor.h"

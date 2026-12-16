@@ -1,0 +1,506 @@
+<Strings>
+    <Locale id="en">
+        <String id="app" value="PocketFolder"/>
+        <String id="tag" value="Files and versions"/>
+        <String id="spaces" value="Workspaces"/>
+        <String id="history" value="History"/>
+        <String id="openExplorer" value="Open in Explorer"/>
+        <String id="openingFolder" value="Opening folder…"/>
+        <String id="folderUnavailable" value="Cannot create a desktop folder. Check desktop access."/>
+        <String id="folderOpenFailed" value="Connected, but the folder could not be opened. Try again."/>
+        <String id="connected" value="Connected"/>
+        <String id="desktopReady" value="On desktop"/>
+        <String id="desktopOff" value="Disconnected"/>
+        <String id="editStatus" value="Changes"/>
+        <String id="editUnknown" value="Unknown"/>
+        <String id="cacheAuto" value="Auto"/>
+        <String id="hasEdits" value="Modified"/>
+        <String id="noEdits" value="No changes"/>
+        <String id="stateUnknown" value="Status unknown"/>
+        <String id="liveTree" value="Working folder"/>
+        <String id="saveWithNote" value="Save with note…"/>
+        <String id="showDesktop" value="Show on desktop"/>
+        <String id="openDesktop" value="Open desktop folder"/>
+        <String id="liveFiles" value="Current files"/>
+        <String id="mySpaces" value="My workspaces"/>
+        <String id="yesterdayLabel" value="Yesterday"/>
+        <String id="atVersion" value="In use"/>
+        <String id="basedOn" value="Based on"/>
+        <String id="beforeFirst" value="No saved version yet"/>
+        <String id="quickOpen" value="Open folder"/>
+        <String id="connectOptions" value="Choose location…"/>
+        <String id="folderGuide" value="Edit files directly. Save a version to return to later."/>
+        <String id="quickIntro" value="Your files and their history stay together in one .strata file."/>
+        <String id="workspaceLocation" value="Choose where to save"/>
+        <String id="quickNote" value="Open folder after creation"/>
+        <String id="existingFolder" value="Open a .strata file"/>
+        <String id="folderHome" value="My folders"/>
+        <String id="folderUse" value="Double-click to open"/>
+        <String id="showLocal" value="Show storage location"/>
+        <String id="quickHelp" value="Click a workspace to see its details. Double-click or press Return to browse files here. Use the external open button to open it in your file manager."/>
+        <String id="mounts" value="Desktop folder"/>
+        <String id="doctor" value="Disk Doctor"/>
+        <String id="settings" value="Settings"/>
+        <String id="plans" value="Plans &amp; activation"/>
+        <String id="disks" value="Storage disks"/>
+        <String id="disk" value="Storage disk"/>
+        <String id="locationDisk" value="Storage location"/>
+        <String id="newDisk" value="New disk"/>
+        <String id="openDisk" value="Open disk"/>
+        <String id="closeDisk" value="Close disk"/>
+        <String id="add" value="New workspace"/>
+        <String id="workspaceNewAction" value="New"/>
+        <String id="workspaceColumn" value="Name"/>
+        <String id="workspaceEdits" value="Edits"/>
+        <String id="firstLocationHint" value="Choose where to save the .strata file in the next step."/>
+        <String id="welcome" value="Keep files and their history together"/>
+        <String id="intro" value="Create a storage disk or open an existing .strata file."/>
+        <String id="first" value="New folder"/>
+        <String id="firstHint" value="Double-click a folder to open and edit files as usual."/>
+        <String id="createHint" value="Choose where to save your .strata file. Existing files are preserved."/>
+        <String id="create" value="Create"/>
+        <String id="open" value="Open"/>
+        <String id="choose" value="Browse"/>
+        <String id="cancel" value="Cancel"/>
+        <String id="captionMinimize" value="Minimize"/>
+        <String id="captionMaximize" value="Maximize or restore"/>
+        <String id="trayKeepNote" value="Reopen from the system tray. Desktop folders stay available."/>
+        <String id="loginDesktopUnavailable" value="Login items are unavailable on this desktop."/>
+        <String id="close" value="Close"/>
+        <String id="done" value="Done"/>
+        <String id="name" value="Workspace name"/>
+        <String id="nameHint" value="For example, Studio"/>
+        <String id="newHint" value="Each workspace keeps its own files and version history."/>
+        <String id="rename" value="Rename"/>
+        <String id="remove" value="Delete"/>
+        <String id="permanent" value="Delete forever"/>
+        <String id="deleteHint" value="All files and versions in this workspace will be deleted permanently. This cannot be undone."/>
+        <String id="details" value="Workspace details"/>
+        <String id="selected" value="Selected workspace"/>
+        <String id="saved" value="Saved"/>
+        <String id="save" value="Save version"/>
+        <String id="title" value="Version name (optional)"/>
+        <String id="log" value="Version notes"/>
+        <String id="note" value="What changed in this version?"/>
+        <String id="characters" value="characters"/>
+        <String id="logLimit" value="Version notes are limited to 2,048 characters."/>
+        <String id="labelLimit" value="Use at most 255 UTF-8 bytes for the name."/>
+        <String id="versions" value="Versions"/>
+        <String id="recent" value="Recent versions"/>
+        <String id="all" value="View all"/>
+        <String id="noHistory" value="No versions yet"/>
+        <String id="noHistoryHint" value="Add or edit a file, then choose Save version."/>
+        <String id="rollback" value="Restore"/>
+        <String id="restoreHint" value="Restoring replaces the entire workspace. To recover a single file, export a copy."/>
+        <String id="restored" value="Version restored"/>
+        <String id="retention" value="Version limit"/>
+        <String id="retainHint" value="All currently saved versions will be kept."/>
+        <String id="apply" value="Apply"/>
+        <String id="fileHistory" value="Version history"/>
+        <String id="fileHint" value="Enter the full workspace path, such as /Studio/cover.png"/>
+        <String id="lookup" value="Find"/>
+        <String id="export" value="Export copy"/>
+        <String id="emptyFile" value="No versions found for this file."/>
+        <String id="mount" value="Show on desktop"/>
+        <String id="mountHint" value="Select an empty folder or enter an available Windows drive letter."/>
+        <String id="unmount" value="Disconnect"/>
+        <String id="mounted" value="Mounted"/>
+        <String id="unmounted" value="Not mounted"/>
+        <String id="lastSaved" value="Last saved"/>
+        <String id="transferDone" value="File transfer complete"/>
+        <String id="mountedCopy" value="Choose a file or destination outside this disk’s desktop folder."/>
+        <String id="changing" value="Working…"/>
+        <String id="root" value="Entire disk"/>
+        <String id="location" value="Mount location"/>
+        <String id="local" value="Local file"/>
+        <String id="openFolder" value="Open folder"/>
+        <String id="show" value="Open PocketFolder"/>
+        <String id="exit" value="Quit PocketFolder"/>
+        <String id="trayFail" value="The system tray is unavailable. Use the main window instead."/>
+        <String id="unmountFirst" value="Disconnect this disk’s desktop folder first. All files and versions are kept."/>
+        <String id="disconnectContinue" value="Disconnect and continue"/>
+        <String id="exitWaiting" value="Finishing file operations before quitting…"/>
+        <String id="exitBusy" value="Wait for file operations to finish before quitting."/>
+        <String id="exitDisconnect" value="Disconnect and Quit"/>
+        <String id="exitHint" value="The following desktop folders will disconnect. Files and versions will be kept."/>
+        <String id="exitForce" value="Force Disconnect and Quit"/>
+        <String id="exitInUse" value="Files are still in use"/>
+        <String id="exitWarning" value="Close open files and retry when possible. Forcing disconnection interrupts other apps and may lose pending writes."/>
+        <String id="offline" value="Offline"/>
+        <String id="online" value="Online"/>
+        <String id="reopen" value="Reopen"/>
+        <String id="check" value="Run check"/>
+        <String id="checkHint" value="Check workspaces, history and file contents in read-only mode. The disk will be offline."/>
+        <String id="repair" value="Attempt repair"/>
+        <String id="repairConfirm" value="Recovery may modify this disk. Back up the original file before proceeding."/>
+        <String id="healthy" value="Check completed"/>
+        <String id="checked" value="Verified data"/>
+        <String id="protected" value="Protected blocks"/>
+        <String id="damage" value="Damaged roots"/>
+        <String id="repaired" value="Repaired roots"/>
+        <String id="pages" value="Metadata pages"/>
+        <String id="snapshots" value="Versions"/>
+        <String id="files" value="Files"/>
+        <String id="reuse" value="Reusable space"/>
+        <String id="progress" value="Checking disk"/>
+        <String id="stop" value="Cancel check"/>
+        <String id="phase0" value="Opening disk"/>
+        <String id="phase1" value="Checking metadata"/>
+        <String id="phase2" value="Verifying file data"/>
+        <String id="phase3" value="Checking reusable space"/>
+        <String id="phase4" value="Exporting files"/>
+        <String id="phase5" value="Recovering metadata"/>
+        <String id="maintenance" value="Run maintenance"/>
+        <String id="scheduled" value="Maintenance scheduled"/>
+        <String id="language" value="Language"/>
+        <String id="chinese" value="简体中文"/>
+        <String id="english" value="English"/>
+        <String id="motion" value="Interface motion"/>
+        <String id="on" value="On"/>
+        <String id="off" value="Off"/>
+        <String id="modules" value="Loaded plug-ins"/>
+        <String id="edition" value="Current plan"/>
+        <String id="forever" value="One-time purchase"/>
+        <String id="free" value="Free"/>
+        <String id="buy" value="Buy now"/>
+        <String id="unlisted" value="Link not configured"/>
+        <String id="activate" value="Enter activation code"/>
+        <String id="code" value="Activation code"/>
+        <String id="paste" value="Paste your activation code"/>
+        <String id="verify" value="Activate"/>
+        <String id="verified" value="Activation successful"/>
+        <String id="access" value="Enter a code after purchase. All features are currently available on every plan."/>
+        <String id="unconfigured" value="This build has no issuer key configured."/>
+        <String id="invalidCode" value="Invalid code. Check that you pasted the entire code."/>
+        <String id="downgrade" value="Pro is already active. Your license was kept."/>
+        <String id="writeError" value="Could not save settings. Check folder permissions."/>
+        <String id="error" value="Operation failed. Check the disk and file permissions."/>
+        <String id="unchanged" value="No changes to save."/>
+        <String id="notFound" value="File or workspace not found."/>
+        <String id="exists" value="That name already exists. Choose another."/>
+        <String id="invalid" value="Check the name or path."/>
+        <String id="busy" value="Still in use. Close open files and retry."/>
+        <String id="unsupported" value="Desktop folders are unavailable on this system. Browse files in the app."/>
+        <String id="denied" value="Access denied."/>
+        <String id="full" value="Not enough disk space."/>
+        <String id="cancelled" value="Cancelled"/>
+        <String id="repairNeeded" value="Check required. Back up the file before recovery."/>
+        <String id="search" value="Search workspaces"/>
+        <String id="none" value="No matching workspaces"/>
+        <String id="switch" value="Switch workspace"/>
+        <String id="back" value="Workspaces"/>
+        <String id="diskHint" value="Closing a disk keeps the local file."/>
+        <String id="mountIntro" value="All workspaces on this disk appear in one desktop folder."/>
+        <String id="confirmName" value="Type the workspace name to confirm"/>
+        <String id="browse" value="Browse files"/>
+        <String id="empty" value="Empty folder"/>
+        <String id="up" value="Up"/>
+        <String id="change" value="Change"/>
+        <String id="backup" value="Save current state before restoring"/>
+        <String id="exported" value="Copy exported"/>
+        <String id="showLog" value="Version details"/>
+        <String id="quitApp" value="Quit"/>
+        <String id="refresh" value="Refresh"/>
+        <String id="system" value="System"/>
+        <String id="size" value="Size"/>
+        <String id="modified" value="Last modified"/>
+        <String id="count" value="Versions"/>
+        <String id="spacesButton" value="Open"/>
+        <String id="notEmpty" value="Select an existing empty folder."/>
+        <String id="showDetails" value="Toggle details"/>
+        <String id="newFile" value="New file"/>
+        <String id="filename" value="File name"/>
+        <String id="contents" value="Contents"/>
+        <String id="sidebar" value="Toggle sidebar"/>
+        <String id="next" value="Forward"/>
+        <String id="prior" value="Back"/>
+        <String id="listView" value="List view"/>
+        <String id="gridView" value="Grid view"/>
+        <String id="more" value="More actions"/>
+        <String id="lastVersion" value="Latest version"/>
+        <String id="allocated" value="Stored data"/>
+        <String id="versionUnit" value="version"/>
+        <String id="versionUnits" value="versions"/>
+        <String id="today" value="Today"/>
+        <String id="yesterday" value="Yesterday"/>
+        <String id="localStorage" value="Local storage"/>
+        <String id="usedSpace" value="Used"/>
+        <String id="clearSearch" value="Clear search"/>
+        <String id="chosenDisk" value="Current disk"/>
+        <String id="revision" value="Version details"/>
+        <String id="historyReadOnly" value="Read-only preview"/>
+        <String id="versionSource" value="Based on v"/>
+        <String id="readOnly" value="Read only"/>
+        <String id="changes" value="View changes"/>
+        <String id="changeSearching" value="Filtering…"/>
+        <String id="changeSearch" value="Search changed paths"/>
+        <String id="changeReading" value="Comparing versions…"/>
+        <String id="changeNone" value="No matching changes"/>
+        <String id="changeOne" value="change"/>
+        <String id="changeTotal" value="changes"/>
+        <String id="compared" value="Compare versions"/>
+        <String id="noNote" value="No description provided."/>
+        <String id="restoreSpace" value="Restore workspace"/>
+        <String id="limitManage" value="Manage limit"/>
+        <String id="wholeSpace" value="Restores the entire workspace"/>
+        <String id="singleWorkspace" value="workspace"/>
+        <String id="modifiedCount" value="modified"/>
+        <String id="workspaceCount" value="workspaces"/>
+        <String id="storageInfo" value="Storage"/>
+        <String id="interface" value="Appearance and language"/>
+        <String id="dataSettings" value="Workspaces and storage"/>
+        <String id="appSettings" value="Application"/>
+        <String id="restoreAction" value="Restore here"/>
+        <String id="beforeCheck" value="What gets checked"/>
+        <String id="catalogCheck" value="Workspaces and version history"/>
+        <String id="catalogHint" value="Check folders, snapshots and file references in every workspace."/>
+        <String id="contentCheck" value="File contents"/>
+        <String id="contentHint" value="Verify that current and retained file data can be read."/>
+        <String id="repairCheck" value="Separate repair confirmation"/>
+        <String id="repairHint" value="The check is read-only. You choose whether to repair any issues it finds."/>
+        <String id="editionFree" value="Standard features"/>
+        <String id="working" value="Searching"/>
+        <String id="limitUnit" value="versions"/>
+        <String id="scope" value="Restore the entire workspace"/>
+        <String id="folderHint" value="Choose an empty folder as the mount point."/>
+        <String id="searchFiles" value="Search files"/>
+        <String id="fileDetails" value="File details"/>
+        <String id="directory" value="Folder"/>
+        <String id="fileLocation" value="Location"/>
+        <String id="noFile" value="No matching files"/>
+        <String id="fileSelect" value="Select an item for details"/>
+        <String id="snapshotFiles" value="Snapshot files"/>
+        <String id="import" value="Import"/>
+        <String id="addFolder" value="New folder"/>
+        <String id="folderName" value="Folder name"/>
+        <String id="removeEntry" value="You can export saved versions later. Unsaved changes will be lost."/>
+        <String id="removeDirectory" value="Only empty folders can be deleted. Saved versions are kept."/>
+        <String id="nonempty" value="Empty the folder before deleting it."/>
+        <String id="badEntry" value="Enter a name without path separators."/>
+        <String id="transferFailed" value="File operation failed"/>
+        <String id="mountHelp" value="How it works"/>
+        <String id="mountGuide" value="Opening a workspace shows its disk on the desktop."/>
+        <String id="mountHelpText" value="Edit files as usual. Close open files before disconnecting. Your files and versions stay on the disk."/>
+        <String id="mountPoints" value="desktop connections"/>
+        <String id="mountFolder" value="Show in Finder"/>
+        <String id="noSpaces" value="No workspaces yet"/>
+        <String id="mountPoint" value="desktop connection"/>
+        <String id="doctorCard" value="Check disk integrity"/>
+        <String id="doctorList" value="Checks"/>
+        <String id="doctorWait" value="Pending"/>
+        <String id="doctorPartial" value="Only the scanned portion is shown. Verification is incomplete."/>
+        <String id="doctorSuccess" value="The read-only check has finished. You can reopen the disk."/>
+        <String id="doctorSuspicious" value="Issues found. Back up your disk before reviewing repairs."/>
+        <String id="doctorLimited" value="Some protected data could not be verified. See the report."/>
+        <String id="doctorDirectory" value="Workspace directories"/>
+        <String id="doctorDirectoryHint" value="Check paths, file attributes and indexes"/>
+        <String id="doctorVersionsHint" value="Verify saved versions and links"/>
+        <String id="doctorContentHint" value="Validate stored blocks and references"/>
+        <String id="doctorGC" value="Reusable space"/>
+        <String id="doctorGCHint" value="Measure reusable space without reclaiming it"/>
+        <String id="doctorWarning" value="The desktop folder will disconnect during inspection. Save and close open files first."/>
+        <String id="checkConnectedTitle" value="Check this desktop folder?"/>
+        <String id="checkConnected" value="Disconnect and check"/>
+        <String id="checkConnectedNote" value="Save and close open files on this disk. The check will not repair or delete files. Choose Reopen and reconnect when finished to bring the folder back."/>
+        <String id="checkDisconnecting" value="Disconnecting folder"/>
+        <String id="checkWait" value="The read-only check will start after disconnection."/>
+        <String id="reopenDesktop" value="Reopen and reconnect"/>
+        <String id="doctorWorking" value="Another disk is being checked"/>
+        <String id="doctorReport" value="Inspection report"/>
+        <String id="doctorMetrics" value="Scan results"/>
+        <String id="doctorProgress" value="Checking"/>
+        <String id="doctorRecords" value="Records checked"/>
+        <String id="doctorIdle" value="Wait for file transfers to finish before checking."/>
+        <String id="doctorDone" value="Inspection finished"/>
+        <String id="doctorRepaired" value="Recovery finished. Check again to verify the disk."/>
+        <String id="doctorPrevious" value="Last inspection"/>
+        <String id="detailsReport" value="View details"/>
+        <String id="planTitle" value="Choose a plan"/>
+        <String id="planNote" value="All features are available. Plus and Pro are one-time purchases."/>
+        <String id="priceFree" value="Free"/>
+        <String id="activateNote" value="Paste the complete code from your purchase to activate Plus or Pro."/>
+        <String id="activateTitle" value="Activate PocketFolder"/>
+        <String id="generalTab" value="General"/>
+        <String id="workspaceTab" value="Workspace"/>
+        <String id="storageTab" value="Storage"/>
+        <String id="aboutTab" value="About"/>
+        <String id="versionSection" value="Versions"/>
+        <String id="retentionLabel" value="Version limit"/>
+        <String id="retentionNote" value="Reducing the limit immediately removes excess versions."/>
+        <String id="fewer" value="Decrease by one"/>
+        <String id="moreVersions" value="Increase by one"/>
+        <String id="backupNote" value="Save unsaved changes before restoring."/>
+        <String id="restoreSafe" value="Save pending changes before restoring the entire workspace. Increase the version limit first if it is full."/>
+        <String id="beforeRestore" value="Before restore"/>
+        <String id="backupFull" value="Increase the version limit before restoring."/>
+        <String id="changeLocation" value="Change…"/>
+        <String id="unset" value="Not set"/>
+        <String id="scopeHint" value="Settings apply to “{name}” only."/>
+        <String id="confirmUnload" value="Ask before disconnecting"/>
+        <String id="confirmUnloadNote" value="Confirm before disconnecting a folder in use."/>
+        <String id="operationSection" value="Confirmations"/>
+        <String id="autoClean" value="Automatic maintenance"/>
+        <String id="autoCleanNote" value="Periodically reclaim unused space in small batches."/>
+        <String id="cacheSection" value="Shared cache"/>
+        <String id="cacheHint" value="All workspaces on this disk share this limit."/>
+        <String id="fileCache" value="File cache"/>
+        <String id="pageCache" value="Metadata page cache"/>
+        <String id="pageHint" value="Caches directories, indexes and versions."/>
+        <String id="cacheApply" value="Cache and automatic maintenance settings apply when the disk reopens."/>
+        <String id="manualNote" value="Reclaimable space depends on file and version references."/>
+        <String id="offChoice" value="Off"/>
+        <String id="currentLanguage" value="The system language is used by default."/>
+        <String id="motionHint" value="Respects the system’s reduced motion preference."/>
+        <String id="startupSection" value="Startup and exit"/>
+        <String id="login" value="Open PocketFolder at login"/>
+        <String id="loginNote" value="Start the app when you sign in."/>
+        <String id="loginUnavailable" value="Launch the app bundle on macOS 13 or later."/>
+        <String id="loginApproval" value="Allow this login item in System Settings."/>
+        <String id="loginReview" value="System Settings"/>
+        <String id="loginError" value="Could not change the login item. Check System Settings."/>
+        <String id="keepOpen" value="Keep running when the window closes"/>
+        <String id="keepOpenNote" value="Reopen from the menu bar. Desktop folders stay available."/>
+        <String id="guideDisk" value="Click the name in the toolbar and choose Show storage location to find the .strata file containing your files and versions."/>
+        <String id="guideHistory" value="Save a version after editing. To recover one file, export a copy from history. Restoring a version replaces the entire workspace. Save current changes first."/>
+        <String id="guideMount" value="All workspaces share one desktop folder. Disconnecting keeps your files and history."/>
+        <String id="helpAbout" value="Help"/>
+        <String id="planShort" value="Plans"/>
+        <String id="appVersion" value="App version"/>
+        <String id="appRelease" value="Local preview"/>
+        <String id="notAvailable" value="Open a disk first."/>
+        <String id="numberInvalid" value="Enter a positive whole number."/>
+        <String id="settingDisk" value="This disk"/>
+        <String id="langNote" value="Language changes apply immediately."/>
+        <String id="saveWorkspace" value="Save workspace version"/>
+        <String id="saveAll" value="Save all"/>
+        <String id="saveAllTitle" value="Save all versions"/>
+        <String id="saveAllCount" value="Changed workspaces"/>
+        <String id="saveAllPrunes" value="Workspaces that will lose their oldest version"/>
+        <String id="saveAllScope" value="Use this log for every changed workspace on the current disk."/>
+        <String id="saveAllDone" value="Workspaces saved"/>
+        <String id="saveAllFailed" value="Failed"/>
+        <String id="saveNote" value="Version log (optional)"/>
+        <String id="saveScope" value="Save the current state of the entire workspace."/>
+        <String id="renameSpace" value="Rename workspace"/>
+        <String id="deleteSpace" value="Permanently delete workspace?"/>
+        <String id="deleteScope" value="All files and versions in this workspace will be deleted permanently. Other workspaces are unaffected. This cannot be undone."/>
+        <String id="confirmWorkspace" value="Type the workspace name above to confirm"/>
+        <String id="workspaceColor" value="Workspace color"/>
+        <String id="workspaceColor0" value="Blue"/>
+        <String id="workspaceColor1" value="Teal"/>
+        <String id="workspaceColor2" value="Green"/>
+        <String id="workspaceColor3" value="Gold"/>
+        <String id="workspaceColor4" value="Apricot"/>
+        <String id="workspaceColor5" value="Pink"/>
+        <String id="workspaceColor6" value="Purple"/>
+        <String id="newScope" value="Each workspace keeps its own history."/>
+        <String id="renameScope" value="Changing the name or color preserves files and versions."/>
+        <String id="colorFailed" value="Workspace updated. Could not save the color."/>
+        <String id="diskIntro" value="One file, independent workspaces"/>
+        <String id="diskGrow" value="Space grows as you add files."/>
+        <String id="diskName" value="Disk name"/>
+        <String id="diskExample" value="For example, Travel"/>
+        <String id="diskDestination" value="Save to"/>
+        <String id="diskFree" value="Available space"/>
+        <String id="diskFolder" value="Choose a folder for the .strata file"/>
+        <String id="diskCreate" value="Create disk"/>
+        <String id="diskFirst" value="Create the first workspace"/>
+        <String id="firstName" value="My workspace"/>
+        <String id="diskPartial" value="Disk created. Could not create workspace"/>
+        <String id="diskNoFolder" value="Choose a destination folder."/>
+        <String id="workspaceInvalid" value="Enter a valid folder name."/>
+        <String id="diskTooLong" value="Use at most 248 UTF-8 bytes."/>
+        <String id="saveChanges" value="Save changes"/>
+        <String id="savePrunes" value="Version limit reached. Saving a new version will remove the oldest version."/>
+        <String id="searchVersions" value="Search versions"/>
+        <String id="matchNone" value="No matching versions"/>
+        <String id="matchHint" value="Try a version, name, date or note."/>
+        <String id="newestVersion" value="Latest"/>
+        <String id="unsavedVersion" value="Not yet versioned"/>
+        <String id="versus" value="Compare v{previous}"/>
+        <String id="fileChangesTitle" value="File changes"/>
+        <String id="retentionLimit" value="Keep up to"/>
+        <String id="historyRetained" value="{count} versions kept"/>
+        <String id="retainedCount" value="{count} of {limit} versions retained"/>
+        <String id="partialDiff" value="Partial results"/>
+        <String id="noDiff" value="No file differences between these versions."/>
+        <String id="firstRetained" value="This is the earliest retained version. Browse its files below."/>
+        <String id="changeNew" value="Added"/>
+        <String id="changeEdit" value="Modified"/>
+        <String id="changeGone" value="Deleted"/>
+        <String id="restoreQuestion" value="Restore entire workspace?"/>
+        <String id="restoreTarget" value="Restore all files in this workspace to"/>
+        <String id="restoreScope" value="Other workspaces are unaffected."/>
+        <String id="restoreConfirm" value="Restore"/>
+        <String id="restoreProtect" value="Pending edits will be saved as a version first. You can restore them later."/>
+        <String id="restoreWarning" value="Unsaved changes will be lost."/>
+        <String id="restoreChanged" value="The workspace changed. Review it again."/>
+        <String id="restoreReconnect" value="Close open files first. This disk will disconnect briefly and reappear on the desktop after the restore."/>
+        <String id="restoreMounted" value="Disconnect before restoring"/>
+        <String id="restoreCap" value="Increase the version limit"/>
+        <String id="restoreBlocked" value="Saving a backup requires another version slot. Raise the limit to keep all saved versions."/>
+        <String id="restoreNotReady" value="Wait for pending operations to finish."/>
+        <String id="historyGuide" value="Find and restore versions"/>
+        <String id="historyGuideText" value="Search by name, number, date or note. Use ↑ and ↓ to select a version and Return to browse it read-only. Changes compare against the previous retained version."/>
+        <String id="previewFile" value="Preview file"/>
+        <String id="mediaPlay" value="Play"/>
+        <String id="mediaPause" value="Pause"/>
+        <String id="mediaSeek" value="Playback position"/>
+        <String id="mediaLoading" value="Loading…"/>
+        <String id="mediaFailed" value="Cannot play this file"/>
+        <String id="previewNA" value="Preview unavailable. Export a copy to open it."/>
+        <String id="previewLarge" value="This file is large. Export a copy to view it."/>
+        <String id="previewEmpty" value="This file is empty"/>
+        <String id="fileType" value="Kind"/>
+        <String id="kindImage" value="Image"/>
+        <String id="kindAudio" value="Audio"/>
+        <String id="kindVideo" value="Video"/>
+        <String id="kindPDF" value="PDF"/>
+        <String id="kindSource" value="Code"/>
+        <String id="kindArchive" value="Archive"/>
+        <String id="kindSheet" value="Sheet"/>
+        <String id="kindSlides" value="Slides"/>
+        <String id="kindText" value="Document"/>
+        <String id="kindFile" value="File"/>
+        <String id="kindMissing" value="Missing"/>
+        <String id="fileItems" value="items"/>
+        <String id="fileItem" value="item"/>
+        <String id="fileModified" value="Modified"/>
+        <String id="toLive" value="Back to live"/>
+        <String id="exitDetails" value="Hide details"/>
+        <String id="fileReadOnly" value="Saved version · Read only"/>
+        <String id="fileChanges" value="Changes not saved as a version"/>
+        <String id="filePast" value="All versions"/>
+        <String id="filePrevious" value="Version history"/>
+        <String id="fileRead" value="Read only"/>
+        <String id="fileHistoryGuide" value="Version numbers match the workspace. Preview or export a copy without changing your files."/>
+        <String id="checkTitle" value="Start offline inspection"/>
+        <String id="checkLead" value="Close “"/>
+        <String id="checkEnd" value="” to check files and history in read-only mode. No files will be repaired or deleted."/>
+        <String id="diskChanged" value="Disk changed or inaccessible. Close this disk and select the file again."/>
+        <String id="doctorStopping" value="Stopping…"/>
+        <String id="verifiedBytes" value="verified"/>
+        <String id="reusableBytes" value="reusable"/>
+        <String id="doctorHistory" value="Version history"/>
+        <String id="checkAgain" value="Check again"/>
+        <String id="doctorLimitedTitle" value="Some data was skipped"/>
+        <String id="workspaceScope" value="Settings apply to “{name}” only. Saved versions: {count}."/>
+        <String id="retentionUnit" value="versions"/>
+        <String id="pruneConfirm" value="Remove excess versions"/>
+        <String id="pruneOne" value="Permanently remove 1 saved version now"/>
+        <String id="pruneMany" value="Permanently remove {count} saved versions now"/>
+        <String id="limitConflict" value="History changed. Reopen this dialog."/>
+        <String id="activationKey" value="Activation code"/>
+        <String id="shopBoth" value="Purchase links are not configured."/>
+        <String id="shopPlus" value="The Plus purchase link is unavailable."/>
+        <String id="shopPro" value="The Pro purchase link is unavailable."/>
+        <String id="includedPlan" value="Included"/>
+        <String id="noIssuer" value="Activation is not configured in this build."/>
+        <String id="codeTooLong" value="Code too long. Check the pasted text."/>
+        <String id="appliedAfterOpen" value="Saved. Applies when the disk reopens."/>
+        <String id="maintenanceActive" value="Running…"/>
+        <String id="maintenanceBusy" value="Wait for maintenance before closing or checking this disk."/>
+        <String id="maintenanceMore" value="Pass complete. More work remains."/>
+        <String id="maintenanceDone" value="Pass complete. Data used by saved versions is retained."/>
+    </Locale>
+</Strings>

@@ -1,0 +1,6 @@
+[ 83%]: <mimalloc> compiling.release common/mimalloc/heap.cc
+[ 84%]: <mimalloc> compiling.release common/mimalloc/memory-resource.cc
+[ 89%]: <mimalloc> archiving.release libxos_mimalloc.a
+[ 92%]: <strata> archiving.release libstrata.a
+[100%]: build ok, spent 11.187s
+Removed temporary test build.

@@ -105,8 +105,23 @@ MiniOSLeaveForeground:
     ret
 
 /* CPU exceptions are bound to the correct frame shape by the kernel IDT. */
+/* A faulting context never resumes. Its first slot carries the fault address. */
+.macro fault_address
+#ifdef __x86_64__
+    mov %cr2, %rdx
+#else
+    mov %cr2, %edx
+#endif
+.endm
+
+.global MiniOSPcPageFault
+MiniOSPcPageFault:
+    fault_address
+    jmp .Lerror_code
 .global MiniOSPcFaultError
 MiniOSPcFaultError:
+    xor %edx, %edx
+.Lerror_code:
 #ifdef __x86_64__
     testb $3, 16(%rsp)
 #else
@@ -122,6 +137,7 @@ MiniOSPcFaultError:
 
 .global MiniOSPcFaultNoError
 MiniOSPcFaultNoError:
+    xor %edx, %edx
 #ifdef __x86_64__
     testb $3, 8(%rsp)
 #else
@@ -209,6 +225,11 @@ MiniOSPcFaultNoError:
 
 .Luser_fault:
     save_user
+#ifdef __x86_64__
+    mov %rdx, (%r12)
+#else
+    mov %edx, (%ebp)
+#endif
     schedule 2
     restore_user
 
@@ -357,13 +378,20 @@ MiniOSPcWorkerTimer:
 #endif
     jmp .Lap_return
 
+.global MiniOSPcWorkerPageFault
+MiniOSPcWorkerPageFault:
+    fault_address
+    jmp .Lworker_report
 .global MiniOSPcWorkerFault
 MiniOSPcWorkerFault:
+    xor %edx, %edx
+.Lworker_report:
     cld
 #ifdef __x86_64__
     and $-512, %rsp
     mov (%rsp), %rsp
     pop %rdi
+    mov %rdx, (%rdi)
 #else
     mov $0x10, %ax
     mov %ax, %ds
@@ -371,6 +399,7 @@ MiniOSPcWorkerFault:
     and $-512, %esp
     mov (%esp), %esp
     pop %edi
+    mov %edx, (%edi)
 #endif
     mov $2, %eax
 .Lap_return:

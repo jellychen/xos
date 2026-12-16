@@ -59,7 +59,8 @@ python3 benchmark/run-clean.py --glsl_compiler_only=y -m release -- sh -ec '
     xmake build glsl-spir-v-tests
     xmake build codegen-tests
     c++ -std=c++20 -O2 -DNDEBUG -I"$EXTERNALS/glslang" -I"$WORK/ref/include" -I"$EXTERNALS/spirv-tools/include" \
-        benchmark/glsl-compiler/corpus.cc "$NXR_TEST_RUN_DIR"/build/*/*/release/libglsl-*.a \
+        benchmark/glsl-compiler/corpus.cc "$NXR_TEST_RUN_DIR"/build/*/*/release/libglsl.a \
+        "$NXR_TEST_RUN_DIR"/build/*/*/release/libglsl-*.a \
         "$WORK"/ref/glslang/*.a "$WORK/val/source/libSPIRV-Tools.a" -o "$WORK/worker"
 '
 rg --files -uu components -g '!**/.git/**' -g '*.{vert,frag,comp,tesc,tese,geom,mesh,task,rgen,rmiss,rahit,rchit,rcall,rint,glsl}' > "$WORK/files.txt"

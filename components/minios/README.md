@@ -10,7 +10,7 @@ AArch64 系统卷默认移除内置静态程序的符号表。需要保留符号
 
 ## 模块配置
 
-[Xmake 配置表](xmake.config.lua)将 38 个模块开关分为 9 组。每组的 `enabled` 是总开关。例如，将 `formats` 组的 `enabled` 改为 `false` 即可移除四种外置磁盘格式，保留快照、文件卷和 tmpfs。重新开启该组时，组内各项仍沿用原来的设置。
+[Xmake 配置表](xmake.config.lua)将 39 个模块开关分为 9 组。每组的 `enabled` 是总开关。例如，将 `formats` 组的 `enabled` 改为 `false` 即可移除四种外置磁盘格式，保留快照、文件卷和 tmpfs。重新开启该组时，组内各项仍沿用原来的设置。
 
 | 分组 | 模块开关 | 依赖和范围 |
 |---|---|---|
@@ -19,7 +19,7 @@ AArch64 系统卷默认移除内置静态程序的符号表。需要保留符号
 | `networking` 网络与域名解析 | network、host | 八架构地址转换与内置协议、服务查询。AArch64 另有外部网络与 DNS。关闭 network 后移除上述接口和 host，AArch64 保留本地套接字 |
 | `remote` 远程文件系统 | webdav、webdav_write、webdav_locks | 默认不启用服务。依次依赖前一项，webdav 还依赖 network 和 entropy |
 | `devices` 图形与设备 | desktop、entropy | AArch64 图形会话与输入设备，entropy 也控制 PC 的 PCI 随机数驱动 |
-| `io` 事件与 I/O | select、epoll、kqueue、io_uring、splice、file_locks | AArch64 事件通知、异步 I/O、管道传输和文件锁 |
+| `io` 事件与 I/O | select、epoll、kqueue、io_uring、splice、file_locks、named_memory | 八架构具名共享内存。其余开关控制 AArch64 事件通知、异步 I/O、管道传输和文件锁 |
 | `debug` 诊断 | diagnostics、profile | 启动自检程序和内核延迟采样 |
 | `runtime` 运行时 | loader、python、micropython | AArch64 动态加载器和可选解释器。解释器默认关闭，分别通过 PYTHON_ELF、MICROPYTHON_ELF 指定已适配的静态文件。python 开启后系统卷预留 6 MiB，默认 RAM 64 MiB |
 | `commands` 命令与示例 | shell、hello、utilities、echo、cat、wc、ls、env、pwd、mkdir、mv、box | utilities 控制其后九条命令。shell 和前台架构的 hello 可独立选择 |
@@ -114,13 +114,19 @@ umount "$HOME/MiniOS"
 
 八个目标共享[用户堆和私有匿名映射](POSIX-GAPS.md#私有映射与用户堆)。七个前台目标将堆、栈和 ELF 放在 128 KiB 的固定窗口中。普通分配使用线程缓存，大块分配直接映射，内存不足时可用 `MiniOSCollectHeap()` 释放当前线程的缓存引用。线程键关联、派生回调和目录流均按需分配。启用 network 后，前台可解析本机与数字地址，外部 DNS 和套接字通信仍限 AArch64。
 
+八架构均支持[跨进程共享内存](POSIX-GAPS.md#跨进程共享内存)。父子进程可以在 fork 前用 `mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0)` 创建共享区。按名称连接时，创建方先调用 `shm_open` 和 `ftruncate`，各方再用 `MAP_SHARED` 映射描述符。映射成功后可关闭描述符。删除名字用 `shm_unlink`，释放本进程视图用 `munmap`。互斥锁和条件变量需要在初始化前设置 `PTHREAD_PROCESS_SHARED`，也可使用放在共享区内的无名信号量。关闭 `io.named_memory` 仍保留匿名共享。
+
+八架构均支持[映射截断与锁页](POSIX-GAPS.md#映射截断与锁页)。通过 `ftruncate` 缩短对象后，访问被移除的整页会触发 `SIGBUS`，原有虚拟地址仍被保留。恢复长度后新增字节读回零。`mlock` 与 `munlock` 按页生效，重复锁定不累加，子进程不继承锁。原生 `msync` 的起始地址需按页对齐，`MS_SYNC` 和 `MS_ASYNC` 必选其一，可附加 `MS_INVALIDATE`。失效请求覆盖当前进程的锁定页时返回 `EBUSY`。
+
 八个目标均能执行[程序替换与派生启动](POSIX-GAPS.md#程序替换与派生启动)。在仓库根目录运行 `python3 benchmark/minios/thread-life.py --program exec --repeat 20`，可验证六种 exec 入口、posix_spawn 和 posix_spawnp。前台目标从 /bin 装载静态 ELF，先准备新的页面、参数和环境，再替换原程序。应用可链接 [C++20 入口](user/crt.cc)并实现 `int UserMain(int argc, char** argv, char** envp) noexcept` 接收启动参数。
 
 运行 `make -C components/minios thread-check` 可检查八架构的 [pthread 生命周期](../../benchmark/minios/thread-life.cc)、共享目录读取、[线程同步](../../benchmark/minios/thread-sync.cc)、[线程特定数据](../../benchmark/minios/thread-keys.cc)、[无名信号量](../../benchmark/minios/thread-sem.cc)和[时钟与阻塞期限](../../benchmark/minios/thread-clock.cc)。前台线程支持创建、返回、退出、连接和分离。初始线程可以先调用 `pthread_exit`，其他线程仍能继续执行。创建失败返回正的错误码，栈窗口耗尽时返回 `EAGAIN`。支持私有互斥锁、条件变量、读写锁、循环屏障、一次初始化、线程退出清理及线程特定数据析构。可用 sysconf 查询线程键上限、析构轮数和信号量最大计数。前台目标支持实时与单调时钟的绝对期限，支持[显式轮转调度](../../benchmark/minios/thread-policy.cc)、[线程取消与清理](../../benchmark/minios/thread-cancel.cc)、[派生回调](../../benchmark/minios/thread-fork.cc)和[匿名管道](POSIX-GAPS.md#匿名管道)，仍缺完整取消点和跨进程同步。详见[兼容范围](POSIX-GAPS.md#线程生命周期与属性)。
 
 七个非 AArch64 目标均可通过串口 `run hello` 启动低权限静态 ELF。`romls` 和 `romcat NAME` 访问与 AArch64 共用格式的只读 `/bin` 镜像。镜像编入各目标的内核，可在构建时用 `SYSTEM_IMAGE=/path/to/system.img` 替换。ELF 读取器支持 32 位、64 位和两种字节序，并在加载前核对目标架构、文件边界与映射范围。
 
-各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。非法访问使程序以状态 139 返回串口，约 50 ms 的前台看门狗使超时程序以状态 124 返回。每次从串口启动一个前台任务组，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。所有任务阻塞时暂停用户看门狗。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。完整 POSIX、网卡、原生磁盘控制器及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
+ARMv6 的数据页执行保护回归请使用 QEMU 11.1.4。在同一 ARM1136 配置下，10.2.0 执行 `run noexec` 得到状态 5，11.1.4 得到预期状态 139。两个版本的匿名和具名共享内存测试均通过。详见[复测记录](../../benchmark/minios/kernel-comparison.md#跨进程共享内存)。
+
+各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。前台任务因 SIGSEGV 或 SIGBUS 终止时，串口分别报告状态 139 或 135，约 50 ms 的前台看门狗使超时程序以状态 124 返回。每次从串口启动一个前台任务组，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。所有任务阻塞时暂停用户看门狗。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。完整 POSIX、网卡、原生磁盘控制器及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
 
 七个目标共用[前台调度器](process/foreground.cc)的就绪轮转和阻塞逻辑，[ARM32](arch/arm-common/foreground-entry.S)、[PC](arch/pc-common/user-entry.S) 和 [MIPS32](arch/mips-common/foreground-entry.S) 分别保存整数寄存器、用户栈和返回位置。首次创建线程或子进程后改用 1 ms 定时器时间片，整个任务组共享 50 个运行时间片的看门狗。调度期间支持串口读取、计时 poll、等待子进程和等待线程。没有就绪任务时通过硬件中断休眠。
 
@@ -547,7 +553,8 @@ int reserve_descriptors(rlim_t count) {
 普通文件的共享缓存按 inode 和页偏移查找。不同打开实例和 fork 出的子进程可以访问同一帧。文件描述符关闭后映射保持有效。最后一个映射释放时，内核将有效文件范围内的修改合并回文件存储，忽略文件尾之后的写入。
 
 - 内存卷的 `msync(MS_SYNC)` 校验完整映射范围并执行内存屏障。没有文件监听时，缓存帧本身保存最新数据。页内定位读取可直接从缓存复制到可写的私有用户页。需要处理缺页、跨页、别名、写时复制或文件监听时，使用完整复制路径。创建私有快照和加载可执行文件前也会合并已映射的修改。
-- 挂载数据盘时，`msync(MS_SYNC)` 仍提交一致的全卷快照。内核按位图访问有驻留页的 inode，再比较每页的有效范围。对齐时仅复制发生变化的 32 字节组，未对齐或不足一组时逐字节处理。第二版格式为两个交替槽位各维护一份 64 位脏页位图。原地写入按打包后的文件偏移标记两个槽，修改布局或重新挂载后先完整写入。提交时仍校验全部有效数据，并写入元数据、变化的 4 KiB 页和提交头。仅在最后一次刷盘成功后清除对应槽位的脏位。失败时重试一次，持续失败返回 EIO，保留未提交状态供后续同步。第一版格式仍完整写入。`MS_ASYNC` 和 `MS_INVALIDATE` 当前仅校验参数。
+- 挂载数据盘时，`msync(MS_SYNC)` 仍提交一致的全卷快照。内核按位图访问有驻留页的 inode，再比较每页的有效范围。对齐时仅复制发生变化的 32 字节组，未对齐或不足一组时逐字节处理。第二版格式为两个交替槽位各维护一份 64 位脏页位图。原地写入按打包后的文件偏移标记两个槽，修改布局或重新挂载后先完整写入。提交时仍校验全部有效数据，并写入元数据、变化的 4 KiB 页和提交头。仅在最后一次刷盘成功后清除对应槽位的脏位。失败时重试一次，持续失败返回 EIO，保留未提交状态供后续同步。第一版格式仍完整写入。
+- `MS_ASYNC` 合并待写请求。即使只有一个程序持续执行用户代码，定时器仍会触发调度，主核在调度时处理快照。异步提交失败会保留脏数据，可再调用 `MS_SYNC` 检查提交结果。私有映射的修改不会写入文件。所有共享视图使用同一缓存页，`MS_INVALIDATE` 会检查锁冲突，未验证外部设备修改文件后的缓存一致性。
 - 文件监听注册前先合并当前内容，后续同步通过 `EVFILT_VNODE` 报告写入。启用性能采样、存在工作核租用或需要调度时，仍保留相应的统计和调度检查。
 - [性能记录](../../benchmark/minios/kernel-comparison.md#共享页同步专项)区分内存卷同步、单字节定位读和多页驻留。磁盘测试另在重启后核对文件内容。
 

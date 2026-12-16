@@ -40,13 +40,13 @@ xmake build rof-pack
 xmake install -o ./build/rof-install common zlib rof rof-pack
 ```
 
-原生安装目录包含 `bin/rof-pack`、`rof`、`xos_zlib` 和 `common` 静态库，以及 `include/components/rof/rof.h` 等公开头文件。Windows 的工具名为 `rof-pack.exe`。使用说明随安装产物放在 `share/nxr/rof/README.md`。
+原生安装目录包含 `bin/rof-pack`、`rof`、`zlib` 和 `common` 静态库，以及 `include/components/rof/rof.h` 等公开头文件。Windows 的工具名为 `rof-pack.exe`。当上游 zlib 使用 `zlib.lib` 时，组件库名为 `zlib_.lib`。使用说明随安装产物放在 `share/nxr/rof/README.md`。
 
 仓库内的 xmake 目标可以使用 `add_deps("rof")` 并包含 `"rof.h"`。使用安装目录的外部程序可以包含 `<components/rof/rof.h>`，然后链接 ROF、XOS zlib、Common 以及 XOS zlib 选用的 zlib、Brotli 和 Zstandard。macOS 示例假定依赖库已在链接器的搜索路径内。如使用预先安装的依赖，可以配置 `--zlib_deps_root=/path/to/prefix`，并在外部程序的链接命令中添加该前缀的库目录。
 
 ```sh
 c++ -std=c++20 app.cc -I./build/rof-install/include \
-    -L./build/rof-install/lib -lrof -lxos_zlib -lcommon \
+    -L./build/rof-install/lib -lrof -lzlib -lcommon \
     -lz -lbrotlienc -lbrotlidec -lbrotlicommon -lzstd -framework CoreFoundation -o app
 ```
 

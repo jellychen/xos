@@ -1,0 +1,691 @@
+--- a/components/strata/fs/engine.cc
++++ b/components/strata/fs/engine.cc
+@@ -410,7 +410,6 @@
+     const bool pending = db_.PendingWal();
+     if (pending) {
+         db_.Check(db_.Seal());
+-        spill_start_ = spill_end_ = 0;
+     } else if (force) {
+         auto* file = db_.file_;
+         db_.Check(file->pMethods->xSync(file, SQLITE_SYNC_FULL));
+@@ -527,13 +526,6 @@
+         return;
+     }
+ 
+-    /*
+-     * The unused part of a reservation belongs only to its original spill
+-     * group. A timed publication or a different writer may reuse that space.
+-     */
+-    if (!spill || !db_.PendingWal()) {
+-        spill_start_ = spill_end_ = 0;
+-    }
+     if (schedule && db_.PendingWal()) {
+         buffered_.wal_deadline_ =
+             spill ? buffered_.deadline_
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -9,7 +9,6 @@
+ #include "cached-frame.h"
+ #include "edit-record.h"
+ #include "fit-cursor.h"
+-#include "frame-pool.h"
+ #include "dirty-page.h"
+ #include "read-cache.h"
+ #include "node-cache.h"
+@@ -456,11 +455,6 @@
+     NodeCache heads_;
+ 
+     /**
+-     * @brief Compressed images for large open sets, charged against the ordinary cache grant.
+-     */
+-    FramePool frames_;
+-
+-    /**
+      * @brief Recently decoded pages sharing the remaining file cache budget.
+      */
+     ReadCache read_cache_;
+@@ -483,9 +477,6 @@
+     void ClearImages() noexcept {
+         cache_.clear();
+         encoded_.clear();
+-#ifndef STRATA_NO_CACHE
+-        frames_.Clear();
+-#endif
+         cached_ = 0;
+     }
+ 
+--- a/components/strata/fs/history.cc
++++ b/components/strata/fs/history.cc
+@@ -683,14 +683,13 @@
+  * @brief Advance every affected ancestor exactly once in this revision.
+  * @param engine Locked storage state borrowed for this operation.
+  * @param path Absolute path within the volume.
+- * @param includeRoot False when a later child will publish the root in this transaction.
+- */
+-void Touch(Engine& engine, const std::string& path, bool includeRoot) {
++ */
++void Touch(Engine& engine, const std::string& path) {
+     if (path.starts_with('@') || path == "/") {
+         return;
+     }
+ 
+-    for (auto parent = Parent(path); includeRoot || parent != "/"; parent = Parent(parent)) {
++    for (auto parent = Parent(path);; parent = Parent(parent)) {
+         auto info = Get(engine, parent);
+         if (info.version_ == engine.seq_) {
+             break;
+--- a/components/strata/fs/history.h
++++ b/components/strata/fs/history.h
+@@ -101,9 +101,8 @@
+  * @brief Advance every affected ancestor exactly once in this revision.
+  * @param engine Locked storage state borrowed for this operation.
+  * @param path Absolute path within the volume.
+- * @param includeRoot False when a later child will publish the root in this transaction.
+- */
+-void Touch(Engine& engine, const std::string& path, bool includeRoot = true);
++ */
++void Touch(Engine& engine, const std::string& path);
+ 
+ /**
+  * @brief Publish a deletion or move and retarget descriptors on success.
+--- a/components/strata/fs/io.cc
++++ b/components/strata/fs/io.cc
+@@ -75,28 +75,6 @@
+     auto& path = handle.path_;
+ 
+ #ifndef STRATA_NO_CACHE
+-#ifndef STRATA_NO_COMPRESSION
+-    /*
+-     * Pending writers have already been checked by the descriptor entry point.
+-     * A packed hit requires both the original file generation and a live ticket.
+-     */
+-    const auto& hint = handle.location_;
+-    if (!writing && hint.frame_ && count >= hint.size_ && !(positioned ? offset : handle.offset_) &&
+-        hint.epoch_ == engine.PageEpoch()) {
+-        const auto frame = engine.frames_.Find(hint.frame_, hint.stored_);
+-        if (!frame.empty()) {
+-            const auto error = engine.codec_.Decode(
+-                frame, {static_cast<unsigned char*>(output), hint.size_}, engine.options_.zstd_);
+-            if (error) {
+-                return engine.db_.Fail(error);
+-            }
+-            if (!positioned) {
+-                handle.offset_ += hint.size_;
+-            }
+-            return hint.size_;
+-        }
+-    }
+-#endif
+     auto hit = engine.cache_.find(path);
+     if (!writing && hit != engine.cache_.end()) {
+         if (!positioned) {
+@@ -381,20 +359,6 @@
+                  */
+                 if (locate && address.size_ == count) {
+                     address.Capture(info, engine.PageEpoch());
+-                    /*
+-                     * Large open sets already own a validated name and revision
+-                     * per descriptor. Pack frames directly and avoid allocating
+-                     * a second hash entry and Version for each one.
+-                     */
+-                    if (small && !encoded.empty() && address.stored_ == encoded.size() &&
+-                        encoded.size() < count && engine.handles_.Active().size() >= 4096) {
+-                        const auto before = engine.cached_;
+-                        address.frame_    = engine.frames_.Add(encoded, available, engine.cached_);
+-                        if (address.frame_) {
+-                            small = false;
+-                            recent.Trim((available - (engine.cached_ - before)) / span);
+-                        }
+-                    }
+                     handle.location_ = address;
+                 }
+                 if (small && bytes.size() == count && !encoded.empty() &&
+@@ -412,7 +376,7 @@
+                         engine.cached_ += info.size_;
+                         recent.Trim((available - info.size_) / span);
+                     }
+-                } else if (!address.frame_ && slots && data == &bytes && !bytes.empty()) {
++                } else if (slots && data == &bytes && !bytes.empty()) {
+                     recent.Insert(path, info.version_, page, std::move(bytes), slots);
+                 }
+ #endif
+--- a/components/strata/fs/open-index.cc
++++ b/components/strata/fs/open-index.cc
+@@ -135,7 +135,6 @@
+         engine.handles_.Find(handle.next_)->previous_ = handle.previous_;
+     }
+     if (engine.handles_.Active().size() == 1) {
+-        engine.cached_ -= engine.frames_.Clear();
+         std::vector<int>{}.swap(buckets_);
+     }
+ }
+@@ -147,7 +146,6 @@
+ void OpenIndex::Rebuild(Engine& engine) {
+     const auto count = engine.handles_.Active().size();
+     if (count < kMinimum || !engine.options_.cache_bytes_) {
+-        engine.cached_ -= engine.frames_.Clear();
+         std::vector<int>{}.swap(buckets_);
+         return;
+     }
+--- a/components/strata/fs/page-location.h
++++ b/components/strata/fs/page-location.h
+@@ -24,11 +24,6 @@
+      * @brief Physical payload position and expected plaintext fingerprint.
+      */
+     Number offset_ = 0, fingerprint_ = 0;
+-
+-    /**
+-     * @brief Optional immutable frame ticket, checked separately from the file generation.
+-     */
+-    std::uint64_t frame_ = 0;
+ 
+     /**
+      * @brief Exact encoded and decoded lengths for a single independent frame.
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -17,7 +17,6 @@
+ #include <bit>
+ #include <cstring>
+ #include <thread>
+-#include <tuple>
+ #include <fcntl.h>
+ 
+ namespace XOS::Strata::Detail {
+@@ -44,103 +43,6 @@
+         files_[i].next_path_ = head;
+         head                 = static_cast<std::uint32_t>(i + 1);
+     }
+-}
+-
+-/**
+- * @brief Find the final sibling across interleaved directories without borrowing path storage.
+- * @param files Atomic prefix, or just the writer selected by close.
+- */
+-void WriteBuffer::MarkParents(std::span<WriteRun> files) {
+-    if (files.size() == 1) {
+-        files.front().touch_parent_ = true;
+-        return;
+-    }
+-
+-    constexpr std::size_t kMaxParents = 8192;
+-    const bool            indexed     = files.size() >= 64;
+-    if (indexed) {
+-        parents_.assign(std::bit_ceil(std::min(kMaxParents, 2 * files.size())), 0);
+-    }
+-
+-    /*
+-     * A collision can only cause an extra update. Every skipped parent has
+-     * an exact later match, and the last child always publishes the root.
+-     */
+-    const auto parent = [](View path) { return path.substr(0, path.rfind('/')); };
+-    auto       next   = files.size();
+-    for (auto i = files.size(); i-- > 0;) {
+-        auto& file = files[i];
+-        if (file.successor_ && i + file.successor_ < files.size()) {
+-            continue;
+-        }
+-        const auto key = parent(file.path_);
+-        if (key.empty()) {
+-            file.touch_parent_ = i + 1 == files.size();
+-        } else if (indexed) {
+-            auto& hint         = parents_[std::hash<View>{}(key) & (parents_.size() - 1)];
+-            file.touch_parent_ = !hint || parent(files[hint - 1].path_) != key;
+-            hint               = static_cast<std::uint32_t>(i + 1);
+-        } else {
+-            file.touch_parent_ = next == files.size() || parent(files[next].path_) != key;
+-        }
+-        next = i;
+-    }
+-}
+-
+-/**
+- * @brief Append another image without borrowing a reference across vector growth.
+- * @param file Single-writer slot with no outstanding size change.
+- * @return Fresh slot ready for the complete replacement.
+- */
+-WriteRun& WriteBuffer::Advance(WriteRun& file) {
+-    const auto index    = static_cast<std::size_t>(&file - files_.data());
+-    auto&      next     = files_.emplace_back();
+-    auto&      previous = files_[index];
+-    next.path_          = previous.path_;
+-    next.Capture(previous.Head());
+-    next.base_hash_    = previous.base_hash_;
+-    next.baseline_tag_ = previous.baseline_tag_;
+-    next.ResetWriter(previous.fd_);
+-    previous.ResetWriter(-1);
+-    previous.successor_ = static_cast<std::uint32_t>(files_.size() - 1 - index);
+-    ++predecessors_;
+-    writers_[static_cast<unsigned>(next.fd_) % writers_.size()] = files_.size() - 1;
+-    IndexLast();
+-    return next;
+-}
+-
+-/**
+- * @brief Restore a unique writer per path before Close reorders the group.
+- * @param only Selected live writer.
+- * @return Rebound pointer after compaction.
+- */
+-WriteRun* WriteBuffer::Coalesce(WriteRun* only) {
+-    std::size_t length = 0, selected = 0;
+-    for (auto& file : files_) {
+-        if (file.successor_) {
+-            bytes_ -= file.bytes_;
+-            images_ -= static_cast<Number>(file.image_.size());
+-            continue;
+-        }
+-        if (&file == only) {
+-            selected = length;
+-        }
+-        if (&files_[length] != &file) {
+-            files_[length] = std::move(file);
+-        }
+-        ++length;
+-    }
+-    predecessors_ = 0;
+-    files_.resize(length);
+-
+-    /*
+-     * Close can fail. Even on retry, publish the whole original interval
+-     * together now that its intermediate images have been released.
+-     */
+-    files_.front().followers_ = static_cast<std::uint32_t>(length - 1);
+-    paths_.clear();
+-    IndexLast();
+-    return &files_[selected];
+ }
+ 
+ /**
+@@ -287,24 +189,13 @@
+     bool       dirty    = run.pending_ && options_.writeback_interval_ms_ && !run.error_;
+     bool       metadata = run.metadata_ && options_.writeback_interval_ms_ && db_.IsOpen();
+     const bool wal      = options_.writeback_interval_ms_ && db_.PendingWal();
+-
+-    /*
+-     * An overdue group can have many remaining slices. A repeated try_lock
+-     * from the shared worker can win every turn on an unfair mutex. Give
+-     * queued clients a scheduling window between these turns, outside the
+-     * engine lock. Do not reset the deadline of any outstanding write.
+-     */
+-    const auto nextTurn = [&] {
+-        return run.pending_ && !run.error_ ? Clock::now() + std::chrono::milliseconds(1)
+-                                           : Clock::time_point::min();
+-    };
+     if (wal && now >= run.wal_deadline_) {
+         db_.error_ = 0;
+         SealWal();
+         if (db_.error_) {
+             run.error_ = db_.error_;
+         }
+-        return nextTurn();
++        return Clock::time_point::min();
+     }
+     if (metadata && now >= run.metadata_deadline_) {
+         db_.error_ = 0;
+@@ -322,7 +213,7 @@
+         } else {
+             run.error_ = EIO;
+         }
+-        return nextTurn();
++        return Clock::time_point::min();
+     }
+     if (manual || now >= next) {
+         if (manual) {
+@@ -836,36 +727,6 @@
+         }
+ 
+         /*
+-         * Interleaved complete overwrites can turn a short slice into one
+-         * transaction spanning every file. Preserve the earlier image only
+-         * when the later one crosses a slice and both fit existing budgets.
+-         * Keep partial edits, extensions, shared writers and small groups
+-         * on the dependency-closed path.
+-         */
+-        const auto slice     = static_cast<std::size_t>(options_.writeback_slice_files_);
+-        const auto slotBytes = pack ? static_cast<Number>(compressed_.size()) : size;
+-        bool       newSlot   = !file;
+-        if (file && dense && !offset && end == size && size <= span && !file->growth_ &&
+-            file->identity_ && file->fd_ == fd && file->second_ < 0 && slice &&
+-            group.files_.size() >= std::max<std::size_t>(slice, 256) &&
+-            static_cast<std::size_t>(file - group.files_.data()) / slice <
+-                group.files_.size() / slice &&
+-            slotBytes <= CacheLimit(group.images_ + slotBytes) - group.images_) {
+-            if (group.files_.size() >= static_cast<std::size_t>(options_.writeback_files_)) {
+-                Drain(nullptr, slice, true);
+-                if (db_.error_) {
+-                    return -1;
+-                }
+-                continue;
+-            }
+-            file    = &group.Advance(*file);
+-            newSlot = true;
+-            if (handle) {
+-                handle->slot_ = group.files_.size() - 1;
+-            }
+-        }
+-
+-        /*
+          * Extract the old image exactly once. A stream growing beyond the cache can
+          * reuse its allocation for the suffix without retaining a stale base image.
+          */
+@@ -915,22 +776,13 @@
+             if (linear) {
+                 file->linear_ = offset;
+             }
+-        }
+-
+-        /*
+-         * Charge each new slot from its own admission. Once a prefix has
+-         * committed, the next writer must not inherit a deadline belonging
+-         * to an earlier group. A rewrite inside a slot retains its deadline.
+-         */
+-        if (newSlot && options_.writeback_interval_ms_) {
+-            file->deadline_ = std::chrono::steady_clock::now() +
+-                              std::chrono::milliseconds(options_.writeback_interval_ms_);
+-        }
+-        if (!group.pending_) {
+-            group.pending_ = true;
+-            if (options_.writeback_interval_ms_) {
+-                group.deadline_ = file->deadline_;
+-                group.Notify();
++            if (first) {
++                group.pending_ = true;
++                if (options_.writeback_interval_ms_) {
++                    group.deadline_ = std::chrono::steady_clock::now() +
++                                      std::chrono::milliseconds(options_.writeback_interval_ms_);
++                    group.Notify();
++                }
+             }
+         }
+ 
+@@ -1048,9 +900,6 @@
+     if (!group.pending_ || db_.error_) {
+         return;
+     }
+-    if (only && group.predecessors_) {
+-        only = group.Coalesce(only);
+-    }
+     auto& first = group.files_.front();
+     if (first.shrinking_) {
+         Resize(*this, first.path_, first.size_);
+@@ -1078,19 +927,13 @@
+      * A capacity ceiling requires unrestricted best fit. Private streams,
+      * explicit WAL and non-LOG writers keep their own publication rules.
+      */
+-    const bool wide    = target && group.files_.size() > target && group.files_.size() >= 4096;
+-    Number     reserve = 0;
+-    if ((pressure || wide) && group.files_.size() > 1 && !only && !group.prepared_ && !continuing &&
++    Number spill = 0;
++    if (pressure && group.files_.size() > 1 && !only && !group.prepared_ && !continuing &&
+         options_.metadata_backend_ == MetadataBackend::LOG && !options_.unsafe_no_sync_ &&
+         !options_.log_wal_ && options_.spill_wal_bytes_ >= options_.writeback_bytes_ &&
+         !Backing(db_).limit_) {
+-        reserve = std::min<Number>(options_.spill_wal_bytes_, 4 * options_.writeback_bytes_);
+-    }
+-    /*
+-     * Wide timed slices can reuse the sequential spill allocator. Only a
+-     * pressure-triggered commit may defer its publication behind the WAL.
+-     */
+-    const auto spill = pressure ? reserve : 0;
++        spill = std::min<Number>(options_.spill_wal_bytes_, 4 * options_.writeback_bytes_);
++    }
+ #ifndef STRATA_NO_CACHE
+     const bool isolated = !continuing && !group.prepared_ && !group.metadata_ &&
+                           group.names_.empty() && !batch_ && !projecting_ && !collecting_;
+@@ -1099,8 +942,8 @@
+     if (!group.prepared_ && !(continuing ? PreparePrefix(first) : Begin(spill))) {
+         return;
+     }
+-    if (reserve) {
+-        ReserveSpill(*this, reserve);
++    if (spill) {
++        ReserveSpill(*this, spill);
+         if (db_.error_) {
+             Abort();
+             return;
+@@ -1117,24 +960,11 @@
+         read_cache_.DetachRange(prior);
+     }
+ #endif
+-    /*
+-     * Stage new predecessor revisions outside the pending slots. A failed
+-     * transaction leaves all buffered versions available for an exact retry.
+-     */
+-    std::vector<std::tuple<std::size_t, Number, std::uint32_t>> successors;
+-    group.MarkParents(files);
+-    editing_ = true;
++    editing_          = true;
++    const auto parent = [](View path) { return path.substr(0, path.rfind('/')); };
+     for (std::size_t i = 0; i < files.size(); ++i) {
+         auto& file = files[i];
+-        if (file.successor_ && i + file.successor_ < files.size()) {
+-            /*
+-             * A later image in this same atomic publication already owns
+-             * every byte. Never create an intermediate revision for it.
+-             */
+-            continue;
+-        }
+         file.IndexStream(options_.page_size_);
+-        PageLocation location;
+         Mutate([&] {
+             auto info = file.Head();
+             if (continuing) {
+@@ -1158,6 +988,7 @@
+                 (!continuing && (original.version_ <= snapshot_ || file.baseline_tag_) &&
+                  original.size_ && file.size_ <= options_.page_size_ &&
+                  file.image_.size() == static_cast<std::size_t>(file.size_));
++            [[maybe_unused]] PageLocation location;
+             if (replace) {
+                 if (file.packed_) {
+                     page_.resize(file.size_);
+@@ -1184,7 +1015,7 @@
+                 if (!db_.error_) {
+                     const auto frame = file.packed_ ? ByteView(file.image_) : ByteView{};
+                     location = StoreReplacement(*this, file.path_, image, fingerprint, frame);
+-                    if (changed && snapshot_ && baseline_ == snapshot_ && !projecting_) {
++                    if (changed && snapshot_ && baseline_ == snapshot_) {
+                         location.baseline_tag_ = tag;
+                     }
+                 }
+@@ -1226,16 +1057,14 @@
+                  * Only the final sibling in this transaction needs to advance
+                  * its ancestors. Every file still receives a distinct revision.
+                  */
+-                if (!db_.error_ && file.touch_parent_) {
+-                    Touch(*this, file.path_, i + 1 == files.size());
++                if (!db_.error_ &&
++                    (i + 1 == files.size() || parent(file.path_) != parent(files[i + 1].path_))) {
++                    Touch(*this, file.path_);
+                 }
+             }
+         });
+         if (db_.error_) {
+             break;
+-        }
+-        if (file.successor_) {
+-            successors.emplace_back(i + file.successor_, seq_, location.baseline_tag_);
+         }
+     }
+     editing_        = false;
+@@ -1290,37 +1119,14 @@
+ #endif
+ 
+     /*
+-     * Rebase all later images of a split path on the actual committed
+-     * revision. Only carry a baseline proof established by this commit.
+-     * Keep the last slot's size and any subsequent extension intact.
+-     */
+-    for (const auto& [start, revision, tag] : successors) {
+-        auto index = start;
+-        for (;;) {
+-            auto& later         = group.files_[index];
+-            later.version_      = revision;
+-            later.base_hash_    = 0;
+-            later.baseline_tag_ = tag;
+-            if (!later.successor_) {
+-                break;
+-            }
+-            index += later.successor_;
+-        }
+-    }
+-
+-    /*
+      * Return owned images only after commit. Sparse range caching tracks one
+      * revision, so only the last file can supply its new range.
+      */
+     for (auto& file : files) {
+         group.growth_ -= file.growth_;
+         group.bytes_ -= file.bytes_;
+-        if (file.packed_ || file.successor_) {
++        if (file.packed_) {
+             group.images_ -= static_cast<Number>(file.image_.size());
+-            if (file.successor_) {
+-                --group.predecessors_;
+-                file.successor_ = 0;
+-            }
+             file.packed_ = false;
+         } else if (!file.image_.empty()) {
+             group.images_ -= file.size_;
+@@ -1353,11 +1159,10 @@
+     if (files.size() < group.files_.size()) {
+         /*
+          * Rebuild slot links only after publication. Hints are checked against
+-         * the descriptor or path on every lookup. Use the oldest remaining
+-         * deadline. A new writer cannot extend another writer's lifetime.
++         * the descriptor or path on every lookup. Preserve the first deadline
++         * so a stream of new writers cannot starve the remaining prefix.
+          */
+         group.files_.erase(group.files_.begin(), group.files_.begin() + files.size());
+-        group.deadline_ = group.files_.front().deadline_;
+         group.paths_.clear();
+         group.IndexLast();
+         group.error_ = 0;
+--- a/components/strata/fs/write-buffer.h
++++ b/components/strata/fs/write-buffer.h
+@@ -45,17 +45,6 @@
+     std::vector<std::uint32_t> paths_;
+ 
+     /**
+-     * @brief Reusable one-based sibling hints for a single publication, at most 32 KiB.
+-     */
+-    std::vector<std::uint32_t> parents_;
+-
+-    /**
+-     * @brief Find the last visible child of each parent in this atomic prefix.
+-     * @param files Slots being published together, excluding all deferred work.
+-     */
+-    void MarkParents(std::span<WriteRun> files);
+-
+-    /**
+      * @brief Look up a bucket while the power-of-two index is active.
+      * @param path Canonical live path.
+      * @return Mutable one-based head, or zero for an empty bucket.
+@@ -70,25 +59,6 @@
+     void IndexLast();
+ 
+     /**
+-     * @brief Count earlier images retained across prospective publication boundaries.
+-     */
+-    std::size_t predecessors_ = 0;
+-
+-    /**
+-     * @brief Keep a full overwrite independent of the preceding slice.
+-     * @param file Writable image in a previous slice.
+-     * @return New final slot. The input reference is no longer valid.
+-     */
+-    WriteRun& Advance(WriteRun& file);
+-
+-    /**
+-     * @brief Discard redundant images before closing one writer out of order.
+-     * @param only Latest slot selected by the closing descriptor.
+-     * @return Its new address in the coalesced group.
+-     */
+-    WriteRun* Coalesce(WriteRun* only);
+-
+-    /**
+      * @brief Remove a published slot, moving the last writer into the gap.
+      * @param file Borrowed slot in a group of at least two pending files.
+      */
+@@ -96,8 +66,8 @@
+ 
+     /**
+      * @brief Select the oldest prefix closed under interleaved writes.
+-     * @param target Preferred slot count, zero to include all slots.
+-     * @return Number of slots to publish in a single transaction.
++     * @param target Preferred file count, zero to include all files.
++     * @return Number of files to publish in a single transaction.
+      */
+     [[nodiscard]] std::size_t Prefix(std::size_t target) const noexcept;
+ 
+@@ -160,8 +130,7 @@
+      */
+     WriteRun* Find(const std::string& path, std::size_t* hint = nullptr) noexcept {
+         if (pending_.load(std::memory_order_relaxed)) {
+-            if (hint && *hint < files_.size() && !files_[*hint].successor_ &&
+-                files_[*hint].path_ == path) {
++            if (hint && *hint < files_.size() && files_[*hint].path_ == path) {
+                 return &files_[*hint];
+             }
+             if (!paths_.empty()) {
+@@ -170,7 +139,7 @@
+                  * descriptor hint is refreshed only after an exact match.
+                  */
+                 for (auto id = Bucket(path); id; id = files_[id - 1].next_path_) {
+-                    if (!files_[id - 1].successor_ && files_[id - 1].path_ == path) {
++                    if (files_[id - 1].path_ == path) {
+                         if (hint) {
+                             *hint = id - 1;
+                         }
+@@ -180,7 +149,7 @@
+                 return nullptr;
+             }
+             for (auto& file : files_) {
+-                if (!file.successor_ && file.path_ == path) {
++                if (file.path_ == path) {
+                     if (hint) {
+                         *hint = static_cast<std::size_t>(&file - files_.data());
+                     }
+--- a/components/strata/fs/write-run.h
++++ b/components/strata/fs/write-run.h
+@@ -10,7 +10,6 @@
+ #include "write-scratch.h"
+ 
+ #include <algorithm>
+-#include <chrono>
+ #include <span>
+ #include <vector>
+ 
+@@ -104,26 +103,9 @@
+     bool packed_ = false;
+ 
+     /**
+-     * @brief This slot must publish its ancestors in the current transaction.
+-     */
+-    bool touch_parent_ = true;
+-
+-    /**
+      * @brief Saved fingerprint prefix for an already counted private revision, or zero.
+      */
+     std::uint32_t baseline_tag_ = 0;
+-
+-    /**
+-     * @brief Distance to a later complete image. Only the last slot is writable.
+-     * @details An earlier image is needed solely for a recoverable writeback prefix.
+-     * Removing a committed prefix leaves every surviving distance unchanged.
+-     */
+-    std::uint32_t successor_ = 0;
+-
+-    /**
+-     * @brief Deadline assigned when this slot was accepted, never on an in-place update.
+-     */
+-    std::chrono::steady_clock::time_point deadline_{};
+ 
+     /**
+      * @brief Fingerprint of an exact complete base, or zero when unknown.
+@@ -138,7 +120,6 @@
+         packed_       = false;
+         base_hash_    = 0;
+         baseline_tag_ = 0;
+-        successor_    = 0;
+         version_      = head.version_;
+         size_         = head.size_;
+         identity_     = head.identity_;

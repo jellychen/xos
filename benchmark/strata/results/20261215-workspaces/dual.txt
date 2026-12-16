@@ -1,0 +1,4 @@
+ws-verify-dual exit=0
+shared children=8 content=2097152 pages=1048576 concurrent_gc=20
+discards-and-moves=22 partial-reopen=pass
+posted=64 online-reads=799 timer=pass

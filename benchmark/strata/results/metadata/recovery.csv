@@ -1,0 +1,17 @@
+﻿后端,任务,直接退出,仅同步镜像,半写退出,通过总次数
+sqlite,write,17,17,17,51
+sqlite,replay,7,7,7,21
+sqlite,group,16,16,16,48
+sqlite,shrink,21,21,21,63
+sqlite,zero,20,20,20,60
+sqlite,gc,30,30,30,90
+sqlite,shutdown,19,19,19,57
+log,write,6,6,6,18
+log,group,5,5,5,15
+log,shrink,6,6,6,18
+log,zero,5,5,5,15
+log,gc,7,7,7,21
+log,shutdown,7,7,7,21
+log,checkpoint,9,9,9,27
+log,repair,5,5,5,15
+log,rotate,15,15,15,45

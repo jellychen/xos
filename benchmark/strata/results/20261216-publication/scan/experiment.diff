@@ -1,0 +1,63 @@
+--- a/components/strata/fs/write-run.cc
++++ b/components/strata/fs/write-run.cc
+@@ -4,11 +4,44 @@
+  */
+ 
+ #include "write-run.h"
++#include "cpu.h"
+ 
+ #include <algorithm>
+ #include <cstring>
+ 
+ namespace XOS::Strata::Detail {
++
++namespace {
++
++/**
++ * @brief Copy a large cached read with bounded lookahead inside the source allocation.
++ * @param output Destination supplied by the caller.
++ * @param input Verified cached range.
++ * @param count Bytes remaining in this contiguous region.
++ */
++void CopyCached(unsigned char* output, const unsigned char* input, std::size_t count) noexcept {
++#if defined(STRATA_CPU_NEON) && defined(__APPLE__) && defined(__clang__)
++    /*
++     * Apple silicon uses 128-byte cache lines. Keep the next two pages
++     * of the stream in flight without reaching beyond the caller's read.
++     */
++    constexpr std::size_t block = 512, ahead = 8192;
++    if (count >= 32768) {
++        while (count >= ahead + block) {
++            for (std::size_t i = 0; i < block; i += 128) {
++                __builtin_prefetch(input + ahead + i, 0, 3);
++            }
++            std::memcpy(output, input, block);
++            input += block;
++            output += block;
++            count -= block;
++        }
++    }
++#endif
++    std::memcpy(output, input, count);
++}
++
++}
+ 
+ /**
+  * @brief Copy at most two contiguous portions of a validated file range.
+@@ -20,13 +53,13 @@
+     const noexcept {
+     if (offset < image_.size()) {
+         const auto first = std::min(count, image_.size() - offset);
+-        std::memcpy(output, image_.data() + offset, first);
++        CopyCached(output, image_.data() + offset, first);
+         count -= first;
+         offset += first;
+         output += first;
+     }
+     if (count) {
+-        std::memcpy(output, inputs_.data() + (offset - image_.size()), count);
++        CopyCached(output, inputs_.data() + (offset - image_.size()), count);
+     }
+ }
+ 

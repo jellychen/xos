@@ -111,7 +111,6 @@ target("comet")
         end)
     end
     set_kind("static")
-    set_basename("xos_comet")
     set_languages("cxx20")
     set_exceptions(native and "cxx" or "no-cxx")
     add_includedirs("..", "../..", {public = true})

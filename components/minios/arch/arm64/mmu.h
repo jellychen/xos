@@ -215,6 +215,17 @@ public:
         bool         mayWrite = true) noexcept;
 
     /**
+     * @brief Retains a mutable inode while its mappings can be affected by truncation.
+     * @param address Beginning of the existing mapping.
+     * @param pages Page count including reservations past the current end.
+     * @param inode File number, ignored for immutable system files.
+     * @param offset Aligned file position of the first mapped page.
+     * @return False if the reservation record could not be allocated.
+     */
+    [[nodiscard]] bool
+    TrackFile(uintptr_t address, size_t pages, unsigned inode, size_t offset) noexcept;
+
+    /**
      * @brief Reserves a shared file interval, retaining the inode until its last unmap.
      */
     [[nodiscard]] bool ReserveFile(
@@ -226,9 +237,18 @@ public:
         bool         mayWrite) noexcept;
 
     /**
-     * @brief Resolves a file reservation or compressed page on data access.
+     * @brief Resolves an accessible file reservation or a compressed page.
+     * @param address User address within the page.
+     * @param write Request write access before returning.
+     * @param fault Allow reclamation during a hardware fault.
+     * @param forLock Permit residency of a hidden page without granting access to it.
+     * @return True once the page has physical backing.
      */
-    [[nodiscard]] bool ResolveDataPage(uintptr_t address, bool write, bool fault = false) noexcept;
+    [[nodiscard]] bool ResolveDataPage(
+        uintptr_t address,
+        bool      write,
+        bool      fault   = false,
+        bool      forLock = false) noexcept;
 
     /**
      * @brief Applies a validated reclaim hint to a user mapping.
@@ -343,9 +363,9 @@ public:
      * @param address Page-aligned beginning of an existing range.
      * @param pages Number of backed pages.
      * @param access New user permission.
-     * @return True only when the complete interval was mapped.
+     * @return Zero, a negative access error or a negative mapping error.
      */
-    [[nodiscard]] bool Protect(uintptr_t address, size_t pages, MemoryAccess access) noexcept;
+    [[nodiscard]] int Protect(uintptr_t address, size_t pages, MemoryAccess access) noexcept;
 
     /**
      * @brief Classifies a faulting address reserved beyond a mapped file's end.
@@ -355,9 +375,13 @@ public:
     [[nodiscard]] bool IsPastFileEnd(uintptr_t address, bool write) const noexcept;
 
     /**
-     * @brief Checks msync coverage without instantiating untouched cache pages.
+     * @brief Checks the whole msync range before any writeback or cache invalidation.
+     * @param address Page-aligned starting address.
+     * @param length Positive byte count, including any partial last page.
+     * @param invalidate Reject a range containing a locked page.
+     * @return Zero on success, a negative error on a hole or lock conflict.
      */
-    [[nodiscard]] bool CanSync(uintptr_t address, size_t length) const noexcept;
+    [[nodiscard]] int CheckSync(uintptr_t address, size_t length, bool invalidate) const noexcept;
 
     /**
      * @brief Deletes all mappings in a page-aligned interval.
@@ -663,7 +687,7 @@ private:
     bool remote_tlb_;
 
     /**
-     * @brief Shared file reservations, including pages not yet faulted in.
+     * @brief Mutable file reservations for shared aliases and private snapshots.
      */
     FileView* views_;
 };

@@ -1,0 +1,42 @@
+bulk apfs-sync 1 seq-W 1741.169
+bulk apfs-sync 1 seq-R 10514.715
+bulk apfs-sync 1 rand-R 991867.582
+bulk apfs-sync 1 rand-W 98313.046
+bulk apfs-sync 1 rand-after 1092151.335
+bulk apfs-sync 1 scan-after 13748.473
+barriers strata-sync 1 seq-W 3 3 101374.082 281573.292
+bulk strata-sync 1 seq-W 909.177
+bulk strata-sync 1 seq-R 8973.037
+bulk strata-sync 1 rand-R 775886.155
+barriers strata-sync 1 rand-W 1 1 10684.583 66168.250
+bulk strata-sync 1 rand-W 123805.602
+bulk strata-sync 1 rand-after 1634653.701
+bulk strata-sync 1 scan-after 6907.974
+bulk apfs-sync 2 seq-W 1651.722
+bulk apfs-sync 2 seq-R 10208.456
+bulk apfs-sync 2 rand-R 846510.547
+bulk apfs-sync 2 rand-W 90935.328
+bulk apfs-sync 2 rand-after 1100101.738
+bulk apfs-sync 2 scan-after 13354.083
+barriers strata-sync 2 seq-W 3 3 102209.917 274177.958
+bulk strata-sync 2 seq-W 933.700
+bulk strata-sync 2 seq-R 8571.560
+bulk strata-sync 2 rand-R 682730.673
+barriers strata-sync 2 rand-W 1 1 9696.333 64717.209
+bulk strata-sync 2 rand-W 126581.479
+bulk strata-sync 2 rand-after 1576180.283
+bulk strata-sync 2 scan-after 7158.336
+barriers strata-sync 3 seq-W 3 3 103946.458 268209.000
+bulk strata-sync 3 seq-W 954.480
+bulk strata-sync 3 seq-R 9365.154
+bulk strata-sync 3 rand-R 764152.373
+barriers strata-sync 3 rand-W 1 1 9656.917 64013.167
+bulk strata-sync 3 rand-W 127973.671
+bulk strata-sync 3 rand-after 1768645.915
+bulk strata-sync 3 scan-after 7039.365
+bulk apfs-sync 3 seq-W 1620.796
+bulk apfs-sync 3 seq-R 9533.696
+bulk apfs-sync 3 rand-R 741072.438
+bulk apfs-sync 3 rand-W 91085.644
+bulk apfs-sync 3 rand-after 963377.541
+bulk apfs-sync 3 scan-after 13004.716

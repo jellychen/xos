@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("capture")
+end
+
 local profile = XOS_CAPTURE_TARGET
 local ffmpeg_root = get_config("capture_ffmpeg_root") or ""
 if ffmpeg_root == "" then

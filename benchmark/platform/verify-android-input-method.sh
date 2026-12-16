@@ -47,10 +47,10 @@ javac --release 8 -cp "$android_jar" -d "$stage/classes" "$fixture"/*.java "$hos
 jar cf "$stage/classes.jar" -C "$stage/classes" .
 "$tools/d8" --min-api 21 --lib "$android_jar" --output "$stage/content" "$stage/classes.jar"
 "$tools/aapt" package -f -M "$fixture/AndroidManifest.xml" -S "$fixture/res" -I "$android_jar" -F "$stage/unsigned.apk"
-cp "$installed/lib/libplatform_backend.so" "$native/"
+cp "$installed/lib/libplatform.so" "$native/"
 cp "$(dirname "$compiler")/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$native/"
 "$compiler" -std=c++20 -O2 -fPIC -shared -I"$installed/include" "$fixture/bridge.cc" \
-    -L"$native" -lplatform_backend -llog -Wl,--no-undefined -o "$native/libnxr_input_method_probe.so"
+    -L"$native" -lplatform -llog -Wl,--no-undefined -o "$native/libnxr_input_method_probe.so"
 (cd "$stage/content" && zip -q -0 -r "$stage/unsigned.apk" classes.dex lib)
 "$tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 keytool -genkeypair -keystore "$stage/test.p12" -storetype PKCS12 -storepass nxr-ime-local \

@@ -61,12 +61,22 @@ public:
             }
         }
 
-        auto pixels = ReadStatusNotifierIcon(options.icon_);
-        if (const auto* error = std::get_if<Error>(&pixels)) {
-            return *error;
+        std::vector<NotifierVariant> frames;
+        if (options.animation_) {
+            auto encoded = EncodeStatusNotifierFrames(*options.animation_);
+            if (const auto* error = std::get_if<Error>(&encoded)) {
+                return *error;
+            }
+            frames = std::get<std::vector<NotifierVariant>>(std::move(encoded));
+        } else {
+            auto pixels = ReadStatusNotifierIcon(options.icon_);
+            if (const auto* error = std::get_if<Error>(&pixels)) {
+                return *error;
+            }
+            frames.push_back(std::get<NotifierVariant>(std::move(pixels)));
         }
-        auto watch = std::make_shared<LinuxTrayRegistration>(
-            options, std::move(signal), std::get<NotifierVariant>(std::move(pixels)));
+        auto watch =
+            std::make_shared<LinuxTrayRegistration>(options, std::move(signal), std::move(frames));
         auto ready     = watch->started_.get_future();
         watch->thread_ = std::thread([instance = watch.get()] { instance->Run(); });
         if (auto result = ready.get(); std::holds_alternative<Error>(result)) {
@@ -79,15 +89,15 @@ public:
      * @brief Stores immutable display data and initializes the private event loop.
      * @param options Tray icon, tooltip and actions.
      * @param signal Worker callback for native events.
-     * @param pixels Encoded tray pixmaps, empty for a theme icon.
+     * @param frames Nonempty vector of cached status notifier variants.
      */
     LinuxTrayRegistration(
-        const TrayItemOptions& options,
-        TrayCallback           signal,
-        NotifierVariant        pixels)
+        const TrayItemOptions&       options,
+        TrayCallback                 signal,
+        std::vector<NotifierVariant> frames)
         : options_(options),
           signal_(std::move(signal)),
-          pixels_(std::move(pixels)),
+          frames_(std::move(frames)),
           context_(g_main_context_new(), g_main_context_unref),
           loop_(g_main_loop_new(context_.get(), false), g_main_loop_unref),
           request_cancel_(g_cancellable_new(), g_object_unref) {
@@ -360,12 +370,13 @@ private:
      * @return A floating property variant or null when the name is unknown.
      */
     GVariant* ItemProperty(std::string_view property) const {
-        const auto* name = options_.icon_.empty() ? "application-x-executable" : "";
+        const auto* name =
+            options_.icon_.empty() && !options_.animation_ ? "application-x-executable" : "";
         if (property == "IconName") {
             return g_variant_new_string(name);
         }
         if (property == "IconPixmap") {
-            return g_variant_ref(pixels_.get());
+            return g_variant_ref(frames_[frame_].get());
         }
         if (property == "OverlayIconPixmap" || property == "AttentionIconPixmap") {
             return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), nullptr, 0);
@@ -375,7 +386,11 @@ private:
         }
         if (property == "ToolTip") {
             return g_variant_new(
-                "(s@a(iiay)ss)", name, g_variant_ref(pixels_.get()), options_.tooltip_.c_str(), "");
+                "(s@a(iiay)ss)",
+                name,
+                g_variant_ref(frames_[frame_].get()),
+                options_.tooltip_.c_str(),
+                "");
         }
         if (property == "Category") {
             return g_variant_new_string("ApplicationStatus");
@@ -453,10 +468,42 @@ private:
     }
 
     /**
+     * @brief Update the native pixmap without re-registering the item or its menu.
+     * @param data Live registration on its private loop.
+     * @return Continue until the registration is removed.
+     */
+    static gboolean Advance(gpointer data) {
+        auto&       self  = *static_cast<LinuxTrayRegistration*>(data);
+        const auto& art   = *self.options_.animation_;
+        const auto  index = art.current_.load(std::memory_order_relaxed) % self.frames_.size();
+        if (index != self.frame_) {
+            self.frame_ = index;
+            if (self.connection_ && self.published_ && !self.session_ending_) {
+                g_dbus_connection_emit_signal(
+                    self.connection_.get(),
+                    nullptr,
+                    kStatusNotifierPath,
+                    "org.kde.StatusNotifierItem",
+                    "NewIcon",
+                    nullptr,
+                    nullptr);
+            }
+        }
+        return G_SOURCE_CONTINUE;
+    }
+
+    /**
      * @brief Maintains the dedicated session connection while the item remains owned.
      */
     void Run() {
         g_main_context_push_thread_default(context_.get());
+        std::unique_ptr<GSource, decltype(&g_source_unref)> animation(nullptr, g_source_unref);
+        if (options_.animation_) {
+            Advance(this);
+            animation.reset(g_timeout_source_new(100));
+            g_source_set_callback(animation.get(), Advance, this, nullptr);
+            g_source_attach(animation.get(), context_.get());
+        }
         auto delay = kFirstRetryDelay;
         while (!stopping_) {
             const bool connected = RunConnected();
@@ -468,6 +515,9 @@ private:
             }
             WaitToReconnect(delay);
             delay = std::min(delay * 2, kMaxRetryDelay);
+        }
+        if (animation) {
+            g_source_destroy(animation.get());
         }
         g_main_context_pop_thread_default(context_.get());
     }
@@ -543,9 +593,14 @@ private:
     }
 
     // The desktop can read these immutable values until the interface is removed.
-    const TrayItemOptions options_;
-    const TrayCallback    signal_;
-    const NotifierVariant pixels_;
+    const TrayItemOptions              options_;
+    const TrayCallback                 signal_;
+    const std::vector<NotifierVariant> frames_;
+
+    /**
+     * @brief Last image announced on this registration's private GLib loop.
+     */
+    std::size_t frame_ = 0;
     // The item owns a private loop, connection and cancellation token for asynchronous
     // registration.
     std::unique_ptr<GMainContext, decltype(&g_main_context_unref)> context_;

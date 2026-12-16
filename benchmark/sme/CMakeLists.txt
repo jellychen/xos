@@ -1,0 +1,6 @@
+add_executable(sme_tests sme-tests.cc child.cc)
+target_link_libraries(sme_tests PRIVATE XOS::Sme)
+add_test(NAME sme COMMAND sme_tests)
+set_tests_properties(sme PROPERTIES TIMEOUT 90)
+add_executable(sme_bench sme-bench.cc child.cc)
+target_link_libraries(sme_bench PRIVATE XOS::Sme)

@@ -1,3 +1,7 @@
+if os.projectdir() == os.scriptdir() then
+    set_project("ui")
+end
+
 if not is_plat("macosx", "windows", "linux") then
     -- Keep startup checks usable without linking a window system or desktop Skia.
     target("ui")
@@ -28,6 +32,7 @@ includes("xmake.config.lua")
 local basic = "controller/basic/"
 local extension = "controller/ext/"
 local container = "container/"
+local interaction = "interaction/"
 local views = {
     activity_indicator = {{basic .. "activity-indicator"}},
     button = {{basic .. "button"}, {"label"}},
@@ -42,17 +47,17 @@ local views = {
         extension .. "charts/chart-drawing", extension .. "charts/chart-polar", extension .. "charts/chart-network",
         extension .. "charts/chart-node", extension .. "charts/chart-link"}},
     check_box = {{basic .. "check-box"}, {"button"}},
-    color_picker = {{extension .. "color-picker-window", extension .. "color-picker-surface"},
+    color_picker = {{interaction .. "color-picker-window", interaction .. "color-picker-surface"},
         {"button", "dialog", "text_field"}},
     combo_box = {{basic .. "combo-box"}, {"button", "list_view", "popup"}},
     console = {{extension .. "console", extension .. "console-input"}, {"label", "list_view", "text_field"}},
     date_picker = {{extension .. "date-picker", extension .. "date-picker-editor"},
         {"button", "calendar", "popup", "text_field"}},
-    dialog = {{container .. "dialog"}},
+    dialog = {{interaction .. "dialog"}},
     divider = {{basic .. "divider"}},
     double_spin_box = {{basic .. "double-spin-box"}, {"spin_box"}},
-    file_picker = {{extension .. "file-picker-window", extension .. "file-picker-options",
-        extension .. "file-picker-model", extension .. "file-picker-row", extension .. "file-picker-design"},
+    file_picker = {{interaction .. "file-picker-window", interaction .. "file-picker-options",
+        interaction .. "file-picker-model", interaction .. "file-picker-row", interaction .. "file-picker-design"},
         {"button", "check_box", "combo_box", "dialog", "image", "list_view", "scroll_view", "svg", "text_field"}},
     gif = {{basic .. "gif"}},
     image = {{basic .. "image"}},
@@ -61,11 +66,11 @@ local views = {
     lottie = {{extension .. "lottie", extension .. "lottie-animation"}},
     markdown_editor = {{extension .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
     markdown_view = {{extension .. "markdown-view", extension .. "markdown-parser"}, {"rich_text"}},
-    menu_window = {{container .. "menu-window", container .. "menu-item", container .. "menu-style"},
+    menu_window = {{interaction .. "menu-window", interaction .. "menu-item", interaction .. "menu-style"},
         {"label", "popup", "scroll_view"}},
-    message_box = {{extension .. "message-box", extension .. "message-box-options"}, {"button", "dialog"}},
+    message_box = {{interaction .. "message-box", interaction .. "message-box-options"}, {"button", "dialog"}},
     nerion_view = {{extension .. "nerion-view"}},
-    popup = {{container .. "popup"}},
+    popup = {{interaction .. "popup"}},
     progress_bar = {{basic .. "progress-bar"}},
     radio_button = {{basic .. "radio-button"}, {"check_box"}},
     rich_editor = {{extension .. "rich-editor", extension .. "rich-delta-edit"}, {"text_field"}},
@@ -139,7 +144,7 @@ target("ui")
     add_headerfiles("(system-support.h)", {prefixdir = "ui"})
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    set_kind("static")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     add_deps("common")
     add_deps("flexbox-layouter", {public = true})
     if enabled.nerion_view then
@@ -200,9 +205,11 @@ target("ui")
     end
 
     add_files("platform/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
-        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc")
+        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
+        "view/container/sliding-pane.cc")
     add_headerfiles("(platform/*.h)", "(builder/*.h)", "(i18n/*.h)", "(animation/*.h)",
         "(attr/*.h)", "(renderer/*.h)", "(renderer/*/*.h)", "(view/views.h)", "(view/base/*.h)",
+        "(view/container/sliding-pane.h)",
         {prefixdir = "ui"})
     for _, file in ipairs(view_files) do
         local stem = "view/" .. file

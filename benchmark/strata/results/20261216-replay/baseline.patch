@@ -1,0 +1,972 @@
+--- a/components/strata/fs/engine.h
++++ b/components/strata/fs/engine.h
+@@ -248,13 +248,6 @@
+     std::chrono::steady_clock::time_point Service(std::unique_lock<std::recursive_mutex>& lock);
+ 
+     /**
+-     * @brief Reserve hash checkpoints within the existing grant on sustained multi-file growth.
+-     * @param growth Number of new logical bytes in this write.
+-     * @return Remaining capacity for dense images.
+-     */
+-    Number ImageRoom(Number growth) noexcept;
+-
+-    /**
+      * @brief Use the physical volume's cache grants for a shared workspace.
+      * @param need Desired logical byte allowance, zero to inspect the current grant.
+      * @return Effective decoded content budget.
+@@ -515,17 +508,12 @@
+ 
+     /**
+      * @brief Return all unpinned file images before revoking the grant or undoing a transaction.
+-     * @param remaining Keep hash checkpoints only during normal image eviction with room to spare.
+-     */
+-    void ClearImages([[maybe_unused]] Number remaining = 0) noexcept {
++     */
++    void ClearImages() noexcept {
+         cache_.clear();
+         encoded_.clear();
+ #ifndef STRATA_NO_CACHE
+         frames_.Clear();
+-        if (remaining > 0 && payload_slices_.Charge() <= remaining) {
+-            cached_ = payload_slices_.Charge();
+-            return;
+-        }
+         payload_slices_.Clear();
+ #endif
+         cached_ = 0;
+--- a/components/strata/fs/pages.h
++++ b/components/strata/fs/pages.h
+@@ -11,11 +11,6 @@
+ #include <span>
+ 
+ namespace XOS::Strata::Detail {
+-
+-/**
+- * @brief Maximum number of checked overwrite records on one immutable base page.
+- */
+-inline constexpr Number kDeltaLimit = 8;
+ 
+ /**
+  * @brief Subrange of an ordinary descriptor read that can bypass full-page materialization.
+@@ -131,16 +126,9 @@
+  * @param page Logical page number.
+  * @param start Byte offset inside the page.
+  * @param bytes Nonempty replacement bytes contained in the same page.
+- * @param remaining Upper bound on edits still to append, including this one.
+  * @return True if handled or failed, false when the caller must materialize a full page.
+  */
+-bool StoreDelta(
+-    Engine&            engine,
+-    const std::string& path,
+-    Number             page,
+-    Number             start,
+-    ByteView           bytes,
+-    Number             remaining = 1);
++bool StoreDelta(Engine& engine, const std::string& path, Number page, Number start, ByteView bytes);
+ 
+ /**
+  * @brief Store a complete ordinary file after publishing a revision without links.
+--- a/components/strata/fs/pages.cc
++++ b/components/strata/fs/pages.cc
+@@ -33,7 +33,8 @@
+ /**
+  * @brief Negative raw sizes encode a bounded delta depth and a 24-bit page offset.
+  */
+-constexpr Number kDeltaUnit = 1LL << 24;
++constexpr Number kDeltaUnit  = 1LL << 24;
++constexpr Number kDeltaLimit = 8;
+ 
+ /**
+  * @brief Decode the chain length from a negative payload tag without signed overflow.
+@@ -126,8 +127,7 @@
+ /**
+  * @brief Each patch stores the source offset, length, destination and expected checksum.
+  */
+-using Patch   = std::array<Number, 4>;
+-using Patches = std::array<Patch, kDeltaLimit>;
++using Patches = std::array<std::array<Number, 4>, kDeltaLimit>;
+ 
+ /**
+  * @brief Follow a bounded delta chain while validating every predecessor.
+@@ -170,62 +170,6 @@
+         }
+     }
+     return depth;
+-}
+-
+-/**
+- * @brief Fetch physically adjacent edits in runs of at most one page.
+- * @param engine Locked reader without a pending output run.
+- * @param output Unpublished base bytes, already extended to cover each destination.
+- * @param edits Checked page-relative or group-relative edits in replay order.
+- * @return Host status. The caller must discard all output on failure.
+- */
+-int ApplyPatches(Engine& engine, std::span<unsigned char> output, std::span<const Patch> edits) {
+-    auto&      scratch = engine.compressed_;
+-    const auto span    = engine.options_.page_size_;
+-    while (!edits.empty()) {
+-        const auto offset = edits.front()[0];
+-        if (offset < 0 || offset >= engine.tail_) {
+-            return SQLITE_IOERR;
+-        }
+-        Number      total = 0;
+-        std::size_t count = 0;
+-        for (const auto& patch : edits) {
+-            const auto [source, size, start, checksum] = patch;
+-            if (source != offset + total || size > span - total) {
+-                break;
+-            }
+-            if (size <= 0 || size > engine.tail_ - source || start < 0 ||
+-                start > static_cast<Number>(output.size()) - size) {
+-                return SQLITE_IOERR;
+-            }
+-            total += size;
+-            ++count;
+-        }
+-        if (!count) {
+-            return SQLITE_IOERR;
+-        }
+-
+-        /*
+-         * Adjacent extents can still describe overlapping edits. Retain
+-         * their original order and verify each original checksum separately.
+-         */
+-        scratch.resize(total);
+-        const auto status =
+-            Backing(engine.db_)
+-                .Transfer(false, false, scratch.data(), static_cast<int>(total), offset);
+-        if (status != SQLITE_OK) {
+-            return status;
+-        }
+-        for (const auto& [source, size, start, checksum] : edits.first(count)) {
+-            const auto bytes = ByteView(scratch).subspan(source - offset, size);
+-            if (Fingerprint(bytes) != checksum) {
+-                return SQLITE_IOERR;
+-            }
+-            std::memcpy(output.data() + start, bytes.data(), bytes.size());
+-        }
+-        edits = edits.subspan(count);
+-    }
+-    return SQLITE_OK;
+ }
+ 
+ /**
+@@ -277,19 +221,6 @@
+      * A base may omit a zero suffix. Resize with zeros before applying each patch.
+      */
+     auto bytes = Decode(engine, row);
+-    if (range && depth > 1 && engine.Output().empty() && !db.error_) {
+-        auto edits = std::span(patches).first(depth);
+-        for (const auto& patch : edits) {
+-            const auto end = static_cast<std::size_t>(patch[2] + patch[1]);
+-            if (end > bytes.size()) {
+-                bytes.resize(end);
+-            }
+-        }
+-        if (!db.Check(ApplyPatches(engine, bytes, edits))) {
+-            return {};
+-        }
+-        return bytes;
+-    }
+     for (Number i = 0; i < depth && !db.error_; ++i) {
+         auto [offset, size, start, checksum] = patches[i];
+         auto patch                           = Fetch(engine, offset, size);
+@@ -314,17 +245,15 @@
+  * @param pinned Source belongs to one deferred file until the end of its merge.
+  * @param frame Optional independent compressed frame decoded into these exact bytes.
+  * @param location Receives a direct extent for a new independent payload.
+- * @param checkpoints Intermediate states of this exact plaintext from the writer.
+  * @return Row identifier of the shared payload.
+  */
+ Number Intern(
+-    Engine&                             engine,
+-    ByteView                            bytes,
+-    Number                              fingerprint,
+-    bool                                pinned      = false,
+-    ByteView                            frame       = {},
+-    PageLocation*                       location    = nullptr,
+-    [[maybe_unused]] const SliceRecord* checkpoints = nullptr) {
++    Engine&       engine,
++    ByteView      bytes,
++    Number        fingerprint,
++    bool          pinned   = false,
++    ByteView      frame    = {},
++    PageLocation* location = nullptr) {
+     STRATA_IO_STAGE(PAGE);
+ 
+     auto& db = engine.db_;
+@@ -386,36 +315,6 @@
+     db.Put(Data(Table::PAYLOAD, id), Data(0, offset, tag, fingerprint, stored.size()));
+     db.Put(Data(Table::HASH, fingerprint, bytes.size(), id));
+     db.Put(Data(Table::OFFSET, offset), Data(id));
+-
+-#ifndef STRATA_NO_CACHE
+-    /*
+-     * Prime only independent immutable payloads. These unpublished hints
+-     * carry no authority over visibility. A reader must first resolve the
+-     * committed row and validate its identity, address, lengths and hash.
+-     * Abort discards these hints. A disconnected engine rejects all reads.
+-     */
+-    if (checkpoints && !parts && !db.error_) {
+-        const auto epoch = engine.epoch_.load(std::memory_order_relaxed);
+-        if (auto* slot = engine.payload_slices_.Slot(id, epoch + 1)) {
+-            slot->page_         = -1;
+-            slot->length_       = static_cast<std::uint32_t>(bytes.size());
+-            slot->stored_       = static_cast<std::uint32_t>(stored.size());
+-            slot->ends_.front() = 0;
+-            bool independent    = stored.size() == bytes.size();
+-#if defined(STRATA_HAS_ZSTD) && !defined(STRATA_NO_COMPRESSION)
+-            if (!independent && engine.options_.zstd_) {
+-                independent = PageCodec::IndexFrames(stored, *slot);
+-            }
+-#endif
+-            if (independent) {
+-                slot->states_ = checkpoints->states_;
+-                slot->epoch_  = epoch + 1;
+-                slot->offset_ = offset;
+-                slot->page_   = id;
+-            }
+-        }
+-    }
+-#endif
+     return id;
+ }
+ 
+@@ -632,25 +531,18 @@
+     if (!SliceRecord::Supports(span) || !ResolvePages(engine, path, version, page, ids)) {
+         return nullptr;
+     }
+-    std::array<Patch, kPageGroup * kDeltaLimit> patches;
+-    std::size_t                                 patchCount = 0;
+-    std::array<Number, kPageGroup>              depths{};
+-    std::array<std::size_t, kPageGroup + 1>     starts{};
+-    Number                                      offset = 0;
+-    Row                                         row;
++    std::array<Patches, kPageGroup>         patches;
++    std::array<Number, kPageGroup>          depths{};
++    std::array<std::size_t, kPageGroup + 1> starts{};
++    Number                                  offset = 0;
++    Row                                     row;
+     for (std::size_t i = 0; i < ids.size(); ++i) {
+         if (!ids[i] || !engine.db_.Read(Data(Table::PAYLOAD, ids[i]), row) ||
+             row.Value().size() != 40) {
+             return nullptr;
+         }
+         if (row.Int(2) < 0) {
+-            Patches pageEdits;
+-            depths[i] = ResolveDeltas(engine, ids[i], row, pageEdits);
+-            for (Number j = 0; j < depths[i]; ++j) {
+-                auto& patch = patches[patchCount++];
+-                patch       = pageEdits[j];
+-                patch[2] += static_cast<Number>(i) * span;
+-            }
++            depths[i] = ResolveDeltas(engine, ids[i], row, patches[i]);
+         }
+         const auto stored  = row.Int(4);
+         const auto address = row.Int(1);
+@@ -716,11 +608,18 @@
+      * A bad patch invalidates the entire speculative read. Base checkpoints
+      * cannot stand in for the final contents of a page with deltas.
+      */
+-    if (patchCount && ApplyPatches(
+-                          engine,
+-                          {data, static_cast<std::size_t>(length)},
+-                          std::span(patches).first(patchCount)) != SQLITE_OK) {
+-        return nullptr;
++    for (std::size_t i = 0; i < depths.size(); ++i) {
++        for (Number j = 0; j < depths[i]; ++j) {
++            const auto [source, size, start, checksum] = patches[i][j];
++            auto* target                               = data + i * span + start;
++            if (source < 0 || source > engine.tail_ - size ||
++                Backing(engine.db_)
++                        .Transfer(false, false, target, static_cast<int>(size), source) !=
++                    SQLITE_OK ||
++                Fingerprint({target, static_cast<std::size_t>(size)}) != checksum) {
++                return nullptr;
++            }
++        }
+     }
+ 
+     /*
+@@ -782,20 +681,9 @@
+             return false;
+         }
+     }
+-    std::array<SliceRecord*, kPageGroup> hints{};
+-#ifndef STRATA_NO_CACHE
+-    std::array<SliceRecord, kPageGroup> records;
+-    if (engine.payload_slices_.Active() && SliceRecord::Supports(span)) {
+-        for (std::size_t i = 0; i < kPageGroup; ++i) {
+-            hints[i] = &records[i];
+-        }
+-    }
+-#endif
+-    const auto hashes = hints.front() ? Fingerprints<kPageGroup, true>(bytes, span, hints)
+-                                      : Fingerprints<kPageGroup>(bytes, span);
++    const auto hashes = Fingerprints<kPageGroup>(bytes, span);
+     for (std::size_t i = 0; i < kPageGroup && !engine.db_.error_; ++i) {
+-        const auto id =
+-            Intern(engine, bytes.subspan(i * span, span), hashes[i], pinned, {}, nullptr, hints[i]);
++        const auto id = Intern(engine, bytes.subspan(i * span, span), hashes[i], pinned);
+         if (!engine.db_.error_) {
+             MapPage(engine, path, page + static_cast<Number>(i), id, false);
+         }
+@@ -810,7 +698,6 @@
+  * @param page Logical page number.
+  * @param start Byte offset inside the page.
+  * @param bytes Nonempty replacement bytes contained in the same page.
+- * @param remaining Upper bound on edits still to append, including this one.
+  * @return True if handled or failed, false when the caller must materialize a full page.
+  */
+ bool StoreDelta(
+@@ -818,8 +705,7 @@
+     const std::string& path,
+     Number             page,
+     Number             start,
+-    ByteView           bytes,
+-    Number             remaining) {
++    ByteView           bytes) {
+     STRATA_IO_STAGE(PAGE);
+ 
+     /*
+@@ -845,11 +731,7 @@
+         db.Fail(EIO);
+         return true;
+     }
+-    /*
+-     * If the whole run cannot fit, materialize once from the original
+-     * chain. Do not append a prefix that would immediately be read back.
+-     */
+-    if (remaining < 1 || remaining > kDeltaLimit - depth || !row.Int(2)) {
++    if (depth >= kDeltaLimit || !row.Int(2)) {
+         return false;
+     }
+ 
+@@ -938,12 +820,6 @@
+                 range->start_ + range->output_.size() <= slot->length_ &&
+                 slot->states_[last] == static_cast<std::uint64_t>(row.Int(3)) &&
+                 range->output_.size() <= static_cast<std::size_t>(row.Int(2) / 2)) {
+-                /*
+-                 * GC or a later transaction may have advanced the epoch.
+-                 * The current row above still names this exact extent. Each
+-                 * decoded slice is verified again before delivery.
+-                 */
+-                slot->epoch_   = epoch;
+                 range->served_ = ReadSlices(
+                     engine, *slot, range->start_, range->output_.size(), range->output_.data());
+                 return {};
+@@ -1024,18 +900,7 @@
+     Number payload = 0;
+     if (!bytes.empty()) {
+         if (id.empty()) {
+-#ifndef STRATA_NO_CACHE
+-            if (engine.payload_slices_.Active() && bytes.size() > SliceRecord::width_ &&
+-                bytes.size() <= static_cast<std::size_t>(engine.options_.page_size_) &&
+-                SliceRecord::Supports(engine.options_.page_size_)) {
+-                SliceRecord hint;
+-                const auto  hash = Fingerprints<1, true>(bytes, bytes.size(), {&hint}).front();
+-                payload          = Intern(engine, bytes, hash, false, {}, nullptr, &hint);
+-            } else
+-#endif
+-            {
+-                payload = Intern(engine, bytes, Fingerprint(bytes));
+-            }
++            payload = Intern(engine, bytes, Fingerprint(bytes));
+         } else {
+             if (!engine.keys_) {
+                 db.Fail(ENOTSUP);
+--- a/components/strata/fs/file-edit.cc
++++ b/components/strata/fs/file-edit.cc
+@@ -45,50 +45,6 @@
+         }
+     }
+     return std::span<const EditRecord>(winners).subspan(next);
+-}
+-
+-/**
+- * @brief Preserve delta capacity across pressure spills by joining adjacent disjoint cells.
+- * @param engine Locked writer with a bounded spill or a pending publication.
+- * @param path Current file in the writeback group.
+- * @param page Logical page receiving the edits.
+- * @param cells Latest nonoverlapping 4 KiB winners, local to the current flush.
+- * @param data Stable source buffer of the writeback group.
+- * @return Number of cells staged, so a fallback only applies the remaining edits.
+- */
+-std::size_t StoreCells(
+-    Engine&               engine,
+-    const std::string&    path,
+-    Number                page,
+-    std::span<EditRecord> cells,
+-    const unsigned char*  data) {
+-    constexpr std::size_t kWidth = SliceRecord::width_;
+-    std::ranges::sort(cells, {}, &EditRecord::start_);
+-    const auto paired = [&](std::size_t i) {
+-        return i + 1 < cells.size() && cells[i].start_ + kWidth == cells[i + 1].start_;
+-    };
+-    Number remaining = 0;
+-    for (std::size_t i = 0; i < cells.size(); i += paired(i) ? 2 : 1) {
+-        ++remaining;
+-    }
+-
+-    std::array<unsigned char, kWidth * 2> joined;
+-    std::size_t                           i = 0;
+-    while (i < cells.size() && !engine.db_.error_) {
+-        ByteView   input(data + cells[i].source_, kWidth);
+-        const bool pair = paired(i);
+-        if (pair) {
+-            std::memcpy(joined.data(), input.data(), kWidth);
+-            std::memcpy(joined.data() + kWidth, data + cells[i + 1].source_, kWidth);
+-            input = joined;
+-        }
+-        if (!StoreDelta(engine, path, page, cells[i].start_, input, remaining)) {
+-            break;
+-        }
+-        --remaining;
+-        i += pair ? 2 : 1;
+-    }
+-    return i;
+ }
+ 
+ }
+@@ -226,23 +182,7 @@
+                 path_, run.version_, engine_.seq_, items, state.inputs_);
+         }
+ #endif
+-        /*
+-         * Beyond four fragments only use the extra depth for independent,
+-         * aligned winners covering at most half the page. Partial overlaps
+-         * keep the ordered replay path.
+-         */
+-        const bool scattered = items.data() != &head && items.size() <= kDeltaLimit &&
+-                               items.size() * cell <= static_cast<std::size_t>(span / 2);
+-        if (scattered && cell == SliceRecord::width_ &&
+-            cell * 2 <= static_cast<std::size_t>(span / 8) &&
+-            (engine_.spilling_ || engine_.db_.PendingWal())) {
+-            const auto stored =
+-                StoreCells(engine_, path_, page, std::span(winners).last(items.size()), data);
+-            items = items.subspan(stored);
+-            if (items.empty() || engine_.db_.error_) {
+-                continue;
+-            }
+-        } else if ((items.size() <= 4 || scattered) && items.front().count_ <= span / 8) {
++        if (items.size() <= 4 && items.front().count_ <= span / 8) {
+             /*
+              * Short runs avoid a random base read. If the delta chain is full,
+              * materialize it once and replay just the uncommitted suffix.
+@@ -254,8 +194,7 @@
+                         path_,
+                         page,
+                         item.start_,
+-                        ByteView(data + item.source_, item.count_),
+-                        static_cast<Number>(items.size()))) {
++                        ByteView(data + item.source_, item.count_))) {
+                     break;
+                 }
+                 items = items.subspan(1);
+@@ -357,13 +296,11 @@
+ 
+         /*
+          * Avoid promoting two distant 4 KiB writes to a 64 KiB full-page copy.
+-         * Limit scattered writes to eight cells. Dense edits and deep delta chains
++         * Limit scattered writes to four cells. Dense edits and deep delta chains
+          * fall back to the verified complete image.
+          */
+-        const auto cell       = DirtyPage::CellSize(span);
+-        const auto dirtyCount = std::popcount(cells);
+-        if (end - start > span / 8 && cell <= span / 8 && dirtyCount <= kDeltaLimit &&
+-            static_cast<std::size_t>(dirtyCount) * cell <= span / 2) {
++        const auto cell = DirtyPage::CellSize(span);
++        if (end - start > span / 8 && cell <= span / 8 && std::popcount(cells) <= 4) {
+             while (cells && !engine_.db_.error_) {
+                 auto offset = static_cast<std::size_t>(std::countr_zero(cells)) * cell;
+                 auto first  = std::max<std::size_t>(start, offset);
+@@ -379,13 +316,7 @@
+                     limit = std::min<std::size_t>(end, limit + cell);
+                     rest &= rest - 1;
+                 }
+-                if (!StoreDelta(
+-                        engine_,
+-                        path_,
+-                        i,
+-                        first,
+-                        page.subspan(first, limit - first),
+-                        1 + std::popcount(rest))) {
++                if (!StoreDelta(engine_, path_, i, first, page.subspan(first, limit - first))) {
+                     break;
+                 }
+                 cells = rest;
+--- a/components/strata/fs/payload-slices.h
++++ b/components/strata/fs/payload-slices.h
+@@ -60,14 +60,6 @@
+     }
+ 
+     /**
+-     * @brief Report the exact charge to the workspace cache.
+-     * @return Bytes occupied by the allocated slots.
+-     */
+-    [[nodiscard]] Number Charge() const noexcept {
+-        return static_cast<Number>(count_ * sizeof(SliceRecord));
+-    }
+-
+-    /**
+      * @brief Charge only allocated bytes and retain ordinary reads on allocation failure.
+      * @param budget Available bytes within the workspace grant.
+      * @return Incremental bytes used.
+@@ -89,9 +81,7 @@
+      * @brief Probe up to four slots using the immutable payload ID as the page key.
+      * @param payload Positive payload identity resolved in this transaction.
+      * @param epoch Current physical generation, including relocations.
+-     * @return Candidate for the same payload, or an unpublished victim. Null if unavailable.
+-     * @details A candidate from an earlier epoch is only a hash hint. Resolve and
+-     * compare the complete current payload descriptor before binding a new epoch.
++     * @return Matching slot or an unpublished victim. Null if unavailable.
+      */
+     [[nodiscard]] SliceRecord* Slot(Number payload, std::uint64_t epoch) noexcept {
+         if (!slots_ || payload <= 0 || (epoch & 1)) {
+@@ -101,11 +91,12 @@
+         auto* victim = &slots_[index];
+         for (unsigned i = 0; i < 4; ++i) {
+             auto& slot = slots_[index];
++            if (slot.page_ < 0 || slot.epoch_ != epoch) {
++                victim = &slot;
++                break;
++            }
+             if (slot.page_ == payload) {
+                 return &slot;
+-            }
+-            if (slot.page_ < 0 || slot.epoch_ != epoch) {
+-                victim = &slot;
+             }
+             if (++index == count_) {
+                 index = 0;
+--- a/components/strata/fs/write-buffer.cc
++++ b/components/strata/fs/write-buffer.cc
+@@ -624,40 +624,6 @@
+ }
+ 
+ /**
+- * @brief Keep intermediate hashes across image spills without enlarging the cache.
+- * @param growth New logical bytes after checking the volume and file limits.
+- * @return Unclaimed image allowance excluding the checkpoint table.
+- */
+-Number Engine::ImageRoom([[maybe_unused]] Number growth) noexcept {
+-    const auto images = buffered_.images_;
+-#ifndef STRATA_NO_CACHE
+-    /*
+-     * A workspace acquires its grant incrementally. Ask for the last part
+-     * before filling it, while the index can still fit beside dirty images.
+-     * Avoid introducing an extra spill for small budgets or narrow streams.
+-     */
+-    const auto target = options_.cache_bytes_;
+-    if (growth && !payload_slices_.Active() && target >= (32 << 20) && images >= target / 2 &&
+-        bytes_ + buffered_.growth_ + growth >= target - target / 16 &&
+-        handles_.Active().size() > 1 && SliceRecord::Supports(options_.page_size_)) {
+-        const auto grant  = CacheLimit(target);
+-        const auto budget = std::min<Number>(grant / 32, 8 << 20);
+-        const auto free   = grant - images - budget;
+-        if (free >= 0 && budget >= options_.page_size_) {
+-            if (cached_ > free) {
+-                ClearImages();
+-            }
+-            read_cache_.Trim((free - cached_) / options_.page_size_);
+-            cached_ += payload_slices_.Reserve(budget);
+-        }
+-    }
+-    return CacheLimit() - images - payload_slices_.Charge();
+-#else
+-    return CacheLimit() - images;
+-#endif
+-}
+-
+-/**
+  * @brief Append a positioned write or use the normal transaction for an ineligible request.
+  * @param fd Private writable description.
+  * @param buffer Borrowed input bytes.
+@@ -838,11 +804,11 @@
+             }
+             continue;
+         }
+-        const auto room = ImageRoom(growth);
+         const bool dense =
+-            pack || (file ? !file->image_.empty()
+-                          : (end <= room && size <= room &&
+-                             ((!offset && end >= size) || cache_.contains(handle->path_))));
++            pack ||
++            (file ? !file->image_.empty()
++                  : (end <= CacheLimit() - group.images_ && size <= CacheLimit() - group.images_ &&
++                     ((!offset && end >= size) || cache_.contains(handle->path_))));
+         const bool aligned = !dense && offset % span == 0 && count % span == 0;
+         const bool linear  = aligned && offset == size && (!file || file->linear_ >= 0);
+         const auto pages   = (offset % span + count - 1) / span + 1;
+@@ -868,7 +834,7 @@
+          * grant can fill before the dirty-byte limit. Both are pressure
+          * events and must share the same bounded publication policy.
+          */
+-        if (cost > limit - group.bytes_ || (dense && growth > room)) {
++        if (cost > limit - group.bytes_ || (dense && growth > CacheLimit() - group.images_)) {
+             Drain(nullptr, options_.writeback_slice_files_, true);
+             if (db_.error_) {
+                 return -1;
+@@ -1025,12 +991,12 @@
+             const auto acquired = static_cast<Number>(file->image_.size()) - resident;
+             group.images_ += acquired;
+             if (acquired) {
+-                const auto remaining = CacheLimit() - group.images_;
+-                if (cached_ > remaining) {
+-                    ClearImages(remaining);
++                const auto room = CacheLimit() - group.images_;
++                if (cached_ > room) {
++                    ClearImages();
+                 }
+ #ifndef STRATA_NO_CACHE
+-                read_cache_.Trim((remaining - cached_) / span);
++                read_cache_.Trim((room - cached_) / span);
+ #endif
+             }
+         } else if (recent) {
+@@ -1374,7 +1340,7 @@
+         } else if (!file.image_.empty()) {
+             group.images_ -= file.size_;
+             if (cached_ > CacheLimit() - group.images_ - file.size_) {
+-                ClearImages(CacheLimit() - group.images_ - file.size_);
++                ClearImages();
+             }
+             cached_ += file.image_.size();
+             cache_.emplace(file.path_, std::move(file.image_));
+--- a/benchmark/strata/slices.cc
++++ b/benchmark/strata/slices.cc
+@@ -664,131 +664,6 @@
+     }
+ }
+ 
+-#ifndef STRATA_NO_METADATA
+-/**
+- * @brief Check first-touch slices and dense overlays across spills, maintenance and rollback.
+- * @param file Path of a fresh test-only LOG volume.
+- */
+-void Scattered(const std::filesystem::path& file) {
+-    constexpr std::size_t kPage  = 65536;
+-    constexpr std::size_t kCell  = 4096;
+-    constexpr std::size_t kPages = 192;
+-    constexpr std::size_t kFiles = 4;
+-    Options               options{.metadata_backend_ = MetadataBackend::LOG, .log_wal_ = false};
+-    options.page_size_             = kPage;
+-    options.cache_bytes_           = 32 << 20;
+-    options.writeback_bytes_       = 32 << 20;
+-    options.gc_interval_ms_        = 0;
+-    options.writeback_interval_ms_ = 0;
+-    options.span_deduplication_    = false;
+-    options.compression_           = 0;
+-
+-    Volume volume;
+-    STRATA_CHECK(volume.Attach(file, options) == 0);
+-    std::array<int, kFiles>   handles;
+-    std::array<Bytes, kFiles> model;
+-    std::mt19937              random(9182);
+-    const auto                name = [](std::size_t i) { return "/sequence-" + std::to_string(i); };
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        handles[i] = volume.Open(name(i), O_RDWR | O_CREAT);
+-        STRATA_CHECK(handles[i] >= 0);
+-        model[i].resize(kPages * kPage);
+-        std::generate(model[i].begin(), model[i].end(), [&] { return 1 + random() % 255; });
+-    }
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        for (std::size_t j = 0; j < kPages; ++j) {
+-            STRATA_CHECK(volume.Write(handles[i], model[i].data() + j * kPage, kPage) == kPage);
+-        }
+-    }
+-    Number base = 0, edited = 0;
+-    STRATA_CHECK(volume.Flush() == 0 && volume.CreateSnapshot(base) == 0);
+-
+-    /*
+-     * No prior reads have primed a checkpoint. The first two files have
+-     * already lost their dense images to subsequent writers.
+-     */
+-    Bytes           output(kPages * kPage);
+-    Detail::Profile first;
+-    Detail::current_profile = &first;
+-    for (std::size_t j = 0; j < kPages; ++j) {
+-        const auto pos = j * kPage + (j % 16) * kCell;
+-        const auto i   = j % 2;
+-        STRATA_CHECK(volume.Pread(handles[i], output.data(), kCell, pos) == kCell);
+-        STRATA_CHECK(std::equal(output.begin(), output.begin() + kCell, model[i].begin() + pos));
+-    }
+-    Detail::current_profile = nullptr;
+-#ifndef STRATA_NO_PERF
+-    STRATA_CHECK(first.slice_hits_ >= kPages / 2 && first.read_bytes_ <= 2 * kPages * kCell);
+-#endif
+-
+-    /*
+-     * Alternate descriptors, overwrite a cell twice, and force a ninth edit
+-     * after publication. The final overlapping patch straddles two cells.
+-     */
+-    const auto original = model;
+-    Bytes      patch(kCell);
+-    auto       change = [&](std::size_t i, std::size_t pos) {
+-        std::generate(patch.begin(), patch.end(), [&] { return 1 + random() % 255; });
+-        STRATA_CHECK(volume.Pwrite(handles[i], patch.data(), kCell, pos) == kCell);
+-        std::copy(patch.begin(), patch.end(), model[i].begin() + pos);
+-    };
+-    for (std::size_t cell = 0; cell <= 8; ++cell) {
+-        for (std::size_t page = 0; page < kPages; ++page) {
+-            for (std::size_t i = 0; i < kFiles; ++i) {
+-                change(i, page * kPage + (cell % 8) * 2 * kCell);
+-            }
+-        }
+-    }
+-    STRATA_CHECK(volume.Flush() == 0 && volume.CreateSnapshot(edited) == 0 && edited > base);
+-    const auto previous = model[0];
+-    change(0, kCell - 11);
+-    change(0, kCell + 17);
+-    STRATA_CHECK(volume.Flush() == 0);
+-    for (auto fd : handles) {
+-        STRATA_CHECK(volume.Close(fd) == 0);
+-    }
+-    STRATA_CHECK(volume.Shutdown() == 0);
+-
+-    Volume reader;
+-    STRATA_CHECK(reader.Attach(file, options) == 0);
+-    /*
+-     * Hold all four descriptions during the scan. Each file individually
+-     * fits in the grant, while the shared working set exceeds it.
+-     */
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        handles[i] = reader.Open(name(i), O_RDONLY);
+-        STRATA_CHECK(handles[i] >= 0);
+-    }
+-    Detail::Profile replay;
+-    Detail::current_profile = &replay;
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        STRATA_CHECK(
+-            reader.Pread(handles[i], output.data(), output.size(), 0) ==
+-            static_cast<Number>(output.size()));
+-        STRATA_CHECK(output == model[i]);
+-    }
+-    Detail::current_profile = nullptr;
+-    for (auto fd : handles) {
+-        STRATA_CHECK(reader.Close(fd) == 0);
+-    }
+-#ifndef STRATA_NO_PERF
+-    STRATA_CHECK(replay.delta_groups_ > 0);
+-#endif
+-    STRATA_CHECK(reader.Compact() == 0 && reader.VerifyStorage() == 0);
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        STRATA_CHECK(
+-            reader.PreadVersion(name(i), edited, output.data(), output.size(), 0) ==
+-            static_cast<Number>(output.size()));
+-        STRATA_CHECK(output == (i ? model[i] : previous));
+-    }
+-    STRATA_CHECK(reader.Rollback(base) == 0);
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        STRATA_CHECK(reader.ReadFile(name(i), output) == 0 && output == original[i]);
+-    }
+-    STRATA_CHECK(reader.VerifyStorage() == 0 && reader.Shutdown() == 0);
+-}
+-#endif
+-
+ /**
+  * @brief Exercise live overlays, compaction, truncation, name reuse and durable rollback.
+  * @param file Fresh disposable host file.
+@@ -968,9 +843,6 @@
+     FrameBatches();
+     FrameReads(root / "framed");
+ #endif
+-#ifndef STRATA_NO_METADATA
+-    Scattered(root / "scattered");
+-#endif
+     for (auto span : {32768, 65536}) {
+         FullCache(span);
+ #ifndef STRATA_NO_SQLITE
+--- a/benchmark/strata/writeback.cc
++++ b/benchmark/strata/writeback.cc
+@@ -14,7 +14,6 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+-#include <numeric>
+ #include <random>
+ #include <string_view>
+ 
+@@ -233,132 +232,15 @@
+     Verify(std::filesystem::remove(file, error));
+ }
+ 
+-#if !defined(STRATA_NO_METADATA) && !defined(STRATA_NO_HISTORY) && !defined(STRATA_NO_CACHE)
+-/**
+- * @brief Measure a write burst larger than the cache on a fresh, versioned volume.
+- * @param file Independent scratch path, removed after reopening and verification.
+- * @param seed Stable seed for the input, edit order and overwrite bytes.
+- */
+-void FlushTail(const std::filesystem::path& file, unsigned seed) {
+-    using Clock                     = std::chrono::steady_clock;
+-    constexpr std::size_t kFiles    = 4;
+-    constexpr std::size_t kLength   = 3 << 20;
+-    constexpr std::size_t kRequests = 1536;
+-    const auto            name      = [](std::size_t i) { return "/tail-" + std::to_string(i); };
+-    const auto            micros    = [](Clock::duration d) {
+-        return std::chrono::duration<double, std::micro>(d).count();
+-    };
+-
+-    Options options{.metadata_backend_ = MetadataBackend::LOG, .log_wal_ = false};
+-    options.cache_bytes_           = 4 << 20;
+-    options.writeback_bytes_       = 4 << 20;
+-    options.gc_interval_ms_        = 0;
+-    options.writeback_interval_ms_ = 0;
+-    options.workspace_             = true;
+-    std::mt19937                                   random(seed);
+-    std::array<std::vector<unsigned char>, kFiles> base;
+-    std::vector<unsigned char>                     edits(kRequests * kWrite);
+-    std::vector<std::size_t>                       positions(kFiles * kLength / kWrite);
+-    std::iota(positions.begin(), positions.end(), 0);
+-    std::shuffle(positions.begin(), positions.end(), random);
+-    std::generate(edits.begin(), edits.end(), [&] { return random(); });
+-
+-    /*
+-     * Reopen before the timed burst so previous writes leave no decoded
+-     * images. Use a permutation to prevent reclamation of repeated cells.
+-     */
+-    std::int64_t version = 0;
+-    Volume       initial;
+-    Verify(initial.Attach(file, options) == 0);
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        base[i].resize(kLength);
+-        std::generate(base[i].begin(), base[i].end(), [&] { return random(); });
+-        const int fd = initial.Open(name(i), O_CREAT | O_RDWR);
+-        Verify(fd >= 0 && initial.Write(fd, base[i].data(), kLength) == kLength);
+-        Verify(initial.Close(fd) == 0);
+-    }
+-    Verify(initial.CreateSnapshot(version) == 0 && initial.Shutdown() == 0);
+-    auto expected = base;
+-    for (std::size_t n = 0; n < kRequests; ++n) {
+-        const auto pos = positions[n] * kWrite;
+-        std::memcpy(
+-            expected[pos / kLength].data() + pos % kLength, edits.data() + n * kWrite, kWrite);
+-    }
+-
+-    Volume writer;
+-    Verify(writer.Attach(file, options) == 0);
+-    std::array<int, kFiles> files;
+-    for (std::size_t i = 0; i < files.size(); ++i) {
+-        files[i] = writer.Open(name(i), O_RDWR);
+-        Verify(files[i] >= 0);
+-    }
+-    std::vector<double> delays(kRequests);
+-    const auto          start = Clock::now();
+-    for (std::size_t n = 0; n < kRequests; ++n) {
+-        const auto pos   = positions[n] * kWrite;
+-        const auto begin = Clock::now();
+-        Verify(
+-            writer.Pwrite(files[pos / kLength], edits.data() + n * kWrite, kWrite, pos % kLength) ==
+-            kWrite);
+-        delays[n] = micros(Clock::now() - begin);
+-    }
+-    const auto sent = Clock::now();
+-    Verify(writer.Flush() == 0);
+-    const auto end = Clock::now();
+-    for (auto fd : files) {
+-        Verify(writer.Close(fd) == 0);
+-    }
+-    Verify(writer.Shutdown() == 0);
+-
+-    /*
+-     * Keep restart, byte validation and file removal outside all timers.
+-     */
+-    Volume reader;
+-    Verify(reader.Attach(file, options) == 0 && reader.VerifyStorage() == 0);
+-    std::vector<unsigned char> actual;
+-    for (std::size_t i = 0; i < kFiles; ++i) {
+-        Verify(reader.ReadFile(name(i), actual) == 0 && actual == expected[i]);
+-        Verify(
+-            reader.PreadVersion(name(i), version, actual.data(), kLength, 0) == kLength &&
+-            actual == base[i]);
+-    }
+-    Verify(reader.Shutdown() == 0);
+-    std::error_code error;
+-    Verify(std::filesystem::remove(file, error));
+-    std::ranges::sort(delays);
+-    std::printf(
+-        "%u,%.3f,%.3f,%.3f,%.3f,%.3f,pass\n",
+-        seed,
+-        delays[delays.size() * 99 / 100],
+-        delays.back(),
+-        micros(sent - start),
+-        micros(end - sent),
+-        micros(end - start));
+-}
+-#endif
+-
+ }
+ 
+ /**
+  * @brief Compare three write budgets in rotated order on the same host filesystem.
+  * @param argc Argument count.
+- * @param argv Parent and mode, or parent, tail and a positive seed for one checked burst.
++ * @param argv Optional existing parent directory and optional journal, unsafe or sync mode.
+  * @return Zero after verifying all images and removing the private scratch directory.
+  */
+ int main(int argc, char** argv) {
+-#if !defined(STRATA_NO_METADATA) && !defined(STRATA_NO_HISTORY) && !defined(STRATA_NO_CACHE)
+-    if (argc == 4 && std::string_view(argv[2]) == "tail") {
+-        const auto seed = std::atoi(argv[3]);
+-        Verify(seed > 0);
+-        const auto      root = std::filesystem::path(argv[1]) /
+-                               ("strata-tail-" + std::to_string(std::random_device{}()));
+-        std::error_code error;
+-        Verify(std::filesystem::create_directory(root, error));
+-        FlushTail(root / "volume", seed);
+-        Verify(std::filesystem::remove(root, error));
+-        return 0;
+-    }
+-#endif
+     const std::string_view mode    = argc == 3 ? argv[2] : "journal";
+     const bool             journal = mode == "journal";
+     const bool             sync    = journal || mode == "sync";
+--- a/benchmark/strata/flush-tail.py
++++ /dev/null
+@@ -1,46 +0,0 @@
+-"""Alternate two Strata writeback builds on identical cache pressure and Flush trials."""
+-
+-import argparse
+-import csv
+-import math
+-from pathlib import Path
+-import subprocess
+-import tempfile
+-
+-
+-def main():
+-    """Keep one checked row per independent volume, including the slowest writes."""
+-    parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument("before", type=Path)
+-    parser.add_argument("after", type=Path)
+-    parser.add_argument("report", type=Path)
+-    parser.add_argument("--rounds", type=int, default=100)
+-    parser.add_argument("--first-seed", type=int, default=8201)
+-    args = parser.parse_args()
+-    if min(args.rounds, args.first_seed) < 1 or args.first_seed + args.rounds > 2**31:
+-        parser.error("Use a positive trial count and 32-bit positive seeds")
+-    engines = [("before", args.before.resolve(strict=True)), ("after", args.after.resolve(strict=True))]
+-    with args.report.open("x", newline="") as stream, tempfile.TemporaryDirectory(
+-            dir=args.report.parent) as scratch:
+-        writer = csv.writer(stream, lineterminator="\n")
+-        writer.writerow("build seed write_p99_us write_max_us foreground_us flush_us total_us verified".split())
+-        for trial in range(args.rounds):
+-            seed = str(args.first_seed + trial)
+-            for build, binary in engines:
+-                text = subprocess.check_output([binary, scratch, "tail", seed], cwd=scratch,
+-                                               timeout=120, text=True)
+-                row, = csv.reader(text.splitlines())
+-                if len(row) != 7 or row[0] != seed or row[-1] != "pass":
+-                    raise ValueError(f"Unverified result {build} {seed}")
+-                times = list(map(float, row[1:-1]))
+-                p99, peak, front, flush, total = times
+-                if (not all(math.isfinite(x) and x >= 0 for x in times)
+-                        or not p99 <= peak <= front or abs(front + flush - total) > 0.002):
+-                    raise ValueError(f"Invalid timings {build} {seed}")
+-                writer.writerow([build, *row])
+-                stream.flush()
+-            engines.reverse()
+-
+-
+-if __name__ == "__main__":
+-    main()

@@ -5,7 +5,7 @@ if os.projectdir() == os.scriptdir() then
 end
 
 target("flexbox-layouter")
-    set_kind("static")
+    set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
     add_includedirs(".", {public = true})
     add_files("yoga/*.cpp", "yoga/**/*.cpp")

@@ -1,0 +1,2 @@
+limit,files,bytes,setup_ms,submit_ms,flush_ms,slowest_index,max_ms,early_syncs,total_syncs,commits,wal_appends,verified_bytes
+4096,32769,4096,316.877,590.700,9.393,8193,109.069,10,12,9,3,134221824

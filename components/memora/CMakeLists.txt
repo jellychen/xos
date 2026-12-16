@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(XOSMemora LANGUAGES CXX)
+project(memora LANGUAGES CXX)
 option(MEMORA_SINGLE_THREAD "Disable background GC and multi-thread access" OFF)
 option(MEMORA_BUILD_TESTS "Build the standalone verification program" OFF)
 if(NOT MEMORA_SINGLE_THREAD)

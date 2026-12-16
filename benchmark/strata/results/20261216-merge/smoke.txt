@@ -1,0 +1,27 @@
+[  0%]: running.test strata_acceleration/default
+[  0%]: running.test strata_branches/default
+[  4%]: running.test strata_compact-read/default
+[  9%]: running.test strata_create/default
+[ 13%]: running.test strata_database/default
+[ 18%]: running.test strata_dev-cxx/default
+[ 22%]: running.test strata_dev/default
+[ 27%]: running.test strata_doctor/default
+[ 31%]: running.test strata_drive/default
+[ 36%]: running.test strata_grouped/default
+[ 40%]: running.test strata_lifecycle/default
+[ 45%]: running.test strata_log/default
+[ 50%]: running.test strata_macos/default
+[ 54%]: running.test strata_mapping/default
+[ 59%]: running.test strata_packed/default
+[ 63%]: running.test strata_recovery/default
+[ 68%]: running.test strata_restore/default
+[ 72%]: running.test strata_slices/default
+[ 77%]: running.test strata_tests/default
+[ 81%]: running.test strata_versions/default
+[ 86%]: running.test strata_wal/default
+[ 90%]: running.test strata_workspaces/default
+[ 81%]: strata_tests/default ....... passed 18.312s
+100% tests passed, 0 test(s) failed out of 22, spent 81.093s
+Incomplete decision comparison due to LayerFS errors
+320 comparisons, 0 different, 20 upstream errors with unchanged destination
+Full source coverage is unverified

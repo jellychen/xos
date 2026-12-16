@@ -1,0 +1,71 @@
+[  9%]: strata_create/default .. passed 0.613s
+[ 18%]: strata_database/default  passed 1.036s
+[ 27%]: strata_dev/default ..... passed 1.324s
+[ 36%]: strata_macos/default ... passed 2.440s
+[ 45%]: strata_grouped/default . passed 3.447s
+[ 54%]: strata_mapping/default . passed 3.566s
+[ 63%]: strata_restore/default . passed 8.362s
+stdout: Verified SQLite with seven versions and twelve durable switches.
+Verified LOG with seven versions and twelve durable switches.
+[ 72%]: strata_log/default ..... passed 10.431s
+[ 81%]: strata_tests/default ... passed 38.211s
+[ 90%]: strata_versions/default  passed 40.044s
+stdout: Verified seed 497 in 64 reopened generations.
+[100%]: strata_recovery/default  passed 104.510s
+stdout: Recovered 17 interrupted write boundaries in three crash models.
+Recovered 7 interrupted replay boundaries in three crash models.
+Recovered 16 interrupted group boundaries in three crash models.
+Recovered 21 interrupted shrink boundaries in three crash models.
+Recovered 20 interrupted zero boundaries in three crash models.
+Recovered 62 interrupted gc boundaries in three crash models.
+Recovered 19 interrupted shutdown boundaries in three crash models.
+Recovered 6 interrupted write boundaries in three crash models.
+Recovered 5 interrupted group boundaries in three crash models.
+Recovered 6 interrupted shrink boundaries in three crash models.
+Recovered 5 interrupted zero boundaries in three crash models.
+Recovered 20 interrupted gc boundaries in three crash models.
+Recovered 7 interrupted shutdown boundaries in three crash models.
+Recovered 9 interrupted checkpoint boundaries in three crash models.
+Recovered 5 interrupted repair boundaries in three crash models.
+Recovered 15 interrupted rotate boundaries in three crash models.
+Recovered 16 interrupted capture boundaries in three crash models.
+Recovered 5 interrupted capture boundaries in three crash models.
+Recovered 16 interrupted rollback boundaries in three crash models.
+Recovered 5 interrupted rollback boundaries in three crash models.
+Recovered 28 interrupted fork boundaries in three crash models.
+Recovered 10 interrupted fork boundaries in three crash models.
+Recovered 16 interrupted prune boundaries in three crash models.
+Recovered 5 interrupted prune boundaries in three crash models.
+Recovered 16 interrupted unlink boundaries in three crash models.
+Recovered 5 interrupted unlink boundaries in three crash models.
+Recovered 16 interrupted clear boundaries in three crash models.
+Recovered 5 interrupted clear boundaries in three crash models.
+Recovered 17 interrupted truncate boundaries in three crash models.
+Recovered 6 interrupted truncate boundaries in three crash models.
+100% tests passed, 0 test(s) failed out of 11, spent 104.538s
+Passed strata_create
+Passed strata_mapping
+Passed strata_tests
+Passed strata_grouped
+Verified seed 497 in 64 reopened generations.
+Passed strata_versions
+Verified seed 72114 in 256 reopened generations.
+Verified seed 72114 in 256 reopened generations.
+all pass
+asan Passed strata_create
+asan Passed strata_log
+asan Passed strata_mapping
+asan Passed strata_database
+asan Passed strata_grouped
+asan Passed strata_versions
+asan Passed strata_tests
+asan Passed strata_restore
+tsan Passed strata_create
+tsan Passed strata_log
+tsan Passed strata_mapping
+tsan Passed strata_database
+tsan Passed strata_grouped
+tsan Passed strata_versions
+tsan Passed strata_tests
+tsan Passed strata_restore
+configuration minimal pass

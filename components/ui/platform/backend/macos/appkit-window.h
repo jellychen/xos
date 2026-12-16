@@ -46,6 +46,14 @@ public:
     [[nodiscard]] bool IsValid() const noexcept;
 
     /**
+     * @brief Borrow the AppKit owner for system sheets on the main thread.
+     * @return Live native window, or nil after the window is released.
+     */
+    [[nodiscard]] NSWindow* NativeWindow() const noexcept {
+        return window_;
+    }
+
+    /**
      * @brief Forward an AppKit event from the native view.
      * @param event Window-local logical input.
      */
@@ -394,6 +402,7 @@ private:
      * @brief Whether a native display callback is queued to retry a missing drawable.
      */
     bool metal_retry_pending_ = false;
+    bool metal_geometry_pending_ = false;  ///< Pair the next presentation with the native resize.
 
     /**
      * @brief Strong reference to the AppKit display link on macOS 14 or later.

@@ -111,10 +111,25 @@ DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept
 [[nodiscard]] bool TryReadResident(const Process& process, uint64_t* args) noexcept;
 
 /**
- * @brief Validates an msync interval. The resident path defers writeback with EAGAIN.
+ * @brief Checks mapping coverage and synchronizes the shared backing store.
+ * @param process Calling process and its native or compatibility ABI.
+ * @param args Registers containing address, length and flags.
+ * @param residentOnly Defer blocking publication to full dispatch when true.
+ * @return Zero or a negative ABI error, including EAGAIN for an internal retry.
  */
 [[nodiscard]] int
-SyncMapping(const AddressSpace& space, const uint64_t* args, bool residentOnly = false) noexcept;
+SyncMapping(const Process& process, const uint64_t* args, bool residentOnly = false) noexcept;
+
+/**
+ * @brief Reports whether the scheduler needs a writeback deadline even with no runnable peer.
+ * @return True while an asynchronous flush is queued on the primary processor.
+ */
+[[nodiscard]] bool HasMappingWriteback() noexcept;
+
+/**
+ * @brief Processes coalesced asynchronous file writes on the scheduler CPU.
+ */
+void ServiceMappingWriteback() noexcept;
 
 /**
  * @brief Copies a bounded pread from an immutable system file under a worker lease.
