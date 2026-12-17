@@ -72,6 +72,13 @@ target("printer_slicer_quality")
     add_tests("corpus", {timeout = 60})
 target_end()
 
+target("printer_slicer_corpus")
+    set_kind("binary")
+    set_default(false)
+    add_deps("printer-slicer")
+    add_files("corpus.cc")
+target_end()
+
 target("printer_slicer_comparison")
     set_kind("binary")
     set_default(false)

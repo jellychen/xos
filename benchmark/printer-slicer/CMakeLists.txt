@@ -46,8 +46,15 @@ set_tests_properties(printer-slicer.quality PROPERTIES TIMEOUT 60)
 add_executable(printer_slicer_comparison printer-slicer-comparison.cc)
 target_link_libraries(printer_slicer_comparison PRIVATE XOS::PrinterSlicer)
 
+add_executable(printer_slicer_corpus corpus.cc)
+target_link_libraries(printer_slicer_corpus PRIVATE XOS::PrinterSlicer)
+
 find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME printer-slicer.corpus
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/verify-corpus.py"
+            $<TARGET_FILE:printer_slicer_corpus>)
+    set_tests_properties(printer-slicer.corpus PROPERTIES TIMEOUT 60)
     if(PRINTER_SLICER_ENABLE_PHYSICS)
         set(taper_exporter $<TARGET_FILE:printer_slicer_auto_support>
             $<TARGET_FILE:printer_slicer_tree_physics>)

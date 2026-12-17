@@ -1,0 +1,14 @@
+{
+    "regular": {
+        "cases": 100000,
+        "retained_corners": 5984628,
+        "source_sha256": "bd54a7947b26a3c943811c50d9459b37690481c0ad9e90e323d72a7493a464ac",
+        "partition_sha256": "7a20f96398cf8fbfc87e4b855ef34e25a105ce250f170f7e09aa661c85c23332"
+    },
+    "combined": {
+        "cases": 100000,
+        "retained_corners": 61872249,
+        "source_sha256": "55a03a0f4381960aff7d4b06f6f17dbf9fc85710ab47dbd1ca367f329071812f",
+        "partition_sha256": "00f74b6b1903c754b368fee66e21e396cb9b9f4672032c01fc9fe0988e26b244"
+    }
+}

@@ -125,6 +125,84 @@ double SupportClearance(const Layer& layer, glm::dvec2 point) {
 }
 
 /**
+ * @brief Exercises support clearance where a fourth contact appears between bridge piers.
+ * @param sweep Emit all 0.001 mm increments, or check the transition boundaries only.
+ */
+void TestBridgeClearance(bool sweep) {
+    Pipeline pipeline;
+    pipeline.UseAutomaticSupports();
+    pipeline.options_.workers_ = 1;
+    constexpr std::array<std::array<std::uint32_t, 3>, 6> kCap{
+        {{0, 1, 2}, {0, 2, 7}, {2, 3, 7}, {3, 6, 7}, {3, 4, 5}, {3, 5, 6}}
+    };
+    if (sweep) {
+        std::cout << "span_mm,depth_mm,stage,code,index,contacts,support_mm3\n";
+    }
+    for (double depth : {4.0, 7.0, 9.0}) {
+        for (int microns = 5500; microns <= 6100; ++microns) {
+            if (!sweep && microns != 5800 && microns != 5801 && microns != 5840 &&
+                microns != 5842 && microns != 5843) {
+                continue;
+            }
+            const double                    span = microns * 0.001;
+            const double                    w    = span + 4.8;
+            const std::array<glm::dvec2, 8> shape{
+                {{0, 0}, {2.4, 0}, {2.4, 3}, {w - 2.4, 3}, {w - 2.4, 0}, {w, 0}, {w, 4}, {0, 4}}
+            };
+            auto mesh = Prism(shape, kCap, depth);
+            for (auto& p : mesh.vertices_) {
+                std::swap(p.y, p.z);
+                p = glm::dvec3(glm::vec3(p));
+            }
+            for (auto& face : mesh.triangles_) {
+                std::swap(face[1], face[2]);
+            }
+            auto result = Slice(mesh.View(), pipeline);
+            if (sweep) {
+                std::cout << span << ',' << depth << ',';
+            }
+            if (const auto* failure = std::get_if<SliceError>(&result)) {
+                Check(sweep, failure->message_);
+                std::cout << "slice," << static_cast<int>(failure->code_) << ',' << failure->index_
+                          << ",,\n";
+                continue;
+            }
+            const auto& layers = std::get<std::vector<Layer>>(result);
+            Check(!ValidateGcodePlan(layers), "bridge preflight failed");
+            std::size_t contacts = 0;
+            for (const auto& layer : layers) {
+                for (const auto& contact : layer.support_contacts_) {
+                    ++contacts;
+                    Check(
+                        glm::dvec2(contact.sampled_) == contact.position_ &&
+                            SupportClearance(layers.at(contact.support_layer_), contact.position_) <
+                                1e-8,
+                        "bridge contact moved or lacks a deposited bead");
+                }
+                for (const auto& path : layer.paths_) {
+                    if (IsSupport(path.role_)) {
+                        const double clearance =
+                            pipeline.options_.support_xy_gap_ + path.width_ * 0.5;
+                        for (const auto& point : path.points_) {
+                            Check(
+                                point.x >= mesh.vertices_[1].x + clearance - 1e-8 &&
+                                    point.x <= mesh.vertices_[3].x - clearance + 1e-8,
+                                "support violates bridge pier clearance");
+                        }
+                    }
+                }
+            }
+            const std::size_t rows = depth == 4.0 ? 3 : (depth == 7.0 ? 4 : 5);
+            Check(contacts == rows * (microns <= 5800 ? 3 : 4), "bridge contact count changed");
+            if (sweep) {
+                const auto volume = std::get<SupportMaterial>(MeasureSupportMaterial(layers));
+                std::cout << "ok,0,," << contacts << ',' << volume.volume_mm3_ << '\n';
+            }
+        }
+    }
+}
+
+/**
  * @brief Verifies each real top contact against the actual toolpath below the specified air gap.
  * @param layers Sliced model.
  * @param gap Required support gap.
@@ -1360,6 +1438,10 @@ int main(int argc, char** argv) {
             TestBalancedTaper(std::filesystem::path(argv[2]));
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--bridge-sweep") {
+            TestBridgeClearance(true);
+            return 0;
+        }
         if (argc == 2 && (std::string_view(argv[1]) == "--million" ||
                           std::string_view(argv[1]) == "--million-model")) {
             MeasureMillionFacets(std::string_view(argv[1]) == "--million-model");
@@ -1370,6 +1452,7 @@ int main(int argc, char** argv) {
         TestSupportMaterial();
         TestRegionsAndScale(directory);
         TestOrientation();
+        TestBridgeClearance(false);
         TestTallBrackets();
         TestPhysicsSwitch();
         TestCavityPlacement();

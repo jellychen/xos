@@ -1,0 +1,327 @@
+/**
+ * @file css-color-parser.cc
+ * @brief Decodes CSS named, hexadecimal, RGB and HSL colors into normalized RGBA.
+ */
+
+#include "css-color-parser.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace XOS::TS::Math {
+namespace {
+
+using Entry = std::pair<std::string_view, uint32_t>;
+
+/**
+ * @brief CSS Color Level 3 keywords sorted for allocation-free lookup.
+ */
+constexpr Entry kColors[] = {
+    {           "aliceblue", 0xf0f8ffffu},
+    {        "antiquewhite", 0xfaebd7ffu},
+    {                "aqua", 0x00ffffffu},
+    {          "aquamarine", 0x7fffd4ffu},
+    {               "azure", 0xf0ffffffu},
+    {               "beige", 0xf5f5dcffu},
+    {              "bisque", 0xffe4c4ffu},
+    {               "black", 0x000000ffu},
+    {      "blanchedalmond", 0xffebcdffu},
+    {                "blue", 0x0000ffffu},
+    {          "blueviolet", 0x8a2be2ffu},
+    {               "brown", 0xa52a2affu},
+    {           "burlywood", 0xdeb887ffu},
+    {           "cadetblue", 0x5f9ea0ffu},
+    {          "chartreuse", 0x7fff00ffu},
+    {           "chocolate", 0xd2691effu},
+    {               "coral", 0xff7f50ffu},
+    {      "cornflowerblue", 0x6495edffu},
+    {            "cornsilk", 0xfff8dcffu},
+    {             "crimson", 0xdc143cffu},
+    {                "cyan", 0x00ffffffu},
+    {            "darkblue", 0x00008bffu},
+    {            "darkcyan", 0x008b8bffu},
+    {       "darkgoldenrod", 0xb8860bffu},
+    {            "darkgray", 0xa9a9a9ffu},
+    {           "darkgreen", 0x006400ffu},
+    {            "darkgrey", 0xa9a9a9ffu},
+    {           "darkkhaki", 0xbdb76bffu},
+    {         "darkmagenta", 0x8b008bffu},
+    {      "darkolivegreen", 0x556b2fffu},
+    {          "darkorange", 0xff8c00ffu},
+    {          "darkorchid", 0x9932ccffu},
+    {             "darkred", 0x8b0000ffu},
+    {          "darksalmon", 0xe9967affu},
+    {        "darkseagreen", 0x8fbc8fffu},
+    {       "darkslateblue", 0x483d8bffu},
+    {       "darkslategray", 0x2f4f4fffu},
+    {       "darkslategrey", 0x2f4f4fffu},
+    {       "darkturquoise", 0x00ced1ffu},
+    {          "darkviolet", 0x9400d3ffu},
+    {            "deeppink", 0xff1493ffu},
+    {         "deepskyblue", 0x00bfffffu},
+    {             "dimgray", 0x696969ffu},
+    {             "dimgrey", 0x696969ffu},
+    {          "dodgerblue", 0x1e90ffffu},
+    {           "firebrick", 0xb22222ffu},
+    {         "floralwhite", 0xfffaf0ffu},
+    {         "forestgreen", 0x228b22ffu},
+    {             "fuchsia", 0xff00ffffu},
+    {           "gainsboro", 0xdcdcdcffu},
+    {          "ghostwhite", 0xf8f8ffffu},
+    {                "gold", 0xffd700ffu},
+    {           "goldenrod", 0xdaa520ffu},
+    {                "gray", 0x808080ffu},
+    {               "green", 0x008000ffu},
+    {         "greenyellow", 0xadff2fffu},
+    {                "grey", 0x808080ffu},
+    {            "honeydew", 0xf0fff0ffu},
+    {             "hotpink", 0xff69b4ffu},
+    {           "indianred", 0xcd5c5cffu},
+    {              "indigo", 0x4b0082ffu},
+    {               "ivory", 0xfffff0ffu},
+    {               "khaki", 0xf0e68cffu},
+    {            "lavender", 0xe6e6faffu},
+    {       "lavenderblush", 0xfff0f5ffu},
+    {           "lawngreen", 0x7cfc00ffu},
+    {        "lemonchiffon", 0xfffacdffu},
+    {           "lightblue", 0xadd8e6ffu},
+    {          "lightcoral", 0xf08080ffu},
+    {           "lightcyan", 0xe0ffffffu},
+    {"lightgoldenrodyellow", 0xfafad2ffu},
+    {           "lightgray", 0xd3d3d3ffu},
+    {          "lightgreen", 0x90ee90ffu},
+    {           "lightgrey", 0xd3d3d3ffu},
+    {           "lightpink", 0xffb6c1ffu},
+    {         "lightsalmon", 0xffa07affu},
+    {       "lightseagreen", 0x20b2aaffu},
+    {        "lightskyblue", 0x87cefaffu},
+    {      "lightslategray", 0x778899ffu},
+    {      "lightslategrey", 0x778899ffu},
+    {      "lightsteelblue", 0xb0c4deffu},
+    {         "lightyellow", 0xffffe0ffu},
+    {                "lime", 0x00ff00ffu},
+    {           "limegreen", 0x32cd32ffu},
+    {               "linen", 0xfaf0e6ffu},
+    {             "magenta", 0xff00ffffu},
+    {              "maroon", 0x800000ffu},
+    {    "mediumaquamarine", 0x66cdaaffu},
+    {          "mediumblue", 0x0000cdffu},
+    {        "mediumorchid", 0xba55d3ffu},
+    {        "mediumpurple", 0x9370dbffu},
+    {      "mediumseagreen", 0x3cb371ffu},
+    {     "mediumslateblue", 0x7b68eeffu},
+    {   "mediumspringgreen", 0x00fa9affu},
+    {     "mediumturquoise", 0x48d1ccffu},
+    {     "mediumvioletred", 0xc71585ffu},
+    {        "midnightblue", 0x191970ffu},
+    {           "mintcream", 0xf5fffaffu},
+    {           "mistyrose", 0xffe4e1ffu},
+    {            "moccasin", 0xffe4b5ffu},
+    {         "navajowhite", 0xffdeadffu},
+    {                "navy", 0x000080ffu},
+    {             "oldlace", 0xfdf5e6ffu},
+    {               "olive", 0x808000ffu},
+    {           "olivedrab", 0x6b8e23ffu},
+    {              "orange", 0xffa500ffu},
+    {           "orangered", 0xff4500ffu},
+    {              "orchid", 0xda70d6ffu},
+    {       "palegoldenrod", 0xeee8aaffu},
+    {           "palegreen", 0x98fb98ffu},
+    {       "paleturquoise", 0xafeeeeffu},
+    {       "palevioletred", 0xdb7093ffu},
+    {          "papayawhip", 0xffefd5ffu},
+    {           "peachpuff", 0xffdab9ffu},
+    {                "peru", 0xcd853fffu},
+    {                "pink", 0xffc0cbffu},
+    {                "plum", 0xdda0ddffu},
+    {          "powderblue", 0xb0e0e6ffu},
+    {              "purple", 0x800080ffu},
+    {                 "red", 0xff0000ffu},
+    {           "rosybrown", 0xbc8f8fffu},
+    {           "royalblue", 0x4169e1ffu},
+    {         "saddlebrown", 0x8b4513ffu},
+    {              "salmon", 0xfa8072ffu},
+    {          "sandybrown", 0xf4a460ffu},
+    {            "seagreen", 0x2e8b57ffu},
+    {            "seashell", 0xfff5eeffu},
+    {              "sienna", 0xa0522dffu},
+    {              "silver", 0xc0c0c0ffu},
+    {             "skyblue", 0x87ceebffu},
+    {           "slateblue", 0x6a5acdffu},
+    {           "slategray", 0x708090ffu},
+    {           "slategrey", 0x708090ffu},
+    {                "snow", 0xfffafaffu},
+    {         "springgreen", 0x00ff7fffu},
+    {           "steelblue", 0x4682b4ffu},
+    {                 "tan", 0xd2b48cffu},
+    {                "teal", 0x008080ffu},
+    {             "thistle", 0xd8bfd8ffu},
+    {              "tomato", 0xff6347ffu},
+    {         "transparent", 0x00000000u},
+    {           "turquoise", 0x40e0d0ffu},
+    {              "violet", 0xee82eeffu},
+    {               "wheat", 0xf5deb3ffu},
+    {               "white", 0xffffffffu},
+    {          "whitesmoke", 0xf5f5f5ffu},
+    {              "yellow", 0xffff00ffu},
+    {         "yellowgreen", 0x9acd32ffu},
+};
+
+/**
+ * @brief Computes the channel result for geometry.
+ * @param value Value to store or compare.
+ * @return Channel.
+ */
+float Channel(float value) {
+    return std::round(std::clamp(value, 0.f, 255.f)) / 255.f;
+}
+
+/**
+ * @brief Computes the hue result for geometry.
+ * @param turn Turn.
+ * @param low Low.
+ * @param high High.
+ * @return Computed float.
+ */
+float Hue(float turn, float low, float high) {
+    if (turn < 0) {
+        turn += 1;
+    } else if (turn > 1) {
+        turn -= 1;
+    }
+    if (turn * 6 < 1) {
+        return low + (high - low) * turn * 6;
+    }
+    if (turn * 2 < 1) {
+        return high;
+    }
+    if (turn * 3 < 2) {
+        return low + (high - low) * (2.f / 3.f - turn) * 6;
+    }
+
+    return low;
+}
+
+/**
+ * @brief Computes the decode function result for geometry.
+ * @param text Text.
+ * @param color Color value.
+ * @return True if the requested operation succeeds.
+ */
+bool DecodeFunction(std::string_view text, Color& color) {
+    const auto open = text.find('(');
+    if (open == text.npos || text.back() != ')') {
+        return false;
+    }
+    const auto name = text.substr(0, open);
+    const bool hsl  = name == "hsl" || name == "hsla";
+    if (!hsl && name != "rgb" && name != "rgba") {
+        return false;
+    }
+    const size_t count = name.size();
+    text               = text.substr(open + 1, text.size() - open - 2);
+    std::array<float, 4> values{0, 0, 0, 1};
+    for (size_t i = 0; i < count; ++i) {
+        const auto end = text.find(',');
+        if ((end == text.npos) != (i + 1 == count)) {
+            return false;
+        }
+        auto       field   = text.substr(0, end);
+        const bool percent = field.ends_with('%');
+        if (percent) {
+            field.remove_suffix(1);
+        }
+        if (field.starts_with('+')) {
+            field.remove_prefix(1);
+        }
+        if (field.empty()) {
+            return false;
+        }
+        float      number = 0;
+        const auto last   = field.data() + field.size();
+        const auto result = std::from_chars(field.data(), last, number);
+        if (result.ec != std::errc{} || result.ptr != last || !std::isfinite(number)) {
+            return false;
+        }
+        if (!hsl && i < 3) {
+            values[i] = Channel(percent ? number / 100.f * 255.f : std::trunc(number));
+        } else if (i == 0) {
+            values[i] = std::fmod(number / 360.f, 1.f);
+        } else {
+            values[i] = std::clamp(percent ? number / 100.f : number, 0.f, 1.f);
+        }
+        if (end != text.npos) {
+            text.remove_prefix(end + 1);
+        }
+    }
+    const auto [x, y, z, alpha] = values;
+    if (hsl) {
+        const float high = z <= 0.5f ? z * (1 + y) : z + y - z * y;
+        const float low  = z * 2 - high;
+        color            = {
+            Channel(Hue(x + 1.f / 3.f, low, high) * 255.f),
+            Channel(Hue(x, low, high) * 255.f),
+            Channel(Hue(x - 1.f / 3.f, low, high) * 255.f),
+            alpha};
+    } else {
+        color = {x, y, z, alpha};
+    }
+
+    return true;
+}
+}
+
+/**
+ * @brief Computes the css color parser result for geometry.
+ * @param cssStr Css str.
+ * @param color Color value.
+ * @return True if the requested operation succeeds.
+ */
+bool CssColorParser(const char* cssStr, Color* color) {
+    if (!cssStr || !color) {
+        return false;
+    }
+    std::string text;
+    for (auto p = cssStr; *p; ++p) {
+        if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+            text.push_back(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p);
+        }
+    }
+    if (text.empty()) {
+        return false;
+    }
+    if (text.front() == '#') {
+        if (text.size() != 4 && text.size() != 7) {
+            return false;
+        }
+        uint32_t   rgb    = 0;
+        const auto end    = text.data() + text.size();
+        auto       result = std::from_chars(text.data() + 1, end, rgb, 16);
+        if (result.ec != std::errc{} || result.ptr != end) {
+            return false;
+        }
+        if (text.size() == 4) {
+            rgb = ((rgb & 0xf00) << 8 | (rgb & 0xf0) << 4 | (rgb & 15)) * 17;
+        }
+        *color = Color::Hex32((rgb << 8) | 255);
+        return true;
+    }
+    if (text.back() == ')') {
+        return DecodeFunction(text, *color);
+    }
+    const auto entry = std::lower_bound(
+        std::begin(kColors), std::end(kColors), text, [](const Entry& item, std::string_view key) {
+            return item.first < key;
+        });
+    if (entry == std::end(kColors) || entry->first != text) {
+        return false;
+    }
+    *color = Color::Hex32(entry->second);
+    return true;
+}
+}

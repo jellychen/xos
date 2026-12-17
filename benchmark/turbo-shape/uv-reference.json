@@ -1,0 +1,632 @@
+{
+  "basic": {
+    "cases": 1000,
+    "resolution": 1,
+    "triangles": 254686,
+    "flipped": 25,
+    "sha256": "53985702b45666ebc2184f74e7ddfdddaad60de1818b234ec2c7865c6e1e3f45"
+  },
+  "wide": {
+    "cases": 100000,
+    "resolution": 1,
+    "triangles": 26323306,
+    "flipped": 2120,
+    "sha256": "f130702fe7abcb109e551ec8c196333776ac64e072911f54e254f18e02f9bc57"
+  },
+  "dense": {
+    "cases": 1000,
+    "resolution": 11,
+    "triangles": 30746910,
+    "flipped": 1120,
+    "sha256": "e7a92fca7ea066fdbcb9c54f9717287e88abd70f30741a250947a1d920f839a0"
+  },
+  "heavy": {
+    "cases": 100,
+    "resolution": 0,
+    "triangles": 11968632,
+    "flipped": 1,
+    "sha256": "20ce03d8dbc09fc225e4d0adfed4e206acd04f263f231cab39333eeb6728ee19",
+    "models": [
+      {
+        "id": 0,
+        "family": "perforated",
+        "triangles": 112040,
+        "sha256": "d7e494e807636f94437aedf8c7972a6fadb7ffb52461d17ce5341307e7ad3c91"
+      },
+      {
+        "id": 1,
+        "family": "perforated",
+        "triangles": 115992,
+        "sha256": "415bc9fef9cf7b400e4d2babb1e3e13c0f7e0584e846ce1ba043c31184ed53e7"
+      },
+      {
+        "id": 2,
+        "family": "perforated",
+        "triangles": 113472,
+        "sha256": "1e6eb2dd335d974bc5cb895b6fb9f1f597311eed52af818231eb7b71906af841"
+      },
+      {
+        "id": 3,
+        "family": "perforated",
+        "triangles": 117454,
+        "sha256": "34a208e0c19948da810034eff7b38b899957cdced2a231885ccaaabac3724dc5"
+      },
+      {
+        "id": 4,
+        "family": "perforated",
+        "triangles": 114912,
+        "sha256": "0e34b064c40444dbce95f0d158a4b2270ffe87310a9f16c97c486fe5562965a9"
+      },
+      {
+        "id": 5,
+        "family": "perforated",
+        "triangles": 118924,
+        "sha256": "6142e66871be3ec19fc0ef9c8f12d61f0226fca95aa6f0da8bd5538cc8dede0e"
+      },
+      {
+        "id": 6,
+        "family": "perforated",
+        "triangles": 116276,
+        "sha256": "96d131314acbfae696e756f55073e2bbe1de5a768123c134c436017c0f8dafb2"
+      },
+      {
+        "id": 7,
+        "family": "perforated",
+        "triangles": 119970,
+        "sha256": "eb15ac1cfef2476bc371e4b859366b13a98862fb404077b14f4d4e7ad28b0a89"
+      },
+      {
+        "id": 8,
+        "family": "perforated",
+        "triangles": 117396,
+        "sha256": "a9b7f377acdc9e812fd38d1e05a08d8c53b8023f5f3940fcc8c98eec2499fce9"
+      },
+      {
+        "id": 9,
+        "family": "perforated",
+        "triangles": 120810,
+        "sha256": "b4c4b0c21d7f01bd51950978bb0230125b4a3aabbc5f062c2c5bed188f207018"
+      },
+      {
+        "id": 10,
+        "family": "annular",
+        "triangles": 114672,
+        "sha256": "3ff9e35f9a0ba57d65f146a2d2a867ad0df3d0448c89703f23d1ff166aaf3b57"
+      },
+      {
+        "id": 11,
+        "family": "annular",
+        "triangles": 118592,
+        "sha256": "478de075e2d4f56133bd528e628a41d32c934386bb26f300af0e9a20409b61df"
+      },
+      {
+        "id": 12,
+        "family": "annular",
+        "triangles": 116040,
+        "sha256": "4950ae481e11d7afb0a8791dc4b19a1224770ddac207b4c6bddeadae7118ce59"
+      },
+      {
+        "id": 13,
+        "family": "annular",
+        "triangles": 120022,
+        "sha256": "060bc55ff7661d1f05d71ec666b3de8309ef885978adc5dcde8a5f6ec4f3fcdc"
+      },
+      {
+        "id": 14,
+        "family": "annular",
+        "triangles": 117480,
+        "sha256": "6ff265707834a413fc5895de4f40977967cd0e967fdf9ffd1e082ffac97d3881"
+      },
+      {
+        "id": 15,
+        "family": "annular",
+        "triangles": 121492,
+        "sha256": "d70ff7064f6c707d285865fa95f5d28ee7dca3724704100d66d3d27f90ef3547"
+      },
+      {
+        "id": 16,
+        "family": "annular",
+        "triangles": 118928,
+        "sha256": "8a460e043a5c3268b98b8120b0b92e27c5a044593563a1a95f25e483b9b88e4f"
+      },
+      {
+        "id": 17,
+        "family": "annular",
+        "triangles": 122970,
+        "sha256": "ea834ed188ebbc558d27b409add064763fa12b3875685510ec3c1986532c6f43"
+      },
+      {
+        "id": 18,
+        "family": "annular",
+        "triangles": 120384,
+        "sha256": "6e6cd207e0d778273b4a91217b10a242edf6b7bdcbd765ce666d2831539325c2"
+      },
+      {
+        "id": 19,
+        "family": "annular",
+        "triangles": 124396,
+        "sha256": "b6396baf5be5e0ab5a8541f1332542c82204df1ac15edc965176e265c913846d"
+      },
+      {
+        "id": 20,
+        "family": "comb",
+        "triangles": 108128,
+        "sha256": "a0376d46c49b84a3886764da212cbda885ef296c528cf5f294877ea955dd63a2"
+      },
+      {
+        "id": 21,
+        "family": "comb",
+        "triangles": 111936,
+        "sha256": "fda3c98d078e8a5615955f4d3a4fbae8c31c3fc0d54d7880ccc597b2ebe26851"
+      },
+      {
+        "id": 22,
+        "family": "comb",
+        "triangles": 109656,
+        "sha256": "d45fce931659f528d60cd94e1fde7af289f31cfbd53a1cb61a0d1cbb963cc2b9"
+      },
+      {
+        "id": 23,
+        "family": "comb",
+        "triangles": 113446,
+        "sha256": "5f3efad3604bafff9f61c0737922d559a597577bfb7fec35afd08f490f1f8cd9"
+      },
+      {
+        "id": 24,
+        "family": "comb",
+        "triangles": 111144,
+        "sha256": "c154feecfe32989e59b57a9b87002bbace83dab1e9f830a5adb3052237754252"
+      },
+      {
+        "id": 25,
+        "family": "comb",
+        "triangles": 114964,
+        "sha256": "ef86a2e592e668b18f954f415dc4ba078a4b34001fe51b54378caf348c35a5e8"
+      },
+      {
+        "id": 26,
+        "family": "comb",
+        "triangles": 112640,
+        "sha256": "22eb5b274b56d6373e29a9299ece8b9ec1e54837a2e6d9d84e77361b1c33c142"
+      },
+      {
+        "id": 27,
+        "family": "comb",
+        "triangles": 116538,
+        "sha256": "53779cd44e9da3455080fdee5775535cf7a33c5a6ad687069633ec5999d6f352"
+      },
+      {
+        "id": 28,
+        "family": "comb",
+        "triangles": 114192,
+        "sha256": "3457a1d0cde196b3ec18736356f7d6d401d16d1bf8d17eace398d034e24e5142"
+      },
+      {
+        "id": 29,
+        "family": "comb",
+        "triangles": 117766,
+        "sha256": "c2b5de0e001d427f868051d9cb1a1a754b110d6fa1d4b78cb6391bbf19b4fd49"
+      },
+      {
+        "id": 30,
+        "family": "torus-cuts",
+        "triangles": 115568,
+        "sha256": "7fa1151d95a02f79fe87754d77b7acde487fd8970ada93843326838606867050"
+      },
+      {
+        "id": 31,
+        "family": "torus-cuts",
+        "triangles": 119520,
+        "sha256": "a9805958de3a3b7e440e145d1572ab919c7a7fc60ca35a87c35cfafdd56846d6"
+      },
+      {
+        "id": 32,
+        "family": "torus-cuts",
+        "triangles": 117000,
+        "sha256": "eff40faf72ce8579e69c933d4e85df01ae3799ed72e4026599cc5421e11458f7"
+      },
+      {
+        "id": 33,
+        "family": "torus-cuts",
+        "triangles": 120982,
+        "sha256": "aee0bf6e9d1a3f648051af7ebdf1633d8f99bc62da22c3d617352da57c608b2f"
+      },
+      {
+        "id": 34,
+        "family": "torus-cuts",
+        "triangles": 118440,
+        "sha256": "7280a5552bdfabe99f388d25fd55eda9146df7a79ee3d67ccd2547d798384749"
+      },
+      {
+        "id": 35,
+        "family": "torus-cuts",
+        "triangles": 122452,
+        "sha256": "0d71f9d1a95238480ed16aae617bab81d90b164b7318b046b8cbcf86ba6c0ecc"
+      },
+      {
+        "id": 36,
+        "family": "torus-cuts",
+        "triangles": 119888,
+        "sha256": "cf7180f8ee42d17f3adcc89edd0403702ba5609f2b60093b0c789103241817a2"
+      },
+      {
+        "id": 37,
+        "family": "torus-cuts",
+        "triangles": 123930,
+        "sha256": "443dc2485236d4868cfc7d868cf5c4a547809fbc5907db22e96f8fd3c153ddb3"
+      },
+      {
+        "id": 38,
+        "family": "torus-cuts",
+        "triangles": 121344,
+        "sha256": "c04f6f1fd1406e0f5bc27a40aff5a402ca4483ce37346aaaead2b304aae18a56"
+      },
+      {
+        "id": 39,
+        "family": "torus-cuts",
+        "triangles": 125416,
+        "sha256": "6030f7cd1a0e7fdc48295137959260d6a7ff791cb619dd6093224e138bd37b39"
+      },
+      {
+        "id": 40,
+        "family": "junction",
+        "triangles": 124496,
+        "sha256": "50bdeeafad83e3e83a26a601a48be5d477992068fa1926bf98a7bfd9ce4eef98"
+      },
+      {
+        "id": 41,
+        "family": "junction",
+        "triangles": 128982,
+        "sha256": "b1a1912901e34b9d976c2e3f3296cb1953b322eb35c651bf70a884c3011c77ee"
+      },
+      {
+        "id": 42,
+        "family": "junction",
+        "triangles": 127000,
+        "sha256": "ebbf4f24f09927e4fe9b71df6c74126ee2c109b9ec58d3d57a4ad788771efd2e"
+      },
+      {
+        "id": 43,
+        "family": "junction",
+        "triangles": 131524,
+        "sha256": "163b7a0f23b62523977a1bfbb147c673147768e4f3b44c902c69586c8bd6b214"
+      },
+      {
+        "id": 44,
+        "family": "junction",
+        "triangles": 129528,
+        "sha256": "b28be30083439cc6bfa96bd5102d467b98068ec2a6624fbde4d27f6e504a5058"
+      },
+      {
+        "id": 45,
+        "family": "junction",
+        "triangles": 134090,
+        "sha256": "8eebfa306b2a9b20f6dddf1a0d0bb7b3a8125fe53d6a2d6455734a7f414ef623"
+      },
+      {
+        "id": 46,
+        "family": "junction",
+        "triangles": 132080,
+        "sha256": "1475d1ef70e3874ffea70cf7d1d29c941cd605a675abdb36e46c9a565a3c047f"
+      },
+      {
+        "id": 47,
+        "family": "junction",
+        "triangles": 136680,
+        "sha256": "60e2533ba2b1a7fba3a2bf8afac790992d831e2fdf791d499c511f5e17bd29bc"
+      },
+      {
+        "id": 48,
+        "family": "junction",
+        "triangles": 134656,
+        "sha256": "25e900b7be2e29a9c30dff1397b5907e12b00d980a115dc0e44e89790510790e"
+      },
+      {
+        "id": 49,
+        "family": "junction",
+        "triangles": 139294,
+        "sha256": "39b011439050fb065d09b05b08c740d97865b5b2c8d6d8f505d93270fc88ff4b"
+      },
+      {
+        "id": 50,
+        "family": "tube-slits",
+        "triangles": 115568,
+        "sha256": "c34b00bd3441235ce5585c0d87bf53904b4427c3f1ee8c267374bc04dc84115f"
+      },
+      {
+        "id": 51,
+        "family": "tube-slits",
+        "triangles": 119520,
+        "sha256": "7ef430ae6500ab60739134a1235b6cdc3951a058f41952108652697c3aa632eb"
+      },
+      {
+        "id": 52,
+        "family": "tube-slits",
+        "triangles": 117000,
+        "sha256": "08e795fcc4f7fc7a98305ec06bdb6e36c44a33755e80c760103e9d2e45f8e67d"
+      },
+      {
+        "id": 53,
+        "family": "tube-slits",
+        "triangles": 120982,
+        "sha256": "1fbbafb327e40e82665ccecf542ae7f72ad6898f012a3d5632f8781666af14d8"
+      },
+      {
+        "id": 54,
+        "family": "tube-slits",
+        "triangles": 118440,
+        "sha256": "306cbf191b022665dc937c7ef5cd72f35d05a46e0d0629aa3a0dd3291d57d346"
+      },
+      {
+        "id": 55,
+        "family": "tube-slits",
+        "triangles": 122452,
+        "sha256": "02c53b210a74364e2400eb260903bb47c0a0d5cf48271fa4f845325c421e8b6f"
+      },
+      {
+        "id": 56,
+        "family": "tube-slits",
+        "triangles": 119888,
+        "sha256": "f6ecc68678627b2788913aa0446fa59459559d5e033f08936040c3f2e264ba39"
+      },
+      {
+        "id": 57,
+        "family": "tube-slits",
+        "triangles": 123930,
+        "sha256": "47b4b2dd2ff6771d24f98135bd6f2320f4f86c7ac52b938aabdc96f785fd6332"
+      },
+      {
+        "id": 58,
+        "family": "tube-slits",
+        "triangles": 121344,
+        "sha256": "ae0a620e4bfab5ed5ee491a67f2e90035f9fa169e90105a04fcf91e651fa0e6a"
+      },
+      {
+        "id": 59,
+        "family": "tube-slits",
+        "triangles": 125416,
+        "sha256": "6fabf52eaba5395828a40202a53011d2866d58caacf28664eaaace1fdab354e8"
+      },
+      {
+        "id": 60,
+        "family": "bridge",
+        "triangles": 109744,
+        "sha256": "6486bf64f9e1ea9b060c3c31ee2eae9782f25303dc757f6c580aed80eb487866"
+      },
+      {
+        "id": 61,
+        "family": "bridge",
+        "triangles": 113566,
+        "sha256": "9ca78e2ed1720a7039e446dad53bda0884551cfa535e96b0d56a9263d0a2a81f"
+      },
+      {
+        "id": 62,
+        "family": "bridge",
+        "triangles": 111254,
+        "sha256": "618a290e44ea8e4773acf845787ff0ae6988d6b57c5b427e65206f23cacb9922"
+      },
+      {
+        "id": 63,
+        "family": "bridge",
+        "triangles": 115106,
+        "sha256": "dbddbc8ba41ff8fbac3263762db1dbd2a8ee24aa2c65428aaf6909c18ae399a9"
+      },
+      {
+        "id": 64,
+        "family": "bridge",
+        "triangles": 112772,
+        "sha256": "7b8c2308a44a1e679a99cfa7bb3b1f2d4a1c5cb85f09131620425027b51e7f74"
+      },
+      {
+        "id": 65,
+        "family": "bridge",
+        "triangles": 116654,
+        "sha256": "f92df39b4e0b01aa252f55192d6f6d8f512161eb4e609d3753a6d920ff24a469"
+      },
+      {
+        "id": 66,
+        "family": "bridge",
+        "triangles": 114298,
+        "sha256": "12047d13ccb96c2168f3aefb3514fab1d2971e197566eaeeecff0a210ba87545"
+      },
+      {
+        "id": 67,
+        "family": "bridge",
+        "triangles": 118210,
+        "sha256": "69b8d67fd20a8e2d763406c33248b8a2664f42df571ecbfc894093ff2073ef52"
+      },
+      {
+        "id": 68,
+        "family": "bridge",
+        "triangles": 115832,
+        "sha256": "b6fc4a6e2bfce685ced0be8f15548bd54fe7960397b96c9342038ab677a41193"
+      },
+      {
+        "id": 69,
+        "family": "bridge",
+        "triangles": 119774,
+        "sha256": "53e824f3bfe91972d881d5ef6614cb8ffe022003f9f80d1eafac1ece0e3b6ff4"
+      },
+      {
+        "id": 70,
+        "family": "cross-cuts",
+        "triangles": 115568,
+        "sha256": "42bcacc09c25b31f50acd8c854fa16ab557c10536f254de521b11076fa1f25c0"
+      },
+      {
+        "id": 71,
+        "family": "cross-cuts",
+        "triangles": 119520,
+        "sha256": "a54d40d3c2c46cc77f7fe0d84b1b4835c672b0bcb0ae5cc2a30cd95c53c762cb"
+      },
+      {
+        "id": 72,
+        "family": "cross-cuts",
+        "triangles": 117000,
+        "sha256": "1d28ef1fc03d69b22f32bd339a1a5c01e1af2c5e363564878b75218012298a00"
+      },
+      {
+        "id": 73,
+        "family": "cross-cuts",
+        "triangles": 120982,
+        "sha256": "0d582814d7809e1f2097c2d71a7c268e3a990755776906493bd806611c4e1385"
+      },
+      {
+        "id": 74,
+        "family": "cross-cuts",
+        "triangles": 118440,
+        "sha256": "3a87f1166841d5f02d4c1eb49c99859e506bf9bcb67087dc1cc399b3a3c975e8"
+      },
+      {
+        "id": 75,
+        "family": "cross-cuts",
+        "triangles": 122452,
+        "sha256": "654b7892ed5af0196487daa1bd7b9488a18cdc42e2fece2df853c82f39cc2af5"
+      },
+      {
+        "id": 76,
+        "family": "cross-cuts",
+        "triangles": 119888,
+        "sha256": "d1498477ce5d502486e204c06b909b7fba2575f08304f617cd43ed001724fa5b"
+      },
+      {
+        "id": 77,
+        "family": "cross-cuts",
+        "triangles": 123930,
+        "sha256": "42f2e0cd733d4be6d0f87a69393e5b1735640b1a75d417918e367d0560c7c2ef"
+      },
+      {
+        "id": 78,
+        "family": "cross-cuts",
+        "triangles": 121344,
+        "sha256": "8d5d20eb016302675bd1a11e5cce131a38a10062547c805d498806f9f45fd3b3"
+      },
+      {
+        "id": 79,
+        "family": "cross-cuts",
+        "triangles": 125416,
+        "sha256": "3eb55094bfbec9640b653231be964b77ca0fbdbbf59d30ad6fe9420f28812996"
+      },
+      {
+        "id": 80,
+        "family": "pinched",
+        "triangles": 114344,
+        "sha256": "a385736662a9023264c7a1cb61ed3917432a20881484a4a37f3241933816c71f"
+      },
+      {
+        "id": 81,
+        "family": "pinched",
+        "triangles": 118296,
+        "sha256": "0aaa2e6c18f43be115d3c88bae62715be4943f1495e0a4e6187f63db504b8cb9"
+      },
+      {
+        "id": 82,
+        "family": "pinched",
+        "triangles": 115776,
+        "sha256": "20f57d37257bdc9543f671ca70e67ea88afbbbb436de146ee342ff5b082b3392"
+      },
+      {
+        "id": 83,
+        "family": "pinched",
+        "triangles": 119758,
+        "sha256": "181ff9513e8bacabed43f8864822e20e5554f1d37c05433ce6e9b879aa831287"
+      },
+      {
+        "id": 84,
+        "family": "pinched",
+        "triangles": 117216,
+        "sha256": "3d9008e15b89c94665caa0d37bbf536823c76f4a508d83a77f8265e7ab60c535"
+      },
+      {
+        "id": 85,
+        "family": "pinched",
+        "triangles": 121228,
+        "sha256": "2fabea15c63887240ce1eaf4665bcb9909460566d10f946b4950e2ec5852503a"
+      },
+      {
+        "id": 86,
+        "family": "pinched",
+        "triangles": 118664,
+        "sha256": "3699e7252c611d3b6202b0c93c4bf5ffb9268fe9cca98f2592064123371bbe1c"
+      },
+      {
+        "id": 87,
+        "family": "pinched",
+        "triangles": 122706,
+        "sha256": "c48d483c73ca909ac80564b185d93ccbfbc541299b619a747d2b53ba7f550b60"
+      },
+      {
+        "id": 88,
+        "family": "pinched",
+        "triangles": 120120,
+        "sha256": "205e237f7dbb772059c3b6c2ceae9bf3d673229a618c52d86533e9771f373f91"
+      },
+      {
+        "id": 89,
+        "family": "pinched",
+        "triangles": 124192,
+        "sha256": "4b8beae481a648ac931c04021b59809fd67703d1adfec7d3f8a24cd4ac5cb06c"
+      },
+      {
+        "id": 90,
+        "family": "folded-shell",
+        "triangles": 115568,
+        "sha256": "9bce230d68cad4fa58d75b22455cca71a3089f20025cb3ad69ecee0f966f34d8"
+      },
+      {
+        "id": 91,
+        "family": "folded-shell",
+        "triangles": 119520,
+        "sha256": "89a566f7ae52c0525e84a596957a7f921eb719b64818e9bc9da57a576b0a3e23"
+      },
+      {
+        "id": 92,
+        "family": "folded-shell",
+        "triangles": 117000,
+        "sha256": "bc336bcdbb421afef9a831586b69c376901717a9f48df84d88d09f53cc929ef1"
+      },
+      {
+        "id": 93,
+        "family": "folded-shell",
+        "triangles": 120982,
+        "sha256": "df5577096781c8a1c35632b591e69d8e9ca006163929115d2d36a42a13ed5243"
+      },
+      {
+        "id": 94,
+        "family": "folded-shell",
+        "triangles": 118440,
+        "sha256": "768b8dfdacb5f3afc3ac2623b7ea0cf72284c74abb33870de036b1a429b762e7"
+      },
+      {
+        "id": 95,
+        "family": "folded-shell",
+        "triangles": 122452,
+        "sha256": "c659458ca99e7b2abbfac54906dd5fccff62fb822555527d3fb493a58aa17330"
+      },
+      {
+        "id": 96,
+        "family": "folded-shell",
+        "triangles": 119888,
+        "sha256": "dbb103d7b7e41b9d940fc2718be9a8c26aa099640888585f13f669d9f6b6f51c"
+      },
+      {
+        "id": 97,
+        "family": "folded-shell",
+        "triangles": 123930,
+        "sha256": "f6758fe9ddc1152b1b9554c065de8d861e9e89bdbabfa5aa8bfc4932b2acd53c"
+      },
+      {
+        "id": 98,
+        "family": "folded-shell",
+        "triangles": 121344,
+        "sha256": "4b2061d0f51822771a3cebbfb590fc2425feec21d96609d5eab7078a006beb2c"
+      },
+      {
+        "id": 99,
+        "family": "folded-shell",
+        "triangles": 125416,
+        "sha256": "6ad5f7f4ac9a1dc4bdd793e3d1668649819d4986a6f7a91e5d0e96b6cc83d889"
+      }
+    ]
+  }
+}

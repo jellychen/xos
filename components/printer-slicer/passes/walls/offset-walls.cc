@@ -6,6 +6,7 @@
 #include "offset-walls.h"
 
 #include "trace-thin-ring.h"
+#include "../../geometry/extrusion-segments.h"
 #include "../../geometry/ring-index.h"
 
 #include "../../geometry/scan-line.h"
@@ -437,6 +438,14 @@ SliceError AddThinWalls(
     Layer&                   layer) {
     const double width  = options.line_width_;
     const double height = layer.top_z_ - layer.bottom_z_;
+    /*
+     * The planner preserves a rounded mesh top. Test the gap against the nominal
+     * height in that case, then size the actual bead to at least the full height.
+     */
+    const double minimumGap =
+        IsRoundedLayerTop(layer.top_z_, layer.bottom_z_ + options.layer_height_)
+            ? options.layer_height_
+            : height;
     for (const auto& edge : index.edges_) {
         if (stop.stop_requested()) {
             return {ErrorCode::CANCELLED, "Cancelled while finding narrow features."};
@@ -469,7 +478,7 @@ SliceError AddThinWalls(
                 const auto   relativeB = opposite.b_ - edge.a_;
                 const auto   opposing  = relativeB - relativeA;
                 const double distance  = glm::dot(normal, relativeA);
-                if (distance < height - 1e-10 || distance >= width - kJoin ||
+                if (distance < minimumGap - 1e-10 || distance >= width - kJoin ||
                     glm::dot(unit, opposing) >= 0.0 ||
                     std::abs(glm::dot(normal, opposing)) > kJoin) {
                     return;

@@ -46,6 +46,7 @@ XOS_COMPONENTS = {
     os                        = true,
     picasso                   = true,
     platform                  = true,
+    ["turbo-shape"]           = true,
     ["printer-slicer"]        = true,
     rof                       = true,
     rtc                       = true,

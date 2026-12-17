@@ -1,0 +1,24 @@
+/**
+ * @file inflate.h
+ * @brief Bounded RFC 1951 decoding of compressed model parts.
+ */
+
+#ifndef TS_SOUP_IO_INFLATE_H
+#define TS_SOUP_IO_INFLATE_H
+
+#include <string>
+#include <string_view>
+
+namespace XOS::TS::Detail::Model {
+
+/**
+ * @brief Inflates a single raw DEFLATE stream against an expected byte count.
+ * @param bytes Raw compressed bytes.
+ * @param size Expected output length, already checked against caller limits.
+ * @return Fully decoded data, never a partial prefix.
+ */
+[[nodiscard]] std::string Inflate(std::string_view bytes, size_t size);
+
+}
+
+#endif

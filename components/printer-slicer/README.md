@@ -368,6 +368,20 @@ python3 benchmark/printer-slicer/compare-reference.py \
 该命令确认两边的 STL 字节一致，报告支撑体积、挤出量和指令运动时间的差值。参考侧类型用量取自参考软件统计。两边应采用相同的送料直径和设备工艺，支撑稳固性和表面质量由同机同料打印验证。[Simplify3D 文件与配置说明](https://www.simplify3d.com/resources/articles/working-with-file-types/)
 
 
+### 10 万件参数模型对照
+
+[测试报告](../../benchmark/printer-slicer/reports/corpus-100k/README.md)记录了同一批 10 万件输入的修复前后结果、自动支撑与关闭支撑的结果，以及剩余失败样件。该批次尚无 Simplify3D 导出。生成器将同一份量化坐标交给内存切片接口和 STL 写出器，按类别保存压缩包和逐件 CSV。以下命令使用前面生成的 Release 构建，目标目录需为新路径。
+
+```sh
+tools=/tmp/printer-slicer/printer-slicer-benchmark
+python3 -B benchmark/printer-slicer/build-corpus.py "$tools/printer_slicer_corpus" /tmp/corpus-auto
+python3 -B benchmark/printer-slicer/build-corpus.py "$tools/printer_slicer_corpus" /tmp/corpus-off --no-supports
+python3 -B benchmark/printer-slicer/summarize-corpus.py /tmp/corpus-auto /tmp/corpus-off
+"$tools/printer_slicer_auto_support" --bridge-sweep > /tmp/bridge-sweep.csv
+```
+
+快速验证可在生成命令后加 `--per-family 3`。全量汇总要求每类 10,000 件。取得同名参考 STL 和 G-code 后，运行 `python3 -B benchmark/printer-slicer/compare-corpus.py /tmp/corpus-auto /path/to/reference /tmp/pairs.jsonl`。脚本核对输入哈希、导出来源、模型名和关键工艺，再重放双方输出。没有参考文件的模型不进入差值统计。
+
 ### Simplify3D 4.0.0 的 G-code 对照
 
 [公开样本](https://gist.github.com/shohei/44251bb84d1cea527c6d0b6e40974d23) 包含打印工艺和 G-code，未提供原始 STL。本库从内存中的 20 mm 立方体生成切片。双方采用 0.5 mm 喷嘴、1.75 mm ABS、0.5 mm 外墙、0.75 mm 稀疏填充、0.225 mm 首层、0.25 mm 常规层高、两道壁、三层顶底壳、20% 填充和 15 秒短层冷却目标。对照工艺使用中心原点和直径 108 mm 的圆形打印范围。参考输出还有裙边和回抽抬 Z，首层与回抽策略也存在差异。

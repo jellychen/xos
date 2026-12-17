@@ -1,0 +1,32 @@
+{
+  "standard": {
+    "models": 1000,
+    "faces": 125052,
+    "bytes": 221929796,
+    "sha256": {
+      "input": "aa8be62ee2ebb5f6979bb5357cb53a29e5ac9837b217814b5d1c6cd485233f8a",
+      "transform": "8db9328ef26a550d88699d2b64f986a70f71683ad17bf2b9c71981fc8b547af2",
+      "mirror-x": "6e654e1b32b420cfbd0a15c6d2e679e2d8ae4e9db93955eca90898877f276a9a",
+      "mirror-y": "1d14d60a1fd38c06d6e5421796e36600f05daf9fdbd3e1ddfb2782ac5930d923",
+      "mirror-z": "f0ab97e0b68ccba698508844cce584d6af4a34527f5e23cc2c197943b04ed931",
+      "cubization": "51ac8f346d0a8d7ab85ffc8e994160b31bfea3b810c7267af4abf4b9a6e78893",
+      "sphericize": "61a9eda57827eff7e4b74bfb77be50e0f58e6a990b7d3673bd522b47fd77b166",
+      "taper": "5d1ee6b70314d8e88e4aa2bd9c53b65ee2d6566304879a915e10be502b27e603",
+      "contort": "312eebc78abb72df8ecd0402647d6774672b7ec70175d2efc8cf87fe64f1c5b2",
+      "normal-offset": "251c6cc9c1e75bf24aa0ac4a85efccaf27e73b54f25c4608f72ef8cca8189527",
+      "laplace": "710bdacda6a1a402353f7b4113231fa75158ece46726bfba850aea75de811296",
+      "uniform": "f729df5cf670519a6d69dd6aabce195dff69e2151943d069570cbf19553aac53",
+      "cotangent": "64c6178e00d3f8db422d8ef8f41dfbbbff5b1faa8aa1a53b5afa6890c2863458"
+    }
+  },
+  "large": {
+    "models": 100,
+    "faces": 10120649,
+    "bytes": 3866521404,
+    "sha256": {
+      "input": "60b1267c7ec78c74be13b55b3ef142634cf78aa68c91e74785b21025c7354d67",
+      "uniform": "5fca99280c3656d0f471f406c227a5dfac05dbca456a7f693ef87ea6d6092fec",
+      "cotangent": "5ab4e3ed5905b818e042e5dded49b761bf4caa125ce50569e4f3f6d77f076147"
+    }
+  }
+}

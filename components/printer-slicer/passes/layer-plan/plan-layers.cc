@@ -5,6 +5,8 @@
 
 #include "plan-layers.h"
 
+#include "../../geometry/extrusion-segments.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -49,9 +51,15 @@ SliceError PlanLayers(
             });
         }
 
-        // Divide the final two intervals evenly when a tiny remainder would remain.
         const double remaining = height - bottom;
-        if (!first && remaining > step + 1e-11 && remaining < 1.5 * step) {
+        /*
+         * A binary32 mesh can round an exact layer boundary slightly upwards.
+         * Keep its actual top within half a G-code Z unit and the bead width.
+         */
+        if (IsRoundedLayerTop(height, bottom + step) &&
+            (!options.generate_toolpaths_ || remaining <= options.line_width_)) {
+            step = remaining;
+        } else if (!first && remaining > step + 1e-11 && remaining < 1.5 * step) {
             step = remaining * 0.5;
         }
         const double target = bottom + step;

@@ -29,12 +29,10 @@ inline void WriteWord(std::ostream& output, std::uint32_t value) {
 
 /**
  * @brief Writes the shared input in the STL format accepted by external slicers.
- * @param file Destination for the fixture.
+ * @param output Binary stream receiving a single self-delimiting STL.
  * @param model Fixture already quantized to STL precision.
- * @return True when the file was fully written.
  */
-inline bool WriteStl(const std::filesystem::path& file, const Fixture& model) {
-    std::ofstream                  output(file, std::ios::binary);
+inline void WriteStl(std::ostream& output, const Fixture& model) {
     constexpr std::array<char, 80> kHeader{
         'P', 'r', 'i', 'n', 't', 'e', 'r', ' ', 'S', 'l', 'i', 'c', 'e', 'r'};
     output.write(kHeader.data(), kHeader.size());
@@ -51,6 +49,17 @@ inline bool WriteStl(const std::filesystem::path& file, const Fixture& model) {
         }
         output.put(0).put(0);
     }
+}
+
+/**
+ * @brief Saves one binary mesh for another slicer.
+ * @param file Destination for the fixture.
+ * @param model Fixture already quantized to STL precision.
+ * @return True when the file was fully written.
+ */
+inline bool WriteStl(const std::filesystem::path& file, const Fixture& model) {
+    std::ofstream output(file, std::ios::binary);
+    WriteStl(output, model);
     output.close();
     return static_cast<bool>(output);
 }

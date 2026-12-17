@@ -999,6 +999,19 @@ private:
         if (straight(0) || error_.code_ != ErrorCode::NONE) {
             return;
         }
+        /*
+         * Near a bridge pier the length of a single stroke may violate the
+         * clearance even though its width fits. Keep the sampled contact and
+         * slab fixed and validate the perpendicular stroke on every layer.
+         */
+        if (!sloping_ && contacts.size() == 1) {
+            route.direction_ = normal;
+            const bool fits = straight(0);
+            route.direction_ = direction_;
+            if (fits || error_.code_ != ErrorCode::NONE) {
+                return;
+            }
+        }
         if (sloping_) {
             // A roof site near an inclined face can bear on the side of a printable head.
             // Retain the original site and account for this eccentricity in mechanical sizing.

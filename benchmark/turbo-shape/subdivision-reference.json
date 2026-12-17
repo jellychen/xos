@@ -1,0 +1,50 @@
+[
+  {
+    "case": 0,
+    "model": "patch",
+    "vertices": 49601,
+    "faces": 49152,
+    "bytes": 9703852,
+    "sha256": "c099d48bf581e631c158ccec8c282c794b45d60e27d42f492d802cbd6745e2a6"
+  },
+  {
+    "case": 1,
+    "model": "mixed",
+    "vertices": 144065,
+    "faces": 143360,
+    "bytes": 28208556,
+    "sha256": "26499b03560bad478d001fb9baac4524ffb2fe43318e865ebad1d93a95f3b40a"
+  },
+  {
+    "case": 2,
+    "model": "torus",
+    "vertices": 196608,
+    "faces": 196608,
+    "bytes": 38535184,
+    "sha256": "ba705c17921b22f37928bfd07bce1c12a7185da5822cb99277590f453acedde6"
+  },
+  {
+    "case": 3,
+    "model": "triangles",
+    "vertices": 319488,
+    "faces": 319488,
+    "bytes": 62619664,
+    "sha256": "f61f9eee70b39e7415be3e5369e83bd5db412667717459db27315d2dcba62a44"
+  },
+  {
+    "case": 4,
+    "model": "sheet",
+    "vertices": 410913,
+    "faces": 409600,
+    "bytes": 80486444,
+    "sha256": "c17f19fc16b392567e50c2a62864b5b769a730caa81345f01b0ed61a3d9b1c12"
+  },
+  {
+    "case": 5,
+    "model": "large-torus",
+    "vertices": 1638400,
+    "faces": 1638400,
+    "bytes": 321126416,
+    "sha256": "c8ed6dd98add1edbfeac7cd598c444fdf31bea1293b7f0f857ed3a5c0babbbc8"
+  }
+]

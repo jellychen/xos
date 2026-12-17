@@ -47,6 +47,44 @@ std::vector<Layer> Layers(SliceResult&& result) {
 }
 
 /**
+ * @brief Checks binary32 mesh heights at and just above a regular layer boundary.
+ */
+void TestRoundedHeight() {
+    Pipeline pipeline;
+    pipeline.options_.max_layers_ = 12;
+    const double rounded          = static_cast<double>(2.4f);
+    const auto   mesh             = Box(8, 4, rounded);
+    const auto   layers           = Layers(Slice(mesh.View(), pipeline));
+    Require(
+        layers.size() == 12 && layers.back().top_z_ == rounded,
+        "binary32 rounding added a layer or changed the model height");
+    Require(ValidateGcodePlan(layers).code_ == ErrorCode::NONE, "rounded layer is unprintable");
+
+    const auto strip = Box(8, 0.2f, rounded);
+    const auto walls = Layers(Slice(strip.View(), pipeline));
+    Require(
+        ValidateGcodePlan(walls).code_ == ErrorCode::NONE,
+        "rounded final layer removed a nominally one-bead wall");
+    Require(
+        walls.back().paths_.front().width_ >= rounded - walls.back().bottom_z_,
+        "rounded wall has insufficient bead width");
+    const auto thin       = Box(8, 0.19999, rounded);
+    const auto thinLayers = Layers(Slice(thin.View(), pipeline));
+    Require(thinLayers.back().has_unresolved_walls_, "accepted genuinely sub-height wall");
+
+    pipeline.options_.max_layers_ = 13;
+    const auto higher             = Box(8, 4, 2.400001);
+    Require(
+        Layers(Slice(higher.View(), pipeline)).size() == 13,
+        "discarded a genuine high-precision height difference");
+    pipeline.options_.line_width_ = 0.2;
+    const auto limited            = Layers(Slice(mesh.View(), pipeline));
+    Require(
+        limited.size() == 13 && limited.back().top_z_ == rounded,
+        "rounding allowed a bead thinner than its layer");
+}
+
+/**
  * @brief Verifies bed-normalized Z, wall dimensions, and skin classification.
  */
 void TestBox() {
@@ -1180,6 +1218,7 @@ int main() {
     using namespace XOS::PrinterSlicer::Tests;
     try {
         TestBox();
+        TestRoundedHeight();
         TestHoleAndWorkers();
         TestThinWall();
         TestCurvedThinWall();

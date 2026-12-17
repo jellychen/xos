@@ -1,0 +1,96 @@
+/**
+ * @file op-contort-context.h
+ * @brief Op contort context for polygon soup.
+ */
+
+#ifndef TS_SOUP_MODIFIER_OP_CONTORT_CONTEXT_H
+#define TS_SOUP_MODIFIER_OP_CONTORT_CONTEXT_H
+
+#include "base/require.h"
+#include "base/containers/noncopyable.h"
+#include "base/math/vector.h"
+#include "base/math/matrix.h"
+#include "soup/soup.h"
+
+namespace XOS::TS {
+
+class SoupOP;
+
+/**
+ * @brief Soup contort context for polygon soup.
+ */
+class SoupContortContext final : public XOS::TS::Base::Noncopyable {
+    friend class SoupOP;
+
+public:
+
+    /**
+     * @brief Retains shared ownership of the soup for the lifetime of this soup contort context.
+     * @param soup Shared soup handle.
+     */
+    SoupContortContext(std::shared_ptr<Soup> soup);
+
+    /**
+     * @brief Borrows the current instance without extending its lifetime.
+     * @return Non-owning pointer valid for the lifetime of this instance.
+     */
+    SoupContortContext* GetPtr() {
+        return this;
+    }
+
+    /**
+     * @brief Records the source and target position of one vertex for an interactive edit.
+     */
+    struct V {
+        /**
+         * @brief Vertex associated with this record.
+         */
+        size_t vertex_;
+
+        /**
+         * @brief Initial position or range boundary.
+         */
+        glm::vec3 start_ = {0, 0, 0};
+
+        /**
+         * @brief Contribution to the weighted sum.
+         */
+        float weight_ = 0;
+    };
+
+    /**
+     * @brief Retrieves the rotate angle.
+     * @return Rotate angle.
+     */
+    float GetRotateAngle() const;
+
+    /**
+     * @brief Rotates the to.
+     * @param angle Rotation or opening angle in radians.
+     */
+    void RotateTo(float angle);
+
+    /**
+     * @brief Vs in storage order.
+     */
+    std::vector<V> vs_;
+
+    /**
+     * @brief Axis of rotation.
+     */
+    glm::vec3 axis_of_rotation_ = {1, 0, 0};
+
+    /**
+     * @brief Rotate angle.
+     */
+    float rotate_angle_ = 0;
+
+    /**
+     * @brief Polygon soup associated with the current operation.
+     */
+    std::shared_ptr<Soup> soup_;
+};
+
+}
+
+#endif

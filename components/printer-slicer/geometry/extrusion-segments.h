@@ -32,6 +32,17 @@ inline constexpr double kPositionStep     = [] {
 inline constexpr double kMinExtrusionMove = kPositionStep;
 
 /**
+ * @brief Checks if binary32 mesh storage rounded a layer boundary up by at most half a Z unit.
+ * @param top Exact model top in millimeters.
+ * @param target Nominal deposition boundary.
+ * @return True only for the binary32 representation of this specific boundary.
+ */
+inline bool IsRoundedLayerTop(double top, double target) noexcept {
+    return top > target && top - target <= kPositionStep * 0.5 &&
+           top == static_cast<double>(static_cast<float>(target));
+}
+
+/**
  * @brief Computes the area of a flattened bead with semicircular sides.
  * @param height Deposition layer thickness in millimeters.
  * @param width Deposited width in millimeters.
