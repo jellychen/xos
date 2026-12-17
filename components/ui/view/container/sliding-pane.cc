@@ -6,8 +6,8 @@
 #include "sliding-pane.h"
 #include "animation/easing.h"
 #include <algorithm>
-#include <utility>
 #include <cmath>
+#include <utility>
 
 namespace XOS::UI {
 
@@ -48,15 +48,13 @@ void SlidingPane::SetOnPresentationChanged(std::function<void(bool)> callback) {
  * @param extent Width in logical points.
  */
 void SlidingPane::Place(float extent) {
-    /*
-     * Yoga rounds sibling origins and widths separately. Quantize the shared
-     * edge once so the growing page and compensating inset always add up.
-     */
-    extent           = std::round(std::clamp(extent, 0.f, static_cast<float>(width_)));
-    const bool moved = extent_ != extent;
-    extent_          = extent;
+    extent = std::clamp(extent, 0.f, static_cast<float>(width_));
+    if (extent == extent_) {
+        return;
+    }
+    extent_ = extent;
     EditLayout([extent](YGNodeRef node) { YGNodeStyleSetWidth(node, extent); });
-    if (moved && on_extent_) {
+    if (on_extent_) {
         on_extent_(extent);
     }
 }
@@ -117,7 +115,7 @@ void SlidingPane::Show(bool expanded, bool motion) {
      */
     const float target   = expanded ? width_ : 0;
     const float distance = std::abs(target - extent_);
-    if (!motion || !available_ || !row || distance < 1) {
+    if (!motion || !available_ || !row || distance * GetLayoutScale().width() <= 1) {
         Settle();
         return;
     }
@@ -131,7 +129,11 @@ void SlidingPane::Show(bool expanded, bool motion) {
         curve,
         [weak, start = extent_, target](UI::Element&, double t) {
             if (auto pane = weak.lock()) {
-                pane->Place(std::lerp(start, target, static_cast<float>(t)));
+                // Share one physical edge with observers. Leave endpoints and the
+                // extent copied by Resume intact, even before the new tree is hosted.
+                const float scale = pane->GetLayoutScale().width();
+                const float value = std::lerp(start, target, static_cast<float>(t));
+                pane->Place(t > 0 && t < 1 ? std::round(value * scale) / scale : value);
             }
         },
         [weak](UI::Element&) {

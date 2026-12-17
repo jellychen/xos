@@ -959,6 +959,12 @@ void Window::NotifyDesktopPlacementChanged() noexcept {
     }
 }
 
+/** @brief Retain existing pixels when only the native window origin changed. */
+bool Window::NeedsPaintOnWindowMove() const noexcept {
+    const auto client = client_.lock();
+    return client && client->NeedsPaintOnWindowMove();
+}
+
 /**
  * @brief Keep ordinary UI painting and exclusive presentation on disjoint submission paths.
  */
@@ -1137,7 +1143,9 @@ void Window::SignalVSync(
  */
 void Window::DiscardNativeVSync() noexcept {
     ResetVSync();
-    vsync_paint_requested_ = false;
+    // Keep the paint even when the output can no longer supply a timestamp. This
+    // lets time-dependent views settle once without inventing a display callback.
+    dirty_ |= std::exchange(vsync_paint_requested_, false);
     const auto cancelled   = std::exchange(vsync_callbacks_, {});
     ScheduleWork();
 }
@@ -1256,8 +1264,10 @@ void Window::RenderPending() {
         return;
     }
 
-    if (!geometry_dirty_ && !vsync_ready_ && HasNativeVSync() &&
-        (vsync_ || HasPendingDisplayCallbacks())) {
+    // Geometry must paint immediately, but a stream of geometry events must not
+    // starve an explicit animation tick. Never replace an already armed request.
+    if (!waiting_for_vsync_ && !vsync_ready_ && HasNativeVSync() &&
+        ((!geometry_dirty_ && vsync_) || HasPendingDisplayCallbacks())) {
         waiting_for_vsync_ = true;
         if (frame_submission_callback_) {
             observed_tick_.emplace().requested_ = Clock::now();
@@ -1265,10 +1275,10 @@ void Window::RenderPending() {
         if (!ArmVSync()) {
             // A new surface may need an initial unpaced buffer before the compositor can tick.
             waiting_for_vsync_ = false;
-            vsync_unavailable_ = !dirty_;
+            vsync_unavailable_ = !dirty_ && !geometry_dirty_;
             observed_tick_.reset();
         }
-        if (waiting_for_vsync_ || (!dirty_ && !vsync_ready_)) {
+        if (!geometry_dirty_ && (waiting_for_vsync_ || (!dirty_ && !vsync_ready_))) {
             return;
         }
     }
@@ -1368,6 +1378,12 @@ void Window::PaintFrame(bool exposed) {
     if (!surface || geometry_dirty_ || IsClosed()) {
         return;
     }
+    if (surface->width() != metrics.pixel_width_ || surface->height() != metrics.pixel_height_) {
+        // A delayed swap-chain resize may return the old backing even when the
+        // native client already reports its new size. Never lay out into that surface.
+        RequestFrameAt(Clock::now() + std::chrono::milliseconds(8));
+        return;
+    }
     const auto surfaceReady = drawStarted ? Clock::now() : Clock::time_point{};
 
     // Backends consume the same top-down pixels. The view tree works in logical pixels.
@@ -1376,11 +1392,7 @@ void Window::PaintFrame(bool exposed) {
     {
         SkAutoCanvasRestore restore(&canvas, true);
         // An explicit logical viewport must fill the full buffer even after pixel rounding.
-        canvas.scale(
-            metrics.logical_width_ > 0 ? metrics.pixel_width_ / metrics.logical_width_
-                                       : metrics.scale_,
-            metrics.logical_height_ > 0 ? metrics.pixel_height_ / metrics.logical_height_
-                                        : metrics.scale_);
+        canvas.scale(metrics.GetPixelScaleX(), metrics.GetPixelScaleY());
         if (auto client = client_.lock()) {
             client->Draw(canvas, metrics);
         }

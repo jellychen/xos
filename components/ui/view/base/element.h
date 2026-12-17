@@ -474,6 +474,13 @@ public:
     bool ResumeAnimation(AnimationId id) noexcept;
 
     /**
+     * @brief Reset a registered track to its starting pose and reactivate its frame source.
+     * @param id Track identity returned by registration.
+     * @return True when the live track was restarted.
+     */
+    bool RestartAnimation(AnimationId id);
+
+    /**
      * @brief Apply the endpoint immediately and deliver completion once.
      * @param id Identity returned by this element.
      * @return True if a track was removed and its endpoint applied.
@@ -565,7 +572,7 @@ public:
 
     /**
      * @brief Choose whether unhandled presses inside this view move its host window.
-     * @param draggable True for a custom title-bar drag region.
+     * @param draggable True for a title bar, false to exclude this area from an ancestor's drag region.
      */
     void SetWindowDrag(bool draggable) noexcept;
 
@@ -718,6 +725,9 @@ protected:
      */
     [[nodiscard]] SkMatrix GetLocalToDeviceTransform() const noexcept;
 
+    /** @brief Physical pixels per logical layout unit, independent of paint transforms. */
+    [[nodiscard]] SkSize GetLayoutScale() const noexcept;
+
     /**
      * @brief Borrow the application during a hosted interaction.
      * @return Live UI-thread scheduler, or null for a detached or in-memory tree.
@@ -773,6 +783,9 @@ protected:
      * @return Rectangle in element-local logical pixels after layout.
      */
     [[nodiscard]] SkRect GetContentBounds() const noexcept;
+
+    /** @brief Content box before pixel alignment, for position-independent text layout. */
+    [[nodiscard]] SkRect GetLayoutContentBounds() const noexcept;
 
     /**
      * @brief Check whether a configured gradient paints the base surface.
@@ -1118,13 +1131,6 @@ private:
      * @return Duration excluding the initial delay, or no value if unavailable.
      */
     [[nodiscard]] std::optional<std::chrono::milliseconds> GetAnimationDuration(AnimationId id) const noexcept;
-
-    /**
-     * @brief Reset a registered track to its starting pose and reactivate its frame source.
-     * @param id Track identity returned by registration.
-     * @return True when the live track was restarted.
-     */
-    bool RestartAnimation(AnimationId id);
 
     /**
      * @brief Resolve optional state properties, falling back to the normal state.
@@ -1584,10 +1590,11 @@ private:
      */
     void RefreshBackdropInSubtree() noexcept;
 
-    /**
-     * @brief Collect Yoga bounds and notify the tree from children to parent.
-     */
-    bool UpdateBounds();
+    /** @brief Associate a layout root with its host's pixel grid. */
+    void SetHost(ElementHost* host) noexcept;
+
+    /** @brief Resolve Yoga edges with the unsnapped remainder of the parent's origin. */
+    bool UpdateBounds(SkSize scale, SkPoint remainder);
 
     /**
      * @brief Dispatch the registered listener and then the component's default action.
@@ -1848,9 +1855,9 @@ private:
     bool clip_to_outline_ = false;
 
     /**
-     * @brief True when an unhandled primary press initiates native window dragging.
+     * @brief Nearest explicit drag policy wins. Unset elements inherit from the parent.
      */
-    bool window_drag_ = false;
+    std::optional<bool> window_drag_;
 
     /**
      * @brief True while the component participates in layout and draws.

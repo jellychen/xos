@@ -1795,7 +1795,17 @@ void GlesDevice::InitializeGl() {
         HasExtensionToken(extensions, "GL_OES_texture_float_linear")) {
         api_.gl_get_integerv_(GL_MAX_3D_TEXTURE_SIZE, &volume_extent_);
     }
-    if (extensions && HasExtensionToken(extensions, "GL_EXT_multisampled_render_to_texture")) {
+    /*
+     * On ANGLE Metal an encoder break can resolve the texture while more
+     * geometry still needs the original per-sample color and depth. Keep a
+     * reusable multisample renderbuffer there and resolve once at pass end.
+     * Inspect the active driver directly, including borrowed EGL contexts.
+     */
+    const auto* renderer = reinterpret_cast<const char*>(api_.gl_get_string_(GL_RENDERER));
+    const bool  angleMetal = renderer && std::string_view{renderer}.find("ANGLE Metal") !=
+                                            std::string_view::npos;
+    if (!angleMetal && extensions &&
+        HasExtensionToken(extensions, "GL_EXT_multisampled_render_to_texture")) {
         attach_multisample_texture_ = reinterpret_cast<AttachMultisampleTexture>(
             api_.Resolve("glFramebufferTexture2DMultisampleEXT"));
         allocate_implicit_depth_ = reinterpret_cast<decltype(allocate_implicit_depth_)>(

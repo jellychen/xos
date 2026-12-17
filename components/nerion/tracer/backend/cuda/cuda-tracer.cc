@@ -19,11 +19,12 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <stdexcept>
-#include <tuple>
 #include <string>
+#include <tuple>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -31,13 +32,14 @@ namespace {
 /**
  * @brief Driver functions are loaded only when CUDA is selected, so hosts can run without a driver.
  */
-#define NXR_CUDA_DRIVER_FUNCTIONS(Apply)                                                       \
-    Apply(cuInit) Apply(cuDeviceGetCount) Apply(cuDeviceGet) Apply(cuDeviceGetAttribute)       \
-        Apply(cuDeviceGetName) Apply(cuDeviceTotalMem) Apply(cuDevicePrimaryCtxRetain)         \
-            Apply(cuDevicePrimaryCtxRelease) Apply(cuCtxPushCurrent) Apply(cuCtxPopCurrent)    \
-                Apply(cuModuleLoadData) Apply(cuModuleGetFunction) Apply(cuModuleUnload)       \
-                    Apply(cuMemAlloc) Apply(cuMemFree) Apply(cuMemcpyHtoD) Apply(cuMemcpyDtoH) \
-                        Apply(cuLaunchKernel) Apply(cuStreamSynchronize)
+#define NXR_CUDA_DRIVER_FUNCTIONS(Apply)                                                      \
+    Apply(cuInit) Apply(cuDeviceGetCount) Apply(cuDeviceGet) Apply(cuDeviceGetAttribute)      \
+    Apply(cuDeviceGetName) Apply(cuDeviceGetUuid) Apply(cuDeviceTotalMem)                     \
+    Apply(cuDevicePrimaryCtxRetain) Apply(cuDevicePrimaryCtxRelease)                          \
+    Apply(cuCtxPushCurrent) Apply(cuCtxPopCurrent)                                            \
+    Apply(cuModuleLoadData) Apply(cuModuleGetFunction) Apply(cuModuleUnload)                  \
+    Apply(cuMemAlloc) Apply(cuMemFree) Apply(cuMemcpyHtoD) Apply(cuMemcpyDtoH)                \
+    Apply(cuLaunchKernel) Apply(cuStreamSynchronize)
 
 /**
  * @brief Report a CUDA driver status as a recoverable backend error.
@@ -288,6 +290,16 @@ public:
                  0x10de,
                  0,
                  bytes});
+            /*
+             * CUDA_VISIBLE_DEVICES can reorder the driver ordinals. Match the
+             * actual UUID even when two GPUs report the same model name.
+             */
+            CUuuid id{};
+            if (cuDeviceGetUuid_(&id, device) == CUDA_SUCCESS) {
+                auto& uuid = devices.back().uuid_.emplace();
+                static_assert(sizeof(id.bytes) == sizeof(uuid));
+                std::memcpy(uuid.data(), id.bytes, uuid.size());
+            }
         }
         return devices;
     }
@@ -345,22 +357,25 @@ public:
         TraceGpuWork&    work,
         TraceStopToken   stop) {
         const auto count = static_cast<unsigned>(extent.width_) * extent.height_;
-        const auto bytes = count * sizeof(glm::vec4);
-        if (capacity_ < count) {
-            AllocateOutput(count, bytes);
+        const auto records = work.OutputCount(count);
+        const auto bytes   = records * sizeof(glm::vec4);
+        if (capacity_ < records) {
+            AllocateOutput(records, bytes);
         }
         RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
             std::array<glm::uvec4, 3> dispatch{
                 frame,
                 glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,  count,                                  node_count_},
-                glm::uvec4{                           sample,         batch, lights, (features << 1u) | unsigned(sample == first)}
+                glm::uvec4{
+                    sample, batch, work.LightWord(lights), (features << 1u) | unsigned(sample == first)}
             };
             void* arguments[]{&path_data_, &hits_, &nodes_, &primitives_, dispatch.data()};
             Dispatch(count, arguments);
         });
         if (!stop.stop_requested()) {
-            tile_.resize(count);
+            tile_.resize(records);
             RequireCuda(cuMemcpyDtoH_(tile_.data(), hits_, bytes), "cuMemcpyDtoH");
+            work.AccumulateGuides(firstPixel, extent, frame.x, tile_.data());
             AccumulateTraceDeviceTile(firstPixel, extent, frame.x, tile_.data(), pixels);
         }
     }

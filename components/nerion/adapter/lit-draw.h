@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_LIT_DRAW_H
 
 #include "draw.h"
+#include "../scene/ibl/rotation.h"
 #include "material-cube-uniforms.h"
 #include "material-data-layout.h"
 #include "raster-instance.h"
@@ -374,16 +375,19 @@ struct LitDraw {
             specular_or_light_map_ = &basic.light_map_;
         }
         if (draw.environment_background_) {
-            // Sky has its own exposure and rotation, independent of scene irradiance.
-            const auto  rotation = draw.Material().unlit_.environment_.env_map_rotation_.y_;
+            /*
+             * The visible sky has an independent orientation. Reuse the free
+             * material lanes so changing it does not replace the atlas or PSO.
+             */
+            const auto rotation = EnvironmentLookup(
+                draw.Material().unlit_.environment_.env_map_rotation_);
             const auto& atlas    = draw.Material().EnvironmentAtlas();
             parameters_[5].y     = environment_background_output_;
-            // Use a material lane that native placement and screen lighting do not overwrite.
-            parameters_[9].y     = draw.background_filter_;
+            parameters_[9]       = {0, draw.background_filter_, rotation.z, rotation.w};
             parameters_[10]      = {
                 draw.Material().color_.r_,
-                std::cos(rotation),
-                std::sin(rotation),
+                rotation.x,
+                rotation.y,
                 draw.cube_target_ || (atlas && atlas->IsRgba16f()) ? -1.0f : 1.0f};
         } else if (const auto* environment = draw.Material().EnvironmentParameters();
                    environment && environment->env_map_ &&

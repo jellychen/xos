@@ -173,12 +173,21 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     packed.view_[8].w = 0;
     packed.view_[9].w = 0;
     std::ranges::copy(lighting.diffuse_curvature_, packed.view_.begin() + 10);
+    /*
+     * Quadratic probe coefficients consume only RGB. Store the X and Z
+     * quaternion components here so the view buffer and GGX offsets stay
+     * fixed. The atlas metadata holds Y and W alongside gain and encoding.
+     */
+    packed.view_[10].w = scene.environment_rotation_.x;
+    packed.view_[11].w = scene.environment_rotation_.z;
+    packed.view_[12].w = scene.sky_rotation_.x;
+    packed.view_[13].w = scene.sky_rotation_.z;
     if (scene.ggx_) {
         std::ranges::copy(*scene.ggx_, packed.view_.begin() + 17);
     }
-    const auto atlas = [](const Texture& texture, float rotation, float intensity) {
+    const auto atlas = [](const Texture& texture, const glm::vec4& rotation, float intensity) {
         return glm::vec4{
-            std::cos(rotation), std::sin(rotation), intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
+            rotation.w, rotation.y, intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
     };
     if (scene.environment_ && scene.environment_intensity_ > 0) {
         TraceEnvironment sampling{scene, stop};

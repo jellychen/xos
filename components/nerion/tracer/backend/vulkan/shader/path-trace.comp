@@ -7,7 +7,11 @@
 struct TraceRay { vec4 origin; vec4 direction; };
 struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
 
-layout(local_size_x = 64) in;
+/*
+ * VulkanTracer dispatches this many pixels per group. The separate
+ * traversal-only shaders retain their 64-ray groups.
+ */
+layout(local_size_x = 128) in;
 layout(std430, set = 0, binding = 0) readonly buffer SceneData { uint sceneWords[]; };
 layout(std430, set = 0, binding = 1) buffer TileOutput { vec4 sums[]; };
 layout(push_constant)
@@ -48,6 +52,16 @@ void main() {
                  (index / dispatch.tile.y) * dispatch.frame.x;
     PathView view = PathLoadView();
     vec4 sum = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
+    /*
+     * Continue the guide sums across bounded submissions, just like radiance.
+     */
+    bool guided = (dispatch.sampling.z & 0x80000000u) != 0u;
+    vec3 albedo = vec3(0);
+    vec3 normalSum = vec3(0);
+    if (guided && (dispatch.sampling.w & 1u) == 0u) {
+        albedo = sums[index + dispatch.tile.z].xyz;
+        normalSum = sums[index + 2u * dispatch.tile.z].xyz;
+    }
     uint pixelSeed = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
     uvec2 scramble = uvec2(PathPermute(pixelSeed ^ 0x68bc21ebu), PathPermute(pixelSeed ^ 0xc2b2ae35u));
     const uint azimuthOffset = PathPermute(pixelSeed ^ 0x76d83af5u);
@@ -61,8 +75,12 @@ void main() {
         uint lobe = lobeOffset + absoluteSample * 0x9e3779b9u;
         vec3 primaryScatter = vec3(float(lobe >> 8u), float(azimuth >> 8u), float(radius >> 8u)) * 5.960464477539063e-8f;
         TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, absoluteSample, scramble);
-        sum += IntegrateVulkanPath(ray, dispatch.frame.w, dispatch.sampling.z, view,
-                                   pixelSeed, absoluteSample, primaryScatter, rng);
+        sum += IntegrateVulkanPath(ray, dispatch.frame.w, dispatch.sampling.z & 0x7fffffffu, view,
+                                   pixelSeed, absoluteSample, primaryScatter, rng, albedo, normalSum);
     }
     sums[index] = sum;
+    if (guided) {
+        sums[index + dispatch.tile.z] = vec4(albedo, 0.0);
+        sums[index + 2u * dispatch.tile.z] = vec4(normalSum, 0.0);
+    }
 }

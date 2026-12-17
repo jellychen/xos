@@ -937,6 +937,50 @@ void TestHttpSeekWhileWaiting(const std::string& root) {
     throw std::runtime_error("Latest seek waited for a stalled range that was no longer needed");
 }
 
+/** @brief Verify reverse seeks hit the bounded range history without new waits or copies. */
+void TestVideoRangeHistory() {
+    int               requests = 0;
+    std::vector<bool> waits;
+    const auto        download = [&](std::string_view, const Net::RequestOptions& request) {
+        ++requests;
+        const auto header = std::ranges::find_if(
+            request.headers_, [](const auto& entry) { return entry.first == "Range"; });
+        Expect(header != request.headers_.end(), "Missing byte range");
+        const auto offset = std::stoi(header->second.substr(6));
+        const auto range = "bytes " + std::to_string(offset) + "-" + std::to_string(offset) + "/20";
+        return Net::Response{
+                   .status_  = 206,
+                   .headers_ = {{"Content-Range", range}, {"ETag", "\"immutable\""}},
+                   .body_    = std::string(1, static_cast<char>('a' + offset))
+        };
+    };
+    XOS::Detail::HttpAudioSource source(download, "/range", {}, true, [&](bool active) {
+        waits.push_back(active);
+        if (!active) {
+            throw std::runtime_error("An observer must not break the read");
+        }
+    });
+    const auto                   read = [&](int offset) {
+        std::byte byte{};
+        Expect(
+            source.Read(offset, std::span(&byte, 1)) == 1 &&
+                byte == static_cast<std::byte>('a' + offset),
+            "Incorrect cached byte");
+    };
+    for (int offset = 1; offset < 8; ++offset) {
+        read(offset);
+    }
+    read(0);
+    read(7);
+    Expect(requests == 8 && waits.size() == 16, "Cached reverse seek refetched network data");
+    read(8);
+    read(1);
+    Expect(requests == 10 && waits.size() == 20, "Range history exceeded its budget");
+    for (std::size_t index = 0; index < waits.size(); ++index) {
+        Expect(waits[index] == (index % 2 == 0), "Unbalanced network waits");
+    }
+}
+
 /**
  * @brief Verify the whole-body cache shares its limit and returns capacity on close.
  */
@@ -1089,6 +1133,7 @@ void TestHttp(std::string_view base, const std::filesystem::path& directory) {
     TestHttpRebuffer(base, true, directory / "seek.wav");
     TestHttpRebuffer(base, false, directory / "seek.wav");
     TestHttpCacheBudget();
+    TestVideoRangeHistory();
 
     {
         XOS::AudioContext context;

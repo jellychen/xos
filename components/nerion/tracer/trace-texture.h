@@ -26,14 +26,14 @@ namespace XOS::Nerion::Detail {
  * @brief Sample a padded Nerion cube or prefiltered atlas.
  * @param texture CPU-readable radiance atlas.
  * @param direction World-space unit heading.
- * @param rotation Environment yaw in radians.
+ * @param rotation Inverse environment orientation in XYZW order.
  * @param blur Perceptual roughness in [0, 1].
  * @return Linear HDR radiance.
  */
 [[nodiscard]] glm::vec3 SampleTraceEnvironment(
     const Texture&   texture,
     const glm::vec3& direction,
-    float            rotation,
+    const glm::vec4& rotation,
     float            blur = 0) noexcept;
 
 /**

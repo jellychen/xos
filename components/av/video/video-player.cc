@@ -53,6 +53,17 @@ public:
             path && !path->empty()) {
             source_ = MediaSource::File(std::filesystem::absolute(*path));
         }
+        if (std::holds_alternative<std::string>(source_.Get())) {
+            auto& wait = options_.decode_.on_network_wait_;
+            wait       = [this, observer = std::move(wait)](bool active) {
+                if (active && options_.on_event_) {
+                    BeginBuffering();
+                }
+                if (observer) {
+                    observer(active);
+                }
+            };
+        }
         auto opened = VideoReader::OpenSource(source_, options_.decode_);
         if (!opened) {
             throw std::move(opened).GetError();
@@ -190,8 +201,19 @@ public:
         const auto  loops    = loops_;
         auto        result   = Detail::Run(fallback, std::forward<Work>(work));
         if (!result) {
+            buffering_ = false;
+            if (result.GetError().code_ == Error::Code::NETWORK) {
+                Emit(EventType::BUFFER_FAILED, &result.GetError());
+            }
             Emit(EventType::ERROR, &result.GetError());
-        } else if (loops != loops_) {
+            return result;
+        }
+        if (GetState() == State::BUFFERING) {
+            BeginBuffering();
+        } else {
+            EndBuffering();
+        }
+        if (loops != loops_) {
             Emit(EventType::LOOPED);
         } else if (
             type == EventType::UPDATED && state != State::ENDED && GetState() == State::ENDED) {
@@ -204,15 +226,35 @@ public:
         return result;
     }
 
+    /** @brief Coalesce multiple range reads and retries within one operation. */
+    void BeginBuffering() noexcept {
+        if (!std::exchange(buffering_, true)) {
+            Emit(EventType::BUFFERING);
+        }
+    }
+
+    /** @brief Report recovery only when the operation succeeded and audio can progress. */
+    void EndBuffering() noexcept {
+        if (std::exchange(buffering_, false)) {
+            Emit(EventType::BUFFERED);
+        }
+    }
+
     /** @brief Report a snapshot without retaining or copying pixel data. */
     void Emit(EventType type, const Error* error = nullptr) const noexcept {
         Notify(
             options_.on_event_,
-            {type, GetState(), position_, Info().duration_, image_.get(), error});
+            {type,
+             GetState(),
+             position_,
+             reader_ ? Info().duration_ : std::nullopt,
+             image_.get(),
+             error});
     }
 
     /** @brief Adopt the control thread's observer. */
     void SetOnEvent(VideoPlaybackCallback callback) {
+        buffering_         = false;
         options_.on_event_ = std::move(callback);
     }
 
@@ -326,6 +368,11 @@ public:
      */
     MediaTime Position() const noexcept {
         return position_;
+    }
+
+    /** @brief Read the loop counter on the transport thread. */
+    std::uint64_t LoopCount() const noexcept {
+        return loops_;
     }
 
     /**
@@ -514,6 +561,7 @@ private:
     Clock::time_point   wall_{};      ///< Last monotonic synchronization point.
     State               state_{State::PAUSED};  ///< Most recent transport state.
     std::optional<bool> scrub_resume_;          ///< Play intent while the audio clock is suspended.
+    bool                buffering_{};  ///< An input or audio wait was reported to the observer.
     std::uint64_t       loops_{};               ///< Completed loop restarts for the observer.
     bool                audio_finished_{};      ///< Whether this pass has already played all audio.
     bool                audio_running_{};       ///< Whether the active voice is driving the clock.
@@ -547,8 +595,14 @@ Result<std::unique_ptr<VideoPlayer>> VideoPlayer::OpenSource(
             new VideoPlayer(std::make_unique<Impl>(source, options)));
     });
     if (result) {
+        result.GetValue()->impl_->EndBuffering();
         result.GetValue()->impl_->Emit(EventType::READY);
     } else {
+        if (result.GetError().code_ == Error::Code::NETWORK) {
+            Notify(
+                options.on_event_,
+                {.type_ = EventType::BUFFER_FAILED, .error_ = &result.GetError()});
+        }
         Notify(options.on_event_, {.type_ = EventType::ERROR, .error_ = &result.GetError()});
     }
     return result;
@@ -726,6 +780,11 @@ VideoPlayer::State VideoPlayer::GetState() const noexcept {
  */
 MediaTime VideoPlayer::Position() const noexcept {
     return impl_->Position();
+}
+
+/** @brief Inspect automatic restarts since the source opened. */
+std::uint64_t VideoPlayer::LoopCount() const noexcept {
+    return impl_->LoopCount();
 }
 
 /**

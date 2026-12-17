@@ -431,6 +431,7 @@ bool Element::SeekAnimation(AnimationId id, std::chrono::duration<double, std::m
     if (!progress) {
         return false;
     }
+    track->sampled_.reset();
     if (!track->timeline_.IsPaused()) {
         ScheduleAnimation(*track);
     }
@@ -470,6 +471,7 @@ bool Element::RestartAnimation(AnimationId id) {
         ChangeFrameSources(1, true);
     }
     const auto progress = track->timeline_.Restart(Window::Clock::now());
+    track->sampled_.reset();
     ScheduleAnimation(*track);
     track->step_(*this, progress);
     return true;
@@ -536,12 +538,15 @@ bool Element::AdvanceAnimations(Window::Clock::time_point timestamp, bool paced)
         if (track->id_ > last) {
             break;
         }
-        if (const auto sample = !paced || timestamp >= track->GetFirstSample()
+        if (const auto sample = !paced || (timestamp >= track->GetFirstSample() &&
+                                           track->sampled_ != timestamp)
                                     ? track->timeline_.Sample(timestamp, paced)
                                     : std::nullopt) {
+            track->sampled_ = timestamp;
             track->step_(*this, sample->progress_);
-            if (sample->final_ && !track->timeline_.IsPaused() && CancelAnimation(track->id_) &&
-                track->complete_) {
+            // A callback may seek or restart its own track, including at the old endpoint.
+            if (sample->final_ && track->sampled_ == timestamp && !track->timeline_.IsPaused() &&
+                CancelAnimation(track->id_) && track->complete_) {
                 track->complete_(*this);
             }
         }

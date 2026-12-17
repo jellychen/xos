@@ -215,47 +215,34 @@ public:
         if (!visible) {
             if (visible_) {
                 ShowWindow(clip_, SW_HIDE);
-                if (controller_) {
-                    controller_->put_IsVisible(FALSE);
-                }
                 visible_ = false;
             }
+            ApplyVisibility(false);
             return;
         }
 
         auto viewport = ToPixels(bounds, scale);
         OffsetRect(&viewport, -outer.left, -outer.top);
         if (!EqualRect(&outer, &outer_)) {
-            SetWindowPos(
-                clip_,
-                nullptr,
-                outer.left,
-                outer.top,
-                outer.right - outer.left,
-                outer.bottom - outer.top,
-                SWP_NOACTIVATE | SWP_NOZORDER);
+            const int width  = outer.right - outer.left;
+            const int height = outer.bottom - outer.top;
+            const bool resize = width != outer_.right - outer_.left ||
+                                height != outer_.bottom - outer_.top;
+            if (!SetWindowPos(clip_, nullptr, outer.left, outer.top, width, height,
+                              SWP_NOACTIVATE | SWP_NOZORDER | (resize ? SWP_NOCOPYBITS : 0))) {
+                return;
+            }
             outer_ = outer;
         }
-        if (!EqualRect(&viewport, &viewport_)) {
-            if (controller_) {
-                controller_->put_Bounds(viewport);
-            }
-            viewport_ = viewport;
+        if (!ApplyBounds(viewport) || !ApplyVisibility(true)) {
+            return;
         }
+        viewport_ = viewport;
         if (!visible_) {
             ShowWindow(clip_, SW_SHOWNA);
-            if (controller_) {
-                controller_->put_IsVisible(TRUE);
-            }
             visible_ = true;
         }
-        // Native popup and accessibility coordinates can change even with unchanged layout.
-        POINT screen{};
-        if (controller_ && ClientToScreen(clip_, &screen) &&
-            (!screen_ || screen.x != screen_->x || screen.y != screen_->y)) {
-            controller_->NotifyParentWindowPositionChanged();
-            screen_ = screen;
-        }
+        UpdateScreenPosition(clip_);
     }
 
     /**
@@ -545,6 +532,38 @@ public:
 
 private:
 
+    /** @brief Cache only the geometry accepted by the asynchronous WebView2 controller. */
+    bool ApplyBounds(const RECT& bounds) {
+        if (controller_ && !EqualRect(&bounds, &controller_bounds_)) {
+            if (FAILED(controller_->put_Bounds(bounds))) {
+                return false;
+            }
+            controller_bounds_ = bounds;
+        }
+        return true;
+    }
+
+    /** @brief Retry failed show and hide requests on subsequent placements. */
+    bool ApplyVisibility(bool visible) {
+        if (controller_ && controller_visible_ != visible) {
+            if (FAILED(controller_->put_IsVisible(visible))) {
+                return false;
+            }
+            controller_visible_ = visible;
+        }
+        return true;
+    }
+
+    /** @brief Native popup coordinates can change even with unchanged layout. */
+    void UpdateScreenPosition(HWND parent) {
+        POINT screen{};
+        if (controller_ && ClientToScreen(parent, &screen) &&
+            (!screen_ || screen.x != screen_->x || screen.y != screen_->y) &&
+            SUCCEEDED(controller_->NotifyParentWindowPositionChanged())) {
+            screen_ = screen;
+        }
+    }
+
     /**
      * @brief Update the native cursor only while the routed pointer is over this browser.
      */
@@ -569,22 +588,21 @@ private:
                 visible_ = false;
                 LeavePointer();
                 Blur();
-                if (controller_) {
-                    controller_->put_IsVisible(FALSE);
-                }
             }
+            ApplyVisibility(false);
             return;
         }
 
+        if (!ApplyBounds(bounds)) {
+            return;
+        }
         if (!EqualRect(&bounds, &position_) || !EqualRect(&intersection, &outer_)) {
             const D2D_RECT_F relative{
                 static_cast<float>(intersection.left - bounds.left),
                 static_cast<float>(intersection.top - bounds.top),
                 static_cast<float>(intersection.right - bounds.left),
                 static_cast<float>(intersection.bottom - bounds.top)};
-            if ((controller_ && !EqualRect(&bounds, &position_) &&
-                 FAILED(controller_->put_Bounds(bounds))) ||
-                FAILED(visual_->SetOffsetX(static_cast<float>(bounds.left))) ||
+            if (FAILED(visual_->SetOffsetX(static_cast<float>(bounds.left))) ||
                 FAILED(visual_->SetOffsetY(static_cast<float>(bounds.top))) ||
                 FAILED(visual_->SetClip(relative)) || !composition_->Commit()) {
                 return;
@@ -593,18 +611,11 @@ private:
             outer_    = intersection;
             viewport_ = {0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top};
         }
-        if (!visible_) {
-            visible_ = true;
-            if (controller_) {
-                controller_->put_IsVisible(TRUE);
-            }
+        if (!ApplyVisibility(true)) {
+            return;
         }
-        POINT screen{};
-        if (controller_ && ClientToScreen(parent_, &screen) &&
-            (!screen_ || screen.x != screen_->x || screen.y != screen_->y)) {
-            controller_->NotifyParentWindowPositionChanged();
-            screen_ = screen;
-        }
+        visible_ = true;
+        UpdateScreenPosition(parent_);
     }
 
     /**
@@ -732,8 +743,7 @@ private:
             return;
         }
         controller_ = controller;
-        controller_->put_Bounds(visual_ ? position_ : viewport_);
-        controller_->put_IsVisible(visible_);
+        ApplyVisibility(visible_ && ApplyBounds(visual_ ? position_ : viewport_));
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(web_->get_Settings(settings.GetAddressOf()))) {
             settings->put_IsWebMessageEnabled(FALSE);
@@ -1049,6 +1059,10 @@ private:
      * @brief Whether the browser is visible inside the clipped viewport.
      */
     bool visible_ = false;
+
+    /** @brief Native state can lag layout during startup or a transient COM failure. */
+    RECT                controller_bounds_{};
+    std::optional<bool> controller_visible_;
 
     /**
      * @brief Last clip rectangle in physical coordinates of the owning window.

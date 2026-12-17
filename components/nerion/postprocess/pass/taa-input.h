@@ -6,6 +6,8 @@
 #ifndef NXR_POSTPROCESS_PASS_TAA_INPUT_H
 #define NXR_POSTPROCESS_PASS_TAA_INPUT_H
 
+#include "environment-state.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -70,6 +72,11 @@ struct TaaInput {
      * @brief Keep the sampled override's identity alive until this history is replaced.
      */
     std::shared_ptr<const MeshMaterial> override_material_;
+
+    /**
+     * @brief Final color includes both the illuminated scene and its visible background.
+     */
+    EnvironmentState environment_;
 
     /**
      * @brief Compare every input that must remain stable across scene samples.

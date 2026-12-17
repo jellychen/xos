@@ -6,8 +6,11 @@
 #ifndef NXR_TRACER_TRACE_GPU_WORK_H
 #define NXR_TRACER_TRACE_GPU_WORK_H
 
-#include "trace-options.h"
 #include "trace-cancellation.h"
+#include "trace-guides.h"
+#include "trace-options.h"
+
+#include <glm/vec4.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -108,7 +111,52 @@ public:
         }
     }
 
+    /**
+     * @brief Attach first-hit images shared with the integrator for this job.
+     * @param guides Full-frame storage, allocated only for guided denoising.
+     * @param samples Requested SPP. Adaptive pixels receive their final weight at resolve.
+     */
+    void SetGuides(TraceGuides& guides, unsigned samples) noexcept {
+        guides_ = &guides;
+        weight_ = 1.0f / static_cast<float>(samples);
+    }
+
+    /**
+     * @brief Return the number of float4 records for this tile's color and optional guides.
+     * @param count Dense or compacted pixel count.
+     * @return One plane during normal rendering and three during guided rendering.
+     */
+    [[nodiscard]] unsigned OutputCount(unsigned count) const noexcept {
+        return guides_ ? count * 3u : count;
+    }
+
+    /**
+     * @brief Signal the two extra planes in the high bit of the bounded lamp count.
+     * @param count Number of packed lights.
+     * @return Light count and first-hit flag for the current dispatch.
+     */
+    [[nodiscard]] unsigned LightWord(unsigned count) const noexcept {
+        return guides_ ? count | 0x80000000u : count;
+    }
+
+    /**
+     * @brief Merge first-hit sums with exactly the same pixel addressing as radiance.
+     * @param first Top-left pixel in the destination image.
+     * @param extent Cropped dimensions of the current tile.
+     * @param width Frame stride in pixels.
+     * @param planes Consecutive radiance, albedo and normal planes produced by the GPU.
+     */
+    void AccumulateGuides(
+        std::size_t first, PixelSize extent, unsigned width, const glm::vec4* planes) const;
+
 private:
+
+    /**
+     * @brief Job-owned destination and sample normalization. No extra storage when disabled.
+     */
+    TraceGuides* guides_{};
+    float        weight_{};
+
 
     /**
      * @brief Start with a bounded dispatch and limit timed readback buffers to 1 MiB of RGBA32F.

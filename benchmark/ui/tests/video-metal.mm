@@ -198,6 +198,10 @@ void CheckMetalVideo(
                     std::to_string(static_cast<int>(view.Status().presentation_)) + ", expected " +
                     std::to_string(static_cast<int>(expected)));
             }
+            if (expected == Path::NONE) {
+                // The caller checks for strict failure or a queued software decoder retry.
+                return;
+            }
             SkBitmap sample;
             sample.allocN32Pixels(1, 1);
             if (!surface->readPixels(sample, 64, 48)) {

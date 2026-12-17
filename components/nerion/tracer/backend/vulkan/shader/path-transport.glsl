@@ -1,6 +1,11 @@
 // Path sampling, BSDF evaluation and light transport shared by both Vulkan traversal modes.
 const float kPathPi = 3.14159265358979323846f;
-#define kPathInfinity uintBitsToFloat(0x7f800000u)
+/*
+ * Keep unbounded traversal finite. Some Vulkan compilers lose the
+ * occlusion test when an infinite endpoint passes through the ray bias.
+ * Use the same sentinel for transmittance through absorbing media.
+ */
+const float kPathRayLimit = 3.402823466e38f;
 const uint kPathMiss = 0xffffffffu;
 
 struct PathFace {
@@ -629,7 +634,7 @@ vec3 PathTransmittance(vec3 absorption, float distance) {
     if (!any(greaterThan(absorption, vec3(0)))) {
         return vec3(1);
     }
-    return distance < kPathInfinity
+    return distance < kPathRayLimit
         ? exp(-absorption * distance) : mix(vec3(0), vec3(1), equal(absorption, vec3(0)));
 }
 
@@ -663,7 +668,7 @@ vec3 PathDirect(
     shadow = TraceRay(vec4(0), vec4(0));
     bool rectangle = kPathRectLight && light.decay.y != 0;
     vec3 direction = light.position.xyz;
-    float distance = kPathInfinity;
+    float distance = kPathRayLimit;
     vec3 energy = light.energy.xyz;
     if (rectangle || light.position.w >= 0) {
         vec3 point = direction;
@@ -761,16 +766,19 @@ vec3 PathAtlasBand(
 }
 
 vec3 PathRadiance(
-    uint atlas, vec4 metadata, vec3 direction, float blur) {
+    uint atlas, vec4 metadata, vec2 tilt, vec3 direction, float blur) {
     bool rgbm = metadata.w == 2;
     int base = int(sceneWords[8u + atlas * 2u]) / 3 - 2;
     if (base <= 0) {
         return PathAtlasTexel(atlas, ivec2(0), rgbm) * metadata.z;
     }
-    vec3 ray = vec3(
-        metadata.x * direction.x + metadata.y * direction.z,
-        direction.y,
-        metadata.x * direction.z - metadata.y * direction.x);
+    /*
+     * Use the inverse orientation for both camera misses and lighting samples.
+     * The extra components travel in unused probe lanes, without a second atlas.
+     */
+    vec3 axis = vec3(tilt.x, metadata.y, tilt.y);
+    vec3 turn = 2.0f * cross(axis, direction);
+    vec3 ray = direction + metadata.x * turn + cross(axis, turn);
     vec3 absolute = abs(ray);
     vec2 uv;
     uint face;
@@ -847,7 +855,9 @@ vec4 IntegrateVulkanPath(
     uint pixelSeed,
     uint absoluteSample,
     vec3 primaryScatter,
-    inout uint rng) {
+    inout uint rng,
+    inout vec3 albedo,
+    inout vec3 normalSum) {
     vec3 radiance = vec3(0);
     vec3 throughput = vec3(1);
     vec3 absorption = vec3(0);
@@ -865,7 +875,7 @@ vec4 IntegrateVulkanPath(
         if (hit.primitiveIndex == kPathMiss) {
             if (bounce == 0) {
                 if (kPathSky) {
-                    return vec4(PathRadiance(1u, view.sky, ray.direction.xyz, view.up.w), 1);
+                    return vec4(PathRadiance(1u, view.sky, vec2(view.curvature[2].w, view.curvature[3].w), ray.direction.xyz, view.up.w), 1);
                 }
                 return vec4(view.background.xyz * view.background.w, view.background.w);
             }
@@ -874,13 +884,21 @@ vec4 IntegrateVulkanPath(
                     ? PathMisWeight(scatteringPdf, PathEnvironmentPdf(ray.direction.xyz, uniformEnvironment) / float(previousEnvironmentChoices))
                     : 1.0f;
                 radiance += throughput * PathTransmittance(absorption, ray.direction.w) *
-                            PathRadiance(0u, view.environment, ray.direction.xyz, 0.0f) * weight;
+                            PathRadiance(0u, view.environment, vec2(view.curvature[0].w, view.curvature[1].w), ray.direction.xyz, 0.0f) * weight;
             }
             break;
         }
         coverage = 1;
         throughput *= PathTransmittance(absorption, hit.distance);
         PathSurface surface = PathReadSurface(ray, hit);
+        /*
+         * Reuse the resolved primary hit after texture and opacity tests.
+         * Later bounces contribute energy only, never guide attributes.
+         */
+        if (bounce == 0u && (dispatch.sampling.z & 0x80000000u) != 0u) {
+            albedo += clamp(surface.color, 0.0, 1.0);
+            normalSum += surface.normal;
+        }
         /**
          * Weight an emitter reached through BSDF sampling against direct light sampling.
          */
@@ -991,10 +1009,10 @@ vec4 IntegrateVulkanPath(
                         ? PathMisWeight(pdf / float(lightChoices), brdfPdf) : 1.0f;
                     vec3 medium = PathCrossesVolume(surface, direction)
                         ? (surface.front ? surface.absorption : vec3(0)) : absorption;
-                    direct = throughput * response * PathTransmittance(medium, kPathInfinity) *
-                             PathRadiance(0u, view.environment, direction, 0.0f) *
+                    direct = throughput * response * PathTransmittance(medium, kPathRayLimit) *
+                             PathRadiance(0u, view.environment, vec2(view.curvature[0].w, view.curvature[1].w), direction, 0.0f) *
                              (weight * float(lightChoices) / pdf);
-                    shadow = PathSpawnRay(surface, direction, kPathInfinity);
+                    shadow = PathSpawnRay(surface, direction, kPathRayLimit);
                 }
             }
         }
@@ -1041,7 +1059,7 @@ vec4 IntegrateVulkanPath(
                     continues = PathRandom(rng) < survive;
                     throughput /= survive;
                 }
-                ray = PathSpawnRay(surface, normalize(next), kPathInfinity);
+                ray = PathSpawnRay(surface, normalize(next), kPathRayLimit);
             }
         }
         if (any(notEqual(direct, vec3(0)))) {

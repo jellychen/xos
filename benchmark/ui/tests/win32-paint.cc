@@ -20,7 +20,6 @@
 
 #include <cmath>
 #include <memory>
-#include <optional>
 #include <utility>
 
 namespace XOS::UI {
@@ -40,6 +39,10 @@ bool CheckWin32WindowActions(Application& app) {
                        !topmost() && window->BringToTop() && window->Minimize() &&
                        IsIconic(native) && window->Restore() && !IsIconic(native) &&
                        window->Maximize() && IsZoomed(native) && window->Restore() &&
+                       !IsZoomed(native) &&
+                       window->PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE) &&
+                       IsZoomed(native) &&
+                       window->PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE) &&
                        !IsZoomed(native);
     return window && window->RequestClose() && valid;
 }
@@ -152,23 +155,26 @@ LRESULT CALLBACK ObservePaint(HWND window, UINT message, WPARAM wParam, LPARAM l
 /**
  * @brief Exercise normal invalidation and synchronous native geometry painting.
  * @param app Current Win32 application.
- * @param layeredMode Required renderer for a transparent window, or empty for opaque recovery
- * tests.
+ * @param layered True to test a transparent window.
+ * @param mode Requested renderer. The opaque GPU test also injects device loss.
  * @return True when Common wakes native dispatch and each frame uses the paint procedure.
  */
-bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = {}) {
+bool CheckWindowPaint(Application& app, bool layered, RenderMode mode) {
     using namespace std::chrono_literals;
-    const bool  layered     = layeredMode.has_value();
-    const bool  layeredGpu  = layeredMode == RenderMode::GPU;
-    const auto* title       = layered ? "NXR layered paint check" : "NXR opaque paint check";
-    const auto* nativeTitle = layered ? L"NXR layered paint check" : L"NXR opaque paint check";
+    const bool  layeredGpu    = layered && mode == RenderMode::GPU;
+    const bool  allowRecovery = !layered && mode == RenderMode::GPU;
+    // Window retirement is deferred, so successive probes must have distinct titles.
+    const auto* title = layered ? "NXR layered paint check"
+                               : allowRecovery ? "NXR GPU paint check" : "NXR CPU paint check";
+    const auto* nativeTitle = layered ? L"NXR layered paint check"
+                                     : allowRecovery ? L"NXR GPU paint check" : L"NXR CPU paint check";
     auto        window      = app.OpenWindow({
                     .title_       = title,
                     .width_       = 320,
                     .height_      = 240,
                     .borderless_  = true,
                     .layered_     = layered,
-                    .render_mode_ = layeredMode.value_or(RenderMode::GPU),
+                    .render_mode_ = mode,
     });
     if (!window) {
         return false;
@@ -228,7 +234,7 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
         const auto bounds = child->GetBounds();
         paintValid &=
             observer.painting_ && frame.gpu_readback_ == Window::Clock::duration::zero() &&
-            (!layeredMode || lastMode == *layeredMode) && (!layeredGpu || gpuTiles) &&
+            (allowRecovery || lastMode == mode) && (!layeredGpu || gpuTiles) &&
             std::abs(bounds.width() * frame.metrics_.scale_ * 2 - frame.metrics_.pixel_width_) <=
                 2 &&
             std::abs(bounds.height() * frame.metrics_.scale_ - frame.metrics_.pixel_height_) <= 2;
@@ -346,12 +352,19 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
     }
     const auto restoredWidth  = submitted.pixel_width_;
     const auto restoredHeight = submitted.pixel_height_;
-    if (!window->Maximize() || !IsZoomed(native) || !drawableCoversClient() ||
+    const auto hitCorner = [&](LRESULT expected) {
+        RECT frame{};
+        return GetWindowRect(native, &frame) &&
+               SendMessageW(native, WM_NCHITTEST, 0, MAKELPARAM(frame.left + 1, frame.top + 1)) ==
+                   expected;
+    };
+    if (!hitCorner(HTTOPLEFT) || !window->Maximize() || !IsZoomed(native) ||
+        !hitCorner(HTCLIENT) || !drawableCoversClient() ||
         !pumpNativeUntil(coversClient) ||
         (submitted.pixel_width_ == restoredWidth && submitted.pixel_height_ == restoredHeight)) {
         return false;
     }
-    if (!window->Restore() || IsZoomed(native) || !drawableCoversClient() ||
+    if (!window->Restore() || IsZoomed(native) || !hitCorner(HTTOPLEFT) || !drawableCoversClient() ||
         !pumpNativeUntil(coversClient) || submitted.pixel_width_ != restoredWidth ||
         submitted.pixel_height_ != restoredHeight) {
         return false;
@@ -436,12 +449,14 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
 }
 
 /**
- * @brief Verify both GDI and per-pixel-alpha Win32 windows.
+ * @brief Exercise opaque CPU and GPU windows and the layered CPU transport.
  * @param app Application driving the native desktop.
- * @return True when both windows lay out and submit from WM_PAINT.
+ * @return True when all windows lay out and submit from WM_PAINT.
  */
 bool CheckWin32Paint(Application& app) {
-    return CheckWindowPaint(app) && CheckWindowPaint(app, RenderMode::CPU);
+    return CheckWindowPaint(app, false, RenderMode::CPU) &&
+           CheckWindowPaint(app, false, RenderMode::GPU) &&
+           CheckWindowPaint(app, true, RenderMode::CPU);
 }
 
 /**
@@ -451,7 +466,7 @@ bool CheckWin32Paint(Application& app) {
  * @return True when Win32 paints, resizes and submits using that renderer.
  */
 bool CheckWin32LayeredPaint(Application& app, RenderMode mode) {
-    return CheckWindowPaint(app, mode);
+    return CheckWindowPaint(app, true, mode);
 }
 
 }

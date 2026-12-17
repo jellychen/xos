@@ -32,13 +32,15 @@ IndirectHistory AppendIndirectHistory(
     const int       stride   = static_cast<int>(options.downsample_);
     const PixelSize atlas{
         2 * ((extent.width_ + stride - 1) / stride), (extent.height_ + stride - 1) / stride};
-    const auto layers  = view.Camera().layers_.mask_;
-    const auto sceneId = view.GetScene().Id();
+    const auto layers      = view.Camera().layers_.mask_;
+    const auto sceneId     = view.GetScene().Id();
+    const auto environment = EnvironmentState::Capture(view.GetScene(), false);
 
     // A world-space blocker or light can change irradiance while the receiving depth and normal
     // stay valid. Reject that history, but keep the two atlas attachments for the next samples.
     const bool compatible =
         previous && previous->extent_ == extent && previous->scene_id_ == sceneId &&
+        previous->environment_ == environment &&
         previous->layers_ == layers && previous->options_.downsample_ == options.downsample_ &&
         previous->options_.max_distance_ == options.max_distance_ &&
         previous->options_.thickness_ == options.thickness_ &&
@@ -49,19 +51,20 @@ IndirectHistory AppendIndirectHistory(
         SameWorldDiffuseLighting(previous->emitters_.get(), emitters.get());
     const bool      reuse = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
     IndirectHistory next{
-        .atlas_ =
-            {.size_        = atlas,
-                     .image_       = reuse ? previous->spare_.image_ : std::make_shared<const std::byte>(),
-                     .hdr_         = true,
-                     .initialized_ = reuse},
-        .spare_ = previous && previous->atlas_.size_ == atlas ? previous->atlas_ : FrameTarget{},
-        .projection_ = lighting.world_to_clip_,
-        .eye_        = glm::vec3{lighting.camera_},
-        .scene_id_   = sceneId,
-        .layers_     = layers,
-        .options_    = options,
-        .extent_     = extent,
-        .emitters_   = emitters
+        .atlas_ = {
+            .size_        = atlas,
+            .image_       = reuse ? previous->spare_.image_ : std::make_shared<const std::byte>(),
+            .hdr_         = true,
+            .initialized_ = reuse},
+        .spare_       = previous && previous->atlas_.size_ == atlas ? previous->atlas_ : FrameTarget{},
+        .projection_  = lighting.world_to_clip_,
+        .eye_         = glm::vec3{lighting.camera_},
+        .scene_id_    = sceneId,
+        .layers_      = layers,
+        .environment_ = environment,
+        .options_     = options,
+        .extent_      = extent,
+        .emitters_    = emitters
     };
 
     IndirectHistoryPass stage{.target_ = static_cast<unsigned>(frame.targets_.size())};

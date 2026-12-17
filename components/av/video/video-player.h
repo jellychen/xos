@@ -31,6 +31,9 @@ struct VideoPlaybackEvent {
         ENDED,    ///< Transport reached the end without looping.
         LOOPED,   ///< Transport restarted at the beginning.
         ERROR,    ///< An operation returned a typed error.
+        BUFFERING,      ///< A range miss or audio underrun requires more data.
+        BUFFERED,       ///< The pending operation can continue.
+        BUFFER_FAILED,  ///< The data request failed after any retries. Followed by ERROR.
     };
 
     Type                     type_;        ///< Reason for the event.
@@ -216,6 +219,9 @@ public:
      * @return Time observed at the most recent control call or update.
      */
     [[nodiscard]] MediaTime Position() const noexcept;
+
+    /** @brief Return automatic loop restarts, independent of manual seeks and replays. */
+    [[nodiscard]] std::uint64_t LoopCount() const noexcept;
 
     /**
      * @brief Inspect the opened video.

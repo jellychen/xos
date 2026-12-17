@@ -289,24 +289,27 @@ public:
         TraceGpuWork&    work,
         TraceStopToken   stop) {
         const auto count = static_cast<UINT>(extent.width_) * extent.height_;
-        if (capacity_ < count) {
-            AllocateBatch(count);
+        const auto records = work.OutputCount(count);
+        if (capacity_ < records) {
+            AllocateBatch(records);
         }
         RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
             const std::array<glm::uvec4, 3> dispatch{
                 frame,
                 glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,  count,                                  node_count_},
-                glm::uvec4{                           sample,         batch, lights, (features << 1u) | unsigned(sample == first)}
+                glm::uvec4{
+                    sample, batch, work.LightWord(lights), (features << 1u) | unsigned(sample == first)}
             };
             Dispatch(count, dispatch.data());
             if (sample + batch == end) {
-                CopyOutput(count * sizeof(glm::vec4));
+                CopyOutput(records * sizeof(glm::vec4));
             }
             WaitForBatch(stop);
         });
         if (!stop.stop_requested()) {
             const auto* sums = static_cast<const glm::vec4*>(MapOutput());
             if (!stop.stop_requested()) {
+                work.AccumulateGuides(firstPixel, extent, frame.x, sums);
                 AccumulateTraceDeviceTile(firstPixel, extent, frame.x, sums, pixels);
             }
             context_->Unmap(staging_.Get(), 0);
@@ -599,6 +602,12 @@ std::vector<TraceDeviceInfo> ListDirectXTraceDevices() {
              description.VendorId,
              description.DeviceId,
              description.DedicatedVideoMemory});
+        /*
+         * DXGI and OIDN enumerate adapters independently. Preserve the OS identity.
+         */
+        auto& luid = devices.back().luid_.emplace();
+        static_assert(sizeof(description.AdapterLuid) == sizeof(luid));
+        std::memcpy(luid.data(), &description.AdapterLuid, luid.size());
     }
     if (!devices.empty()) {
         (void)DirectXCompiler();

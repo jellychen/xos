@@ -448,7 +448,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
     const float3 ray = input.worldPosition;
 #endif
     NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, material[10].w < 0.0);
-    float2 rotation = material[10].yz;
+    float4 rotation = float4(material[10].yz, material[9].zw);
     float mode = material[9].y;
     float bandPosition = mode * (2.0 - mode) * atlas.lastBand;
     if (mode < 0.0) {
@@ -456,8 +456,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
          * Differentiate the continuous cube surface before unfolding faces into tiles.
          * Adjacent pixels straddling a seam must not select the coarsest sky level.
          */
-        float3 direction = float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
-                                  rotation.x * ray.z - rotation.y * ray.x);
+        float3 direction = NxrEnvironmentRay(ray, rotation);
         float3 axis = abs(direction);
         float3 surface = direction * (0.5 * atlas.base / max(max(axis.x, axis.y), max(axis.z, 1e-8)));
         float3 dx = dfdx(surface);
@@ -466,7 +465,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
         float area = max(dot(dx, dx), dot(dy, dy));
         bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
     }
-    float3 sky = NxrEnvironmentBands(environmentMap, radianceSampler, ray, bandPosition, material[10], atlas);
+    float3 sky = NxrEnvironmentBands(environmentMap, radianceSampler, ray, bandPosition, rotation, atlas);
     const float4 color = NxrFogged(float4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
 )msl");
         if (count == 0) {

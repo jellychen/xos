@@ -76,7 +76,7 @@ ID3D12Resource* Textures::Get(const std::shared_ptr<const Texture>& texture, Fra
             &desc, 0, count, 0, layouts.data(), nullptr, nullptr, &bytes);
         const auto upload = slot.Upload(device_, bytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
         image = Allocate(device_, desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
-        auto* list = slot.list_.Get();
+        auto* list = slot.AssetUploads(device_);
 
         /*
          * Subresources share one upload slice. Copy each row without treating pitch padding
@@ -164,7 +164,7 @@ ID3D12Resource* Textures::GetLookup(
         from.PlacedFootprint.Offset += upload.offset_;
         D3D12_TEXTURE_COPY_LOCATION to{};
         to.pResource = volume.Get();
-        auto* list   = slot.list_.Get();
+        auto* list   = slot.AssetUploads(device_);
         list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
         Transition(
             list,

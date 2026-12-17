@@ -103,7 +103,7 @@ float4 NxrReadReflectionEmitter(uint index) {
 float3 ReflectionEnvironment(float3 ray, float roughness, float4 settings) {
     uint width, height;
     environmentAtlas.GetDimensions(width, height);
-    return EnvironmentRadiance(ray, roughness, settings.yz,
+    return EnvironmentRadiance(ray, roughness, float4(settings.yz, environmentBox[1].w, environmentBox[2].w),
         AtlasLayout(float2(width, height), settings.w < 0.0));
 }
 )hlsl")

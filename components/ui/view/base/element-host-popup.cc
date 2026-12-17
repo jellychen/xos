@@ -6,6 +6,7 @@
 #include "element-host.h"
 
 #include "anchored-popup-state.h"
+#include "common/container/inlined-vector.h"
 #include "platform/application.h"
 #include "platform/window-options.h"
 
@@ -124,7 +125,7 @@ bool ElementHost::OpenPopup(
         }
         next->native_host_->root_direction_ = anchor.GetWritingDirection();
     } else {
-        next->content_->host_ = this;
+        next->content_->SetHost(this);
         InvalidateAccessibilityTree();
     }
     popup_ = next;
@@ -173,7 +174,7 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         Invalidate();
         return;
     }
-    previous->content_->host_ = nullptr;
+    previous->content_->SetHost(nullptr);
     InvalidateAccessibilityTree();
     const auto isInside = [&](const Element* leaf) {
         for (auto* view = leaf; view; view = view->parent_) {
@@ -209,29 +210,43 @@ bool ElementHost::OwnsPopup(const Element& anchor) const noexcept {
 /**
  * @brief Compute the anchor's clipped rectangle without remeasuring the main tree.
  * @param anchor Main-tree element requesting popup placement.
+ * @param nativeBounds Optional unclipped bounds for native children that support scale and translation.
  * @return Visible window-local bounds, or no value when hidden, detached or offscreen.
  */
-std::optional<SkRect> ElementHost::GetVisibleAnchor(const Element& anchor) const noexcept {
-    const auto transform = GetTransformToWindow(anchor);
-    if (!transform) {
-        return {};
-    }
-    auto visible =
-        transform->mapRect(SkRect::MakeWH(anchor.bounds_.width(), anchor.bounds_.height()));
-    if (!visible.isFinite() || !visible.intersect(SkRect::MakeSize(viewport_))) {
-        return {};
-    }
-    const auto* view = &anchor;
-    // Native popups use an axis-aligned window anchor enclosing the visible transformed element.
-    while (const auto* parent = view->parent_) {
-        const auto clip = SkRect::MakeWH(parent->bounds_.width(), parent->bounds_.height());
-        const auto parentTransform = GetTransformToWindow(*parent);
-        if (!parentTransform || !visible.intersect(parentTransform->mapRect(clip))) {
+std::optional<SkRect> ElementHost::GetVisibleAnchor(
+    const Element& anchor, SkRect* nativeBounds) const noexcept {
+    Common::SmallVector<const Element*, 16> path;
+    for (auto* view = &anchor; view; view = view->parent_) {
+        if (!view->IsPresented()) {
             return {};
         }
-        view = parent;
+        path.push_back(view);
     }
-    return view == root_.get() ? std::optional(visible) : std::nullopt;
+    if (path.back() != root_.get()) {
+        return {};
+    }
+    // Accumulate the same transforms as Paint. Recomputing each ancestor's full matrix
+    // independently made placement quadratic in the depth of a scrolling document.
+    auto visible = SkRect::MakeSize(viewport_);
+    auto matrix  = SkMatrix::I();
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        const auto& view = **it;
+        const auto offset = view.parent_ ? view.parent_->GetChildOffset(view) : SkPoint{0, 0};
+        if (view.HasTransform()) {
+            matrix.preConcat(view.GetParentTransform(offset));
+        } else {
+            matrix.preTranslate(view.bounds_.left() + offset.x(), view.bounds_.top() + offset.y());
+        }
+        const auto rect = matrix.mapRect(SkRect::MakeWH(view.bounds_.width(), view.bounds_.height()));
+        if (!rect.isFinite() || !visible.intersect(rect)) {
+            return {};
+        }
+        if (nativeBounds && &view == &anchor && matrix.isScaleTranslate() &&
+            matrix.getScaleX() > 0 && matrix.getScaleY() > 0) {
+            *nativeBounds = rect;
+        }
+    }
+    return visible;
 }
 
 /**

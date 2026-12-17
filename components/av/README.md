@@ -90,9 +90,13 @@ int main() {
 
 `Pause()`、`Stop()`、`Replay()`、`Seek(1500ms)`、`SeekBy(-500ms)`、`StepForward()`、`SetVolume(0.5f)`、`SetMuted()` 和 `SetLooping(true)` 用于控制播放。通过 `GetState()` 和 `Position()` 获取状态，`CurrentFrame()` 可以持有当前画面。逐帧读取使用 `VideoReader::Read()`，按时间取帧使用 `FrameAt(1500ms)`。元数据中的宽高为源编码尺寸，取帧结果已应用直角旋转，渲染时使用帧自己的宽高和行跨度。
 
-拖动时调用 `BeginScrub()`，移动时调用 `ScrubTo(time)`，松手时调用 `EndScrub(time)`。`ScrubTo()` 返回覆盖目标时间的帧。拖动期间暂停音频，结束时定位到最终位置、同步音频，并恢复拖动前的播控状态。需要跳过过时的请求时，可向 `ScrubTo()` 传入取消令牌。
+拖动时调用 `BeginScrub()`，移动时调用 `ScrubTo(time)`，松手时调用 `EndScrub(time)`。`ScrubTo()` 返回覆盖目标时间的帧。拖动期间暂停音频，结束时定位到最终位置、同步音频，并恢复拖动前的播控状态。需要跳过过时的请求时，可向 `ScrubTo()` 传入取消令牌。 连续拖动时，读取器在目标附近保留最多 8 帧的解码引用，按每个读取器约 24 MiB 估算上限。固定大小的硬件表面池跳过该缓存。小幅反向定位可直接复用已有画面，不做像素复制。
 
 `VideoPlayerOptions::on_event_` 和 `SetOnEvent()` 接收 `VideoPlaybackEvent`。事件覆盖加载开始、准备完成、状态或进度更新、定位完成、播完、循环及失败，并附带当前时间、帧和错误。回调在执行操作的线程上调用。原生后端的 `OpenSourceAsync()` 加载事件由工作线程发出。回调中的帧和错误为借用引用，可通过 `CurrentFrame()` 持有画面。需要操作播放器时，在回调返回后再执行。
+
+HTTP 读取未命中缓存或音频等待数据时，监听器收到 `BUFFERING`。同一次操作中的多次 Range 请求和重试合并报告。操作成功且缓冲结束后收到 `BUFFERED`。网络最终失败时依次收到 `BUFFER_FAILED`、`ERROR`，可检查 `event.error_->code_ == Error::Code::NETWORK`。如果只想跟踪每次网络请求，可设置 `VideoDecodeOptions::on_network_wait_`，进入等待传入 `true`，结束传入 `false`，成功与否以操作结果为准。读取器最多保留 7 个旧的编码数据窗口，用于反向定位。完整响应仍受全局缓存预算限制。
+
+界面通常只需要 [VideoView 的 UI 线程事件](../ui/README.md#videoview)，可以避免为短暂的网络读取反复显示加载提示。
 
 `OpenAsync()` 可把打开和探测放到工作线程。取帧、播放更新和拖动操作可能读取本地文件或解码关键帧之后的帧。交互端可把播放器放在专用线程，并向 UI 交付最近完成的图像。
 

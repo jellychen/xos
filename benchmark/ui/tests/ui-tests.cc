@@ -572,7 +572,7 @@ namespace {
 /**
  * @brief Provides a headless window for portable component tests.
  */
-class TestWindow final : public Window {
+class TestWindow : public Window {
 public:
 
     /**
@@ -947,6 +947,115 @@ void CheckWaylandKeyRepeatSchedule() {
     Require(repeat.GetDeadline() == start + 190ms, "honor changed compositor repeat settings");
     repeat.Configure(0, 200, start + 145ms);
     Require(!repeat.GetDeadline(), "stop repeating when the compositor disables it");
+}
+
+/** @brief Simulate asynchronous browser frames independently of the host's resize rate. */
+class SceneBrowser final : public Detail::NativeWebView {
+public:
+    void Place(const SkRect& bounds, const SkRect& clip, float) override {
+        bounds_ = bounds;
+        clip_   = clip;
+    }
+    void Navigate(std::string_view, bool) override {}
+    bool SetUserAgent(std::string_view) override { return true; }
+    bool Perform(Command) override { return false; }
+    WebNavigationState GetNavigationState() const override { return {}; }
+    void SetNavigationCallbacks(NavigationPolicy, NavigationObserver) override {}
+    bool EvaluateJavaScript(std::string_view, ScriptCallback) override { return false; }
+    void Focus() override {}
+    bool ComposesInScene() const noexcept override { return scene_; }
+    sk_sp<SkImage> PrepareScene(SkCanvas&) override { return image_; }
+
+    bool           scene_  = true;
+    SkRect         bounds_ = SkRect::MakeEmpty();
+    SkRect         clip_   = SkRect::MakeEmpty();
+    sk_sp<SkImage> image_;
+};
+
+class BrowserWindow final : public TestWindow {
+public:
+    std::shared_ptr<SceneBrowser> browser_ = std::make_shared<SceneBrowser>();
+
+    std::shared_ptr<Detail::NativeWebView> CreateNativeWebView(
+        Detail::NativeWebView::ReadyCallback ready) override {
+        ready(true);
+        return browser_;
+    }
+};
+
+/** @brief Measure the cost of resolving a nested browser through transformed clips. */
+void BenchmarkWebPlacement() {
+    auto window = std::make_shared<BrowserWindow>();
+    window->browser_->scene_ = false;
+    auto root = std::make_shared<ElementGroup>();
+    auto leaf = root;
+    for (int i = 0; i < 64; ++i) {
+        auto group = std::make_shared<ElementGroup>();
+        group->SetSize("100%", "100%");
+        if (i % 8 == 0) {
+            group->SetTransform(SkMatrix::Translate(1, 0));
+        }
+        Require(leaf->AddChild(group), "nest a web viewport");
+        leaf = group;
+    }
+    auto view = std::make_shared<WebView>();
+    view->SetSize("100%", "100%");
+    Require(leaf->AddChild(view), "mount nested web viewport");
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(160, 120));
+    host->SetDrawTimingEnabled(true);
+    std::array<double, 512> samples;
+    for (auto& us : samples) {
+        host->Draw(*surface->getCanvas(), {160, 120, 1, 60});
+        us = std::chrono::duration<double, std::micro>(
+            host->GetLastDrawTiming()->native_children_).count();
+    }
+    Require(window->browser_->bounds_ == SkRect::MakeXYWH(8, 0, 160, 120) &&
+                window->browser_->clip_ == SkRect::MakeXYWH(8, 0, 152, 120),
+            "resolve the unclipped browser viewport and intersect every ancestor");
+    std::ranges::sort(samples);
+    std::cout << "WebView 64 nested groups, placement p50 " << samples[samples.size() / 2]
+              << " us, p95 " << samples[samples.size() * 95 / 100] << " us\n";
+}
+
+/** @brief Old browser content stays at its original logical size until replacement. */
+void CheckSceneWebResize() {
+    auto window  = std::make_shared<BrowserWindow>();
+    auto view    = std::make_shared<WebView>();
+    auto host    = ElementHost::Attach(window, view);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(240, 120));
+    auto page    = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(100, 80));
+    page->getCanvas()->clear(SK_ColorRED);
+    page->getCanvas()->clipRect(SkRect::MakeWH(40, 80));
+    page->getCanvas()->clear(SK_ColorBLUE);
+    window->browser_->image_ = page->makeImageSnapshot();
+    const auto draw = [&](int width, int height, float scale) {
+        auto& canvas = *surface->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clear(SK_ColorWHITE);
+        canvas.scale(scale, scale);
+        host->Draw(canvas, {width, height, scale, 60});
+    };
+    SkPixmap pixels;
+    draw(100, 80, 1);
+    Require(host->NeedsPaintOnWindowMove(), "keep native browser placement current on desktop moves");
+    Require(surface->peekPixels(&pixels) && pixels.getColor(39, 20) == SK_ColorBLUE &&
+                pixels.getColor(40, 20) == SK_ColorRED, "paint the initial browser marker");
+    draw(200, 80, 1);
+    Require(surface->peekPixels(&pixels) && pixels.getColor(40, 20) == SK_ColorRED &&
+                pixels.getColor(100, 20) == SK_ColorWHITE,
+            "never stretch an old browser frame to fill a wider window");
+    draw(120, 100, 2);
+    Require(surface->peekPixels(&pixels) && pixels.getColor(70, 20) == SK_ColorBLUE &&
+                pixels.getColor(90, 20) == SK_ColorRED && pixels.getColor(120, 20) == SK_ColorWHITE,
+            "retain logical size and clip old browser pixels on a smaller high-DPI viewport");
+    page = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 100));
+    page->getCanvas()->clear(SK_ColorGREEN);
+    window->browser_->image_ = page->makeImageSnapshot();
+    draw(120, 100, 2);
+    Require(surface->peekPixels(&pixels) && pixels.getColor(119, 99) == SK_ColorGREEN &&
+                pixels.getColor(120, 99) == SK_ColorWHITE,
+            "replace retained content with the matching browser frame");
 }
 
 /**
@@ -4178,6 +4287,26 @@ void CheckAccessibilityUpdates() {
  * @brief Reject a backing overtaken by a native resize, scale change or close during allocation.
  */
 void CheckGeometryDuringSurfaceAllocation() {
+    class DelayedBacking final : public TestWindow {
+        sk_sp<SkSurface> AcquireFrameSurface(WindowMetrics metrics) override {
+            if (std::exchange(stale_, false)) {
+                return Window::CreateSurface(metrics.pixel_width_ - 1, metrics.pixel_height_);
+            }
+            return Window::AcquireFrameSurface(metrics);
+        }
+        bool stale_ = true;
+    };
+    const auto delayed = std::make_shared<DelayedBacking>();
+    const auto canvas  = std::make_shared<CanvasView>();
+    const auto scene   = ElementHost::Attach(delayed, canvas);
+    int        submittedFrames = 0;
+    delayed->SetFrameSubmissionCallback([&](const FrameSubmission&) { ++submittedFrames; });
+    delayed->PaintForTest();
+    Require(scene && canvas->GetBounds().isEmpty() && submittedFrames == 0,
+            "never paint or submit a stale swap-chain backing");
+    delayed->PaintForTest();
+    Require(submittedFrames == 1, "accept the next matching backing");
+
     const auto window = std::make_shared<TestWindow>();
     const auto root   = std::make_shared<CanvasView>();
     Require(
@@ -5792,6 +5921,21 @@ void CheckViewAnimations() {
     host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
     Require(updates == 1 && completions == 1, "leave a completed track idle");
 
+    Element::AnimationId repeating = 0;
+    bool restarted = false;
+    repeating = view->Animate(
+        100ms, Easing{},
+        [&](Element& target, double progress) {
+            if (progress == 1 && !std::exchange(restarted, true)) {
+                Require(target.RestartAnimation(repeating), "restart from the last step");
+            }
+        },
+        [&](Element&) { ++completions; });
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(restarted && completions == 1, "a restarted animation survives its former endpoint");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(completions == 2, "complete the restarted animation exactly once");
+
     auto group = std::make_shared<ElementGroup>();
     auto passive = std::make_shared<CanvasView>();
     Require(host->SetRoot(group) && passive->SetAttribute("height", "20"),
@@ -6419,9 +6563,18 @@ void CheckSparseFrameMutation() {
  * @brief Verify self-drawn caption buttons honor click cancellation and the window close policy.
  */
 void CheckFrameActions() {
+    class CaptionWindow final : public TestWindow {
+    public:
+        bool PerformNativeFrameAction(WindowFrameAction action) override {
+            Require(action == WindowFrameAction::TOGGLE_MAXIMIZE, "route a native zoom action");
+            ++toggles_;
+            return true;
+        }
+        int toggles_ = 0;
+    };
     std::string error;
     auto        view = BuildLayoutXml(R"(<Button text="Close" window-action="close"/>)", {}, error);
-    auto        window  = std::make_shared<TestWindow>();
+    auto        window  = std::make_shared<CaptionWindow>();
     auto        host    = ElementHost::Attach(window, view);
     auto        surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(100, 60));
     Require(host && surface, "host a custom caption button");
@@ -6439,7 +6592,13 @@ void CheckFrameActions() {
         "click", EventPhase::TARGET, [](ViewEvent& event) { event.PreventDefault(); });
     click();
     Require(!window->IsClosed(), "DOM listeners can prevent a caption action");
+    Require(view->SetAttribute("window-action", "toggle-maximize"), "bind a zoom caption button");
+    click();
+    Require(window->toggles_ == 0, "respect prevented caption zoom");
     view->RemoveEventListener(listener);
+    click();
+    Require(window->toggles_ == 1 && view->SetAttribute("window-action", "close"),
+            "forward exactly one native toggle");
     click();
     Require(window->IsClosed(), "unprevented custom caption closes the window");
 }
@@ -9410,7 +9569,7 @@ void CheckFilePicker() {
     const auto click = [&](std::size_t row, bool extend, bool toggle) {
         const auto x = list->bounds_.left() + 74;
         const auto y = list->bounds_.top() + static_cast<float>(row) * 36 + 18;
-        window->SendPointer({PointerEvent::Type::DOWN, x, y,
+        window->SendPointer({.type_ = PointerEvent::Type::DOWN, .x_ = x, .y_ = y,
                              .extend_selection_ = extend, .toggle_selection_ = toggle});
         window->SendPointer({PointerEvent::Type::UP, x, y});
     };
@@ -10437,6 +10596,7 @@ void CheckClipboardAndDragging() {
         "create clipboard and drag test tree");
     Require(!host->NeedsPaintOnKeyboardFocusChange(),
             "native focus alone does not damage a scene without a focused component");
+    Require(!host->NeedsPaintOnWindowMove(), "moving an idle scene can reuse the submitted frame");
     Require(
         !ElementHost::Attach(window, std::make_shared<ElementGroup>()),
         "reject a conflicting host");
@@ -10452,6 +10612,21 @@ void CheckClipboardAndDragging() {
     Require(clicked == 1 && window->GetMoveCount() == 0, "drag region preserves button activation");
     window->SendPointer({PointerEvent::Type::DOWN, 20, 220});
     Require(window->GetMoveCount() == 1, "unused drag region starts native move");
+    auto caption = std::make_shared<ElementGroup>();
+    auto inset = std::make_shared<CanvasView>();
+    caption->SetWindowDrag(true);
+    Require(inset->SetAttribute("height", "50") && inset->SetAttribute("width", "100%") &&
+                inset->SetAttribute("window-drag", "false") && caption->AddChild(inset),
+            "reserve a passive no-drag area in a custom caption");
+    auto captionWindow = std::make_shared<TestWindow>();
+    auto captionHost   = ElementHost::Attach(captionWindow, caption);
+    captionHost->Draw(*surface->getCanvas(), {320, 240, 1, 60});
+    captionWindow->SendPointer({PointerEvent::Type::DOWN, 15, 10});
+    captionWindow->SendPointer({PointerEvent::Type::UP, 15, 10});
+    Require(captionWindow->GetMoveCount() == 0 && inset->SetAttribute("window-drag", "auto"),
+            "exclude a passive child from inherited drag handling");
+    captionWindow->SendPointer({PointerEvent::Type::DOWN, 15, 10});
+    Require(captionWindow->GetMoveCount() == 1, "restore inherited window dragging");
     auto fixed     = std::make_shared<TestWindow>(WindowOptions{.draggable_ = false});
     auto fixedRoot = std::make_shared<ElementGroup>();
     auto fixedHost = ElementHost::Attach(fixed, fixedRoot);
@@ -12057,6 +12232,10 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-list-heights") {
         return XOS::UI::CheckListHeightPerformance(std::cout) ? 0 : 1;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-web-placement") {
+        XOS::UI::BenchmarkWebPlacement();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-animation") {
         XOS::UI::CheckAnimationFrameWork(std::cout);
         return 0;
@@ -12127,6 +12306,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckWindowMessages();
     XOS::UI::CheckBuilder();
     XOS::UI::CheckUnavailableWebView();
+    XOS::UI::CheckSceneWebResize();
     XOS::UI::CheckWaylandKeyRepeatSchedule();
     XOS::UI::CheckDisplayClock();
     XOS::UI::CheckWaylandFrameTimestamp();

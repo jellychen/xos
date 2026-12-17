@@ -2,6 +2,12 @@
  * Direct3D path integration kernel. Keep resource slots synchronized with this backend's tracer.
  * Originally translated by Naga. This source is maintained independently.
  */
+/*
+ * Keep unbounded ray intervals representable when the compiler assumes
+ * finite arithmetic. Use this limit for transmittance and traversal.
+ */
+static const float kPathRayLimit = 3.402823466e38f;
+
 struct TraceNode {
     float4 low;
     float4 high;
@@ -1715,7 +1721,7 @@ float3 PathTransmittancevf3f1_(inout float3 absorption, inout float distance_)
         return float3(1.0, 1.0, 1.0);
     }
     float _e138 = distance_;
-    if ((_e138 < asfloat(2139095040u))) {
+    if ((_e138 < kPathRayLimit)) {
         float3 _e141 = absorption;
         float _e143 = distance_;
         local_13 = exp((-(_e141) * _e143));
@@ -1784,7 +1790,7 @@ float3 PathDirectstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3stru
     rectangle = _e186;
     float4 _e188 = light_2.position;
     direction_2 = _e188.xyz;
-    distance_1 = asfloat(2139095040u);
+    distance_1 = kPathRayLimit;
     float4 _e192 = light_2.energy;
     energy = _e192.xyz;
     bool _e194 = rectangle;
@@ -2900,7 +2906,7 @@ float3 PathAtlasBandu1u1vf2i1i1b1_(inout uint atlas_1, inout uint face_1, inout 
     return lerp(lerp(_e226, _e231, (_e233).xxx), lerp(_e240, _e245, (_e247).xxx), (_e251).xxx);
 }
 
-float3 PathRadianceu1vf4vf3f1_(inout uint atlas_2, inout float4 metadata, inout float3 direction_4, inout float blur)
+float3 PathRadiance(float2 tilt, inout uint atlas_2, inout float4 metadata, inout float3 direction_4, inout float blur)
 {
     bool rgbm_2 = (bool)0;
     int base_4 = (int)0;
@@ -2951,16 +2957,13 @@ float3 PathRadianceu1vf4vf3f1_(inout uint atlas_2, inout float4 metadata, inout 
         float _e184 = metadata[2u];
         return (_e182 * _e184);
     }
-    float _e187 = metadata[0u];
-    float _e189 = direction_4[0u];
-    float _e192 = metadata[1u];
-    float _e194 = direction_4[2u];
-    float _e198 = direction_4[1u];
-    float _e200 = metadata[0u];
-    float _e202 = direction_4[2u];
-    float _e205 = metadata[1u];
-    float _e207 = direction_4[0u];
-    ray_1 = float3(((_e187 * _e189) + (_e192 * _e194)), _e198, ((_e200 * _e202) - (_e205 * _e207)));
+    /*
+     * Rotate directions before choosing the cube face, including the two
+     * tilt components stored in the unused quadratic probe channels.
+     */
+    float3 lookupAxis = float3(tilt.x, metadata.y, tilt.y);
+    float3 turn = 2.0f * cross(lookupAxis, direction_4);
+    ray_1 = direction_4 + metadata.x * turn + cross(lookupAxis, turn);
     float3 _e211 = ray_1;
     absolute = abs(_e211);
     float _e214 = absolute[0u];
@@ -3507,7 +3510,7 @@ TraceHit PathIntersectstructTraceRayvf4vf41u1_(inout TraceRay_ ray_4, inout uint
     return tracehit_4;
 }
 
-float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(inout TraceRay_ ray_5, inout uint maxBounces, inout uint lightCount, inout PathView view_8, inout uint pixelSeed, inout uint absoluteSample, inout float3 primaryScatter, inout uint rng_3)
+float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(inout TraceRay_ ray_5, inout uint maxBounces, inout uint lightCount, inout PathView view_8, inout uint pixelSeed, inout uint absoluteSample, inout float3 primaryScatter, inout uint rng_3, inout float3 albedo, inout float3 normalSum)
 {
     float3 radiance = (float3)0;
     float3 throughput = (float3)0;
@@ -3788,7 +3791,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                         param_227 = _e390.xyz;
                         float _e394 = view_8.up[3u];
                         param_228 = _e394;
-                        const float3 _e395 = PathRadianceu1vf4vf3f1_(param_225, param_226, param_227, param_228);
+                        const float3 _e395 = PathRadiance(float2(view_8.curvature[2].w, view_8.curvature[3].w), param_225, param_226, param_227, param_228);
                         return float4(_e395.x, _e395.y, _e395.z, 1.0);
                     }
                     float4 _e401 = view_8.background;
@@ -3830,7 +3833,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                     float4 _e441 = ray_5.direction;
                     param_237 = _e441.xyz;
                     param_238 = 0.0;
-                    const float3 _e443 = PathRadianceu1vf4vf3f1_(param_235, param_236, param_237, param_238);
+                    const float3 _e443 = PathRadiance(float2(view_8.curvature[0].w, view_8.curvature[1].w), param_235, param_236, param_237, param_238);
                     float _e445 = weight_1;
                     float3 _e447 = radiance;
                     radiance = (_e447 + (((_e431 * _e436) * _e443) * _e445));
@@ -3851,6 +3854,13 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
             param_242 = _e456;
             const PathSurface _e457 = PathReadSurfacestructTraceRayvf4vf41structTraceHitf1f1f1u11_(param_241, param_242);
             surface_14 = _e457;
+            /*
+             * Preserve subpixel coverage by adding only accepted primary hits.
+             */
+            if (bounce == 0u && (dispatch.sampling.z & 0x80000000u) != 0u) {
+                albedo += saturate(surface_14.color);
+                normalSum += surface_14.normal;
+            }
             uint _e458 = emitterCount;
             bool _e459 = (_e458 > 0u);
             phi_4717_ = _e459;
@@ -4329,7 +4339,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                             float3 _e933 = response_4;
                             float3 _e936 = medium_2;
                             param_300 = _e936;
-                            param_301 = asfloat(2139095040u);
+                            param_301 = kPathRayLimit;
                             const float3 _e937 = PathTransmittancevf3f1_(param_300, param_301);
                             param_302 = 0u;
                             float4 _e940 = view_8.environment;
@@ -4337,7 +4347,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                             float3 _e941 = direction_7;
                             param_304 = _e941;
                             param_305 = 0.0;
-                            const float3 _e942 = PathRadianceu1vf4vf3f1_(param_302, param_303, param_304, param_305);
+                            const float3 _e942 = PathRadiance(float2(view_8.curvature[0].w, view_8.curvature[1].w), param_302, param_303, param_304, param_305);
                             float _e944 = weight_4;
                             uint _e945 = lightChoices;
                             float _e948 = pdf_6;
@@ -4346,7 +4356,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                             param_306 = _e952;
                             float3 _e953 = direction_7;
                             param_307 = _e953;
-                            param_308 = asfloat(2139095040u);
+                            param_308 = kPathRayLimit;
                             const TraceRay_ _e954 = PathSpawnRaystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3f1_(param_306, param_307, param_308);
                             shadow_1 = _e954;
                         }
@@ -4551,7 +4561,7 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                     PathSurface _e1110 = surface_14;
                     param_328 = _e1110;
                     param_329 = normalize(_e1107);
-                    param_330 = asfloat(2139095040u);
+                    param_330 = kPathRayLimit;
                     const TraceRay_ _e1111 = PathSpawnRaystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3f1_(param_328, param_329, param_330);
                     ray_5 = _e1111;
                 }
@@ -4838,6 +4848,13 @@ void main_1()
     }
     float4 _e203 = local_47;
     sum_1 = _e203;
+    bool guided = (dispatch.sampling.z & 0x80000000u) != 0u;
+    float3 albedo = 0;
+    float3 normalSum = 0;
+    if (guided && (_e196 & 1u) == 0u) {
+        albedo = asfloat(unnamed_3.Load4((index_13 + dispatch.tile.z) * 16u)).xyz;
+        normalSum = asfloat(unnamed_3.Load4((index_13 + 2u * dispatch.tile.z) * 16u)).xyz;
+    }
     uint _e206 = dispatch.frame[2u];
     uint _e207 = pixel_3;
     pixelSeed_1 = (_e206 ^ (_e207 * 2654435769u));
@@ -4907,7 +4924,7 @@ void main_1()
             uint _e277 = dispatch.frame[3u];
             param_355 = _e277;
             uint _e280 = dispatch.sampling[2u];
-            param_356 = _e280;
+            param_356 = _e280 & 0x7fffffffu;
             PathView _e281 = view_11;
             param_357 = _e281;
             uint _e282 = pixelSeed_1;
@@ -4918,7 +4935,7 @@ void main_1()
             param_360 = _e284;
             uint _e285 = rng_4;
             param_361 = _e285;
-            const float4 _e286 = IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(param_354, param_355, param_356, param_357, param_358, param_359, param_360, param_361);
+            const float4 _e286 = IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(param_354, param_355, param_356, param_357, param_358, param_359, param_360, param_361, albedo, normalSum);
             uint _e287 = param_361;
             rng_4 = _e287;
             float4 _e288 = sum_1;
@@ -4931,6 +4948,10 @@ void main_1()
     uint _e293 = index_13;
     float4 _e294 = sum_1;
     unnamed_3.Store4(_e293*16+0, asuint(_e294));
+    if (guided) {
+        unnamed_3.Store4((_e293 + dispatch.tile.z) * 16u, asuint(float4(albedo, 0)));
+        unnamed_3.Store4((_e293 + 2u * dispatch.tile.z) * 16u, asuint(float4(normalSum, 0)));
+    }
     return;
 }
 

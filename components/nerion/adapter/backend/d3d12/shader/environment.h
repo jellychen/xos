@@ -52,8 +52,22 @@ float3 CubeFace(float3 direction, float2 rotation) {
     return float3(uv,positive ? 4 : 5);
 }
 
-float4 EnvironmentAddress(float3 ray, float2 rotation) {
-    float3 face = CubeFace(ray,rotation);
+float3 NxrEnvironmentRay(float3 ray, float4 rotation) {
+    /*
+     * A level horizon stores cos(-yaw), sin(-yaw), 0, 0. For a tilted
+     * panorama the same lanes hold the inverse quaternion in W Y X Z order.
+     * Both paths are uniform across the draw, including the SSR fallback.
+     */
+    if (rotation.z == 0.0 && rotation.w == 0.0) {
+        return float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                      rotation.x * ray.z - rotation.y * ray.x);
+    }
+    float3 v = rotation.zyw;
+    return ray + 2.0 * cross(v, cross(v, ray) + rotation.x * ray);
+}
+
+float4 EnvironmentAddress(float3 ray, float4 rotation) {
+    float3 face = CubeFace(NxrEnvironmentRay(ray, rotation), float2(1, 0));
     float row = floor(face.z/3);
     float2 tile = float2(face.z-3*row,row);
     return float4(tile+saturate(face.xy),2*tile+1);
@@ -76,7 +90,7 @@ float3 EnvironmentSample(float4 address, float band, float nominal, EnvLayout at
     return atlas.linearAtlas ? color.rgb : color.rgb*color.a*16;
 }
 
-float3 EnvironmentBands(float3 ray, float bandPosition, float2 rotation, EnvLayout atlas) {
+float3 EnvironmentBands(float3 ray, float bandPosition, float4 rotation, EnvLayout atlas) {
     float band = floor(bandPosition);
     float nominal = atlas.base*exp2(-band);
     float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(ray,rotation);
@@ -86,7 +100,7 @@ float3 EnvironmentBands(float3 ray, float bandPosition, float2 rotation, EnvLayo
     return lerp(sharp,soft,bandPosition-band);
 }
 
-float3 EnvironmentRadiance(float3 ray, float roughness, float2 rotation, EnvLayout atlas) {
+float3 EnvironmentRadiance(float3 ray, float roughness, float4 rotation, EnvLayout atlas) {
     float bandPosition = roughness*(2-roughness)*atlas.lastBand;
     return EnvironmentBands(ray, bandPosition, rotation, atlas);
 }
@@ -167,7 +181,7 @@ NXR_COLOR_RESULT SkyFragment(Varying input) NXR_COLOR_SEMANTIC {
         float area = max(dot(dx, dx), dot(dy, dy));
         bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
     }
-    float3 color = EnvironmentBands(ray, bandPosition, rotation, atlas);
+    float3 color = EnvironmentBands(ray, bandPosition, float4(1, 0, 0, 0), atlas);
     float4 skyColor = float4(color*tint.x,1);
     return NXR_COLOR_OUT(SceneOutput(skyColor));
 }

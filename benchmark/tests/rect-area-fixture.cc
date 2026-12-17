@@ -117,7 +117,7 @@ static void CheckRectangularShadows(Isolated& renderer) {
     scene.environment_shadows_enabled_ = false;
     const int open = sample();
     scene.environment_shadows_enabled_ = true;
-    scene.environment_rotation_ = -0.375f * std::numbers::pi_v<float>;
+    scene.environment_rotation_ = 0.375f * std::numbers::pi_v<float>;
     const int rotated = sample();
     scene.environment_rotation_ = 0;
     block->position_.x_ = 1;

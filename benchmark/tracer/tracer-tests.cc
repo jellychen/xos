@@ -22,6 +22,7 @@
 #include "components/nerion/tracer/trace-device-scene.h"
 #include "components/nerion/tracer/trace-display.h"
 #include "components/nerion/tracer/trace-exception.h"
+#include "../../components/nerion/tracer/trace-gpu-work.h"
 #include "components/nerion/tracer/trace-integrator.h"
 #include "components/nerion/tracer/tracer.h"
 
@@ -742,6 +743,21 @@ void CheckPunctualBoundaries(TraceBackend backend) {
             std::abs(near - far * 4) < 1e-5f && std::abs(near - aimed) < 1e-5f && outside == 0 &&
             turned == 0,
         "Punctual attenuation, cutoff distance or spot cone response changed");
+
+    /*
+     * At this offset the ray lies inside the feathered region of both
+     * presets. The high quality preset interpolates in solid angle.
+     */
+    spot->angle_    = 0.65f;
+    spot->penumbra_ = 0.5f;
+    spot->target_.Set(2.0f * std::tan(0.49f), 0, 0);
+    scene.SetHighQualityRendering(false);
+    const auto angular = RenderFixture(scene, camera, options).linear_pixels_.front().r_;
+    scene.SetHighQualityRendering(true);
+    const auto solid = RenderFixture(scene, camera, options).linear_pixels_.front().r_;
+    Require(
+        angular > 0 && solid > 1.2f * angular && solid <= aimed,
+        "Trace capture lost the selected spotlight falloff");
 }
 
 /**
@@ -814,18 +830,55 @@ void CheckEnvironmentInventory(TraceBackend backend) {
         for (unsigned i = 0; i < panorama.size() / 3; ++i) {
             const auto red      = i % size.width_ < size.width_ / 2;
             panorama[3 * i]     = red ? peak : 0.1f;
+            panorama[3 * i + 1] = i / size.width_ < size.height_ / 2 ? peak : 0.1f;
             panorama[3 * i + 2] = red ? 0.1f : peak;
         }
         sky.background_environment_ =
             Environment::FromEquirectangular(size, panorama, Environment::Resolution::COMPACT);
-        sky.background_rotation_ = 0;
+        sky.SetBackgroundRotation({});
         const auto a             = RenderFixture(sky, camera, options).linear_pixels_[4];
         sky.background_rotation_ = std::numbers::pi_v<float>;
         const auto b             = RenderFixture(sky, camera, options).linear_pixels_[4];
         Require(
             a.r_ > peak * 0.8f && a.b_ < peak * 0.2f && b.b_ > peak * 0.8f && b.r_ < peak * 0.2f,
             "Environment rotation or HDR decoder changed sky radiance");
+        /*
+         * Inverse X rotation maps the camera's -Z ray to opposite poles.
+         * Check the sign explicitly because a half turn cannot detect it.
+         */
+        constexpr float halfPi = std::numbers::pi_v<float> * 0.5f;
+        sky.SetBackgroundRotation({-halfPi, 0, 0});
+        const auto north = RenderFixture(sky, camera, options).linear_pixels_[4];
+        sky.SetBackgroundRotation({halfPi, 0, 0});
+        const auto south = RenderFixture(sky, camera, options).linear_pixels_[4];
+        Require(north.g_ > peak * 0.8f && south.g_ < peak * 0.2f,
+                "Path tracing ignored or inverted the panorama pitch");
     }
+    /*
+     * The receiver remains visible to the camera inside a closed box, but
+     * no direct environment ray can leave the box. A missing shadow query
+     * would illuminate this surface even with secondary paths disabled.
+     */
+    Scene enclosure;
+    enclosure.environment_ = sky.background_environment_;
+    enclosure.SetEnvironmentRotation({0.41f, -0.87f, 0.18f});
+    enclosure.CreateChild<Mesh>(Geometry::Plane(8, 8), matte);
+    OrthographicCamera inside{-0.1f, 0.1f, 0.1f, -0.1f};
+    inside.position_.Set(0, 0, 1);
+    auto direct               = options;
+    direct.max_bounces_       = 0;
+    direct.samples_per_pixel_ = 64;
+    const auto open = RenderFixture(enclosure, inside, direct);
+    Require(open.linear_pixels_[4].r_ > 0.01f, "Unoccluded environment did not reach the receiver");
+    matte.side_ = MaterialSide::DOUBLE;
+    enclosure.CreateChild<Mesh>(Geometry::Box(10, 10, 10), matte);
+    const auto closed = RenderFixture(enclosure, inside, direct);
+    for (const auto& pixel : closed.linear_pixels_) {
+        Require(
+            pixel.a_ == 1.0f && std::max({pixel.r_, pixel.g_, pixel.b_}) < 1e-6f,
+            "Environment shadow escaped a closed box");
+    }
+
     sky.background_environment_ = Environment::Studio();
     sky.background_blurriness_  = 0.45f;
     Require(
@@ -971,6 +1024,43 @@ void CheckAdaptivePixelOrder(TraceBackend backend) {
 }
 
 /**
+ * @brief Verify plane offsets, weighted progressive passes and compacted pixel indices.
+ */
+void CheckDenoiseGuideLayout() {
+    TraceOptions         options;
+    Detail::TraceGpuWork work{options};
+    Require(
+        work.OutputCount(2) == 2 && work.LightWord(7) == 7,
+        "A render without guides reserved extra GPU storage");
+
+    Detail::TraceGuides guides;
+    guides.albedo_.assign(8, Color{0, 0, 0, 0});
+    guides.normal_.assign(8, Color{0, 0, 0, 0});
+    work.SetGuides(guides, 4);
+    Require(
+        work.OutputCount(2) == 6 && work.LightWord(7) == 0x80000007u,
+        "The guide planes changed the encoded light count");
+
+    /*
+     * Red and green sum to two hits each. The first submission covers
+     * a narrow column, then only one of those pixels is sampled again.
+     */
+    const std::array<glm::vec4, 6> planes{
+        glm::vec4{8}, glm::vec4{9}, glm::vec4{2, 0, 0, 0}, glm::vec4{0, 2, 0, 0},
+        glm::vec4{-2, 0, 0, 0}, glm::vec4{0, 0, 2, 0}};
+    work.AccumulateGuides(1, {1, 2}, 4, planes.data());
+    const std::array<std::uint32_t, 2> indices{5, 2};
+    work.SetPixelIndices(indices);
+    work.AccumulateGuides(0, {2, 1}, 4, planes.data());
+    Require(
+        guides.albedo_[1].r_ == 0.5f && guides.albedo_[5].r_ == 0.5f &&
+            guides.albedo_[5].g_ == 0.5f && guides.albedo_[2].g_ == 0.5f &&
+            guides.normal_[5].r_ == -0.5f && guides.normal_[5].b_ == 0.5f &&
+            guides.normal_[0].r_ == 0 && guides.albedo_[0].g_ == 0,
+        "Guidance did not follow the radiance tile or adaptive scatter indices");
+}
+
+/**
  * @brief Verify selectable final denoising quality, sampling metadata and coverage preservation.
  * @param backend Transport backend producing the raw HDR image.
  */
@@ -984,7 +1074,10 @@ void CheckFinalDenoise(TraceBackend backend) {
                     .size_ = {25, 21},
                       .samples_per_pixel_ = 8, .max_bounces_ = 2, .backend_ = backend
     };
-    const auto raw          = RenderFixture(scene, camera, options);
+    const auto raw = RenderFixture(scene, camera, options);
+    Require(
+        raw.device_ && Tracer::SupportsDenoise(*raw.device_),
+        "OIDN did not enumerate the selected integration adapter");
     options.denoise_        = true;
     options.denoise_guides_ = false;
     for (auto quality :
@@ -996,6 +1089,10 @@ void CheckFinalDenoise(TraceBackend backend) {
             final.denoise_error_ == "Fast denoising requires Open Image Denoise 2.3 or newer";
         Require(final.denoised_ || unsupported, final.denoise_error_);
         Require(
+            unsupported || (!final.denoise_guides_ && !final.denoise_device_.empty() &&
+                            final.gpu_denoise_ == raw.gpu_integration_ && final.denoise_ms_ > 0),
+            "Color-only denoising used an unexpected adapter or unrequested guides");
+        Require(
             final.sampling_.paths_ == raw.sampling_.paths_ &&
                 final.gpu_integration_ == raw.gpu_integration_,
             "Final filtering changed transport or sampling counts");
@@ -1004,6 +1101,34 @@ void CheckFinalDenoise(TraceBackend backend) {
                 final.linear_pixels_[i].a_ == raw.linear_pixels_[i].a_,
                 "Final filtering changed straight-alpha coverage");
         }
+    }
+
+    /*
+     * Use an odd image extent and uneven batches. Compare against a dense
+     * dispatch so stale tile offsets or a reused color-only binding are visible.
+     */
+    options.denoise_quality_ = TraceDenoiseQuality::HIGH;
+    options.denoise_guides_  = true;
+    const auto guided        = RenderFixture(scene, camera, options);
+    options.tile_size_       = {11, 8};
+    options.gpu_batch_size_  = 160;
+    const auto tiled         = RenderFixture(scene, camera, options);
+    for (const auto* result : {&guided, &tiled}) {
+        Require(result->denoised_, result->denoise_error_);
+        Require(
+            result->denoise_guides_ && result->gpu_denoise_ == raw.gpu_integration_ &&
+                result->backend_ == raw.backend_ && !result->denoise_device_.empty() &&
+                result->sampling_.paths_ == raw.sampling_.paths_,
+            "Guided OIDN changed devices or retraced samples");
+    }
+    for (std::size_t i = 0; i < raw.linear_pixels_.size(); ++i) {
+        const auto& a = guided.linear_pixels_[i];
+        const auto& b = tiled.linear_pixels_[i];
+        Require(
+            a.a_ == raw.linear_pixels_[i].a_ && b.a_ == a.a_ &&
+                std::max({std::abs(a.r_ - b.r_), std::abs(a.g_ - b.g_), std::abs(a.b_ - b.b_)}) <
+                    0.003f,
+            "Guided OIDN lost alpha or changed with tile boundaries");
     }
 }
 
@@ -1887,7 +2012,8 @@ void CheckDeviceIntegration(TraceBackend backend) {
         {2, 2},
         std::array{0.34f, 0.59f, 0.8f, 1.1f, 0.22f, 0.13f, 0.09f, 0.21f, 0.61f, 0.72f, 0.4f, 0.2f});
     scene.background_environment_ = scene.environment_;
-    scene.environment_rotation_   = 0.71f;
+    scene.SetEnvironmentRotation({0.35f, 0.71f, -0.18f});
+    scene.SetBackgroundRotation({-0.44f, 0.95f, 0.38f});
     scene.background_blurriness_  = 0.52f;
     auto cpuOptions               = options;
     cpuOptions.backend_           = TraceBackend::CPU;
@@ -2050,7 +2176,7 @@ void MeasureDeviceIntegration() {
     }
 }
 
-#if defined(__APPLE__)
+#if defined(NXR_TEST_METAL_TRACER)
 /**
  * @brief Measure traversal without material shading, including native dispatch and readback.
  */
@@ -2142,6 +2268,7 @@ int main(int argc, char** argv) {
         CheckTraceInitialization();
         CheckDefaultTrace();
         CheckTraceDisplayTransfer();
+        CheckDenoiseGuideLayout();
         CheckPackedTraceStorage();
         CheckZeroDistanceCrossing(TraceBackend::CPU);
         CheckStratifiedCoverage(TraceBackend::CPU);
@@ -2184,12 +2311,21 @@ int main(int argc, char** argv) {
         Require(
             denoised.denoised_ != !denoised.denoise_error_.empty(),
             "OIDN did not report success or a fallback diagnostic");
+        const bool checkFilter = std::any_of(argv + 1, argv + argc, [](const char* value) {
+            return std::string_view{value} == "oidn";
+        });
+        const auto checkDevice = [&](TraceBackend backend) {
+            CheckBackend(backend, cpu);
+            if (checkFilter) {
+                CheckFinalDenoise(backend);
+            }
+        };
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg{argv[i]};
             if (arg == "perf") {
                 MeasureTrace();
                 MeasureDeviceIntegration();
-#if defined(__APPLE__)
+#if defined(NXR_TEST_METAL_TRACER)
                 MeasureMetalTraversal();
 #endif
             } else if (arg == "oidn") {
@@ -2204,29 +2340,29 @@ int main(int argc, char** argv) {
             } else if (arg == "auto") {
                 CheckBackend(TraceBackend::AUTO, cpu);
             } else if (arg == "metal-compute") {
-                CheckBackend(TraceBackend::METAL_COMPUTE, cpu);
+                checkDevice(TraceBackend::METAL_COMPUTE);
                 CheckDeviceIntegration(TraceBackend::METAL_COMPUTE);
                 CheckGlassTransport(TraceBackend::METAL_COMPUTE);
             } else if (arg == "metal-native") {
-                CheckBackend(TraceBackend::METAL_RAY_TRACING, cpu);
+                checkDevice(TraceBackend::METAL_RAY_TRACING);
                 CheckDeviceIntegration(TraceBackend::METAL_RAY_TRACING);
                 CheckIndirectBounce(TraceBackend::METAL_RAY_TRACING);
                 CheckGlassTransport(TraceBackend::METAL_RAY_TRACING);
             } else if (arg == "vulkan-compute") {
-                CheckBackend(TraceBackend::VULKAN_COMPUTE, cpu);
+                checkDevice(TraceBackend::VULKAN_COMPUTE);
                 CheckDeviceIntegration(TraceBackend::VULKAN_COMPUTE);
                 CheckIndirectBounce(TraceBackend::VULKAN_COMPUTE);
                 CheckGlassTransport(TraceBackend::VULKAN_COMPUTE);
             } else if (arg == "vulkan-native") {
-                CheckBackend(TraceBackend::VULKAN_RAY_TRACING, cpu);
+                checkDevice(TraceBackend::VULKAN_RAY_TRACING);
                 CheckDeviceIntegration(TraceBackend::VULKAN_RAY_TRACING);
                 CheckGlassTransport(TraceBackend::VULKAN_RAY_TRACING);
             } else if (arg == "cuda") {
-                CheckBackend(TraceBackend::CUDA, cpu);
+                checkDevice(TraceBackend::CUDA);
                 CheckDeviceIntegration(TraceBackend::CUDA);
                 CheckGlassTransport(TraceBackend::CUDA);
             } else if (arg == "directx") {
-                CheckBackend(TraceBackend::DIRECTX_COMPUTE, cpu);
+                checkDevice(TraceBackend::DIRECTX_COMPUTE);
                 CheckDeviceIntegration(TraceBackend::DIRECTX_COMPUTE);
                 CheckGlassTransport(TraceBackend::DIRECTX_COMPUTE);
             } else {

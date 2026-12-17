@@ -3473,17 +3473,18 @@ void TestSpecularReflectance(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(render(), 24, 24, saturated, 1);
     material.ior_ = 1.5f;
 
-    // The strongest channel determines the remaining diffuse energy for tinted dielectrics.
+    /*
+     * The r187 physical shader subtracts single and multiple scattering
+     * per channel. A red dielectric lobe leaves less diffuse red under
+     * white ambient light. Compare the linear RGBA8 target before sRGB.
+     */
     material.specular_intensity_ = 1;
     material.specular_color_     = {1, 0, 0, 1};
     lamp->intensity_             = 0;
     const auto ambient           = std::make_shared<AmbientLight>();
     scene.Add(ambient);
     mesh->material_.color_ = {0.5f, 0.5f, 0.5f, 1};
-    const auto diffuse     = ReadPixel(render(), 24, 24);
-    Expect(
-        diffuse[0] > 20 && diffuse[0] == diffuse[1] && diffuse[0] == diffuse[2],
-        "Specular tint leaked a complementary color into the diffuse layer");
+    ExpectPixel(render(), 24, 24, {39, 41, 41, 255}, 1);
     scene.Remove(*ambient);
 
     const std::array<float, 3> radiance{0.6f, 0.6f, 0.6f};
@@ -3737,6 +3738,17 @@ void TestDisplayMsaa(XOS::Nerion::Isolated& renderer) {
     renderer.SetOutputTransform(kDisplay);
     ExpectPixel(renderer.RenderToImage(view, kSize), 4, 4, {128, 128, 128, 255});
     scene.Remove(*outline);
+
+    /*
+     * Draw the complementary half of pixel four with a separate geometry
+     * upload and a different pipeline. Both halves are opaque white. An
+     * implicit resolve between the draws loses the first coverage mask
+     * and leaves a gray seam even though the pixel has no uncovered sample.
+     */
+    const auto neighbor = scene.CreateChild<Mesh>(Geometry::Plane(0.875f, 2.0f), MeshBasicMaterial{});
+    neighbor->position_.Set(0.5625f, 0, 0);
+    ExpectPixel(renderer.RenderToImage(view, kSize), 4, 4, {255, 255, 255, 255});
+    scene.Remove(*neighbor);
 
     // Cleared pixels skip forward shading and still need to receive the display transfer.
     renderer.SetOutputTransform(kDisplay);
@@ -4886,12 +4898,31 @@ void TestDirectionalEnvironment(XOS::Nerion::Isolated& renderer) {
     const auto center  = [&] { return ReadPixel(renderer.RenderToImage(view, {33, 33}), 16, 16); };
     const auto forward = center();
     scene.environment_rotation_ = pi / 2;
+    const auto left             = center();
+    scene.environment_rotation_ = -pi / 2;
     const auto right            = center();
+    /*
+     * A positive Y rotation turns the panorama, not the reflected world
+     * ray. A +Z mirror therefore sees -X at +pi/2, and +X at -pi/2.
+     */
     Expect(
-        forward[2] > forward[0] + 80 && right[0] > right[2] + 80,
+        forward[2] > forward[0] + 80 && left[2] > left[0] + 80 && right[0] > right[2] + 80,
         "Environment rotation did not select the expected cube direction");
 
-    // Rotate the lookup across the edge between +X and +Z for both a narrow and broad lobe.
+    /*
+     * The pitch of a level +Z mirror must select opposite poles on successive
+     * frames and a full reset must restore the initial pixel exactly.
+     */
+    scene.SetEnvironmentRotation({pi / 2, 0, 0});
+    const auto north = center();
+    scene.SetEnvironmentRotation({-pi / 2, 0, 0});
+    const auto south = center();
+    scene.SetEnvironmentRotation({});
+    Expect(north[1] > south[1] + 150 && center() == forward, "Stale or inverted IBL pitch");
+
+    /*
+     * Rotate across the edge between -X and +Z for a narrow and a broad lobe.
+     */
     for (float roughness : {0.0f, 0.55f}) {
         mirror->material_.Standard()->roughness_ = roughness;
         scene.environment_rotation_              = pi / 4 - 0.002f;
@@ -4920,6 +4951,30 @@ void TestDirectionalEnvironment(XOS::Nerion::Isolated& renderer) {
     Expect(
         renderer.RenderToImage(view, {33, 33}).pixels_ == blurred.pixels_,
         "Background blur escaped the filtered atlas range");
+
+    /*
+     * A converged TAA view normally returns its cached pixels. Rotate the
+     * probe and sky separately without resetting the view or moving the
+     * camera. A stale frame would leave both samples unchanged.
+     */
+    scene.SetTaa(TaaOptions{.samples_per_frame_ = 32});
+    scene.SetEnvironmentRotation({});
+    scene.background_blurriness_ = 0;
+    const auto settled = renderer.RenderToImage(view, {33, 33});
+    scene.SetEnvironmentRotation({pi / 2, 0, 0});
+    const auto relit = renderer.RenderToImage(view, {33, 33});
+    Expect(ReadPixel(settled, 16, 16) != ReadPixel(relit, 16, 16) &&
+               ReadPixel(settled, 0, 0) == ReadPixel(relit, 0, 0),
+           "TAA reused stale reflected light or rotated the sky with the probe");
+    scene.SetBackgroundRotation({0, pi, 0});
+    const auto rotated = renderer.RenderToImage(view, {33, 33});
+    Expect(ReadPixel(rotated, 16, 16) == ReadPixel(relit, 16, 16) &&
+               ReadPixel(rotated, 0, 0) != ReadPixel(relit, 0, 0),
+           "TAA reused a stale sky or rotated the probe with the sky");
+    scene.environment_intensity_ = scene.background_intensity_ = 0;
+    const auto dark = renderer.RenderToImage(view, {33, 33});
+    ExpectPixel(dark, 16, 16, {0, 0, 0, 255}, 1);
+    ExpectPixel(dark, 0, 0, {0, 0, 0, 255}, 1);
 }
 
 /**

@@ -9,6 +9,7 @@
 #include "../scene/ibl/cube-level.h"
 #include "../scene/ibl/prefiltered-environment.h"
 
+#include <glm/geometric.hpp>
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
@@ -165,14 +166,14 @@ glm::vec4 SampleTraceTexture(const Texture& texture, glm::vec2 uv) noexcept {
  * @brief Read a direction from the same padded cubemap layout used by Nerion's raster shaders.
  * @param texture CPU-readable atlas.
  * @param direction Unit world direction.
- * @param rotation Environment yaw in radians.
+ * @param rotation Inverse environment orientation in XYZW order.
  * @param blur Perceptual roughness between zero and one.
  * @return Filtered linear radiance.
  */
 glm::vec3 SampleTraceEnvironment(
     const Texture&   texture,
     const glm::vec3& direction,
-    float            rotation,
+    const glm::vec4& rotation,
     float            blur) noexcept {
     const auto size = texture.GetImage().size_;
     const auto rgbm = !texture.IsRgba16f();
@@ -182,15 +183,9 @@ glm::vec3 SampleTraceEnvironment(
     if (size.width_ == 1 && size.height_ == 1) {
         return ReadTexel(texture, 0, 0, rgbm);
     }
-    auto lookup = direction;
-    if (rotation != 0) {
-        const auto cosine = std::cos(rotation);
-        const auto sine   = std::sin(rotation);
-        lookup            = {
-            cosine * direction.x + sine * direction.z,
-            direction.y,
-            cosine * direction.z - sine * direction.x};
-    }
+    const glm::vec3 axis{rotation};
+    const auto turn   = 2.0f * glm::cross(axis, direction);
+    const auto lookup = direction + rotation.w * turn + glm::cross(axis, turn);
     const auto location = ProjectCube(lookup);
     const int  base     = size.width_ / kCubeColumns - 2;
     const int  last =

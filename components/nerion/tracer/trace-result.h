@@ -78,6 +78,26 @@ struct TraceResult {
     TraceSampling sampling_;
 
     /**
+     * @brief True only after the filter completed on the selected GPU.
+     */
+    bool gpu_denoise_{};
+
+    /**
+     * @brief Whether the successful filter consumed both first-hit images.
+     */
+    bool denoise_guides_{};
+
+    /**
+     * @brief Actual OIDN physical device name, empty if no image was filtered.
+     */
+    std::string denoise_device_;
+
+    /**
+     * @brief Elapsed milliseconds including OIDN setup, transfers and filtering.
+     */
+    double denoise_ms_{};
+
+    /**
      * @brief Test whether the callback received a complete image.
      * @return True for a successful render, including a render with a denoising warning.
      */

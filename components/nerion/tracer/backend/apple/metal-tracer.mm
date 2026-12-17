@@ -414,7 +414,7 @@ public:
         TraceStopToken   stop) {
         @autoreleasepool {
             const auto count = static_cast<unsigned>(extent.width_) * extent.height_;
-            const auto bytes = count * sizeof(glm::vec4);
+            const auto bytes = work.OutputCount(count) * sizeof(glm::vec4);
             if (tile_pixels_.length < bytes) {
                 tile_pixels_ = NewSharedBuffer(device_, bytes);
             }
@@ -434,7 +434,12 @@ public:
             const auto encode = [&](unsigned sample, unsigned batch) {
                 // Give each remaining pixel a whole workgroup when the final sparse pass
                 // fits in one submission. Preserve sample order during the GPU reduction.
-                const bool split = count <= 4096 && batch >= 8 && batch <= groupSize &&
+                /*
+                 * A single lane accumulates all three planes when guides are
+                 * requested. Parallel reductions only reserve color storage.
+                 */
+                const bool split = work.OutputCount(count) == count && count <= 4096 &&
+                                   batch >= 8 && batch <= groupSize &&
                                    sample == first && batch == end - first;
                 const auto threads = split ? batch : groupSize;
                 const auto groups  = split ? count : (count + groupSize - 1) / groupSize;
@@ -443,7 +448,7 @@ public:
                 const auto mode  = split ? 2u : unsigned(sample == first);
                 const auto width = indices.empty() ? static_cast<unsigned>(extent.width_) : 0u;
                 const glm::uvec4 tile{static_cast<unsigned>(firstPixel), width, count, node_count_};
-                const glm::uvec4 sampling{sample, batch, light_count_, mode};
+                const glm::uvec4 sampling{sample, batch, work.LightWord(light_count_), mode};
                 const std::array dispatch{frame_, tile, sampling};
                 const auto command = [queue_ commandBuffer];
                 const auto encoder = [command computeCommandEncoder];
@@ -521,6 +526,7 @@ public:
                 return;
             }
             const auto* sums = static_cast<const glm::vec4*>(tile_pixels_.contents);
+            work.AccumulateGuides(firstPixel, extent, frame_.x, sums);
             if (indices.empty()) {
                 AccumulateTraceDeviceTile(firstPixel, extent, frame_.x, sums, pixels);
             } else {

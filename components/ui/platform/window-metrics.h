@@ -57,6 +57,16 @@ struct WindowMetrics {
     [[nodiscard]] float GetLogicalHeight() const noexcept {
         return logical_height_ > 0 ? logical_height_ : pixel_height_ / scale_;
     }
+
+    /** @brief Actual horizontal density after the compositor rounds its buffer. */
+    [[nodiscard]] float GetPixelScaleX() const noexcept {
+        return logical_width_ > 0 && pixel_width_ > 0 ? pixel_width_ / logical_width_ : scale_;
+    }
+
+    /** @brief Actual vertical density after the compositor rounds its buffer. */
+    [[nodiscard]] float GetPixelScaleY() const noexcept {
+        return logical_height_ > 0 && pixel_height_ > 0 ? pixel_height_ / logical_height_ : scale_;
+    }
 };
 
 }

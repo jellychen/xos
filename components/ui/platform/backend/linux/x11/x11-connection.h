@@ -17,6 +17,7 @@
 #include <X11/Xlib.h>
 
 #include <map>
+#include <string_view>
 
 namespace XOS::UI::Detail {
 
@@ -192,6 +193,9 @@ private:
      * @brief Root resource subscription and cached desktop pixel ratio.
      */
     X11DisplayScale display_scale_;
+
+    /** @brief Stable protocol IDs for this display, keyed by static protocol names. */
+    std::map<std::string_view, xcb_atom_t> atoms_;
 
     /**
      * @brief One clipboard selection owner and transfer adapter for the X11 session.

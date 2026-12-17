@@ -32,7 +32,7 @@ struct ScreenReflectionUniforms {
     glm::vec4 camera_;
 
     /**
-     * @brief Environment intensity and planar rotation cosine and sine.
+     * @brief Environment intensity and the first two lanes of the inverse orientation.
      */
     glm::vec4 environment_;
 
@@ -47,7 +47,7 @@ struct ScreenReflectionUniforms {
     glm::vec4 weights_;
 
     /**
-     * @brief Capture origin with enable flag, minimum, and maximum of the opaque reflection box.
+     * @brief Capture origin, box bounds and the remaining orientation lanes in the bounds’ W.
      */
     std::array<glm::vec4, 3> environment_box_;
 

@@ -14,10 +14,21 @@ namespace XOS::Nerion::Detail {
 inline constexpr auto kVulkanEnvironmentRadiance = R"glsl(
 const float nxrEnvironmentMaxLevel = 5.0;
 
-float3 NxrEnvironmentFace(float3 ray, float2 rotation) {
-    // Rotate in world space and choose the major cube face before sampling any roughness level.
-    ray = float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
-                 rotation.x * ray.z - rotation.y * ray.x);
+float3 NxrEnvironmentRay(float3 ray, float4 rotation) {
+    /*
+     * A level horizon stores cos(-yaw), sin(-yaw), 0, 0. For a tilted
+     * panorama the same lanes hold the inverse quaternion in W Y X Z order.
+     * Both paths are uniform across the draw, including the SSR fallback.
+     */
+    if (rotation.z == 0.0 && rotation.w == 0.0) {
+        return float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                      rotation.x * ray.z - rotation.y * ray.x);
+    }
+    float3 v = rotation.zyw;
+    return ray + 2.0 * cross(v, cross(v, ray) + rotation.x * ray);
+}
+
+float3 NxrEnvironmentFace(float3 ray) {
     float3 axes = abs(ray);
     if (axes.x >= axes.y && axes.x >= axes.z) {
         bool positive = ray.x >= 0.0;
@@ -36,7 +47,7 @@ float3 NxrEnvironmentFace(float3 ray, float2 rotation) {
 
 // Uploaded cubes and rendered cubes both include a one-texel cross-face gutter.
 float3 NxrMaterialCube(sampler2D map, float3 ray, bool captured, bool bottomUp) {
-    float3 location = NxrEnvironmentFace(ray, float2(1.0, 0.0));
+    float3 location = NxrEnvironmentFace(ray);
     if (captured) {
         location.x = 1.0 - location.x;
     }
@@ -65,8 +76,8 @@ NxrRadianceLayout NxrRadianceAtlas(sampler2D map, bool linear) {
     return NxrRadianceLayout(extent, base, base == 512.0 ? 6.0 : nxrEnvironmentMaxLevel, linear);
 }
 
-float4 NxrEnvironmentAddress(float3 ray, float2 rotation) {
-    float3 location = NxrEnvironmentFace(ray, rotation);
+float4 NxrEnvironmentAddress(float3 ray, float4 rotation) {
+    float3 location = NxrEnvironmentFace(NxrEnvironmentRay(ray, rotation));
     float row = floor(location.z / 3.0);
     float2 tile = float2(location.z - 3.0 * row, row);
     // Share the in-face coordinates and gutter offset between the two roughness taps.
@@ -94,18 +105,18 @@ float3 NxrEnvironmentSample(sampler2D map, float4 address,
     return atlas.linear ? color.rgb : color.rgb * color.a * 16.0;
 }
 
-float3 NxrEnvironmentIrradiance(sampler2D map, float3 normal, float4 environment) {
+float3 NxrEnvironmentIrradiance(sampler2D map, float3 normal, float4 environment, float4 rotation) {
     NxrRadianceLayout atlas = NxrRadianceAtlas(map, environment.w < 0.0);
-    float4 address = NxrEnvironmentAddress(normal, environment.yz);
+    float4 address = NxrEnvironmentAddress(normal, rotation);
     return NxrEnvironmentSample(map, address, atlas.lastBand,
                                 atlas.base * exp2(-atlas.lastBand), atlas);
 }
 
 float3 NxrEnvironmentBands(sampler2D map, float3 ray, float bandPosition,
-                              float4 environment, NxrRadianceLayout atlas) {
+                              float4 rotation, NxrRadianceLayout atlas) {
     float band = floor(bandPosition);
     float nominal = atlas.base * exp2(-band);
-    float4 address = NxrEnvironmentAddress(ray, environment.yz);
+    float4 address = NxrEnvironmentAddress(ray, rotation);
     float3 sharp = NxrEnvironmentSample(map, address, band, nominal, atlas);
     // At an exact level or on a one-texel environment there is no second contributing tap.
     if (band >= atlas.lastBand || band == bandPosition || atlas.base < 0.0) {
@@ -116,13 +127,13 @@ float3 NxrEnvironmentBands(sampler2D map, float3 ray, float bandPosition,
 }
 
 float3 NxrEnvironmentRadiance(sampler2D map, float3 ray, float roughness,
-                              float4 environment, NxrRadianceLayout atlas) {
+                              float4 rotation, NxrRadianceLayout atlas) {
     float bandPosition = roughness * (2.0 - roughness) * atlas.lastBand;
-    return NxrEnvironmentBands(map, ray, bandPosition, environment, atlas);
+    return NxrEnvironmentBands(map, ray, bandPosition, rotation, atlas);
 }
 
-float3 NxrEnvironmentRadiance(sampler2D map, float3 ray, float roughness, float4 environment) {
-    return NxrEnvironmentRadiance(map, ray, roughness, environment,
+float3 NxrEnvironmentRadiance(sampler2D map, float3 ray, float roughness, float4 environment, float4 rotation) {
+    return NxrEnvironmentRadiance(map, ray, roughness, rotation,
                                   NxrRadianceAtlas(map, environment.w < 0.0));
 }
 

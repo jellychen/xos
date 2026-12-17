@@ -9,6 +9,7 @@
 #include "../../adapter/frame-target.h"
 #include "../../core/matrix.h"
 #include "../screen-space-reflection-options.h"
+#include "environment-state.h"
 
 #include <glm/vec3.hpp>
 #include <cstdint>
@@ -48,6 +49,11 @@ struct ReflectionHistory {
      */
     std::uint64_t scene_id_{};
     std::uint32_t layers_{};
+
+    /**
+     * @brief Probe orientation and radiance used by the signed reflection correction.
+     */
+    EnvironmentState environment_;
 
     /**
      * @brief Opaque raster extent and reflection parameters of the published update.

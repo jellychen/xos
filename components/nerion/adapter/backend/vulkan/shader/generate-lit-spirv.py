@@ -20,8 +20,12 @@ def build(compiler, validator, name, stage, source, temp, output):
     shader = temp / f"{name}.{stage}"
     binary = shader.with_suffix(".spv")
     shader.write_text(source)
+    # The size pass inlines the whole lighting graph, multiplying its size and
+    # crashing the Apple pipeline compiler on shadow receivers via MoltenVK.
+    # Preserve function boundaries for these variants and strip debug records.
+    options = "-g0" if "shadowed" in output else "-Os"
     subprocess.run(
-        [compiler, "-V", "--target-env", "vulkan1.1", "-Os", "-o", str(binary), str(shader)],
+        [compiler, "-V", "--target-env", "vulkan1.1", options, "-o", str(binary), str(shader)],
         check=True,
     )
     if validator:

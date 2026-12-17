@@ -31,7 +31,8 @@ public:
 
     /** @brief Whether CPU pixel access and texture uploads are permitted. */
     [[nodiscard]] bool AllowsCpu() const noexcept {
-        return policy_ == VideoPresentationPolicy::AUTO;
+        return policy_ == VideoPresentationPolicy::AUTO ||
+               policy_ == VideoPresentationPolicy::COMPATIBLE;
     }
 
     /** @brief Choose the representation for the next worker tick. */

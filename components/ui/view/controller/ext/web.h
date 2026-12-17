@@ -275,6 +275,9 @@ private:
      */
     sk_sp<SkImage> scene_image_;
 
+    /** @brief Logical size of the retained frame before any later resize or DPI change. */
+    SkSize scene_size_ = SkSize::MakeEmpty();
+
     /**
      * @brief Optional passive Skia overlay composited over the browser by the platform.
      */

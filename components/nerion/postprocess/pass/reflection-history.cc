@@ -46,24 +46,26 @@ std::optional<ReflectionHistory> AppendReflectionHistory(
     const auto layers   = view.Camera().layers_.mask_;
     const bool reusable = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
     ReflectionHistory next{
-        .atlas_ =
-            {.size_  = atlas,
-                     .image_ = reusable ? previous->spare_.image_ : std::make_shared<const std::byte>(),
-                     .hdr_   = true,
-                     .initialized_ = reusable},
-        .spare_ = previous && previous->atlas_.size_ == atlas ? previous->atlas_ : FrameTarget{},
-        .projection_ = lighting.world_to_clip_,
-        .eye_        = glm::vec3{lighting.camera_},
-        .scene_id_   = scene,
-        .layers_     = layers,
-        .extent_     = extent,
-        .options_    = options,
-        .emitters_   = emitters
+        .atlas_ = {
+            .size_        = atlas,
+            .image_       = reusable ? previous->spare_.image_ : std::make_shared<const std::byte>(),
+            .hdr_         = true,
+            .initialized_ = reusable},
+        .spare_       = previous && previous->atlas_.size_ == atlas ? previous->atlas_ : FrameTarget{},
+        .projection_  = lighting.world_to_clip_,
+        .eye_         = glm::vec3{lighting.camera_},
+        .scene_id_    = scene,
+        .layers_      = layers,
+        .environment_ = EnvironmentState::Capture(view.GetScene(), false),
+        .extent_      = extent,
+        .options_     = options,
+        .emitters_    = emitters
     };
     frame.targets_.push_back(next.atlas_);
     next.atlas_.initialized_ = true;
     // Strength belongs to the stored signed correction, so changing it must restart history.
     if (previous && previous->scene_id_ == scene && previous->layers_ == layers &&
+        previous->environment_ == next.environment_ &&
         previous->extent_ == extent && previous->options_.downsample_ == options.downsample_ &&
         previous->options_.strength_ == options.strength_ &&
         previous->options_.max_distance_ == options.max_distance_ &&

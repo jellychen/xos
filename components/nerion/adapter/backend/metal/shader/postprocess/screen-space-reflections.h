@@ -324,7 +324,8 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
             rayDirection, origin, view.environmentBox[0],
             view.environmentBox[1].xyz, view.environmentBox[2].xyz);
         fallback = view.environment.x * NxrEnvironmentRadiance(
-            environment, environmentSampler, direction, roughness, view.environment);
+            environment, environmentSampler, direction, roughness, view.environment,
+            float4(view.environment.yz, view.environmentBox[1].w, view.environmentBox[2].w));
     }
     const float4 original = sceneColor.read(pixel);
     /*

@@ -40,7 +40,7 @@ struct alignas(16) SceneLighting {
     glm::vec4 ambient_{};
 
     /**
-     * @brief Environment intensity, cosine and sine of its rotation, and packed rectangle count.
+     * @brief Environment intensity, first two EnvironmentLookup lanes and packed rectangle count.
      * @details Negative W encodes a linear environment atlas and a count of -W - 1.
      */
     glm::vec4 environment_{};
@@ -107,12 +107,12 @@ struct alignas(16) SceneLighting {
     glm::vec4 environment_box_origin_{};
 
     /**
-     * @brief Minimum world coordinates of the local reflection box.
+     * @brief Minimum reflection box coordinates with inverse rotation X in W.
      */
     glm::vec4 environment_box_minimum_{};
 
     /**
-     * @brief Maximum world coordinates of the local reflection box.
+     * @brief Maximum reflection box coordinates with inverse rotation Z in W.
      */
     glm::vec4 environment_box_maximum_{};
 

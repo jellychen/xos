@@ -563,13 +563,15 @@ SkSize Label::MeasureContent() const {
  */
 SkSize Label::MeasureContentForWidth(std::optional<float> width) const {
     if (!wrap_ || !width) {
-        return MeasureContent();
+        const auto natural = MeasureContent();
+        // SkParagraph can reduce a fractional line constraint to a whole logical pixel.
+        return SkSize::Make(std::ceil(natural.width()), natural.height());
     }
     EnsureParagraph(std::max(1.f, *width));
     if (!paragraph_) {
         return SkSize::Make(0, font_.getSize());
     }
-    return SkSize::Make(paragraph_->getLongestLine(), paragraph_->getHeight());
+    return SkSize::Make(std::ceil(paragraph_->getLongestLine()), paragraph_->getHeight());
 }
 
 /**
@@ -578,7 +580,7 @@ SkSize Label::MeasureContentForWidth(std::optional<float> width) const {
  * @param bounds Element-local bounds.
  */
 void Label::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    const auto content = GetContentBounds();
+    const auto content = GetLayoutContentBounds();
     if (content == bounds) {
         DrawText(canvas, content, false);
     } else if (!content.isEmpty()) {

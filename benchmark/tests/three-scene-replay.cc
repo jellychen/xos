@@ -36,6 +36,9 @@
 #include "../../components/nerion/scene/scene.h"
 
 #include "../tracer/trace-replay.h"
+#if defined(NXR_REPLAY_TRACING)
+#include "material-light-room.h"
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -157,7 +160,8 @@ public:
         Isolated& renderer, const IsolatedOptions* benchmark, Image& movingFrame,
         [[maybe_unused]] const TraceReplay& trace) {
         const auto protocol = Word();
-        const bool fields   = protocol == 0x4152584e;
+        const bool oriented = protocol == 0x4252584e;
+        const bool fields   = oriented || protocol == 0x4152584e;
         const bool optical  = fields || protocol == 0x3952584e;
         const bool captures = optical || protocol == 0x3852584e;
         const bool blending = captures || protocol == 0x3752584e;
@@ -237,7 +241,7 @@ public:
             scene.SetClippingPlanes(ReadPlanes());
             scene.local_clipping_enabled_ = Word(1);
         }
-        const auto room   = ReadEnvironment(renderer, scene, physical);
+        const auto room = ReadEnvironment(renderer, scene, physical, oriented);
         /*
          * Allocate the shared identity before constructing materials.
          * Delay all six draws until the frozen pose has been restored.
@@ -286,6 +290,10 @@ public:
                     binding.combine_ = static_cast<MeshEnvironmentParameters::Combine>(combine + 1);
                     binding.reflectivity_ = optics[0];
                     binding.refraction_ratio_ = optics[1];
+                    if (oriented) {
+                        const auto angles = Values<3>();
+                        binding.env_map_rotation_ = {angles[0], angles[1], angles[2]};
+                    }
                     /*
                      * Authored mip faces belong to the material. Preserve the
                      * shared scene cube for all other surfaces and the sky.
@@ -579,7 +587,8 @@ private:
      * @brief Recreate the observed lighting inputs. Room probes are captured by Nerion
      * on the current device. Retain their target until all consuming draws have completed.
      */
-    std::shared_ptr<CubeRenderTarget> ReadEnvironment(Isolated& renderer, Scene& scene, bool physical) {
+    std::shared_ptr<CubeRenderTarget> ReadEnvironment(
+        Isolated& renderer, Scene& scene, bool physical, bool oriented) {
         const auto fog   = Word(2);
         const auto color = Tint();
         const auto range = Values<2>();
@@ -592,11 +601,16 @@ private:
         const bool illuminate = Word(1);
         const bool visible    = Word(1);
         const auto params     = Values<5>();
-        scene.environment_intensity_ = params[0];
-        scene.environment_rotation_  = params[1];
-        scene.background_intensity_  = params[2];
-        scene.background_rotation_   = params[3];
-        scene.background_blurriness_ = params[4];
+        /*
+         * NXRA and older packets only stored yaw. Keep those bytes in
+         * place and use a level horizon when the extra lanes are absent.
+         */
+        const auto tilt = oriented ? Values<4>() : std::array<float, 4>{};
+        scene.SetEnvironmentRotation({tilt[0], params[1], tilt[1]});
+        scene.SetBackgroundRotation({tilt[2], params[3], tilt[3]});
+        scene.environment_intensity_       = params[0];
+        scene.background_intensity_        = params[2];
+        scene.background_blurriness_       = params[4];
         scene.environment_shadows_enabled_ = false;
         std::shared_ptr<CubeRenderTarget> target;
         std::shared_ptr<const Environment> environment;
@@ -1393,6 +1407,12 @@ int Replay(int argc, char** argv) {
             if (count.ec != std::errc{} || count.ptr != end || !trace.samples_ || trace.samples_ > 4096) {
                 throw std::invalid_argument("Expected 1 to 4096 samples");
             }
+        } else if (argument == "--trace-lighting") {
+            trace.lighting_ = true;
+        } else if (argument == "--trace-oidn") {
+            trace.denoise_ = true;
+        } else if (argument == "--trace-no-export") {
+            trace.skip_export_ = true;
         } else if (argument == "--trace-direct") {
             trace.direct_only_ = true;
         } else if (argument == "--trace-cpu" || argument == "--trace-backend=cpu") {
@@ -1431,7 +1451,8 @@ int Replay(int argc, char** argv) {
         }
     }
 #if defined(NXR_REPLAY_TRACING)
-    const bool tracing = trace.backend_ != TraceBackend::AUTO || trace.direct_only_ || trace.runs_;
+    const bool tracing = trace.backend_ != TraceBackend::AUTO || trace.direct_only_ ||
+                         trace.runs_ || trace.denoise_ || trace.lighting_ || trace.skip_export_;
     if ((tracing && !trace.samples_) || (trace.samples_ && benchmark)) {
         throw std::invalid_argument("Trace replay requires --trace-spp without --benchmark");
     }
@@ -1441,7 +1462,10 @@ int Replay(int argc, char** argv) {
         throw std::invalid_argument("Missing replay paths");
     }
     std::filesystem::create_directories(output);
-    Isolated renderer(options);
+    /*
+     * The GLB suite has no raster prepass. It must also run on a CPU-only node.
+     */
+    auto renderer = trace.lighting_ ? nullptr : std::make_unique<Isolated>(options);
     std::string id;
     bool passed = true;
     while (std::getline(input, id)) {
@@ -1451,12 +1475,28 @@ int Replay(int argc, char** argv) {
         }
         std::cout << "START " << id << std::endl;
         try {
+#if defined(NXR_REPLAY_TRACING)
+            if (trace.lighting_) {
+                Scene scene;
+                const auto camera = LoadMaterialLightRoom(scene, directory / (id + ".glb"), true);
+                const auto sky    = directory / (id + ".hdr");
+                if (std::filesystem::is_regular_file(sky)) {
+                    scene.environment_            = Environment::LoadHdr(sky);
+                    scene.background_environment_ = scene.environment_;
+                }
+                trace.path_ = output / id;
+                const auto frame = trace.Render(scene, *camera, {640, 400}, 0, 0, false, false);
+                WriteFrame(frame, output / (id + ".ppm"));
+                std::cout << "OK " << id << std::endl;
+                continue;
+            }
+#endif
             Image moving;
             SceneReader reader(directory / (id + ".nxr"));
             if (trace.samples_) {
                 trace.path_ = output / id;
             }
-            const auto frame = reader.Render(renderer, benchmark ? &options : nullptr, moving, trace);
+            const auto frame = reader.Render(*renderer, benchmark ? &options : nullptr, moving, trace);
             if (benchmark && !moving.pixels_.empty()) {
                 std::filesystem::create_directories(output / "moving");
                 WriteFrame(moving, output / "moving" / (id + ".ppm"));

@@ -15,9 +15,10 @@ namespace XOS::UI {
  * @brief Allowed routes from the decoder to the final drawing device.
  */
 enum class VideoPresentationPolicy {
-    AUTO,    ///< Prefer GPU sharing and allow compatible fallbacks.
+    AUTO,    ///< Share hardware pictures on GPU canvases. Software and raster remain supported.
     GPU,     ///< Hardware decode and GPU presentation, including GPU-only interop copies.
     DIRECT,  ///< Sample decoder storage directly without an intermediate picture.
+    COMPATIBLE,  ///< Explicitly allow hardware readback and CPU texture uploads on GPU canvases.
 };
 
 /**
@@ -53,6 +54,13 @@ struct VideoPlaybackStatus {
     std::optional<AV::Error>     error_;            ///< Most recent failed operation, if any.
     Presentation presentation_{Presentation::NONE};  ///< Last draw of this picture.
     std::string                  hardware_device_;  ///< Active hardware decoder, when in use.
+    std::optional<AV::MediaTime> frame_time_;  ///< Timestamp of the selected picture, if present.
+    std::optional<AV::MediaTime> requested_position_;  ///< Latest outstanding seek or preview.
+    std::uint64_t                loop_count_{};  ///< Number of automatic restarts of this source.
+    float                        volume_{1};     ///< Configured gain, before muting.
+    bool                         muted_{};       ///< Whether playback is muted.
+    bool                         looping_{};     ///< Whether playback restarts at the end.
+    bool buffering_{};  ///< Waiting for input, including during loading and seeking.
 };
 
 }  // namespace XOS::UI

@@ -515,6 +515,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
     float occlusion = mapActive.z > 0
         ? lerp(1,occlusionMap.Sample(occlusionSampler,MaterialUv(input,2)).r,mapParameters.z)
         : 1;
+    const float4 envRotation = float4(environment.yz, captureLow.w, captureHigh.w);
 #ifdef NXR_CLEARCOAT
     /*
      * The air-to-coating interface has a fixed dielectric F0 of 0.04. Derive the layer
@@ -547,7 +548,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
         const float2 coatDfg = Dfg(coatRoughness,coatNv);
         const EnvLayout atlas = AtlasLayout(imageExtents.xy,environment.w < 0);
         coatRadiance = environment.x*(0.04*coatDfg.x+coatDfg.y)*occlusion*
-            EnvironmentRadiance(projected,coatRoughness,environment.yz,atlas);
+            EnvironmentRadiance(projected,coatRoughness,envRotation,atlas);
     }
 #endif
     float3 diffuse = base.rgb * (1-metal) * nxrInvPi;
@@ -738,7 +739,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
              * Single scattering follows the reflected ray; multi-scattering uses irradiance.
              */
             EnvLayout atlas = AtlasLayout(imageExtents.xy,environment.w < 0);
-            float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,environment.yz);
+            float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,envRotation);
             float3 irradiance = EnvironmentSample(address,atlas.lastBand,
                                                   atlas.base*exp2(-atlas.lastBand),atlas);
             float3 radiance = irradiance;
@@ -759,7 +760,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
 #endif
                 skyRay = Unit(lerp(reflect(-view,reflectionNormal),reflectionNormal,pow(roughness,4)));
                 skyRay = BoxProjected(skyRay,input.world,captureOrigin,captureLow.xyz,captureHigh.xyz);
-                radiance = EnvironmentRadiance(skyRay,roughness,environment.yz,atlas);
+                radiance = EnvironmentRadiance(skyRay,roughness,envRotation,atlas);
             }
 #if defined(NXR_USE_SHADOWS) && defined(NXR_RECT_AREA)
             if (gradient[1].w > 0.0) {
@@ -821,7 +822,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
 #if !defined(NXR_TOON) && !defined(NXR_LIT_CUBE)
         if (environment.x > 0) {
             EnvLayout atlas = AtlasLayout(imageExtents.xy,environment.w < 0);
-            float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,environment.yz);
+            float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,envRotation);
             float3 irradiance = EnvironmentSample(
                 address,atlas.lastBand,atlas.base*exp2(-atlas.lastBand),atlas);
             float3 radiance = irradiance;

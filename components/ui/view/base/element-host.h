@@ -196,6 +196,9 @@ public:
      */
     [[nodiscard]] bool NeedsPaintOnKeyboardFocusChange() const noexcept override;
 
+    /** @brief Only native children, anchored popups and active editors track desktop moves. */
+    [[nodiscard]] bool NeedsPaintOnWindowMove() const noexcept override;
+
     /**
      * @brief Retire cached pixels that depend on the active window's keyboard focus.
      */
@@ -463,9 +466,11 @@ private:
     /**
      * @brief Find the visible portion of the anchor after ancestor clipping.
      * @param anchor Candidate owner.
+     * @param nativeBounds Optional output for a positive axis-aligned native viewport.
      * @return Window-local visible bounds or no value when the anchor is outside the view.
      */
-    [[nodiscard]] std::optional<SkRect> GetVisibleAnchor(const Element& anchor) const noexcept;
+    [[nodiscard]] std::optional<SkRect> GetVisibleAnchor(
+        const Element& anchor, SkRect* nativeBounds = nullptr) const noexcept;
 
     /**
      * @brief Describe native menu geometry after laying out the main tree.
@@ -702,6 +707,9 @@ private:
      * @brief Logical viewport used for the latest frame and next popup placement.
      */
     SkSize viewport_ = SkSize::Make(0, 0);
+
+    /** @brief Pixel grid of this frame, shared by the root and in-scene popup. */
+    SkSize layout_scale_ = SkSize::Make(1, 1);
 
     /**
      * @brief Inherited layout direction for a separate native popup root.

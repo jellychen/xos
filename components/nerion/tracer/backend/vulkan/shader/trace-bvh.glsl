@@ -1,4 +1,17 @@
-bool IntersectsBounds(TraceNode node, TraceRay ray, vec3 inverse, float limit) {
+/**
+ * @brief Use a vector slab test unless a parallel or tiny ray component
+ *        requires the explicit boundary and reciprocal overflow handling.
+ */
+bool IntersectsBounds(TraceNode node, TraceRay ray, vec3 inverse, float limit, bool regular) {
+    if (regular) {
+        vec3 a = (node.low.xyz - ray.origin.xyz) * inverse;
+        vec3 b = (node.high.xyz - ray.origin.xyz) * inverse;
+        vec3 entry = min(a, b);
+        vec3 exitDistance = max(a, b);
+        return max(max(entry.x, entry.y), max(entry.z, ray.origin.w)) <=
+               min(min(exitDistance.x, exitDistance.y), min(exitDistance.z, limit));
+    }
+
     float nearDistance = ray.origin.w;
     float farDistance = limit;
     for (int axis = 0; axis < 3; ++axis) {
@@ -28,9 +41,11 @@ TraceHit QueryClosest(TraceRay ray, uint size) {
     hit.v = 0.0;
     hit.primitiveIndex = 0xffffffffu;
     vec3 inverse = 1.0 / ray.direction.xyz;
+    bool regular = all(lessThanEqual(abs(inverse), vec3(3.0e38))) &&
+                   all(notEqual(ray.direction.xyz, vec3(0.0)));
     for (uint index = 0; index < size;) {
         TraceNode node = nodes[index];
-        if (!IntersectsBounds(node, ray, inverse, hit.distance)) {
+        if (!IntersectsBounds(node, ray, inverse, hit.distance, regular)) {
             index = floatBitsToUint(node.low.w);
             continue;
         }

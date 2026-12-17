@@ -109,7 +109,9 @@ public:
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
         static_cast<void>(scale);
         if (clip.isEmpty()) {
-            clip_.hidden = YES;
+            if (!clip_.hidden) {
+                clip_.hidden = YES;
+            }
             return;
         }
         const auto outer = NSMakeRect(clip.x(), clip.y(), clip.width(), clip.height());
@@ -126,13 +128,18 @@ public:
             browser_.frame = inner;
         }
         if (foreground_) {
-            foreground_.frame = NSMakeRect(
+            const auto overlay = NSMakeRect(
                 inner.origin.x + foreground_bounds_.left(),
                 NSMaxY(inner) - foreground_bounds_.bottom(),
                 foreground_bounds_.width(),
                 foreground_bounds_.height());
+            if (!NSEqualRects(foreground_.frame, overlay)) {
+                foreground_.frame = overlay;
+            }
         }
-        clip_.hidden = NO;
+        if (clip_.hidden) {
+            clip_.hidden = NO;
+        }
     }
 
     /**

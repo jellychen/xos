@@ -114,13 +114,21 @@ public:
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
         const bool visible = !bounds.isEmpty() && !clip.isEmpty();
         if (visible) {
-            auto*     toplevel = wpe_view_get_toplevel(view_);
             const int width = static_cast<int>(std::clamp(std::ceil(bounds.width()), 1.f, 32768.f));
             const int height =
                 static_cast<int>(std::clamp(std::ceil(bounds.height()), 1.f, 32768.f));
-            wpe_toplevel_scale_changed(toplevel, scale);
-            wpe_toplevel_resized(toplevel, width, height);
-            wpe_view_resized(view_, width, height);
+            const auto size = SkISize::Make(width, height);
+            if (size_ != size || scale_ != scale) {
+                auto* toplevel = wpe_view_get_toplevel(view_);
+                const bool rescale = scale_ != scale;
+                size_  = size;
+                scale_ = scale;
+                if (rescale) {
+                    wpe_toplevel_scale_changed(toplevel, scale);
+                }
+                wpe_toplevel_resized(toplevel, width, height);
+                wpe_view_resized(view_, width, height);
+            }
         }
         if (visible_ != visible) {
             visible_ = visible;
@@ -474,6 +482,11 @@ public:
         if (image_ && image_->isTextureBacked() && context != image_context_) {
             image_.reset();
         }
+        // A queued export may precede Place, or arrive late from the web process. Acknowledge
+        // obsolete buffers before doing a shared-memory copy or importing a DMA-BUF.
+        if (pending_ && !MatchesViewport(pending_)) {
+            DropPendingFrame();
+        }
         if (auto* buffer = std::exchange(pending_, nullptr)) {
             if (auto image = ConsumeWpeFrame(canvas, view_, buffer)) {
                 image_         = std::move(image);
@@ -641,6 +654,16 @@ private:
         }
     }
 
+    /** @brief Accept either pixel rounding at fractional desktop scales. */
+    bool MatchesViewport(WPEBuffer* buffer) const noexcept {
+        const auto matches = [this](int pixels, int logical) {
+            const auto extent = static_cast<double>(logical) * scale_;
+            return pixels == std::floor(extent) || pixels == std::ceil(extent);
+        };
+        return matches(wpe_buffer_get_width(buffer), size_.width()) &&
+               matches(wpe_buffer_get_height(buffer), size_.height());
+    }
+
     /**
      * @brief Keep the latest WPE frame until the next native scene paint.
      * @param frame Borrowed exported WebKit buffer.
@@ -685,6 +708,10 @@ private:
      * @brief Owned frame queued for the next scene paint.
      */
     WPEBuffer* pending_ = nullptr;
+
+    /** @brief Last CSS viewport and backing scale sent to WPE. */
+    SkISize size_  = SkISize::MakeEmpty();
+    float   scale_ = 0;
 
     /**
      * @brief Scene image retained independently of WPE frame ownership.

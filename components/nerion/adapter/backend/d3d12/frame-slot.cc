@@ -17,7 +17,58 @@ namespace {
 constexpr std::size_t kPageBytes     = 512 * 1024;
 constexpr std::size_t kRetainedPages = 8;
 
+/**
+ * @brief Reset a retired recording or allocate it on first use.
+ * @param device Owner of the direct queue.
+ * @param allocator Storage private to this recording and frame slot.
+ * @param list Reusable command list with no initial graphics state.
+ */
+void BeginRecording(
+    ID3D12Device*                        device,
+    ComPtr<ID3D12CommandAllocator>&      allocator,
+    ComPtr<ID3D12GraphicsCommandList>&   list) {
+    if (allocator) {
+        Check(allocator->Reset(), "reset allocator");
+    } else {
+        Check(
+            device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)),
+            "create allocator");
+    }
+    if (list) {
+        Check(list->Reset(allocator.Get(), nullptr), "reset command list");
+    } else {
+        Check(
+            device->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)),
+            "create command list");
+    }
+}
+
 }  // namespace
+
+/**
+ * @brief Reuse the graphics allocator only after the slot's last fence has retired.
+ * @param device Device owning both recordings.
+ */
+void FrameSlot::Begin(ID3D12Device* device) {
+    BeginRecording(device, allocator_, list_);
+}
+
+/**
+ * @brief Keep immutable copies out of active raster passes, preserving unresolved MSAA samples.
+ * @param device Device owning the graphics queue.
+ * @return Direct list submitted ahead of the graphics list in the same batch.
+ */
+ID3D12GraphicsCommandList* FrameSlot::AssetUploads(ID3D12Device* device) {
+    if (!uploading_) {
+        BeginRecording(device, upload_allocator_, upload_list_);
+        if (upload_timestamps_) {
+            upload_list_->EndQuery(upload_timestamps_, D3D12_QUERY_TYPE_TIMESTAMP, upload_query_);
+        }
+        uploading_ = true;
+    }
+    return upload_list_.Get();
+}
 
 /**
  * @brief Allocate a linear slice or reserve a dedicated upload for a large transfer.
@@ -55,6 +106,8 @@ UploadSlice FrameSlot::Upload(ID3D12Device* device, std::size_t size, std::size_
  */
 void FrameSlot::Recycle() {
     completion_             = 0;
+    uploading_              = false;
+    upload_timestamps_      = nullptr;
     timing_pending_         = false;
     has_readback_timestamp_ = false;
     references_.clear();

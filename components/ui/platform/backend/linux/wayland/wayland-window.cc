@@ -443,8 +443,8 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
  */
 void WaylandWindow::OnDecoration(void* data, wl_proxy* decoration, std::uint32_t mode) {
     static_cast<void>(decoration);
-    constexpr std::uint32_t kServerSide                    = 2;
-    static_cast<WaylandWindow*>(data)->server_decorations_ = mode == kServerSide;
+    constexpr std::uint32_t kServerSide = 2;
+    static_cast<WaylandWindow*>(data)->pending_server_decorations_ = mode == kServerSide;
 }
 
 /**
@@ -454,7 +454,7 @@ void WaylandWindow::OnDecoration(void* data, wl_proxy* decoration, std::uint32_t
  * @return True when an edge resize was requested.
  */
 bool WaylandWindow::ResizeFromEdge(PointerEvent event, std::uint32_t serial) {
-    if (!serial || !resizable_ || server_decorations_) {
+    if (!toplevel_ || !serial || !resizable_ || server_decorations_ || constrained_) {
         return false;
     }
     auto* seat = backend_.GetSeat();
@@ -502,16 +502,12 @@ void WaylandWindow::OnToplevelConfigure(
     constexpr std::uint32_t kActivated  = 4;
     const std::span         stateValues(
         static_cast<const std::uint32_t*>(states->data), states->size / sizeof(std::uint32_t));
-    const bool constrained = std::ranges::any_of(stateValues, [](std::uint32_t state) {
-        return state == kMaximized || state == kFullscreen;
-    });
-
-    auto& self              = *static_cast<WaylandWindow*>(data);
-    self.maximized_ = std::ranges::find(stateValues, kMaximized) != stateValues.end();
-    self.pending_configure_ = ToplevelConfiguration{width, height, constrained};
-    if (std::ranges::find(stateValues, kActivated) != stateValues.end()) {
-        self.minimize_requested_ = false;
-    }
+    const auto hasState = [&](std::uint32_t state) {
+        return std::ranges::find(stateValues, state) != stateValues.end();
+    };
+    const bool maximized = hasState(kMaximized);
+    static_cast<WaylandWindow*>(data)->pending_configure_ = ToplevelConfiguration{
+        width, height, maximized || hasState(kFullscreen), maximized, hasState(kActivated)};
 }
 
 /**
@@ -537,7 +533,12 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
         return;
     }
     if (const auto pending = std::exchange(self.pending_configure_, std::nullopt)) {
-        const auto [width, height, constrained] = *pending;
+        const auto [width, height, constrained, maximized, activated] = *pending;
+        self.constrained_ = constrained;
+        self.maximized_   = maximized;
+        if (activated) {
+            self.minimize_requested_ = false;
+        }
 
         // On restore, a zero hint lets the client choose its last normal size.
         const auto defaultWidth  = constrained ? self.width_ : self.normal_width_;
@@ -556,11 +557,18 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
     }
     self.configured_           = true;
     self.needs_geometry_frame_ = true;
-    self.ResetVSync();
+    // xdg_surface.configure does not replace the wl_surface or its frame callback.
+    // A tick arriving just before a resize still drives the newly configured frame.
+    if (self.GetRequestedRenderMode() == RenderMode::EXTERNAL) {
+        self.ResetVSync();
+    }
 
     /*
      * The decoration configure applies with this xdg_surface configure.
      */
+    if (const auto server = std::exchange(self.pending_server_decorations_, std::nullopt)) {
+        self.server_decorations_ = *server;
+    }
     self.SetClientTitleBarRequired(self.wants_decorations_ && !self.server_decorations_);
     if (self.IsClosed()) {
         return;
@@ -792,7 +800,7 @@ bool WaylandWindow::ArmVSync() {
             auto*      buffer  = PrepareBuffer(metrics.pixel_width_, metrics.pixel_height_);
             return buffer && CommitBuffer(buffer->ClearTransparent());
         }
-    } else if (!mapped_ || needs_geometry_frame_) {
+    } else if (!mapped_ || (needs_geometry_frame_ && !frame_)) {
         return false;
     }
     if (!frame_) {
@@ -847,6 +855,7 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
             egl_window_ =
                 wl_egl_window_create(surface_, metrics.pixel_width_, metrics.pixel_height_);
             if (egl_window_) {
+                egl_size_ = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
                 egl_ = std::make_unique<EglRenderer>(
                     display, egl_window_, std::nullopt, IsPerPixelTransparent(), false);
                 if (!egl_->IsValid()) {
@@ -856,7 +865,11 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
         }
     }
     if (egl_) {
-        wl_egl_window_resize(egl_window_, metrics.pixel_width_, metrics.pixel_height_, 0, 0);
+        const auto size = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
+        if (size != egl_size_) {
+            wl_egl_window_resize(egl_window_, size.width(), size.height(), 0, 0);
+            egl_size_ = size;
+        }
         if (auto surface = egl_->Acquire(metrics, false)) {
             return surface;
         }

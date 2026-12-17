@@ -19,6 +19,11 @@ Result<VideoFramePtr> VideoPlayer::RefreshFrame() {
  */
 class VideoPlayer::Impl {};
 
+/** @brief Unsupported players never advance. */
+std::uint64_t VideoPlayer::LoopCount() const noexcept {
+    return 0;
+}
+
 /**
  * @brief Allow normal destruction in code shared with native players.
  */

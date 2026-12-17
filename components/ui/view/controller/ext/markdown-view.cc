@@ -180,7 +180,7 @@ Detail::RichTextLayoutRequest MarkdownView::GetPreviewLayoutRequest() const {
 void MarkdownView::OnLayout() {
     RichText::OnLayout();
     if (const auto job = preview_job_.lock()) {
-        if (const auto width = GetContentBounds().width(); width > 0) {
+        if (const auto width = GetLayoutContentBounds().width(); width > 0) {
             job->wrap_width_.store(width, std::memory_order_relaxed);
         }
     }

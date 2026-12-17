@@ -403,17 +403,16 @@ TraceResult FinishTrace(
     result.sampling_      = integrator.Sampling(samples);
     result.linear_pixels_ = integrator.Finish(stop);
     if (!stop.stop_requested() && options.denoise_) {
+        const auto start = std::chrono::steady_clock::now();
         try {
             result.denoised_ = DenoiseTraceImage(
-                result.linear_pixels_,
-                options.size_,
-                integrator.Guides(),
-                options.denoise_quality_,
-                stop,
-                result.denoise_error_);
+                result, options.size_, integrator.Guides(), options.denoise_quality_, stop);
         } catch (const std::bad_alloc&) {
             result.denoise_error_ = "Could not allocate OIDN image storage";
         }
+        result.denoise_ms_ = std::chrono::duration<double, std::milli>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
     }
     if (!stop.stop_requested()) {
         result.image_ = EncodeTraceImage(result.linear_pixels_, options, 0, stop);
@@ -424,14 +423,11 @@ TraceResult FinishTrace(
 /**
  * @brief Check whether to allocate first-hit auxiliary buffers for the selected build.
  * @param options Per-render filter request.
+ * @param device Selected integrator device.
  * @return True when the compiled image filter can consume guides.
  */
-bool NeedsTraceGuides([[maybe_unused]] const TraceOptions& options) noexcept {
-#if defined(NXR_TRACER_HAS_OIDN)
-    return options.denoise_ && options.denoise_guides_;
-#else
-    return false;
-#endif
+bool NeedsTraceGuides(const TraceOptions& options, const TraceDeviceInfo& device) {
+    return options.denoise_ && options.denoise_guides_ && HasDenoiseAdapter(device);
 }
 
 /**
@@ -700,7 +696,7 @@ TraceResult RenderCaptured(
                 options,
                 cpu ? CreateCpuQueries(scene, nodes) : TraceQueries{},
                 cpu,
-                !renderTile && NeedsTraceGuides(options),
+                NeedsTraceGuides(options, device),
                 stop,
                 std::move(renderTile),
                 device.backend_ == TraceBackend::METAL_RAY_TRACING ||
@@ -841,7 +837,7 @@ private:
                             options_,
                             gpu ? TraceQueries{} : CreateCpuQueries(*capture_, bvh_),
                             device.backend_ == TraceBackend::CPU,
-                            !renderTile && NeedsTraceGuides(options_),
+                            NeedsTraceGuides(options_, device),
                             stop_,
                             std::move(renderTile));
                     }
@@ -971,6 +967,15 @@ TraceBackendSupport Tracer::CheckBackend(TraceBackend backend) {
         status.reason_ = error.what();
     }
     return status;
+}
+
+/**
+ * @brief Match an enumerated trace device with its OIDN adapter before rendering.
+ * @param device Descriptor returned by the backend probe.
+ * @return Whether the same device is available for denoising.
+ */
+bool Tracer::SupportsDenoise(const TraceDeviceInfo& device) {
+    return Detail::HasDenoiseAdapter(device);
 }
 
 /**

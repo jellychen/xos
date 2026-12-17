@@ -9,6 +9,7 @@
 #include "../../adapter/frame-target.h"
 #include "../../core/matrix.h"
 #include "../screen-space-indirect-light-options.h"
+#include "environment-state.h"
 
 #include <glm/vec3.hpp>
 #include <cstdint>
@@ -51,6 +52,11 @@ struct IndirectHistory {
      */
     std::uint64_t scene_id_{};
     std::uint32_t layers_{};
+
+    /**
+     * @brief Illumination used to generate the incident diffuse radiance.
+     */
+    EnvironmentState environment_;
 
     /**
      * @brief Diffuse ray and geometry settings that must match before reusing the atlas.

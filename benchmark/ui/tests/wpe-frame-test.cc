@@ -227,6 +227,17 @@ int main() {
     if (!TestEditing(*browser)) {
         return 1;
     }
+    for (const auto width : {310, 168, 282, 192}) {
+        const auto resized = SkRect::MakeWH(width, 128);
+        browser->Place(resized, resized, 1);
+    }
+    if (!WaitUntil([&] {
+            const auto frame = browser->PrepareScene(*surface->getCanvas());
+            return frame && frame->width() == 192 && frame->height() == 128;
+        }) || !CheckPage(*browser, "innerWidth === 192 && innerHeight === 128")) {
+        std::cerr << "WPE did not publish the final viewport after a resize burst\n";
+        return 1;
+    }
     browser.reset();
     SkPixmap retained;
     if (!red->peekPixels(&retained) || retained.getColor(100, 50) != SkColorSetRGB(224, 48, 32)) {

@@ -784,8 +784,11 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_MOVE:
         NotifyDesktopPlacementChanged();
+        // UpdateMetrics handles any accompanying resize, DPI or monitor change.
+        if (NeedsPaintOnWindowMove()) {
+            RequestFrame();
+        }
         UpdateMetrics();
-        RequestFrame();
         break;
     case WM_SIZING:
         // The system move loop also covers caption moves and snap animations.
@@ -959,7 +962,7 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
                     0,
                     metrics_.pixel_width_,
                     metrics_.pixel_height_,
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
             }
             if (sizing_ && !paint_dc_ && resize_pending_) {
                 // Deliver WM_PAINT before returning to the modal sizing loop, even
@@ -1485,15 +1488,15 @@ sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
  * @return True when the native transport accepted the frame.
  */
 bool Win32Window::PresentFrameSurface(SkSurface& surface) {
-    if (sizing_ || resize_pending_) {
-        // The client rect may already have changed inside a nested native message,
-        // before DefWindowProc delivers WM_SIZE to update the cached metrics.
-        RECT client{};
-        if (GetClientRect(handle_, &client) &&
-            (surface.width() != client.right || surface.height() != client.bottom)) {
-            UpdateMetrics();
-            return false;
-        }
+    // A nested message can change the client before WM_SIZE, even on the first
+    // snap, restore or programmatic resize outside the modal sizing loop.
+    RECT client{};
+    if (!handle_ || !GetClientRect(handle_, &client)) {
+        return false;
+    }
+    if (surface.width() != client.right || surface.height() != client.bottom) {
+        UpdateMetrics();
+        return false;
     }
     const auto revision = GetPlacementRevision();
     const bool submitted = gpu_ ? gpu_->Present(surface) : Window::PresentFrameSurface(surface);

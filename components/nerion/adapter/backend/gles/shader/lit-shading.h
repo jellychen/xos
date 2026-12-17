@@ -391,10 +391,12 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
     }
     float3 indirect = ambientIrradiance * diffuse;
     float cubeBlend = standard ? 0.0 : material[10].z;
+    float4 envRotation = float4(lighting.environment.yz,
+        lighting.environmentBoxMinimum.w, lighting.environmentBoxMaximum.w);
     if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
         float3 irradiance = NxrEnvironmentIrradiance(
-            environmentMap, normal, lighting.environment);
+            environmentMap, normal, lighting.environment, envRotation);
         float3 radiance = irradiance;
 #ifdef NXR_ENVIRONMENT_SHADOWS
         if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {
@@ -489,7 +491,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
                     lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 float2 dfgCoat = NXR_DFG(float2(coatRoughness, coatNv));
                 coatRadiance = lighting.environment.x * (0.04 * dfgCoat.x + dfgCoat.y) *
-                    NxrEnvironmentRadiance(environmentMap, ray, coatRoughness, lighting.environment);
+                    NxrEnvironmentRadiance(environmentMap, ray, coatRoughness, lighting.environment, envRotation);
             }
         }
 #endif
@@ -631,7 +633,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
             NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, lighting.environment.w < 0.0);
             bool uniformEnvironment = atlas.base < 0.0;
             float4 address = uniformEnvironment ? float4(0.0) :
-                NxrEnvironmentAddress(normal, lighting.environment.yz);
+                NxrEnvironmentAddress(normal, envRotation);
             float3 irradiance = NxrEnvironmentSample(
                 environmentMap, address, atlas.lastBand, atlas.base * exp2(-atlas.lastBand), atlas);
             // With full roughness the distant reflection uses the same direction and band
@@ -654,7 +656,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
                 skyRay = NxrEnvironmentBoxDirection(skyRay, worldPosition, lighting.environmentBoxOrigin,
                     lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 radiance = NxrEnvironmentRadiance(
-                    environmentMap, skyRay, roughness, lighting.environment, atlas);
+                    environmentMap, skyRay, roughness, envRotation, atlas);
             }
 #ifdef NXR_ENVIRONMENT_SHADOWS
             if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {

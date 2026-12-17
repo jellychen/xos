@@ -310,9 +310,14 @@ void WebView::Synchronize(
         const bool scene   = browser->ComposesInScene();
         // Scene-composited browser textures already pass through Skia's enclosing groups.
         browser->SetOpacity(scene ? 1.f : GetEffectiveOpacity());
-        browser->SetInputEnabled(IsEnabled());
+        // A modal child suspends input on its owner without hiding the page.
+        const bool blocked = window.IsInputBlocked();
+        browser->SetInputEnabled(!blocked && IsEnabled());
+        if (native_ != browser || window.IsClosed()) {
+            return;
+        }
         if (scene) {
-            browser->SetWindowKeyboardFocused(window.HasNativeKeyboardFocus());
+            browser->SetWindowKeyboardFocused(!blocked && window.HasNativeKeyboardFocus());
         }
         if (foreground_pending_) {
             foreground_pending_ = false;
@@ -323,14 +328,19 @@ void WebView::Synchronize(
         } else {
             browser->Place(bounds, bounds.isEmpty() ? SkRect::MakeEmpty() : clip, scale);
         }
+        // Placement can synchronously move focus and detach this browser.
+        if (native_ != browser || window.IsClosed()) {
+            return;
+        }
         if (document_pending_) {
             document_pending_ = false;
             browser->Navigate(content_, html_);
         }
         if (scene && native_ == browser) {
             auto image = browser->PrepareScene(canvas);
-            if (image != scene_image_) {
+            if (native_ == browser && image != scene_image_) {
                 scene_image_ = std::move(image);
+                scene_size_  = SkSize::Make(bounds_.width(), bounds_.height());
                 MarkPaintDirty();
             }
         }
@@ -344,7 +354,11 @@ void WebView::Synchronize(
  */
 void WebView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (scene_image_) {
-        canvas.drawImageRect(scene_image_, bounds, SkSamplingOptions(SkFilterMode::kLinear));
+        // PaintContents clips to the current viewport. Keep old pixels anchored while the
+        // browser asynchronously lays out its replacement, even if the device scale changed.
+        const auto page = SkRect::MakeXYWH(
+            bounds.left(), bounds.top(), scene_size_.width(), scene_size_.height());
+        canvas.drawImageRect(scene_image_, page, SkSamplingOptions(SkFilterMode::kLinear));
     }
     if (native_ && native_->ComposesInScene() && foreground_) {
         canvas.drawImageRect(

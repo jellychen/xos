@@ -33,6 +33,13 @@
 namespace XOS::UI::Detail {
 namespace {
 
+/** @brief Resolve one intern request, leaving failed names eligible for retry. */
+xcb_atom_t ReadAtom(xcb_connection_t* connection, xcb_intern_atom_cookie_t request) noexcept {
+    const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
+        xcb_intern_atom_reply(connection, request, nullptr), std::free);
+    return reply ? reply->atom : static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+}
+
 /**
  * @brief Detect a root visual compatible with the shared raster format.
  * @param setup Native connection setup.
@@ -117,6 +124,19 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
             XFree(styles);
         }
     }
+    // Pipeline stable IDs with extension discovery. In particular, an edge press
+    // used to wait for six intern replies before the WM could start resizing.
+    static constexpr std::string_view kNames[] = {
+        "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_SYNC_REQUEST",
+        "_NET_WM_SYNC_REQUEST_COUNTER", "_MOTIF_WM_HINTS", "_NET_WM_NAME",
+        "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT",
+        "_NET_WM_STATE_FULLSCREEN", "_NET_WM_MOVERESIZE", "_NET_SUPPORTED",
+        "_NET_WM_STATE_ABOVE", "_NET_ACTIVE_WINDOW", "CLIPBOARD", "TARGETS", "INCR",
+        "_NXR_CLIPBOARD", "UTF8_STRING", "text/plain;charset=utf-8", "text/plain"};
+    std::array<xcb_intern_atom_cookie_t, std::size(kNames)> requests{};
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+        requests[i] = xcb_intern_atom(connection_, false, kNames[i].size(), kNames[i].data());
+    }
     const auto* present = xcb_get_extension_data(connection_, &xcb_present_id);
     has_present_        = present && present->present;
     const auto* sync = xcb_get_extension_data(connection_, &xcb_sync_id);
@@ -135,6 +155,11 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
             screen_->root,
             XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE | XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE |
                 XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE);
+    }
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+        if (const auto atom = ReadAtom(connection_, requests[i])) {
+            atoms_.emplace(kNames[i], atom);
+        }
     }
     clipboard_ = std::make_unique<X11Clipboard>(*this);
     pointer_input_ = std::make_unique<X11PointerInput>(display_, screen_->root);
@@ -218,10 +243,11 @@ const Screen* X11Connection::GetWindowOutput(
  * @return Atom or XCB_ATOM_NONE.
  */
 xcb_atom_t X11Connection::GetAtom(const char* name) const noexcept {
-    const auto request = xcb_intern_atom(connection_, false, std::strlen(name), name);
-    const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
-        xcb_intern_atom_reply(connection_, request, nullptr), std::free);
-    return reply ? reply->atom : static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+    const std::string_view key(name);
+    if (const auto found = atoms_.find(key); found != atoms_.end()) {
+        return found->second;
+    }
+    return ReadAtom(connection_, xcb_intern_atom(connection_, false, key.size(), name));
 }
 
 /**

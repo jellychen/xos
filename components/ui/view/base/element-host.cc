@@ -96,7 +96,7 @@ std::shared_ptr<ElementHost> ElementHost::Attach(
         return {};
     }
     auto host = std::shared_ptr<ElementHost>(new ElementHost(std::move(window), std::move(root)));
-    host->root_->host_ = host.get();
+    host->root_->SetHost(host.get());
     host->window_->SetClient(host);
     return host;
 }
@@ -203,12 +203,12 @@ ElementHost::~ElementHost() {
         focused->MarkPaintDirty();
     }
     OnWindowClosing();
-    root_->host_ = nullptr;
+    root_->SetHost(nullptr);
     if (popup_) {
         if (popup_->native_host_) {
             popup_->native_host_->window_->Close();
         } else {
-            popup_->content_->host_ = nullptr;
+            popup_->content_->SetHost(nullptr);
         }
         popup_.reset();
     }
@@ -252,15 +252,8 @@ void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
             view->Detach(*this);
             continue;
         }
-        const auto transform       = GetTransformToWindow(*view);
-        const bool nativePlacement = transform && transform->isScaleTranslate() &&
-                                     transform->getScaleX() > 0 && transform->getScaleY() > 0;
-        const auto clip = transform && !window_->IsInputBlocked()
-                              ? GetVisibleAnchor(*view) : std::nullopt;
-        const auto bounds =
-            nativePlacement
-                ? transform->mapRect(SkRect::MakeWH(view->bounds_.width(), view->bounds_.height()))
-                : SkRect::MakeEmpty();
+        auto bounds = SkRect::MakeEmpty();
+        const auto clip = GetVisibleAnchor(*view, &bounds);
         view->Synchronize(*window_, canvas, bounds, clip.value_or(SkRect::MakeEmpty()), scale);
     }
     std::erase_if(web_views_, [&](const auto& entry) {
@@ -337,6 +330,11 @@ bool ElementHost::NeedsPaintOnKeyboardFocusChange() const noexcept {
     return !focused_.expired() || popup_ || !web_views_.empty();
 }
 
+/** @brief Moving a plain scene keeps the same pixels in client coordinates. */
+bool ElementHost::NeedsPaintOnWindowMove() const noexcept {
+    return popup_ || !web_views_.empty() || !focused_.expired();
+}
+
 /**
  * @brief Start or stop sampling work within each completed host draw.
  * @param enabled True to collect new samples.
@@ -378,6 +376,15 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
     };
     auto       root     = root_;
     const auto viewport = SkSize::Make(metrics.GetLogicalWidth(), metrics.GetLogicalHeight());
+    const auto scale    = SkSize::Make(metrics.GetPixelScaleX(), metrics.GetPixelScaleY());
+    if (layout_scale_ != scale) {
+        layout_scale_ = scale;
+        // Moving to another display can leave the logical viewport unchanged.
+        root->available_.reset();
+        if (popup_ && !popup_->native_host_) {
+            popup_->content_->available_.reset();
+        }
+    }
     viewport_ = viewport;
     Window::Clock::time_point timestamp;
     bool                      animate = false;
@@ -642,6 +649,7 @@ void ElementHost::OnPointer(PointerEvent event) {
             return;
         }
     }
+    bool dragPolicyResolved = false;
     for (auto iterator = path.rbegin(); iterator != path.rend(); ++iterator) {
         const auto& view = *iterator;
         if (momentum && iterator != path.rbegin()) {
@@ -685,9 +693,12 @@ void ElementHost::OnPointer(PointerEvent event) {
             if (event.type_ != PointerEvent::Type::CANCEL && !canAct()) {
                 break;
             }
-            if (event.type_ == PointerEvent::Type::DOWN && view->window_drag_ &&
-                GetTransformToWindow(*view) && window_->BeginMove()) {
-                break;
+            if (event.type_ == PointerEvent::Type::DOWN && !dragPolicyResolved &&
+                view->window_drag_.has_value()) {
+                dragPolicyResolved = true;
+                if (*view->window_drag_ && GetTransformToWindow(*view) && window_->BeginMove()) {
+                    break;
+                }
             }
         }
     }
@@ -1011,9 +1022,9 @@ bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
     CancelScroll();
     auto previous   = std::move(root_);
     UpdateHoverState(nullptr);
-    previous->host_ = nullptr;
+    previous->SetHost(nullptr);
     root_           = std::move(root);
-    root_->host_    = this;
+    root_->SetHost(this);
     InvalidateAccessibilityTree();
 
     // Retire keyboard actions from the detached root, even when no editor had focus.

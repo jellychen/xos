@@ -26,6 +26,38 @@ NXR9 在清屏色之后增加可选景深参数，在每个立方体材质绑定
 
 NXRA 增加 RGB 半调参数、渐进光照贴图的方向光历史和 3D 标量场输入。全屏半调会重新提交源场景和最终全屏三角形，原先漏掉最后一步的参考截图仅保留为历史记录。渐进光照只保留最近 64 批方向光，使用静态物体的 UV 图集。体数据传输为 X 轴最快的单通道字节或浮点数组。色表只传输源纹理。旧版回放包无需这些字段。
 
+NXRB 保留环境与背景各自的 XYZ 旋转，以及传统材质的立方体旋转。采集时先把其他欧拉角顺序换算为 XYZ。旧包只有 Y 轴，回放时 X、Z 为零。所有标准材质绑定同一显式环境且强度、旋转一致时，可以共用场景级照明。独立的多套材质环境仍会标记为覆盖不足。
+
+### 检查多重采样下的连续加载
+
+用同一批场景包做两次对照。第一次单独回放 `webgl_buffergeometry_attributes_integer`。第二次按原顺序连续回放多组场景，最后一项使用相同的整数属性包。两次使用同一个后端、相同的采样数和分辨率。每轮启动新的进程，同一轮中的场景共用一个渲染器。
+
+```sh
+mkdir -p "$OUT" || exit 1
+case_id=webgl_buffergeometry_attributes_integer
+printf '%s\n' "$case_id" > "$OUT/single.txt"
+"$RUNNER" --backend="$BACKEND" --input="$PACKETS" --list="$OUT/single.txt" --output="$OUT/single" || exit 1
+for run in 1 2 3 4 5; do
+    "$RUNNER" --backend="$BACKEND" --input="$PACKETS" --list="$SEQUENCE" --output="$OUT/batch-$run" || exit 1
+    cmp "$OUT/single/$case_id.ppm" "$OUT/batch-$run/$case_id.ppm" || exit 1
+done
+```
+
+`SEQUENCE` 是每行一个场景名的文本文件，末尾保留实例、粒子、整数属性三组输入。每轮使用新的输出目录。先检查同一后端是否稳定，再按原容差比较 Three.js 参考。单独加载通过仍可能漏掉绘制中途上传新资源导致的覆盖丢失。
+
+### 单独验证环境旋转
+
+用 `xmake build nerion_environment_tests` 构建测试。下面的 `THREE` 指向包含 `build/three.module.js` 的 r187 目录，`BIN` 是对应系统的二进制目录，`OUT` 是本次采集目录。Chrome 需启用硬件加速。Node 使用 Playwright，Python 比较需要 Pillow 和 NumPy。
+
+```sh
+node benchmark/tests/environment-rotation.mjs "$THREE" "$OUT/three"
+mkdir -p "$OUT/$BACKEND"
+cp "$OUT/three/poses.txt" "$OUT/$BACKEND/"
+"$BIN/nerion_environment_tests" "$BACKEND" "$OUT/$BACKEND"
+```
+
+在支持的机器上分别以 `metal`、`gles`、`vulkan`、`d3d12` 作为 `BACKEND`，GLES 可在命令末尾追加 ANGLE 动态库目录。合并四个子目录后运行 `python3 benchmark/tests/check-environment-rotation.py "$OUT"`。程序检查 14 组姿态、四种受光材质、所有后端组合与复位后的整图一致性，结果写入 `rotation.json`。性能采样另用 7 帧预热和 100 帧连续旋转，计时到 GPU 完成，排除截图与文件写入。
+
 设置环境变量 `NXR_PROFILE_CAPTURE=1` 后用 `three-examples-audit.mjs --jobs 1` 单独采集上述样例。对回放程序添加 `--benchmark` 选项。每组预热 7 帧，统计 100 帧至 GPU 完成的时延，分开测固定相机与沿 X 轴每帧平移 0.001 的相机。PNG 和 PPM 读回在计时区间外。输入冻结，光照贴图在计时前累积，不计加载、烘焙、窗口呈现或 UI 合成。浏览器端通过 WebGL fence 观察完成，含任务队列等待。对照固定和最终移动姿态，两个姿态都通过图像容差再看速度。兼容层的耗时不代表对应原生硬件。
 
 把每端的 `--output` 指向 `$RUNS/metal` 等子目录，并把日志保存为 `$RUNS/metal.log` 等同名文件。运行 `python3 benchmark/tests/three-scene-performance.py "$AUDIT" "$RUNS" --compatibility d3d12` 会生成 `frames.csv`，并在图像或性能未达标时返回非零。仅在 D3D12 通过兼容层执行时使用该参数。判定要求同姿态五方图像通过原有容差，且该端的 P50 和 P95 均达到 3 倍。兼容环境不参与速度判定，不能通过发布门限。

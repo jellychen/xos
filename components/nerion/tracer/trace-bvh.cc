@@ -1,6 +1,6 @@
 /**
  * @file trace-bvh.cc
- * @brief Build a linear triangle BVH and intersect it without a traversal stack.
+ * @brief Build a threaded triangle BVH and traverse it in preorder or by distance.
  */
 
 #include "trace-bvh.h"
@@ -12,6 +12,9 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #if defined(NXR_NERION_PARALLEL)
 #include <oneapi/tbb/parallel_invoke.h>
 #endif
@@ -196,6 +199,45 @@ void WriteNodes(
 }
 
 /**
+ * @brief Test three ray slabs together when all reciprocal directions are finite.
+ * @param node Bounds of the current subtree.
+ * @param ray World-space query and lower distance bound.
+ * @param inverse Finite reciprocals shared by the entire traversal.
+ * @param limit Distance to the closest crossing so far.
+ * @return Entry distance, or infinity if the box misses the ray segment.
+ */
+float FiniteEntry(
+    const TraceNode& node,
+    const TraceRay&  ray,
+    glm::vec3        inverse,
+    float            limit) noexcept {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    /*
+     * The fourth lane clips the interval to the ray segment. Never use the
+     * threaded node indices as floating-point values in the reduction.
+     */
+    const float32x4_t origin = {ray.origin_.x, ray.origin_.y, ray.origin_.z, 0};
+    const float32x4_t scale  = {inverse.x, inverse.y, inverse.z, 0};
+    const float32x4_t low    = {node.minimum_.x, node.minimum_.y, node.minimum_.z, 0};
+    const float32x4_t high   = {node.maximum_.x, node.maximum_.y, node.maximum_.z, 0};
+    const auto        a      = vmulq_f32(vsubq_f32(low, origin), scale);
+    const auto        b      = vmulq_f32(vsubq_f32(high, origin), scale);
+    const auto        near   = vsetq_lane_f32(ray.origin_.w, vminq_f32(a, b), 3);
+    const auto        far    = vsetq_lane_f32(limit, vmaxq_f32(a, b), 3);
+    const float entry = vmaxvq_f32(near);
+    const float exit  = vminvq_f32(far);
+#else
+    const auto a    = (node.minimum_ - glm::vec3{ray.origin_}) * inverse;
+    const auto b    = (node.maximum_ - glm::vec3{ray.origin_}) * inverse;
+    const auto near = glm::min(a, b);
+    const auto far  = glm::max(a, b);
+    const auto entry = std::max(std::max(near.x, near.y), std::max(near.z, ray.origin_.w));
+    const auto exit  = std::min(std::min(far.x, far.y), std::min(far.z, limit));
+#endif
+    return entry <= exit ? entry : std::numeric_limits<float>::infinity();
+}
+
+/**
  * @brief Intersect an axis-aligned box, including exactly parallel rays on its boundary.
  * @param node Bounds of the current subtree.
  * @param ray Normalized query with the current lower bound.
@@ -235,13 +277,16 @@ bool IntersectsBounds(
  * @param triangle Triangle in world space.
  * @param ray Ray with its lower bound.
  * @param index Triangle index returned to shading.
- * @param hit Current closest hit, replaced only by a closer valid crossing.
+ * @param hit Current closest crossing, or a miss with an open upper bound.
+ * @param earlier Prefer this leaf for an exact tie with a later preorder leaf.
+ * @return True when this triangle replaced the previous hit.
  */
-void IntersectPrimitive(
+bool IntersectPrimitive(
     const TracePrimitive& triangle,
     const TraceRay&       ray,
     std::uint32_t         index,
-    TraceHit&             hit) noexcept {
+    TraceHit&             hit,
+    bool                  earlier = false) noexcept {
     const auto  origin      = glm::vec3{ray.origin_};
     const auto  direction   = glm::vec3{ray.direction_};
     const auto  a           = glm::vec3{triangle.positions_[0]};
@@ -250,15 +295,79 @@ void IntersectPrimitive(
     const auto  p           = glm::cross(direction, ac);
     const float determinant = glm::dot(ab, p);
     if (determinant == 0) {
-        return;
+        return false;
     }
     const auto  delta = origin - a;
     const auto  q     = glm::cross(delta, ab);
     const float u     = glm::dot(delta, p) / determinant;
     const float v     = glm::dot(direction, q) / determinant;
     const float t     = glm::dot(ac, q) / determinant;
-    if (u >= 0 && v >= 0 && u + v <= 1 && t >= ray.origin_.w && t < hit.distance_) {
+    if (u >= 0 && v >= 0 && u + v <= 1 && t >= ray.origin_.w &&
+        (t < hit.distance_ || (earlier && t == hit.distance_))) {
         hit = {t, u, v, index};
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Visit nearer boxes first so a surface can reject whole subtrees behind it.
+ * @param nodes Tree produced by WriteNodes, in preorder.
+ * @param primitives World triangles addressed by the leaves.
+ * @param ray Current ray interval.
+ * @param inverse Precomputed finite reciprocal directions.
+ * @return Nearest hit, with coincident surfaces resolved in original tree order.
+ */
+TraceHit TraceNearFirst(
+    std::span<const TraceNode>      nodes,
+    std::span<const TracePrimitive> primitives,
+    const TraceRay&                 ray,
+    glm::vec3                       inverse) noexcept {
+    TraceHit hit{ray.direction_.w};
+    if (nodes.empty() || !std::isfinite(FiniteEntry(nodes[0], ray, inverse, hit.distance_))) {
+        return hit;
+    }
+
+    /*
+     * The builder uses up to 32 SAH levels followed by balanced splits of
+     * at most 2^31 leaves. Only overlapping child intervals need a stack slot.
+     */
+    std::uint32_t pending[64];
+    float         entries[64];
+    unsigned      depth    = 0;
+    std::uint32_t index    = 0;
+    std::uint32_t previous = 0;
+    for (;;) {
+        const auto id = nodes[index].primitive_;
+        if (id == TraceHit::miss_) {
+            const auto left  = index + 1;
+            const auto right = nodes[left].escape_;
+            const auto a     = FiniteEntry(nodes[left], ray, inverse, hit.distance_);
+            const auto b     = FiniteEntry(nodes[right], ray, inverse, hit.distance_);
+            if (std::isfinite(std::min(a, b))) {
+                if (std::isfinite(std::max(a, b))) {
+                    pending[depth] = a <= b ? right : left;
+                    entries[depth] = std::max(a, b);
+                    ++depth;
+                }
+                index = a <= b ? left : right;
+                continue;
+            }
+        } else if (IntersectPrimitive(primitives[id], ray, id, hit, index < previous)) {
+            previous = index;
+        }
+
+        /*
+         * Keep equal distances: a deferred coplanar primitive may win the
+         * original preorder tie, including a duplicate with another material.
+         */
+        do {
+            if (depth == 0) {
+                return hit;
+            }
+            --depth;
+        } while (entries[depth] > hit.distance_);
+        index = pending[depth];
     }
 }
 
@@ -323,20 +432,41 @@ TraceHit TraceClosest(
     std::span<const TraceNode>      nodes,
     std::span<const TracePrimitive> primitives,
     const TraceRay&                 ray) noexcept {
-    TraceHit   hit{ray.direction_.w};
     const auto inverse = 1.0f / glm::vec3{ray.direction_};
-    for (std::size_t index = 0; index < nodes.size();) {
-        const auto& node = nodes[index];
-        if (!IntersectsBounds(node, ray, inverse, hit.distance_)) {
-            index = node.escape_;
-            continue;
-        }
-        if (node.primitive_ != TraceHit::miss_) {
-            IntersectPrimitive(primitives[node.primitive_], ray, node.primitive_, hit);
-        }
-        ++index;
+    /*
+     * Beyond the cache budget, rejecting a distant subtree saves many
+     * scattered reads. Small trees favor the cheaper threaded loop.
+     */
+    constexpr std::size_t kLinearBudget = 8u * 1024u * 1024u;
+    const bool regular = std::isfinite(inverse.x) && std::isfinite(inverse.y) &&
+                         std::isfinite(inverse.z);
+    if (regular && nodes.size_bytes() > kLinearBudget) {
+        return TraceNearFirst(nodes, primitives, ray, inverse);
     }
-    return hit;
+
+    /*
+     * Resolve the slab test before the loop. Exactly parallel rays on a
+     * face and reciprocal overflows require the explicit scalar interval.
+     */
+    const auto traverse = [&]<bool Regular>() {
+        TraceHit hit{ray.direction_.w};
+        for (std::size_t index = 0; index < nodes.size();) {
+            const auto& node = nodes[index];
+            const bool  intersects =
+                Regular ? std::isfinite(FiniteEntry(node, ray, inverse, hit.distance_))
+                        : IntersectsBounds(node, ray, inverse, hit.distance_);
+            if (!intersects) {
+                index = node.escape_;
+                continue;
+            }
+            if (node.primitive_ != TraceHit::miss_) {
+                IntersectPrimitive(primitives[node.primitive_], ray, node.primitive_, hit);
+            }
+            ++index;
+        }
+        return hit;
+    };
+    return regular ? traverse.operator()<true>() : traverse.operator()<false>();
 }
 
 }  // namespace XOS::Nerion::Detail

@@ -34,20 +34,25 @@ def main() -> int:
         action="store_true",
         help="Require Direct3D transparent windows and benchmark both transparent renderers",
     )
+    parser.add_argument(
+        "--webview2",
+        action="store_true",
+        help="Require the configured WebView2 SDK and exercise offline page resizing",
+    )
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("the suite requires a Windows desktop session")
 
-    if not run("Build UI tests", ["build", "ui_tests"]) or not run(
-        "Build chat benchmark", ["build", "ui_chat_demo"]
-    ):
+    if not run("Build Windows UI suite", ["build", "ui_tests", "ui_motion_tests", "ui_chat_demo"]):
         return 1
 
     checks = [
         ("Shared UI checks", ["run", "ui_tests"]),
+        ("Display clock, resize and motion", ["run", "ui_motion_tests"]),
         ("Win32 window, input and clock recovery", ["run", "ui_tests", "--native-win32-window"]),
         ("Win32 UI Automation", ["run", "ui_tests", "--native-win32-accessibility"]),
         ("Native frame and animation", ["run", "ui_tests", "--native"]),
+        ("Native animation playback", ["run", "ui_tests", "--native-animation"]),
         ("Native frame coalescing", ["run", "ui_tests", "--native-frame-coalescing"]),
         ("Native window messages", ["run", "ui_tests", "--native-window-messages"]),
         ("Native modal file and color pickers", ["run", "ui_tests", "--native-file-picker"]),
@@ -55,6 +60,15 @@ def main() -> int:
         ("Native charts (cpu)", ["run", "ui_tests", "--native-charts", "cpu"]),
         ("Native charts (gpu)", ["run", "ui_tests", "--native-charts", "gpu"]),
     ]
+    if options.webview2:
+        browser = ["run", "ui_tests", "--native-web-view"]
+        checks.extend([
+            ("WebView2 HWND resize (CPU)", [*browser, "--cpu"]),
+            ("WebView2 HWND resize (GPU)", browser),
+            ("WebView2 composition resize (CPU)", [*browser, "layered"]),
+        ])
+        if options.layered_gpu:
+            checks.append(("WebView2 composition resize (GPU)", [*browser, "layered-gpu"]))
     if options.layered_gpu:
         checks.append(
             (

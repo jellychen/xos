@@ -142,7 +142,7 @@ Result<> VideoDecodeOptions::UseHardwareDevice(const AVBufferRef* device) {
 }
 
 /**
- * @brief Owns the decoder and retains a current frame and at most one future frame.
+ * @brief Owns decoder lookahead and a bounded history during interactive seeking.
  */
 class VideoReader::Impl final {
 public:
@@ -154,7 +154,7 @@ public:
      * @param operation Token scoped to the current preview request.
      */
     Impl(const MediaSource& source, const VideoDecodeOptions& options, Common::StopToken operation)
-        : input_(source, options.stop_, operation),
+        : input_(source, options.stop_, operation, options.on_network_wait_),
           stream_(input_.Find(AVMEDIA_TYPE_VIDEO, options.track_)),
           acceleration_(options.acceleration_),
           output_(options.output_) {
@@ -209,9 +209,8 @@ public:
         if (!has_current_) {
             return {};
         }
-        image_ = Detail::DecodedSurface::MakeFrame(
-            *current_, current_time_, current_duration_, info_.rotation_, output_, converter_);
-        return image_;
+        image_.reset();
+        return Image();
     }
 
     /**
@@ -222,6 +221,10 @@ public:
         input_.SetOperationStop({});
         if (rewind_needed_) {
             Reset(MediaTime{});
+        }
+        if (lag_) {
+            Select(lag_ - 1);
+            return Image();
         }
         if (!LoadNext()) {
             return {};
@@ -241,18 +244,36 @@ public:
             throw Error{Error::Code::INVALID_ARGUMENT, "Video time must be nonnegative"};
         }
         Detail::CheckStop(operation);
-        input_.SetOperationStop(operation);
+        // Finish local and cached packets. Only blocking HTTP transfers need mid-packet
+        // cancellation. Check the pointer request between pictures to preserve decoder state.
+        input_.SetOperationStop(operation, scrubbing);
         const auto seekTime =
             info_.duration_
                 ? std::min(time, std::max(MediaTime(1), *info_.duration_) - MediaTime(1))
                 : time;
+        if (!rewind_needed_ && has_current_ && time < current_time_) {
+            for (std::size_t i = 0; i < retained_; ++i) {
+                if (history_[i].time_ <= time) {
+                    Select(i + 1);
+                    return Image();
+                }
+            }
+        }
+        Select(0);
+        if (!scrubbing && retained_) {
+            ClearHistory();
+        }
         const auto cursor   = std::max(next_time_, MediaTime::zero());
         const auto distance = seekTime - cursor;
-        if (rewind_needed_ || (has_current_ && time < current_time_) ||
-            (indexed_seek_ && !eof_ &&
-             (distance > std::chrono::seconds(2) ||
-              (scrubbing && distance > std::chrono::milliseconds(180) &&
-               input_.KeyframeAtOrBefore(*stream_, seekTime) > cursor)))) {
+        bool       skip     = false;
+        if (!rewind_needed_ && indexed_seek_ && !eof_ &&
+            distance > std::chrono::milliseconds(180)) {
+            const auto key = input_.KeyframeAtOrBefore(*stream_, seekTime);
+            // Re-seeking to the same keyframe would decode the entire GOP again on release.
+            skip = key ? *key > cursor : distance > std::chrono::seconds(2);
+        }
+        if (rewind_needed_ ||
+            (has_current_ ? time < current_time_ : has_next_ && time < next_time_) || skip) {
             Reset(seekTime);
             /*
              * An open GOP can be indexed by decode time. Its first displayable picture
@@ -267,10 +288,11 @@ public:
             }
         }
         // Keep one decoded future frame so time queries preserve the frame's display interval.
-        while (LoadNext() && next_time_ <= time) {
+        while (LoadNext(operation) && next_time_ <= time) {
             Detail::CheckStop(operation);
-            Advance();
+            Advance(scrubbing && current_time_ >= seekTime - std::chrono::milliseconds(300));
         }
+        Detail::CheckStop(operation);
         return has_current_ && current_time_ <= time ? Image() : VideoFramePtr{};
     }
 
@@ -279,12 +301,7 @@ public:
      * @return True once the decoder is drained and no lookahead is pending.
      */
     bool AtEnd() const noexcept {
-        return eof_ && !has_next_;
-    }
-
-    /** @brief Reset demux state before reading after an interrupted preview. */
-    void RecoverAfterInterruptedRead() noexcept {
-        rewind_needed_ = true;
+        return eof_ && !has_next_ && !lag_;
     }
 
 private:
@@ -431,32 +448,35 @@ private:
         Detail::Check(status, Error::Code::DECODE, operation);
     }
 
+    /** @brief Rebuild demux state after an interrupted packet read or for an unindexed stream. */
+    void RestartInput() {
+        input_.Restart();
+        stream_ = input_.Find(AVMEDIA_TYPE_VIDEO, info_.track_);
+        if (!stream_) {
+            throw Error{Error::Code::NO_TRACK, "Could not restore the selected video track"};
+        }
+    }
+
     /**
      * @brief Seek by index or restart elementary streams from their first packet.
      * @param time Container-relative position to seek toward.
      */
     void Reset(MediaTime time) {
-        const bool tryIndex = indexed_seek_ && !rewind_needed_;
-        rewind_needed_      = true;
-        bool positioned     = false;
-        if (tryIndex) {
+        ClearHistory();
+        const bool interrupted = std::exchange(rewind_needed_, true);
+        if (interrupted || !indexed_seek_) {
+            RestartInput();
+        }
+        if (indexed_seek_) {
             try {
                 input_.Seek(*stream_, time);
-                positioned = true;
             } catch (const Error& error) {
                 if (error.code_ != Error::Code::INPUT) {
                     throw;
                 }
                 // Some locally readable streams cannot seek by timestamp.
                 indexed_seek_ = false;
-            }
-        }
-        if (!positioned) {
-            input_.Restart();
-            stream_ = nullptr;
-            stream_ = input_.Find(AVMEDIA_TYPE_VIDEO, info_.track_);
-            if (!stream_) {
-                throw Error{Error::Code::NO_TRACK, "Could not restore the selected video track"};
+                RestartInput();
             }
         }
         avcodec_flush_buffers(decoder_.get());
@@ -474,7 +494,7 @@ private:
      * @brief Decode one future picture from the stream.
      * @return True when a future picture is available.
      */
-    bool LoadNext() {
+    bool LoadNext(const Common::StopToken& operation = {}) {
         if (has_next_ || eof_) {
             return has_next_;
         }
@@ -503,10 +523,20 @@ private:
                 throw Error{Error::Code::DECODE, "Video decoder did not finish draining"};
             }
             // Skip audio, subtitles and other tracks. Submit null exactly once at demux EOF.
+            if (has_current_) {
+                // Stop before entering another packet, preserving the decoder and its index.
+                Detail::CheckStop(operation);
+            }
             bool available = false;
-            while ((available = input_.Read(packet_.get())) &&
-                   packet_->stream_index != stream_->index) {
+            try {
+                while ((available = input_.Read(packet_.get())) &&
+                       packet_->stream_index != stream_->index) {
+                    av_packet_unref(packet_.get());
+                }
+            } catch (...) {
                 av_packet_unref(packet_.get());
+                rewind_needed_ = true;
+                throw;
             }
             const auto sent =
                 avcodec_send_packet(decoder_.get(), available ? packet_.get() : nullptr);
@@ -516,10 +546,94 @@ private:
         }
     }
 
-    /**
-     * @brief Promote the lookahead without copying its image planes.
-     */
-    void Advance() {
+    /** @brief A decoded picture held by reference, never a converted or downloaded copy. */
+    struct Previous {
+        XOS::Detail::FfmpegPtr<AVFrame, av_frame_free> frame_;
+        MediaTime                                      time_{};
+        MediaTime                                      duration_{};
+    };
+
+    /** @brief Release picture references but keep the small AVFrame shells for the next drag. */
+    void ClearHistory() noexcept {
+        while (retained_) {
+            av_frame_unref(history_[--retained_].frame_.get());
+        }
+        lag_ = 0;
+    }
+
+    /** @brief Keep a small contiguous interval for fine reverse motion near the pointer. */
+    void Remember() noexcept {
+        const auto& frame = *current_;
+        // Fixed-size hardware pools must always have room for the decoder and renderer.
+        const bool coreVideo = frame.format == AV_PIX_FMT_VIDEOTOOLBOX;
+        if (coreVideo && frame.hw_frames_ctx) {
+            const auto& ref = *frame.hw_frames_ctx;
+            if (!ref.data || ref.size < sizeof(AVHWFramesContext) ||
+                reinterpret_cast<const AVHWFramesContext*>(ref.data)->initial_pool_size > 0) {
+                ClearHistory();
+                return;
+            }
+        }
+        if (frame.width <= 0 || frame.height <= 0 || !frame.buf[0] || frame.nb_extended_buf ||
+            (!coreVideo && (frame.hw_frames_ctx || frame.format == hw_format_ ||
+                            frame.format == AV_PIX_FMT_DRM_PRIME)) ||
+            (retained_ && (history_[0].frame_->width != frame.width ||
+                           history_[0].frame_->height != frame.height ||
+                           history_[0].frame_->format != frame.format))) {
+            ClearHistory();
+            return;
+        }
+        // Reserve at most eight references and an estimated 24 MiB. Only standard software
+        // buffers and dynamically allocated Core Video pictures are eligible.
+        constexpr std::uint64_t budget = 24 * 1024 * 1024;
+        const auto              bytes  = static_cast<std::uint64_t>(frame.width) * frame.height * 4;
+        std::uint64_t           allocation = 0;
+        for (const auto* plane : frame.buf) {
+            if (plane) {
+                allocation += std::min<std::uint64_t>(plane->size, budget + 1);
+            }
+        }
+        const auto capacity =
+            std::min<std::uint64_t>(history_.size(), budget / std::max(bytes, allocation));
+        if (!capacity) {
+            ClearHistory();
+            return;
+        }
+        if (retained_ && capacity != history_capacity_) {
+            ClearHistory();
+        }
+        history_capacity_ = static_cast<std::size_t>(capacity);
+        const auto index  = std::min(retained_, history_capacity_ - 1);
+        auto&      slot   = history_[index];
+        if (!slot.frame_) {
+            slot.frame_.reset(av_frame_alloc());
+            if (!slot.frame_) {
+                ClearHistory();
+                return;
+            }
+        }
+        slot.frame_.swap(current_);
+        slot.time_     = current_time_;
+        slot.duration_ = current_duration_;
+        retained_      = index + 1;
+        std::rotate(history_.begin(), history_.begin() + index, history_.begin() + retained_);
+    }
+
+    /** @brief Select a previous picture without disturbing decoder lookahead or output policy. */
+    void Select(std::size_t lag) noexcept {
+        if (lag_ != lag) {
+            lag_ = lag;
+            image_.reset();
+        }
+    }
+
+    /** @brief Promote the lookahead without copying its image planes. */
+    void Advance(bool retain = false) {
+        if (retain && has_current_) {
+            Remember();
+        } else {
+            ClearHistory();
+        }
         current_.swap(next_);
         av_frame_unref(next_.get());
         current_time_     = next_time_;
@@ -537,13 +651,20 @@ private:
         if (image_) {
             return image_;
         }
+        const auto* previous = lag_ ? &history_[lag_ - 1] : nullptr;
+        const auto& frame    = previous ? *previous->frame_ : *current_;
         info_.hardware_device_ =
-            current_->hw_frames_ctx || current_->format == hw_format_ ? hw_device_ : "";
-        if (current_->format == AV_PIX_FMT_DRM_PRIME && info_.hardware_device_.empty()) {
+            frame.hw_frames_ctx || frame.format == hw_format_ ? hw_device_ : "";
+        if (frame.format == AV_PIX_FMT_DRM_PRIME && info_.hardware_device_.empty()) {
             info_.hardware_device_ = "drm";
         }
         image_ = Detail::DecodedSurface::MakeFrame(
-            *current_, current_time_, current_duration_, info_.rotation_, output_, converter_);
+            frame,
+            previous ? previous->time_ : current_time_,
+            previous ? previous->duration_ : current_duration_,
+            info_.rotation_,
+            output_,
+            converter_);
         return image_;
     }
 
@@ -556,6 +677,10 @@ private:
     XOS::Detail::FfmpegPtr<AVPacket, av_packet_free> packet_{av_packet_alloc()};  ///< Demux buffer.
     XFrame                 current_{av_frame_alloc()};  ///< Selected decoded picture.
     XFrame                 next_{av_frame_alloc()};     ///< Lookahead in presentation order.
+    std::array<Previous, 8> history_{};  ///< Newest first, immediately preceding current_.
+    std::size_t history_capacity_{};     ///< Reference budget at the current allocation size.
+    std::size_t retained_{};             ///< Number of contiguous pictures in history_.
+    std::size_t lag_{};  ///< Selected distance behind current_, zero when at the cursor.
     Detail::VideoConverter converter_;
     VideoFramePtr          image_;               ///< Last converted image.
     MediaTime              nominal_{};           ///< Fallback frame interval.
@@ -729,12 +854,7 @@ Result<VideoFramePtr> VideoReader::FrameAt(MediaTime time) {
 
 /** @brief Seek individual drag positions accurately and reuse the decoder when possible. */
 Result<VideoFramePtr> VideoReader::ScrubFrameAt(MediaTime time, Common::StopToken stop) {
-    auto result =
-        Detail::Run(Error::Code::DECODE, [&] { return impl_->FrameAt(time, stop, true); });
-    if (!result && result.GetError().code_ == Error::Code::CANCELLED) {
-        impl_->RecoverAfterInterruptedRead();
-    }
-    return result;
+    return Detail::Run(Error::Code::DECODE, [&] { return impl_->FrameAt(time, stop, true); });
 }
 
 /**

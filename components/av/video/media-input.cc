@@ -58,11 +58,13 @@ MediaInput::MediaInput(
  * @param source File, memory buffer or HTTP(S) location.
  * @param stop Lifetime cancellation.
  * @param operation Cancellation for this probe.
+ * @param waiting Optional observer for range misses and retries.
  */
 MediaInput::MediaInput(
-    const MediaSource& source,
-    Common::StopToken  stop,
-    Common::StopToken  operation)
+    const MediaSource&        source,
+    Common::StopToken         stop,
+    Common::StopToken         operation,
+    std::function<void(bool)> waiting)
     : stop_(std::move(stop)), operation_(std::move(operation)) {
     CheckCancellation();
     if (const auto* path = std::get_if<std::filesystem::path>(&source.Get())) {
@@ -111,7 +113,9 @@ MediaInput::MediaInput(
                     return downloader->DownloadToMemory(address, settings);
                 },
                 url,
-                Net::RequestOptions{.timeout_ = timeout, .stop_token_ = requestStop.get_token()});
+                Net::RequestOptions{.timeout_ = timeout, .stop_token_ = requestStop.get_token()},
+                true,
+                std::move(waiting));
         });
         CheckCancellation();
         if (!network) {
@@ -201,8 +205,9 @@ void MediaInput::Restart() {
  * @brief Install cancellation for the next operation on the owner thread.
  * @param stop Additional cancellation that leaves lifetime cancellation intact.
  */
-void MediaInput::SetOperationStop(Common::StopToken stop) noexcept {
+void MediaInput::SetOperationStop(Common::StopToken stop, bool transfersOnly) noexcept {
     operation_ = std::move(stop);
+    transfers_only_ = transfersOnly;
 }
 
 /**
@@ -210,7 +215,7 @@ void MediaInput::SetOperationStop(Common::StopToken stop) noexcept {
  * @return True if the operation should stop.
  */
 bool MediaInput::IsCancelled() const noexcept {
-    return stop_.stop_requested() || operation_.stop_requested();
+    return stop_.stop_requested() || (!transfers_only_ && operation_.stop_requested());
 }
 
 /**
@@ -218,7 +223,9 @@ bool MediaInput::IsCancelled() const noexcept {
  */
 void MediaInput::CheckCancellation() const {
     CheckStop(stop_);
-    CheckStop(operation_);
+    if (!transfers_only_) {
+        CheckStop(operation_);
+    }
 }
 
 /**
@@ -357,6 +364,9 @@ int MediaInput::ReadBytes(void* opaque, std::uint8_t* data, int count) noexcept 
  */
 void MediaInput::CheckInput(int status, const char* operation, Error::Code code) {
     if (auto error = std::exchange(read_error_, {})) {
+        // A cancelled range may be surfaced as a short packet by the demuxer. Always reject
+        // it before decoding and preserve cancellation instead of reporting a parse failure.
+        CheckStop(operation_);
         auto result = Run(remote_ ? Error::Code::NETWORK : Error::Code::FILE_IO, [&] {
             std::rethrow_exception(error);
         });

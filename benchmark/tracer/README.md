@@ -35,3 +35,60 @@ macOS 同时测试 ANGLE、Metal 与 Vulkan 时，Skia Ganesh 需要启用 `skia
 多实例可复用同一 Texture 的像素和采样设置。每次提交仅打包使用的 UV 通道，设备按命中点重建切线空间并对发光三角形按功率采样。RGBA8 使用基础纹理层。扩展属性区的向量索引以 24 位有效整数传递，最多容纳 2²⁴ 个 16 字节向量。未实现的材质功能（如 clearcoat 和单独的 alphaMap）、裁剪平面或超限输入会返回 `INTEGRATION_UNAVAILABLE`。GPU 模式仍由主机管理场景捕获、数据打包、提交、结果交付以及按需的显示转换。
 
 性能表不会把 GPU 求交配合主机积分的旧日志作为 GPU 成绩。保留原始计时、场景哈希、各后端的独立像素误差及覆盖范围。局部覆盖的用例只能验证所捕获的内容。
+
+## 同场景全帧对照与 OIDN
+
+`--trace-lighting` 直接读取 GLB 的相机、灯光、几何和同名 HDR，固定为 640×400，12 次反弹。这个入口无需创建实时图形上下文。`--trace-oidn` 在最终线性帧使用 OIDN 高质量滤镜和首交点反照率、法线，要求对应物理设备的滤镜实际成功。运行时库缺失、匹配失败、GPU 转主机或缺少辅助通道都会使该帧测试失败。应用里的普通渲染仍能取得未降噪帧和错误详情。
+
+使用 OIDN 2.x SDK 构建，配置 `--oidn_root` 并部署设备插件。运行 `nerion_tracer_tests oidn metal-native metal-compute vulkan-compute` 可检查显式设备、分块、Alpha、预热复用和滤镜档位。其他原生平台可将后端参数换成 `cuda`、`directx`、`vulkan-native`。WebAssembly 构建不包含 OIDN。Tracer 的 `directx-compute` 是 Direct3D 计算路径，和实时 D3D12 后端分开验证。
+
+以下命令重新生成完整的本地对照页。使用 Python 3.11 以上、NumPy、Pillow 和 Blender 5.1。把 `source` 指向包含原始 GLB 和 HDR 的测试目录。保持输入、结果和中间文件三个目录独立，避免大小写不敏感的文件系统合并 CPU 结果。每个测试组独立预热一次，再测三次。所有中间帧保存在临时目录中，生成图集后自动删除。
+
+```sh
+set -eu
+base=build/model-reference/nerion-tracer-cycles-79
+source=build/model-reference/nerion-realtime-hq-2026-12-12/images/reference
+out=build/model-reference/tracer-review
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$out" "$work/base"
+unzip -q "$base/inputs.zip" -d "$work/base"
+printf '%s\n' metal glass mixed side-panel low-sun warm-point blue-spot steps steps-sun \
+    studio interior forest night sunrise courtyard > "$work/lights"
+
+for adapter in metal-native cpu metal-compute vulkan-compute
+do
+    export_flag=--trace-no-export
+    if [ "$adapter" = metal-native ]; then export_flag=; fi
+    nerion_scene_replay --backend=metal --trace-backend="$adapter" --trace-spp=16 \
+        --trace-runs=3 $export_flag --input="$work/base/packets" --list="$work/base/ids" \
+        --output="$work/run/$adapter" > "$out/run-$adapter.log"
+    for spp in 16 96
+    do
+        group=light
+        dir=denoised
+        if [ "$spp" = 96 ]; then group=quality; dir=quality; fi
+        nerion_scene_replay --trace-lighting --trace-oidn --trace-backend="$adapter" \
+            --trace-spp="$spp" --trace-runs=3 --input="$source" --list="$work/lights" \
+            --output="$work/$dir/$adapter" > "$out/$group-$adapter.log"
+    done
+done
+
+for device in CPU METAL
+do
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+        --python benchmark/tracer/cycles-replay.py -- "$work/run/metal-native" \
+        "$work/control/$device" "$work/base/ids" 16 --device "$device" --runs 3
+    for spp in 16 96
+    do
+        dir=lights16
+        if [ "$spp" = 96 ]; then dir=cycles96; fi
+        blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+            --python benchmark/tracer/cycles-lighting.py -- "$source" "$work/$dir/$device" \
+            --oidn --device "$device" --spp "$spp" --runs 3
+    done
+done
+python3 benchmark/tracer/compare-devices.py "$work" "$source" "$base/metrics.json" "$out"
+```
+
+打开输出目录的 `index.html` 切换测试组和后端，可按误差排序，选择仅显示较慢场景。CSV 与 JSON 包含各次试验、设备、全图线性误差、Alpha 误差、显示 RGB 误差和差异像素数。灯光组采用与原始布景一致的 ACES 显示变换，回放组采用 Tracer 的 filmic 变换。两端都从线性帧转换，使用固定曝光。用 `--adapters cpu cuda --gpu OPTIX` 等参数可显式指定其他实测的组合，同时需要替换命令中相应的回放后端和 Cycles 设备路径。跨平台不应混用不同机器的计时。

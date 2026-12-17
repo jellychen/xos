@@ -5,11 +5,16 @@
 
 #include <ui/system-support.h>
 
+#if defined(XOS_TEST_VIDEO_DISABLED)
+#include <ui/builder/view-factory.h>
+#endif
+
 #if defined(XOS_TEST_VIDEO_VIEW)
 #include <components/ui/view/controller/basic/video-view.h>
 
 #include <chrono>
 #include <thread>
+#include <vector>
 #endif
 
 /**
@@ -24,7 +29,10 @@ int main() {
 #if defined(XOS_TEST_VIDEO_VIEW)
     using State = VideoPlaybackStatus::State;
     using namespace std::chrono_literals;
+    using Event = VideoView::Event;
+    std::vector<Event> events;
     VideoView view;
+    view.SetOnEvent([&](Event event, const auto&) { events.push_back(event); });
     view.SetPresentationPolicy(VideoPresentationPolicy::DIRECT);
     view.OpenUrl("https://example.invalid/unsupported.mp4");
     const auto deadline = std::chrono::steady_clock::now() + 3s;
@@ -37,6 +45,14 @@ int main() {
         return 2;
     }
     view.Close();
+    if (events != std::vector{Event::LOADING, Event::ERROR, Event::CLOSED}) {
+        return 4;
+    }
+#elif defined(XOS_TEST_VIDEO_DISABLED)
+    if (IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED ||
+        ViewFactory{}.Create("VideoView")) {
+        return 5;
+    }
 #else
     if (IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED) {
         return 3;

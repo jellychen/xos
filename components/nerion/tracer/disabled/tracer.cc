@@ -43,6 +43,15 @@ void ScheduleDisabled(
 }  // namespace
 
 /**
+ * @brief Report that a build without the tracer cannot filter an image.
+ * @param device Unused adapter descriptor.
+ * @return Always false.
+ */
+bool Tracer::SupportsDenoise([[maybe_unused]] const TraceDeviceInfo& device) {
+    return false;
+}
+
+/**
  * @brief Return the unavailable state of a requested trace backend.
  * @param backend Backend selected for the capability check.
  * @return Disabled backend and its diagnostic.

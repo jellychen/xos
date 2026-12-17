@@ -265,7 +265,16 @@ if has_views("nerion_view") then
     target_end()
 end
 
-if has_views("video_view") and XOS_AV_TARGET.stub then
+if not has_views("video_view") then
+    target("ui_video_support_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_defines("XOS_TEST_VIDEO_DISABLED")
+        add_files("tests/video-unsupported.cc")
+        add_tests("disabled")
+    target_end()
+elseif XOS_AV_TARGET.stub then
     target("ui_video_tests")
         set_kind("binary")
         set_default(false)

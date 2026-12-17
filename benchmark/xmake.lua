@@ -187,6 +187,12 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         add_files("tests/volume-projection.cc")
         add_tests("nerion-volume")
     target_end()
+    target("nerion_environment_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/environment-rotation.cc")
+    target_end()
     target("nerion_scene_replay")
         set_kind("binary")
         set_default(false)
@@ -274,6 +280,12 @@ if is_plat("macosx", "windows", "mingw", "linux") and (not NXR_FEATURES or NXR_F
         set_default(false)
         add_deps("nerion")
         add_files("tracer/tracer-tests.cc")
+        -- The standalone traversal benchmark calls into the Metal object
+        -- directly. A Vulkan-only macOS build does not link that object.
+        if is_plat("macosx") and ((get_config("nerion_backends") or "auto") == "auto" or
+            (NXR_FEATURES and NXR_FEATURES.metal)) then
+            add_defines("NXR_TEST_METAL_TRACER")
+        end
         if glm_root and glm_root ~= "" then
             add_includedirs(path.join(glm_root, "include"))
         else

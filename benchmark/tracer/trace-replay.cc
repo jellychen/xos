@@ -38,7 +38,8 @@ void WriteArray(std::ostream& file, const std::vector<T>& data) {
 /**
  * @brief Convert packed cubemaps to linear equirectangular input in Blender world coordinates.
  */
-void WriteSky(std::ostream& file, const Texture& map, float rotation, float strength, float blur) {
+void WriteSky(
+    std::ostream& file, const Texture& map, const glm::vec4& rotation, float strength, float blur) {
     constexpr int width = 1024, height = width / 2;
     constexpr auto pi = std::numbers::pi_v<float>;
     std::vector<glm::vec3> row(width);
@@ -165,11 +166,12 @@ Image TraceReplay::Render(
     TraceOptions options;
     options.size_                = size;
     options.samples_per_pixel_   = samples_;
-    options.max_bounces_         = direct_only_ ? 0 : 4;
+    options.max_bounces_         = direct_only_ ? 0 : (lighting_ ? 12 : 4);
+    options.denoise_             = denoise_;
     options.filter_glossy_       = 0;
     options.backend_             = backend_;
     options.require_gpu_integration_ = backend_ != TraceBackend::CPU;
-    if (backend_ != TraceBackend::CPU) {
+    if (!skip_export_ && !lighting_ && backend_ != TraceBackend::CPU) {
         auto data = Detail::CaptureTraceScene(scene, camera, options);
         Detail::PrepareTraceGeometry(data, {});
         std::ofstream file;
@@ -206,6 +208,19 @@ Image TraceReplay::Render(
         if ((backend_ != TraceBackend::AUTO && backend_ != result.backend_) ||
             result.gpu_integration_ != options.require_gpu_integration_) {
             throw std::runtime_error("Trace backend changed during replay");
+        }
+        if (denoise_) {
+            /*
+             * Raw output remains available to applications after an OIDN error.
+             * It is never a valid denoising result for this comparison.
+             */
+            if (!result.denoised_ || !result.denoise_guides_ ||
+                result.gpu_denoise_ != result.gpu_integration_ || result.denoise_device_.empty()) {
+                throw std::runtime_error("OIDN device or guide mismatch: " + result.denoise_error_);
+            }
+            std::cout << "OIDN " << path_.filename().string() << ' ' << run << ' '
+                      << result.denoise_ms_ << ' ' << result.gpu_denoise_ << ' '
+                      << result.denoise_device_ << std::endl;
         }
         const auto pixels = std::size_t(size.width_) * size.height_;
         if (result.linear_pixels_.size() != pixels || result.image_.pixels_.size() != pixels * 4 ||

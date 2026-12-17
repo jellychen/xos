@@ -6,6 +6,7 @@
 #include "element.h"
 
 #include "common/functional/scope-exit.h"
+#include "renderer/canvas-layer.h"
 #include "renderer/solid-rect.h"
 #include "renderer/paint-border-style.h"
 #include "renderer/view-decoration.h"
@@ -26,6 +27,7 @@ namespace XOS::UI {
  * @param canvas Borrowed canvas in parent coordinates.
  */
 void Element::Paint(SkCanvas& canvas) {
+    const Detail::CanvasLayerBatch batch(canvas.recordingContext());
     PaintAt(canvas, SkPoint::Make(0, 0));
 }
 

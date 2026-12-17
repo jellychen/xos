@@ -58,8 +58,8 @@ struct TraceOptions {
 
     /**
      * @brief Apply optional OIDN to the final linear HDR frame after sampling ends.
-     * @details Device integrators currently provide the color image. Host integration can also
-     *          provide albedo and normal guides.
+     * @details Match OIDN to the tracing device. If it cannot filter there, preserve the raw
+     *          image and report denoise_error_. GPU requests never invoke the CPU filter.
      */
     bool denoise_{};
 

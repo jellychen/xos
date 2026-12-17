@@ -9,6 +9,7 @@
 #include "animation-timeline.h"
 
 #include <functional>
+#include <optional>
 
 namespace XOS::UI {
 
@@ -74,6 +75,9 @@ struct AnimationTrack {
      * @brief ID of the property controlled by a built-in track.
      */
     AnimationProperty property_ = AnimationProperty::CUSTOM;
+
+    /** @brief Last automatic sample. Extra native exposures can reuse the same pose. */
+    std::optional<std::chrono::steady_clock::time_point> sampled_;
 
     /**
      * @brief Find when the track can first affect a property during automatic playback.

@@ -237,9 +237,11 @@ public:
         }
         int width  = 0;
         int height = 0;
-        if (!SizeGpuDrawable(drawable_, metrics) ||
-            !api_.query_surface_(display_, surface_, WIDTH, &width) ||
-            !api_.query_surface_(display_, surface_, HEIGHT, &height)) {
+        const auto querySize = [&] {
+            return api_.query_surface_(display_, surface_, WIDTH, &width) &&
+                   api_.query_surface_(display_, surface_, HEIGHT, &height);
+        };
+        if (!SizeGpuDrawable(drawable_, metrics) || !querySize()) {
             valid_ = false;
             return {};
         }
@@ -250,8 +252,13 @@ public:
             Finish();
             api_.destroy_surface_(display_, surface_);
             surface_ = nullptr;
-            if (!CreateSurface() || !Bind() || !api_.swap_interval_(display_, 0)) {
+            if (!CreateSurface() || !Bind() || !api_.swap_interval_(display_, 0) || !querySize()) {
                 valid_ = false;
+                return {};
+            }
+            // A nested WM_SIZE can overtake EGL surface creation. Never describe an
+            // older framebuffer to Skia using the requested dimensions.
+            if (width != metrics.pixel_width_ || height != metrics.pixel_height_) {
                 return {};
             }
         }

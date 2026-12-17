@@ -25,6 +25,7 @@ constexpr char kAuto[]       = "auto";
 constexpr char kClose[]      = "close";
 constexpr char kMinimize[]   = "minimize";
 constexpr char kMaximize[]   = "maximize";
+constexpr char kToggleMaximize[] = "toggle-maximize";
 constexpr char kRestore[]    = "restore";
 constexpr char kBringToTop[] = "bring-to-top";
 constexpr char kRtl[]        = "rtl";
@@ -182,6 +183,8 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
             frame_action_ = WindowFrameAction::MINIMIZE;
         } else if (value == kMaximize) {
             frame_action_ = WindowFrameAction::MAXIMIZE;
+        } else if (value == kToggleMaximize) {
+            frame_action_ = WindowFrameAction::TOGGLE_MAXIMIZE;
         } else if (value == kRestore) {
             frame_action_ = WindowFrameAction::RESTORE;
         } else if (value == kBringToTop) {
@@ -235,6 +238,10 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         return false;
     }
     if (name == kWindowDragAttribute) {
+        if (value == kAuto) {
+            window_drag_.reset();
+            return true;
+        }
         if (const auto valueAsBool = Detail::ParseBoolean(value)) {
             SetWindowDrag(*valueAsBool);
             return true;

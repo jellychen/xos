@@ -61,6 +61,11 @@ public:
         return true;
     }
 
+    /** @brief Whether moving an unchanged client requires updating screen-relative content. */
+    [[nodiscard]] virtual bool NeedsPaintOnWindowMove() const noexcept {
+        return true;
+    }
+
     /**
      * @brief Invalidate retained focus drawing after native activation or modal input changes.
      */

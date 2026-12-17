@@ -280,7 +280,11 @@ struct PathDispatch {
 static_assert(sizeof(PathDispatch) == 48, "Unexpected CUDA path dispatch size");
 
 constexpr float kPathPi = 3.14159265358979323846f;
-#define kPathInfinity __uint_as_float(0x7f800000u)
+/*
+ * Use a finite endpoint for distant lights and the identical cutoff
+ * when testing attenuation over an unbounded medium.
+ */
+#define kPathRayLimit 3.402823466e38f
 constexpr uint kPathMiss = 0xffffffffu;
 #define kPathTransmission ((dispatch.sampling.w & 2u) != 0u)
 #define kPathEnvironment ((dispatch.sampling.w & 4u) != 0u)
@@ -961,7 +965,7 @@ struct CudaPathTransport {
         if (absorption.x <= 0 && absorption.y <= 0 && absorption.z <= 0) {
             return vec3(1);
         }
-        return distance < kPathInfinity ? PathExp(-absorption * distance)
+        return distance < kPathRayLimit ? PathExp(-absorption * distance)
                                         : vec3(
                                               float(absorption.x == 0),
                                               float(absorption.y == 0),
@@ -998,7 +1002,7 @@ struct CudaPathTransport {
         uint&       rng) {
         bool  rectangle = kPathRectLight && light.decay.y != 0;
         vec3  direction = PathXyz(light.position);
-        float distance  = kPathInfinity;
+        float distance  = kPathRayLimit;
         vec3  energy    = PathXyz(light.energy);
         if (rectangle || light.position.w >= 0) {
             vec3 point     = direction;
@@ -1100,16 +1104,19 @@ struct CudaPathTransport {
             fraction.y);
     }
 
-    __device__ vec3 PathRadiance(uint atlas, vec4 metadata, vec3 direction, float blur) {
+    __device__ vec3 PathRadiance(uint atlas, vec4 metadata, vec2 tilt, vec3 direction, float blur) {
         bool rgbm = metadata.w == 2;
         int  base = int(sceneWords[8u + atlas * 2u]) / 3 - 2;
         if (base <= 0) {
             return PathAtlasTexel(atlas, ivec2(0), rgbm) * metadata.z;
         }
-        vec3 ray = vec3(
-            metadata.x * direction.x + metadata.y * direction.z,
-            direction.y,
-            metadata.x * direction.z - metadata.y * direction.x);
+        /*
+         * Use the inverse orientation for both camera misses and lighting samples.
+         * The extra components travel in unused probe lanes, without a second atlas.
+         */
+        vec3 axis = vec3(tilt.x, metadata.y, tilt.y);
+        vec3 turn = 2.0f * cross(axis, direction);
+        vec3 ray = direction + metadata.x * turn + cross(axis, turn);
         vec3 absolute = PathAbs(ray);
         vec2 uv;
         uint face;
@@ -1189,7 +1196,9 @@ struct CudaPathTransport {
         uint     pixelSeed,
         uint     sample,
         vec3     primaryScatter,
-        uint&    rng) {
+        uint&    rng,
+        vec3&    albedo,
+        vec3&    normalSum) {
         vec3  radiance           = vec3(0);
         vec3  throughput         = vec3(1);
         vec3  absorption         = vec3(0);
@@ -1208,7 +1217,7 @@ struct CudaPathTransport {
                 if (bounce == 0) {
                     if (kPathSky) {
                         return vec4(
-                            PathRadiance(1u, view.sky, PathXyz(ray.direction), view.up.w), 1);
+                            PathRadiance(1u, view.sky, vec2(view.curvature[2].w, view.curvature[3].w), PathXyz(ray.direction), view.up.w), 1);
                     }
                     return vec4(PathXyz(view.background) * view.background.w, view.background.w);
                 }
@@ -1221,7 +1230,7 @@ struct CudaPathTransport {
                                       float(previousEnvironmentChoices))
                             : 1.0f;
                     radiance += throughput * PathTransmittance(absorption, ray.direction.w) *
-                                PathRadiance(0u, view.environment, PathXyz(ray.direction), 0.0f) *
+                                PathRadiance(0u, view.environment, vec2(view.curvature[0].w, view.curvature[1].w), PathXyz(ray.direction), 0.0f) *
                                 weight;
                 }
                 break;
@@ -1229,6 +1238,15 @@ struct CudaPathTransport {
             coverage = 1;
             throughput *= PathTransmittance(absorption, hit.distance);
             PathSurface surface = PathReadSurface(ray, hit);
+            /*
+             * Reuse each accepted camera hit before any glossy path regularization.
+             */
+            if (bounce == 0u && (dispatch.sampling.z & 0x80000000u) != 0u) {
+                albedo += vec3(clamp(surface.color.x, 0.0f, 1.0f),
+                               clamp(surface.color.y, 0.0f, 1.0f),
+                               clamp(surface.color.z, 0.0f, 1.0f));
+                normalSum += surface.normal;
+            }
             /**
              * Weight an emitter reached through BSDF sampling against direct light sampling.
              */
@@ -1347,10 +1365,10 @@ struct CudaPathTransport {
                         vec3  medium   = PathCrossesVolume(surface, direction)
                                              ? (surface.front ? surface.absorption : vec3(0))
                                              : absorption;
-                        direct = throughput * response * PathTransmittance(medium, kPathInfinity) *
-                                 PathRadiance(0u, view.environment, direction, 0.0f) *
+                        direct = throughput * response * PathTransmittance(medium, kPathRayLimit) *
+                                 PathRadiance(0u, view.environment, vec2(view.curvature[0].w, view.curvature[1].w), direction, 0.0f) *
                                  (weight * float(lightChoices) / pdf);
-                        shadow = PathSpawnRay(surface, direction, kPathInfinity);
+                        shadow = PathSpawnRay(surface, direction, kPathRayLimit);
                     }
                 }
             }
@@ -1404,7 +1422,7 @@ struct CudaPathTransport {
                         continues     = PathRandom(rng) < survive;
                         throughput /= survive;
                     }
-                    ray = PathSpawnRay(surface, normalize(next), kPathInfinity);
+                    ray = PathSpawnRay(surface, normalize(next), kPathRayLimit);
                 }
             }
             if (direct.x != 0 || direct.y != 0 || direct.z != 0) {
@@ -1423,7 +1441,7 @@ struct CudaPathTransport {
 #undef kPathEnvironment
 #undef kPathSky
 #undef kPathRectLight
-#undef kPathInfinity
+#undef kPathRayLimit
 
 extern "C" __global__ void IntegratePaths(
     const uint*           sceneWords,
@@ -1440,6 +1458,13 @@ extern "C" __global__ void IntegratePaths(
     CudaPathTransport transport{sceneWords, nodes, primitives, dispatch};
     const PathView    view        = transport.PathLoadView();
     vec4              sum         = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
+    const bool guided = (dispatch.sampling.z & 0x80000000u) != 0u;
+    vec3 albedo = vec3(0);
+    vec3 normalSum = vec3(0);
+    if (guided && (dispatch.sampling.w & 1u) == 0u) {
+        albedo = PathXyz(sums[index + dispatch.tile.z]);
+        normalSum = PathXyz(sums[index + 2u * dispatch.tile.z]);
+    }
     const uint        pixelSeed   = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
     uvec2             scramble    = uvec2(
         CudaPathTransport::PathPermute(pixelSeed ^ 0x68bc21ebu),
@@ -1460,12 +1485,18 @@ extern "C" __global__ void IntegratePaths(
         sum += transport.Integrate(
             ray,
             dispatch.frame.w,
-            dispatch.sampling.z,
+            dispatch.sampling.z & 0x7fffffffu,
             view,
             pixelSeed,
             sample,
             primaryScatter,
-            rng);
+            rng,
+            albedo,
+            normalSum);
     }
     sums[index] = sum;
+    if (guided) {
+        sums[index + dispatch.tile.z] = vec4(albedo, 0);
+        sums[index + 2u * dispatch.tile.z] = vec4(normalSum, 0);
+    }
 }

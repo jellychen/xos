@@ -515,6 +515,9 @@ public:
 
 protected:
 
+    /** @brief Check if the current client tracks desktop coordinates during a move. */
+    [[nodiscard]] bool NeedsPaintOnWindowMove() const noexcept;
+
     /**
      * @brief Read this window's requested renderer.
      * @return Native renderer preference, used before attempting hardware initialization.

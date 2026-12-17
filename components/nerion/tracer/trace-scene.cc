@@ -10,6 +10,7 @@
 
 #include "../adapter/morph-deltas.h"
 #include "../renderable/reflector.h"
+#include "../scene/ibl/rotation.h"
 #include "../scene/ibl/specular-integration.h"
 #include "../scene/lod-history.h"
 #include "../scene/transforms.h"
@@ -228,15 +229,25 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
         throw std::invalid_argument("Path tracing requires finite background color and coverage");
     }
     background.a_ = std::clamp(background.a_, 0.0f, 1.0f);
+    /*
+     * Rotate directions into the authored panorama before sampling. Bake
+     * the inverse once for both the importance distribution and path hits.
+     */
+    const auto lookup = [](const Vec3& angles) {
+        if (!std::isfinite(angles.x_) || !std::isfinite(angles.y_) || !std::isfinite(angles.z_)) {
+            throw std::invalid_argument("Path tracing requires finite panorama angles");
+        }
+        const auto q = glm::conjugate(EnvironmentToWorld(angles));
+        return glm::vec4{q.x, q.y, q.z, q.w};
+    };
     if (scene.environment_) {
-        if (!std::isfinite(scene.environment_rotation_) ||
-            !std::isfinite(scene.environment_intensity_)) {
+        if (!std::isfinite(scene.environment_intensity_)) {
             throw std::invalid_argument(
                 "Path tracing requires finite environment rotation and intensity");
         }
         captured.environment_           = scene.environment_->RadianceAtlas(false);
         captured.environment_intensity_ = std::max(0.0f, scene.environment_intensity_);
-        captured.environment_rotation_  = scene.environment_rotation_;
+        captured.environment_rotation_  = lookup(scene.EnvironmentRotation());
         if (!captured.environment_ && captured.environment_intensity_ > 0) {
             throw TraceException{
                 TraceError::INTEGRATION_UNAVAILABLE,
@@ -244,8 +255,7 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
         }
     }
     if (scene.background_environment_) {
-        if (!std::isfinite(scene.background_rotation_) ||
-            !std::isfinite(scene.background_intensity_) ||
+        if (!std::isfinite(scene.background_intensity_) ||
             !std::isfinite(scene.background_blurriness_)) {
             throw std::invalid_argument(
                 "Path tracing requires finite sky rotation, intensity and blur");
@@ -253,7 +263,7 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
         captured.sky_blur_ = std::clamp(scene.background_blurriness_, 0.0f, 1.0f);
         captured.sky_      = scene.background_environment_->RadianceAtlas(captured.sky_blur_ > 0);
         captured.sky_intensity_ = std::max(0.0f, scene.background_intensity_);
-        captured.sky_rotation_  = scene.background_rotation_;
+        captured.sky_rotation_  = lookup(scene.BackgroundRotation());
         if (!captured.sky_ && captured.sky_intensity_ > 0) {
             throw TraceException{
                 TraceError::INTEGRATION_UNAVAILABLE,

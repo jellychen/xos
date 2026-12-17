@@ -377,9 +377,24 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
         }
 #endif
         phase = "detach and reattach the native browser";
-        return root->RemoveChild(*browser) &&
-               PumpUntil(*app, [&] { return browser->GetStatus() == WebView::Status::DETACHED; }) &&
-               root->AddChild(browser) && PumpUntil(*app, loaded);
+        if (!root->RemoveChild(*browser) ||
+            !PumpUntil(*app, [&] { return browser->GetStatus() == WebView::Status::DETACHED; }) ||
+            !root->AddChild(browser) || !PumpUntil(*app, loaded)) {
+            return false;
+        }
+        phase = "synchronize the browser viewport after consecutive resizes";
+        if (!CheckScript(*app, *browser,
+                         "window.onresize = () => document.title = innerWidth + 'x' + innerHeight;"
+                         "true")) {
+            return false;
+        }
+        for (const auto width : {"280", "160", "254", "186"}) {
+            painted = false;
+            if (!browser->SetAttribute("width", width) || !PumpUntil(*app, [&] { return painted; })) {
+                return false;
+            }
+        }
+        return PumpUntil(*app, [&] { return browser->GetNavigationState().title_ == "186x120"; });
     }();
     if (!passed) {
         std::cerr << "WebView release check failed while trying to " << phase << " (status "

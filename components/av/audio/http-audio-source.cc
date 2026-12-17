@@ -4,6 +4,7 @@
  */
 
 #include "http-audio-source.h"
+#include "common/functional/scope-exit.h"
 #include <net/core/error.h>
 
 #include <algorithm>
@@ -149,16 +150,38 @@ Net::Response GetRange(
  * @param download Operation used for all byte requests.
  * @param url URL or path through the session.
  * @param request Request overrides shared by all byte requests.
+ * @param video Keep a small encoded range history for video seeks.
+ * @param waiting Optional network activity callback.
  */
 HttpAudioSource::HttpAudioSource(
-    Download            download,
-    std::string_view    url,
-    Net::RequestOptions request)
+    Download                  download,
+    std::string_view          url,
+    Net::RequestOptions       request,
+    bool                      video,
+    std::function<void(bool)> waiting)
     : download_(std::move(download)),
       url_(url),
       request_(std::move(request)),
-      full_body_reservation_(fullBodyBudget) {
+      full_body_reservation_(fullBodyBudget),
+      video_(video),
+      waiting_(std::move(waiting)) {
     Fetch(0);
+}
+
+/**
+ * @brief Report range activity without letting observers interrupt I/O.
+ * @param active Whether a request is in progress.
+ */
+void HttpAudioSource::NotifyWait(bool active) const noexcept {
+    if (waiting_) {
+        try {
+            waiting_(active);
+        } catch (...) {
+            /*
+             * Observers cannot replace a network error or a successful response.
+             */
+        }
+    }
 }
 
 /**
@@ -192,7 +215,18 @@ std::size_t HttpAudioSource::Read(std::int64_t offset, std::span<std::byte> byte
     }
     // The decoder may seek backwards while probing or when a container stores its index last.
     if (offset < offset_ || offset - offset_ >= static_cast<std::int64_t>(window_.size())) {
-        Fetch(offset);
+        const auto cached =
+            std::find_if(history_.rbegin(), history_.rend(), [offset](const auto& entry) {
+                return offset >= entry.first &&
+                       offset - entry.first < static_cast<std::int64_t>(entry.second.size());
+            });
+        if (cached == history_.rend()) {
+            Fetch(offset);
+        } else {
+            std::swap(offset_, cached->first);
+            window_.swap(cached->second);
+            std::rotate(cached.base() - 1, cached.base(), history_.end());
+        }
     }
 
     // Return a short read at a window boundary so no request reads across an invalid offset.
@@ -234,6 +268,8 @@ void HttpAudioSource::Fetch(std::int64_t offset) {
     request.max_response_body_bytes_ = initial ? limit : window;
 
     // Net owns redirects, credentials, TLS, cancellation and deadlines for every request.
+    NotifyWait(true);
+    Common::ScopeExit finished([this]() noexcept { NotifyWait(false); });
     auto response = GetRange(download_, url_, request);
     if (response.body_.empty() || !std::in_range<std::int64_t>(response.body_.size())) {
         throw std::runtime_error("HTTP audio response has an invalid body size");
@@ -289,6 +325,16 @@ void HttpAudioSource::Fetch(std::int64_t offset) {
     }
     if (response.status_ == 200 && !full_body_reservation_.TryAdd(response.body_.capacity())) {
         throw Net::Error(Net::ErrorKind::BACKPRESSURE, "Audio full-response cache budget is full");
+    }
+    /*
+     * Retain up to seven previous ranges. Move the buffers only after validating the
+     * replacement. Full responses never enter this history or bypass their shared budget.
+     */
+    if (video_ && !initial && window_.capacity() <= 2 * kWindowBytes) {
+        if (history_.size() == 7) {
+            history_.erase(history_.begin());
+        }
+        history_.emplace_back(offset_, std::move(window_));
     }
     size_   = resourceSize;
     offset_ = offset;

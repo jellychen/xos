@@ -11,28 +11,57 @@
 
 #include <components/av/video/video-player.h>
 
+#include <functional>
+
 namespace XOS::UI {
 
 /**
  * @brief A Skia video display with background decode and an independent audio clock.
  * @details Use on the UI thread. Sources start paused unless autoplay is enabled. Observe
- * playback-changed for status and position changes, or inspect Status() directly.
+ * playback with SetOnEvent, named UI events or Status().
  */
 class VideoView final : public Element {
 public:
 
+    /** @brief UI-thread notifications. A preview is distinct from a committed seek. */
+    enum class Event {
+        LOADING,
+        READY,
+        PLAYING,
+        PAUSED,
+        BUFFERING,
+        BUFFERED,
+        BUFFER_FAILED,
+        SEEKING,
+        SEEKED,
+        SCRUB_STARTED,
+        SCRUBBED,
+        LOOPED,
+        ENDED,
+        POSITION,
+        FRAME,
+        PRESENTATION_CHANGED,
+        SETTINGS_CHANGED,
+        DECODER_CHANGED,
+        STOPPED,
+        REPLAYED,
+        ERROR,
+        CLOSED
+    };
+
+    /** @brief The snapshot is valid throughout the callback, even if the view is reopened. */
+    using EventCallback = std::function<void(Event, const VideoPlaybackStatus&)>;
+
     /**
-
-     * @brief Construct an empty video viewport.
-
+     * @brief Observe playback on the UI thread, including future sources. Pass {} to unsubscribe.
+     * @details Callbacks may close or replace the source. Throwing does not stop playback.
      */
+    void SetOnEvent(EventCallback callback);
+
+    /** @brief Construct an empty video viewport. */
     VideoView();
 
-    /**
-
-     * @brief Cancel pending input work before releasing the viewport.
-
-     */
+    /** @brief Cancel pending input work before releasing the viewport. */
     ~VideoView() override;
 
     /** @brief Open a source with the policy, volume and loop settings configured on the view. */
@@ -42,6 +71,8 @@ public:
      * @brief Start loading any supported AV source in the background.
      * @details The AV observer runs on the worker. Closing or replacing the source suppresses
      * subsequent events. An in-flight callback may finish after Close returns.
+     * The renderer negotiates surface output even when a worker observer is installed.
+     * Prefer SetOnEvent for UI updates.
      * @param source Owned file, memory, or HTTP(S) source.
      * @param options Decoder and initial playback settings.
      */
@@ -59,6 +90,9 @@ public:
      */
     void OpenMemory(std::vector<std::byte>&& bytes);
 
+    /** @brief Share immutable encoded data across views without copying it. */
+    void OpenMemory(const AV::MediaSource::SharedBytes& bytes);
+
     /**
      * @brief Copy borrowed encoded media once for asynchronous playback.
      * @param bytes Borrowed encoded video.
@@ -71,39 +105,22 @@ public:
      */
     void OpenUrl(std::string_view url);
 
-    /**
+    /** @brief Load an HTTP(S) video with a deadline for each request. */
+    void OpenUrl(std::string_view url, std::chrono::milliseconds requestTimeout);
 
-     * @brief Cancel the source and clear the viewport.
-
-     */
+    /** @brief Cancel the source and clear the viewport. */
     void Close();
 
-    /**
-
-     * @brief Play or resume the current source when it is ready.
-
-     */
+    /** @brief Play or resume the current source when it is ready. */
     void Play();
 
-    /**
-
-     * @brief Pause the current source.
-
-     */
+    /** @brief Pause the current source. */
     void Pause();
 
-    /**
-
-     * @brief Pause and rewind the current source.
-
-     */
+    /** @brief Pause and rewind the current source. */
     void Stop();
 
-    /**
-
-     * @brief Restart playback at the start of the current source.
-
-     */
+    /** @brief Restart playback at the start of the current source. */
     void Replay();
 
     /**
@@ -197,11 +214,16 @@ private:
 
     class Impl;
 
-    /**
+    /** @brief Dispatch one transition and stop a batch when a callback replaces the source. */
+    bool Notify(Event event, bool changed = false);
 
-     * @brief Wake the native frame loop after changing a control.
+    /** @brief Coalesce pending positions and request immediate worker dispatch. */
+    bool RequestPosition(AV::MediaTime time, Event completion);
 
-     */
+    /** @brief Apply configured gain, mute and loop settings to the visible snapshot. */
+    void SettingsChanged();
+
+    /** @brief Wake the native frame loop after changing a control. */
     void Wake();
 
     /**

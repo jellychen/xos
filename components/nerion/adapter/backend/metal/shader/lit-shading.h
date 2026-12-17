@@ -151,10 +151,21 @@ float2 NxrDfgLookup(float4 packedDfg) {
 /**
  * @brief Address and sample the Metal environment atlas.
  */
-inline constexpr auto metalLitEnvironmentSampling = R"shader(float3 NxrEnvironmentFace(float3 ray, float2 rotation) {
-    // Rotate in world space and choose the major cube face before sampling any roughness level.
-    ray = float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
-                 rotation.x * ray.z - rotation.y * ray.x);
+inline constexpr auto metalLitEnvironmentSampling = R"shader(float3 NxrEnvironmentRay(float3 ray, float4 rotation) {
+    /*
+     * A level horizon stores cos(-yaw), sin(-yaw), 0, 0. For a tilted
+     * panorama the same lanes hold the inverse quaternion in W Y X Z order.
+     * Both paths are uniform across the draw, including the SSR fallback.
+     */
+    if (rotation.z == 0.0 && rotation.w == 0.0) {
+        return float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                      rotation.x * ray.z - rotation.y * ray.x);
+    }
+    float3 v = rotation.zyw;
+    return ray + 2.0 * cross(v, cross(v, ray) + rotation.x * ray);
+}
+
+float3 NxrEnvironmentFace(float3 ray) {
     float3 axes = abs(ray);
     if (axes.x >= axes.y && axes.x >= axes.z) {
         bool positive = ray.x >= 0.0;
@@ -173,7 +184,7 @@ inline constexpr auto metalLitEnvironmentSampling = R"shader(float3 NxrEnvironme
 
 // Uploaded cubes and rendered cubes both include a one-texel cross-face gutter.
 float3 NxrMaterialCube(texture2d<float> map, sampler filterSampler, float3 ray, bool captured) {
-    float3 location = NxrEnvironmentFace(ray, float2(1.0, 0.0));
+    float3 location = NxrEnvironmentFace(ray);
     if (captured) {
         location.x = 1.0 - location.x;
     }
@@ -199,8 +210,8 @@ NxrRadianceLayout NxrRadianceAtlas(texture2d<float> map, bool linear) {
     return NxrRadianceLayout{extent, base, base == 512.0 ? 6.0 : nxrEnvironmentMaxLevel, linear};
 }
 
-float4 NxrEnvironmentAddress(float3 ray, float2 rotation) {
-    float3 location = NxrEnvironmentFace(ray, rotation);
+float4 NxrEnvironmentAddress(float3 ray, float4 rotation) {
+    float3 location = NxrEnvironmentFace(NxrEnvironmentRay(ray, rotation));
     float row = floor(location.z / 3.0);
     float2 tile = float2(location.z - 3.0 * row, row);
     // Share the in-face coordinates and gutter offset between the two roughness taps.
@@ -228,18 +239,18 @@ float3 NxrEnvironmentSample(texture2d<float> map, sampler filterSampler, float4 
     return atlas.linear ? color.rgb : color.rgb * color.a * 16.0;
 }
 
-float3 NxrEnvironmentIrradiance(texture2d<float> map, sampler filterSampler, float3 normal, float4 environment) {
+float3 NxrEnvironmentIrradiance(texture2d<float> map, sampler filterSampler, float3 normal, float4 environment, float4 rotation) {
     NxrRadianceLayout atlas = NxrRadianceAtlas(map, environment.w < 0.0);
-    float4 address = NxrEnvironmentAddress(normal, environment.yz);
+    float4 address = NxrEnvironmentAddress(normal, rotation);
     return NxrEnvironmentSample(map, filterSampler, address, atlas.lastBand,
                                 atlas.base * exp2(-atlas.lastBand), atlas);
 }
 
 float3 NxrEnvironmentBands(texture2d<float> map, sampler filterSampler, float3 ray, float bandPosition,
-                              float4 environment, NxrRadianceLayout atlas) {
+                              float4 rotation, NxrRadianceLayout atlas) {
     float band = floor(bandPosition);
     float nominal = atlas.base * exp2(-band);
-    float4 address = NxrEnvironmentAddress(ray, environment.yz);
+    float4 address = NxrEnvironmentAddress(ray, rotation);
     float3 sharp = NxrEnvironmentSample(map, filterSampler, address, band, nominal, atlas);
     // At an exact level or on a one-texel environment there is no second contributing tap.
     if (band >= atlas.lastBand || band == bandPosition || atlas.base < 0.0) {
@@ -250,13 +261,13 @@ float3 NxrEnvironmentBands(texture2d<float> map, sampler filterSampler, float3 r
 }
 
 float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness,
-                              float4 environment, NxrRadianceLayout atlas) {
+                              float4 rotation, NxrRadianceLayout atlas) {
     float bandPosition = roughness * (2.0 - roughness) * atlas.lastBand;
-    return NxrEnvironmentBands(map, filterSampler, ray, bandPosition, environment, atlas);
+    return NxrEnvironmentBands(map, filterSampler, ray, bandPosition, rotation, atlas);
 }
 
-float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness, float4 environment) {
-    return NxrEnvironmentRadiance(map, filterSampler, ray, roughness, environment,
+float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness, float4 environment, float4 rotation) {
+    return NxrEnvironmentRadiance(map, filterSampler, ray, roughness, rotation,
                                   NxrRadianceAtlas(map, environment.w < 0.0));
 }
 
@@ -576,10 +587,12 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     }
     float3 indirect = ambientIrradiance * diffuse;
     float cubeBlend = standard ? 0.0 : material[10].z;
+    float4 envRotation = float4(lighting.environment.yz,
+        lighting.environmentBoxMinimum.w, lighting.environmentBoxMaximum.w);
     if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
         float3 irradiance = NxrEnvironmentIrradiance(
-            environmentMap, radianceSampler, normal, lighting.environment);
+            environmentMap, radianceSampler, normal, lighting.environment, envRotation);
         float3 radiance = irradiance;
 #ifdef NXR_RECEIVE_SHADOWS
         if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {
@@ -679,7 +692,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
                     lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 float2 dfgCoat = NXR_DFG(float2(coatRoughness, coatNv));
                 coatRadiance = lighting.environment.x * (0.04 * dfgCoat.x + dfgCoat.y) *
-                    NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, coatRoughness, lighting.environment);
+                    NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, coatRoughness, lighting.environment, envRotation);
             }
         }
 #endif
@@ -818,7 +831,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
             NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, lighting.environment.w < 0.0);
             bool uniformEnvironment = atlas.base < 0.0;
             float4 address = uniformEnvironment ? float4(0.0) :
-                NxrEnvironmentAddress(normal, lighting.environment.yz);
+                NxrEnvironmentAddress(normal, envRotation);
             float3 irradiance = NxrEnvironmentSample(
                 environmentMap, radianceSampler, address, atlas.lastBand, atlas.base * exp2(-atlas.lastBand), atlas);
             // With full roughness the distant reflection uses the same direction and band
@@ -841,7 +854,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
                 skyRay = NxrEnvironmentBoxDirection(skyRay, worldPosition, lighting.environmentBoxOrigin,
                     lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 radiance = NxrEnvironmentRadiance(
-                    environmentMap, radianceSampler, skyRay, roughness, lighting.environment, atlas);
+                    environmentMap, radianceSampler, skyRay, roughness, envRotation, atlas);
             }
 #ifdef NXR_RECEIVE_SHADOWS
             if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {

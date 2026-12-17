@@ -275,7 +275,8 @@ NXR_REFLECTION_ENTRY {
         direction = NxrEnvironmentBoxDirection(direction, origin, environmentBox[0],
             environmentBox[1].xyz, environmentBox[2].xyz);
         fallback = environment.x * NxrEnvironmentRadiance(
-            environmentImage, direction, roughness, environment);
+            environmentImage, direction, roughness, environment,
+            vec4(environment.yz, environmentBox[1].w, environmentBox[2].w));
     }
     vec4 original = texelFetch(sceneImage, native, 0);
     /*

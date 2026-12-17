@@ -338,7 +338,7 @@ async function CaptureScene(profile = false) {
     const reversed = renderer.capabilities?.reversedDepthBuffer && camera.reversedDepth;
     const raster = Number(!!msaa) | (reversed ? 2 : 0);
     const rasterIndex = parts.length;
-    u(0x4152584e, canvas.width, canvas.height, raster, renderer.toneMapping || 0);
+    u(0x4252584e, canvas.width, canvas.height, raster, renderer.toneMapping || 0);
     f(renderer.toneMappingExposure ?? 1);
     rgb(clear);
     u(+!!pattern);
@@ -413,7 +413,16 @@ async function CaptureScene(profile = false) {
      * that source without treating it as scene illumination.
      */
     const resolve = value => window.__nerionRadiance.get(value) ?? value;
-    let materialCube, atmosphere, probe, intensity, liveCube;
+    /*
+     * Preserve the orientation without mutating an author's Euler order.
+     * The packet and Nerion both use intrinsic XYZ angles in radians.
+     */
+    const xyz = angles => {
+        if (!angles) return [0, 0, 0];
+        const rotation = angles.order === "XYZ" ? angles : angles.clone().reorder("XYZ");
+        return [rotation.x, rotation.y, rotation.z];
+    };
+    let materialCube, atmosphere, probe, intensity, liveCube, probeRotation;
     let implicit = false, mixed = false;
     scene.traverseVisible(node => {
         if (node.type === "CubeCamera" && node.renderTarget?.texture && node.children[0]?.isPerspectiveCamera) {
@@ -429,8 +438,11 @@ async function CaptureScene(profile = false) {
                 implicit = true;
                 continue;
             }
-            if (probe && (probe !== map || intensity !== m.envMapIntensity)) mixed = true;
+            const rotation = xyz(m.envMapRotation);
+            if (probe && (probe !== map || intensity !== m.envMapIntensity ||
+                rotation.some((angle, index) => angle !== probeRotation[index]))) mixed = true;
             probe = map;
+            probeRotation = rotation;
             intensity = m.envMapIntensity;
         }
     });
@@ -559,8 +571,10 @@ async function CaptureScene(profile = false) {
     if (scene.background?.isTexture && !background && !flatSky) reasons.add("independent background texture");
     if (roomProbe) reasons.add("reconstructed room prefilter");
     u(encoded ? 5 : roomProbe ? 1 : panorama ? 2 : faces ? 3 : skyModel ? 4 : 0, +!!lighting, +!!(background || skyModel));
-    f((shared ? intensity : scene.environmentIntensity) ?? 1, shared ? 0 : scene.environmentRotation?.y || 0,
-        scene.backgroundIntensity ?? 1, scene.backgroundRotation?.y || 0, scene.backgroundBlurriness || 0);
+    const [lx, ly, lz] = shared ? probeRotation : xyz(scene.environmentRotation);
+    const [sx, sy, sz] = xyz(scene.backgroundRotation);
+    f((shared ? intensity : scene.environmentIntensity) ?? 1, ly,
+        scene.backgroundIntensity ?? 1, sy, scene.backgroundBlurriness || 0, lx, lz, sx, sz);
     if (encoded) {
         u(encoded.length);
         put(encoded);
@@ -1105,7 +1119,7 @@ async function CaptureScene(profile = false) {
                 images?.length === 6 && images.every((face, i) =>
                 face === faces[i] || (face?.src && face.src === faces[i]?.src));
             u(+!!bound, +(m.envMap?.mapping === 302), m.combine ?? 0);
-            f(m.reflectivity ?? 1, m.refractionRatio ?? 0.98);
+            f(m.reflectivity ?? 1, m.refractionRatio ?? 0.98, ...xyz(m.envMapRotation));
             /*
              * A cloned texture may share level zero but own different source
              * mip faces. Estimate the footprint at the sphere center; the

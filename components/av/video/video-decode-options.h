@@ -9,8 +9,8 @@
 #include "../async.h"
 #include "../error.h"
 
+#include <functional>
 #include <memory>
-
 #include <optional>
 #include <string>
 
@@ -52,6 +52,12 @@ struct VideoDecodeOptions {
     FrameOutput output_{FrameOutput::RGBA};  ///< Desired representation for new images.
     std::shared_ptr<const AVBufferRef>
         device_context_;  ///< Optional device retained by UseHardwareDevice.
+    /**
+     * @brief Reader-thread notification for video range waits, including retries.
+     * @details True on entry and false on exit. Cache hits do not notify the observer.
+     * Do not reenter the decoder. Inspect the operation result for success or failure.
+     */
+    std::function<void(bool)> on_network_wait_;
 
     /**
      * @brief Reuse an initialized FFmpeg AVHWDeviceContext owned by the rendering application.

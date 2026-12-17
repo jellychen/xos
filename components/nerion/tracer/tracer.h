@@ -38,6 +38,15 @@ public:
     [[nodiscard]] static TraceBackendSupport CheckBackend(TraceBackend backend);
 
     /**
+     * @brief Check whether OIDN can identify the selected physical device.
+     * @param device Descriptor returned by CheckBackend or GetCapabilities.
+     * @return False when filtering would require a different device or a missing SDK.
+     * @details This does not allocate image storage. Check TraceResult::denoised_
+     *          after rendering because a driver or allocation may still fail.
+     */
+    [[nodiscard]] static bool SupportsDenoise(const TraceDeviceInfo& device);
+
+    /**
      * @brief Query all backend statuses and identify the preferred automatic device.
      * @return Capabilities for the current runtime and build.
      * @see CheckBackend()

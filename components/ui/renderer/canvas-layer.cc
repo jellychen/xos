@@ -89,6 +89,9 @@ const CanvasMetrics& CanvasLayer::GetMetrics() const noexcept {
 void CanvasLayer::Paint(SkCanvas& drawing, const SkRect& bounds) {
     if (!image_ && surface_) {
         image_ = surface_->makeImageSnapshot();
+        if (device_.isValid()) {
+            CanvasLayerBatch::DidUpdate(surface_->recordingContext());
+        }
     }
     if (image_) {
         const auto ratio = metrics_.pixel_ratio_;

@@ -34,7 +34,7 @@ struct TraceReplay {
     unsigned samples_{};
 
     /**
-     * @brief Select traversal explicitly. Host shading remains visible in the per-frame result.
+     * @brief Lock traversal and integration to the selected adapter for every trial.
      */
     TraceBackend backend_{TraceBackend::AUTO};
 
@@ -47,6 +47,21 @@ struct TraceReplay {
      * @brief Suppress indirect bounces in both integrators for a direct-light control.
      */
     bool direct_only_{};
+
+    /**
+     * @brief Require final OIDN filtering with first-hit guides on the selected device.
+     */
+    bool denoise_{};
+
+    /**
+     * @brief Render the GLB lighting suite from its original camera instead of packet input.
+     */
+    bool lighting_{};
+
+    /**
+     * @brief Reuse an existing Cycles input export during repeated device comparisons.
+     */
+    bool skip_export_{};
 
     /**
      * @brief Render a single frozen camera and validate the complete linear framebuffer.

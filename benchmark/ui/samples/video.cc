@@ -12,9 +12,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace XOS::UI {
 namespace {
@@ -86,7 +89,7 @@ bool CheckNativePlayback(
     AV::Acceleration             decoder,
     const std::filesystem::path& snapshot) {
     using namespace std::chrono_literals;
-    const bool requireShared = video.PresentationPolicy() != VideoPresentationPolicy::AUTO;
+    bool requireShared       = video.PresentationPolicy() != VideoPresentationPolicy::AUTO;
     using State              = VideoPlaybackStatus::State;
     using Path               = VideoPlaybackStatus::Presentation;
     std::array<unsigned, static_cast<std::size_t>(Path::GPU_COPY) + 1> paths{};
@@ -131,6 +134,7 @@ bool CheckNativePlayback(
             return false;
         }
         const auto           decoderName = device.empty() ? "software" : device;
+        requireShared |= renderer == RenderMode::GPU && !device.empty();
         if (requireShared && !wait([&] { return playingUpdates >= 24; })) {
             std::cerr << "Insufficient playback updates before seeking.\n";
             return false;
@@ -161,8 +165,47 @@ bool CheckNativePlayback(
             Sample::WriteProof(*host.GetRoot(), 920, 620, 1, snapshot, {}, {}, 0, &host) != 0) {
             return false;
         }
+        // Measure small reverse adjustments separately from distant keyframe jumps.
+        const auto fineStart = Window::Clock::now();
+        for (int step = 1; step <= 5; ++step) {
+            const auto fraction = fractions.back() - step * 0.001f;
+            const auto target =
+                std::chrono::duration_cast<AV::MediaTime>(*video.Status().duration_ * fraction);
+            const auto start = Window::Clock::now();
+            slider.SetValue(fraction);
+            if (!wait([&] {
+                    return submitted && submitted->submitted_ >= start &&
+                           submittedPosition == target && submittedPath != Path::NONE;
+                })) {
+                std::cerr << "Fine reverse seek was not presented.\n";
+                return false;
+            }
+        }
+        const auto fineMs =
+            std::chrono::duration<double, std::milli>(Window::Clock::now() - fineStart).count() / 5;
+        // Exercise rapid forward and reverse motion without waiting for each preview.
+        for (int index = 0; index < 24; ++index) {
+            slider.SetValue(0.08f + 0.07f * (index <= 12 ? index : 24 - index));
+            const auto until = Window::Clock::now() + 8ms;
+            while (Window::Clock::now() < until && app.Pump(2ms)) {
+            }
+        }
+        const auto releaseTarget = std::chrono::duration_cast<AV::MediaTime>(
+            *video.Status().duration_ * slider.GetValue());
+        const auto release      = Window::Clock::now();
         const auto beforeResume = playingUpdates;
         static_cast<void>(slider.EmitEvent("drag-ended", slider.GetValue()));
+        if (!wait([&] {
+                return submitted && submitted->submitted_ >= release &&
+                       submittedPath != Path::NONE && submittedPosition == releaseTarget &&
+                       !video.Status().requested_position_;
+            })) {
+            std::cerr << "Rapid drag did not submit the release position. Expected "
+                      << releaseTarget.count() << ", got " << submittedPosition.count() << '\n';
+            return false;
+        }
+        const auto releaseMs =
+            std::chrono::duration<double, std::milli>(submitted->submitted_ - release).count();
         if (!wait([&] {
                 return video.Status().state_ == State::PLAYING &&
                        (!requireShared || playingUpdates >= beforeResume + 12);
@@ -179,10 +222,11 @@ bool CheckNativePlayback(
         std::cout << decoderName << " decode / " << (renderer == RenderMode::GPU ? "GPU" : "CPU")
                   << " window: median " << (milliseconds[mid - 1] + milliseconds[mid]) / 2
                   << " ms, max " << milliseconds.back() << " ms across " << milliseconds.size()
-                  << " seeks, RGBA " << paths[static_cast<std::size_t>(Path::RGBA)]
-                  << ", YUV uploads " << paths[static_cast<std::size_t>(Path::YUV_UPLOAD)]
-                  << ", shared textures " << paths[static_cast<std::size_t>(Path::SHARED_TEXTURE)]
-                  << ", GPU copies " << paths[static_cast<std::size_t>(Path::GPU_COPY)] << '\n';
+                  << " seeks, reverse mean " << fineMs << " ms, rapid release " << releaseMs
+                  << " ms, RGBA " << paths[static_cast<std::size_t>(Path::RGBA)] << ", YUV uploads "
+                  << paths[static_cast<std::size_t>(Path::YUV_UPLOAD)] << ", shared textures "
+                  << paths[static_cast<std::size_t>(Path::SHARED_TEXTURE)] << ", GPU copies "
+                  << paths[static_cast<std::size_t>(Path::GPU_COPY)] << '\n';
         if (requireShared) {
             std::cout << "Playback before/after seeking: " << playingUpdates
                       << " updates, shared textures "
@@ -207,6 +251,7 @@ int RunVideoDemo(
     RenderMode                   renderer,
     AV::Acceleration             decoder,
     bool                         check,
+    bool                         memory,
     VideoPresentationPolicy      policy,
     const std::filesystem::path& snapshot) {
     const auto app = Application::Create(backend);
@@ -301,7 +346,9 @@ int RunVideoDemo(
         }
         play->SetText(playing ? "Pause" : "Play");
         state->SetText(
-            status.error_ ? ErrorLabel(status.error_->code_) : StateLabel(status.state_));
+            status.error_       ? ErrorLabel(status.error_->code_)
+            : status.buffering_ ? "Buffering"
+                                : StateLabel(status.state_));
         const auto& duration = status.duration_;
         if (!dragging) {
             time->SetText(
@@ -321,13 +368,31 @@ int RunVideoDemo(
 
     video->SetMuted(muted);
     video->SetAutoplay(true);
-    const auto media =
-        source.starts_with("http://") || source.starts_with("https://")
-            ? AV::MediaSource::Url(source)
-            : AV::MediaSource::File(
-                  std::filesystem::path(std::u8string(source.begin(), source.end())));
     video->SetPresentationPolicy(policy);
-    video->Open(media, {.decode_ = {.acceleration_ = decoder}, .loop_ = true});
+    video->SetHardwareAcceleration(decoder);
+    video->SetLooping(true);
+    if (source.starts_with("http://") || source.starts_with("https://")) {
+        video->OpenUrl(source);
+    } else {
+        const auto path = std::filesystem::path(std::u8string(source.begin(), source.end()));
+        if (memory) {
+            std::ifstream        input(path, std::ios::binary | std::ios::ate);
+            const std::streamoff size = input.tellg();
+            if (size <= 0 || !std::in_range<std::size_t>(size) ||
+                !std::in_range<std::streamsize>(size)) {
+                std::cerr << "Cannot determine the size of this clip.\n";
+                return 1;
+            }
+            std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+            if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size)) {
+                std::cerr << "Cannot load this clip into memory.\n";
+                return 1;
+            }
+            video->OpenMemory(std::move(bytes));
+        } else {
+            video->OpenFile(path);
+        }
+    }
     if (check) {
         const auto success = CheckNativePlayback(
             *app, *window, *host, *video, *position, renderer, decoder, snapshot);
@@ -347,6 +412,7 @@ int main(int argc, char** argv) {
     auto                  renderer = RenderMode::GPU;
     auto                  decoder  = XOS::AV::Acceleration::AUTO;
     bool                  check    = false;
+    bool                  memory   = false;
     auto                  policy   = VideoPresentationPolicy::AUTO;
     std::string_view      source;
     std::filesystem::path snapshot;
@@ -362,6 +428,8 @@ int main(int argc, char** argv) {
             decoder = XOS::AV::Acceleration::SOFTWARE;
         } else if (arg == "--hardware") {
             decoder = XOS::AV::Acceleration::REQUIRED;
+        } else if (arg == "--memory") {
+            memory = true;
         } else if (arg == "--check") {
             check = true;
         } else if (arg == "--require-shared" || arg == "--require-direct") {
@@ -381,7 +449,7 @@ int main(int argc, char** argv) {
     if (source.empty()) {
         std::cerr
             << "Usage: ui_video_demo [--x11|--wayland] [--cpu] [--software|--hardware] [--check] "
-               "[--require-shared|--require-direct] [--snapshot PATH] <file-or-url>\n";
+               "[--memory] [--require-shared|--require-direct] [--snapshot PATH] <file-or-url>\n";
         return 1;
     }
     if (policy != VideoPresentationPolicy::AUTO) {
@@ -391,5 +459,5 @@ int main(int argc, char** argv) {
         }
         decoder = XOS::AV::Acceleration::REQUIRED;
     }
-    return RunVideoDemo(source, backend, renderer, decoder, check, policy, snapshot);
+    return RunVideoDemo(source, backend, renderer, decoder, check, memory, policy, snapshot);
 }

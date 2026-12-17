@@ -35,7 +35,7 @@ float DiffusePhase(uint2 cell) {
 // Track one ray in projected space, where device depth is linear along the segment.
 float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUniforms& view,
     texture2d<float> color, depth2d<float> depth, texture2d<float> surface,
-    texture2d<float> diffuse, float2 extent) {
+    texture2d<float> diffuse, float2 extent, thread float& missing) {
     constexpr sampler point(address::clamp_to_edge, filter::nearest);
     const float4 delta = view.worldToClip * float4(direction, 0.0);
     const bool orthographic = view.projection.x > 0.0;
@@ -127,6 +127,15 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
         inFront = p.z < stored;
         previous = t;
     }
+    /*
+     * Only a miss truncated by the viewport lacks information. Convert
+     * the projected fraction back to travel in world units. Full-length
+     * misses and known blockers still contribute their full sample weight.
+     */
+    if (relay && end < 1.0) {
+        const float observed = distance * end * start.w / mix(finish.w, start.w, end);
+        missing += 1.0 - smoothstep(0.0, view.trace.z, observed);
+    }
     return float3(0.0);
 }
 
@@ -157,14 +166,23 @@ fragment float4 IndirectLightGatherFragment(Varying in [[stage_in]],
     constexpr uint rays = 6;
     const float phase = DiffusePhase(cell) + view.projection.y;
     float3 incoming(0.0);
+    float missing = 0.0;
     for (uint ray = 0; ray < rays; ++ray) {
         const float r2 = (float(ray) + 0.5) / float(rays);
         const float angle = (float(ray) * 0.61803399 + phase) * 6.28318531;
         const float3 direction = (tangent * cos(angle) + bitangent * sin(angle)) * sqrt(r2)
             + normal * sqrt(1.0 - r2);
-        incoming += IndirectTrace(start, direction, view, color, depth, surface, diffuse, float2(extent));
+        incoming += IndirectTrace(start, direction, view, color, depth, surface, diffuse, float2(extent), missing);
     }
-    return float4(incoming / float(rays) + EmissiveIrradiance(position, normal, view.trace.z, emitters),
+    /*
+     * In rooms without ambient fill, estimate half of the missing solid
+     * angle from the visible strata. Bound the gain at two and fade it
+     * near the viewport edge where the surviving directions are biased.
+     * World emitters are integrated separately and never renormalized.
+     */
+    const float2 margin = min(uv, 1.0 - uv);
+    const float support = 0.5 * smoothstep(0.0, 0.125, min(margin.x, margin.y));
+    return float4(incoming / (float(rays) - support * missing) + EmissiveIrradiance(position, normal, view.trace.z, emitters),
         1.0);
 }
 

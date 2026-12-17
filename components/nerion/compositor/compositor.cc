@@ -1487,7 +1487,8 @@ void Compositor::Visit(
                                       screen_reflections_supported_) &&
                                      scene->GetScene().IsHighQualityRenderingEnabled(),
                                  .geometry_generation_ = Geometry::EditGeneration(),
-                                 .override_material_       = scene->GetScene().override_material_
+                                 .override_material_   = scene->GetScene().override_material_,
+                                 .environment_         = EnvironmentState::Capture(scene->GetScene(), true)
             };
         }
         const bool masksReady =
@@ -1710,7 +1711,7 @@ std::optional<Draw> Compositor::PrepareEnvironmentBackground(const Scene& scene)
     material.fog_        = false;
     material.unlit_.environment_.env_map_ =
         environment->Background(maximum_texture_extent_, blur > 0.0f);
-    material.unlit_.environment_.env_map_rotation_.y_ = scene.background_rotation_;
+    material.unlit_.environment_.env_map_rotation_ = scene.BackgroundRotation();
     const bool detailed = environment->detailed_background_binding_ &&
                           material.unlit_.environment_.env_map_ == environment->detailed_background_binding_;
     return Draw{

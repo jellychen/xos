@@ -324,6 +324,18 @@ void TestPreview(const std::filesystem::path& source) {
     Require(
         scrubbed->timestamp_ == 1300ms && player->GetState() == VideoPlayer::State::SCRUBBING,
         "Scrub did not decode the requested frame");
+    Require(Take(player->ScrubTo(1150ms))->timestamp_ == 1100ms, "Reverse preview skipped a frame");
+    Require(Take(player->RefreshFrame())->timestamp_ == 1100ms, "Refresh changed the preview");
+    Take(player->EndScrub(1150ms));
+    Require(
+        Take(player->StepForward()) && player->Position() == 1200ms,
+        "Frame step jumped past retained pictures");
+    Require(
+        Take(player->StepForward()) && player->Position() == 1300ms,
+        "Frame step did not return to the decoder cursor");
+    Require(
+        Take(player->StepForward()) && player->Position() == 1400ms,
+        "Frame step lost the lookahead after a reverse preview");
     Require(Take(player->ScrubTo(550ms))->timestamp_ == 500ms, "Backward scrub was inaccurate");
     Take(player->EndScrub(650ms));
     Require(
@@ -841,7 +853,23 @@ void TestIndexedScrubbing(const std::filesystem::path& source) {
     }
     Require(!times.empty() && reader->Info().duration_, "Expected a finite video fixture");
     auto player = Take(VideoPlayer::Open(source, {.decode_ = options, .sound_ = false}));
-    for (const float fraction : {0.15f, 0.21f, 0.83f, 0.76f, 0.28f, 0.59f, 0.71f, 0.46f}) {
+    for (const float fraction :
+         {0.15f,
+          0.21f,
+          0.83f,
+          0.76f,
+          0.28f,
+          0.59f,
+          0.71f,
+          0.46f,
+          0.459f,
+          0.458f,
+          0.456f,
+          0.457f,
+          0.46f,
+          0.47f,
+          0.999f,
+          0.996f}) {
         const auto time =
             std::chrono::duration_cast<MediaTime>(*reader->Info().duration_ * fraction);
         const auto upper    = std::upper_bound(times.begin(), times.end(), time);
@@ -849,7 +877,7 @@ void TestIndexedScrubbing(const std::filesystem::path& source) {
         const auto expected = upper == times.begin() ? std::nullopt : std::optional(*(upper - 1));
         const auto observed = frame ? std::optional(frame->timestamp_) : std::nullopt;
         if (observed != expected) {
-            std::cerr << "At " << time.count() << " us, expected "
+            std::cerr << "At position " << time.count() << " us, expected "
                       << expected.value_or(MediaTime(-1)).count() << ", got "
                       << observed.value_or(MediaTime(-1)).count() << '\n';
             throw std::runtime_error("Scrub did not match linear playback");

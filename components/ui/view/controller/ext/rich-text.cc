@@ -541,7 +541,8 @@ SkSize RichText::MeasureContentForWidth(std::optional<float> width) const {
         return SkSize::Make(0, 0);
     }
     // Finite intrinsic probe keeps right and center alignment well-defined in Skia.
-    return EnsureLayout(std::max(1.f, width.value_or(static_cast<float>(INT_MAX))));
+    const auto natural = EnsureLayout(std::max(1.f, width.value_or(static_cast<float>(INT_MAX))));
+    return SkSize::Make(std::ceil(natural.width()), natural.height());
 }
 
 /**
@@ -551,7 +552,7 @@ SkSize RichText::MeasureContentForWidth(std::optional<float> width) const {
  */
 void RichText::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     static_cast<void>(bounds);
-    const auto content = GetContentBounds();
+    const auto content = GetLayoutContentBounds();
     if (content.isEmpty() || text_.empty()) {
         return;
     }
@@ -751,7 +752,7 @@ Detail::RichTextLayoutRequest RichText::GetLayoutRequest() const {
     style.setTextDirection(
         GetWritingDirection() == YGDirectionRTL ? TextDirection::kRtl : TextDirection::kLtr);
     style.setTextAlign(alignment_);
-    return {GetContentBounds().width(), std::move(style)};
+    return {GetLayoutContentBounds().width(), std::move(style)};
 }
 
 /**
@@ -768,7 +769,7 @@ void RichText::ResetLayout() noexcept {
  * @return A selectable UTF-16 offset.
  */
 std::size_t RichText::HitIndex(SkPoint position) const {
-    const auto content = GetContentBounds();
+    const auto content = GetLayoutContentBounds();
     static_cast<void>(EnsureLayout(std::max(1.f, content.width())));
     const auto [offset, forward] = layout_.HitIndex(
         SkPoint::Make(position.x() - content.left(), position.y() - content.top()));
@@ -781,7 +782,7 @@ std::size_t RichText::HitIndex(SkPoint position) const {
  * @return Borrowed destination or an empty view.
  */
 std::string_view RichText::HitLink(SkPoint position) const noexcept {
-    const auto content = GetContentBounds();
+    const auto content = GetLayoutContentBounds();
     if (!content.contains(position.x(), position.y())) {
         return {};
     }

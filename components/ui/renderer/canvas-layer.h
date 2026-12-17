@@ -14,6 +14,41 @@
 namespace XOS::UI::Detail {
 
 /**
+ * @brief Limit pending GPU layer writes within a single scene paint.
+ * @details A nested window paint owns its own counter, even on the same thread.
+ */
+class CanvasLayerBatch final {
+public:
+    explicit CanvasLayerBatch(GrRecordingContext* context) noexcept
+        : context_(GrAsDirectContext(context)), previous_(current_) {
+        current_ = this;
+    }
+
+    ~CanvasLayerBatch() { current_ = previous_; }
+
+    CanvasLayerBatch(const CanvasLayerBatch&) = delete;
+    CanvasLayerBatch& operator=(const CanvasLayerBatch&) = delete;
+
+    /** @brief Finish a bounded set of dependent draws without waiting for the GPU. */
+    static void DidUpdate(GrRecordingContext* context) {
+        // Ganesh sorts live resource intervals when it flushes. Recording tens of
+        // thousands of independently retained layers at once makes that sort quadratic.
+        constexpr unsigned kMaxUpdates = 1024;
+        auto* batch = current_;
+        if (context && batch && batch->context_ == context && ++batch->updates_ == kMaxUpdates) {
+            batch->updates_ = 0;
+            batch->context_->flush();
+        }
+    }
+
+private:
+    GrDirectContext*  context_;
+    CanvasLayerBatch* previous_;
+    unsigned          updates_ = 0;
+    inline static thread_local CanvasLayerBatch* current_ = nullptr;
+};
+
+/**
  * @brief Owns an offscreen surface and its immutable compositing snapshot.
  */
 class CanvasLayer final {

@@ -139,12 +139,15 @@ bool CheckAppKitWebView(Application& app) {
         RESTORE,
         POLICY,
         RESIZE,
+        MODAL,
+        UNBLOCK,
         HIDE,
         SHOW,
         DETACH,
         REATTACH,
         DONE
     };
+    std::shared_ptr<Window> dialog;
     auto       phase    = Phase::LOAD;
     WKWebView* native   = nil;
     const auto deadline = Window::Clock::now() + 8s;
@@ -216,10 +219,36 @@ bool CheckAppKitWebView(Application& app) {
             break;
         case Phase::RESIZE:
             if (FindBrowser(frame.contentView) == native && native.frame.size.width == 174) {
+                dialog = app.OpenWindow({.title_ = "WebView modal", .width_ = 180, .height_ = 100,
+                                         .modal_ = true, .owner_ = window});
+                if (!dialog) {
+                    window->Close();
+                    return;
+                }
+                skiaPainted = false;
+                window->RequestFrame();
+                phase = Phase::MODAL;
+            }
+            break;
+        case Phase::MODAL: {
+            NSView* clip = native.superview;
+            const auto center = NSMakePoint(NSMidX(clip.frame), NSMidY(clip.frame));
+            if (skiaPainted && window->IsInputBlocked() && clip && !clip.hidden &&
+                ![clip hitTest:center]) {
+                dialog->Close();
+                phase = Phase::UNBLOCK;
+            }
+            break;
+        }
+        case Phase::UNBLOCK: {
+            NSView* clip = native.superview;
+            const auto center = NSMakePoint(NSMidX(clip.frame), NSMidY(clip.frame));
+            if (!window->IsInputBlocked() && !clip.hidden && [clip hitTest:center]) {
                 browser->SetVisible(false);
                 phase = Phase::HIDE;
             }
             break;
+        }
         case Phase::HIDE:
             if (native.superview.hidden) {
                 browser->SetVisible(true);

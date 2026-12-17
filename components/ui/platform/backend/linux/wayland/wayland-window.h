@@ -446,6 +446,9 @@ private:
      */
     wl_egl_window* egl_window_ = nullptr;
 
+    /** @brief Physical extent last requested from the Wayland EGL bridge. */
+    SkISize egl_size_ = SkISize::MakeEmpty();
+
 #if defined(NXR_UI_VULKAN)
     /**
      * @brief Vulkan renderer presenting native buffers to this Wayland surface.
@@ -528,6 +531,9 @@ private:
      */
     bool maximized_ = false;
 
+    /** @brief Suppress client resize handles in maximized and fullscreen windows. */
+    bool constrained_ = false;
+
     /**
      * @brief Outstanding one-shot frame callback.
      */
@@ -566,6 +572,10 @@ private:
          * @brief True when a maximized or fullscreen state controls the geometry.
          */
         bool constrained_ = false;
+
+        /** @brief Maximized and activated states belonging to this configuration. */
+        bool maximized_ = false;
+        bool activated_ = false;
     };
 
     /**
@@ -617,6 +627,9 @@ private:
      * @brief True when the compositor provides native window decorations.
      */
     bool server_decorations_ = false;
+
+    /** @brief Decoration mode awaiting the matching xdg_surface.configure. */
+    std::optional<bool> pending_server_decorations_;
 
     /**
      * @brief True when a decorated toplevel can fall back to client-side chrome.

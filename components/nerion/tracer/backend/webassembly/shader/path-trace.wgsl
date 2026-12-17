@@ -2802,7 +2802,7 @@ fn PathAtlasBandu1u1vf2i1i1b1_(atlas_1: ptr<function, u32>, face_1: ptr<function
     return mix(mix(_e226, _e231, vec3(_e233)), mix(_e240, _e245, vec3(_e247)), vec3(_e251));
 }
 
-fn PathRadianceu1vf4vf3f1_(atlas_2: ptr<function, u32>, metadata: ptr<function, vec4<f32>>, direction_4: ptr<function, vec3<f32>>, blur: ptr<function, f32>) -> vec3<f32> {
+fn PathRadiance(tilt: vec2<f32>, atlas_2: ptr<function, u32>, metadata: ptr<function, vec4<f32>>, direction_4: ptr<function, vec3<f32>>, blur: ptr<function, f32>) -> vec3<f32> {
     var rgbm_2: bool;
     var base_4: i32;
     var param_194: u32;
@@ -2852,16 +2852,13 @@ fn PathRadianceu1vf4vf3f1_(atlas_2: ptr<function, u32>, metadata: ptr<function, 
         let _e184 = (*metadata)[2u];
         return (_e182 * _e184);
     }
-    let _e187 = (*metadata)[0u];
-    let _e189 = (*direction_4)[0u];
-    let _e192 = (*metadata)[1u];
-    let _e194 = (*direction_4)[2u];
-    let _e198 = (*direction_4)[1u];
-    let _e200 = (*metadata)[0u];
-    let _e202 = (*direction_4)[2u];
-    let _e205 = (*metadata)[1u];
-    let _e207 = (*direction_4)[0u];
-    ray_1 = vec3<f32>(((_e187 * _e189) + (_e192 * _e194)), _e198, ((_e200 * _e202) - (_e205 * _e207)));
+    /*
+     * Rotate directions before choosing the cube face, including the two
+     * tilt components stored in the unused quadratic probe channels.
+     */
+    let lookupAxis = vec3<f32>(tilt.x, (*metadata).y, tilt.y);
+    let turn = 2.0f * cross(lookupAxis, *direction_4);
+    ray_1 = *direction_4 + (*metadata).x * turn + cross(lookupAxis, turn);
     let _e211 = ray_1;
     absolute = abs(_e211);
     let _e214 = absolute[0u];
@@ -3648,7 +3645,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                         param_227 = _e390.xyz;
                         let _e394 = (*view_8).up[3u];
                         param_228 = _e394;
-                        let _e395 = PathRadianceu1vf4vf3f1_((&param_225), (&param_226), (&param_227), (&param_228));
+                        let _e395 = PathRadiance(vec2<f32>((*view_8).curvature[2].w, (*view_8).curvature[3].w), (&param_225), (&param_226), (&param_227), (&param_228));
                         return vec4<f32>(_e395.x, _e395.y, _e395.z, 1f);
                     }
                     let _e401 = (*view_8).background;
@@ -3690,7 +3687,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     let _e441 = (*ray_5).direction;
                     param_237 = _e441.xyz;
                     param_238 = 0f;
-                    let _e443 = PathRadianceu1vf4vf3f1_((&param_235), (&param_236), (&param_237), (&param_238));
+                    let _e443 = PathRadiance(vec2<f32>((*view_8).curvature[0].w, (*view_8).curvature[1].w), (&param_235), (&param_236), (&param_237), (&param_238));
                     let _e445 = weight_1;
                     let _e447 = radiance;
                     radiance = (_e447 + (((_e431 * _e436) * _e443) * _e445));
@@ -4197,7 +4194,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                             let _e941 = direction_7;
                             param_304 = _e941;
                             param_305 = 0f;
-                            let _e942 = PathRadianceu1vf4vf3f1_((&param_302), (&param_303), (&param_304), (&param_305));
+                            let _e942 = PathRadiance(vec2<f32>((*view_8).curvature[0].w, (*view_8).curvature[1].w), (&param_302), (&param_303), (&param_304), (&param_305));
                             let _e944 = weight_4;
                             let _e945 = lightChoices;
                             let _e948 = pdf_6;

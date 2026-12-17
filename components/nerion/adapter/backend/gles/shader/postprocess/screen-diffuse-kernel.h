@@ -88,7 +88,7 @@ ivec2 ProjectedPixel(vec2 uv, ivec2 extent) {
     return clamp(ivec2(uv * vec2(extent)), ivec2(0, 0), extent - 1);
 }
 
-vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent) {
+vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent, inout float missing) {
     vec4 delta = NXR_GI_XFORM(worldToClip, vec4(direction, 0.0));
     float distance = TraceLength(start, delta);
     if (distance <= 0.0) {
@@ -181,6 +181,15 @@ vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent) {
         inFront = p.z < stored;
         previous = t;
     }
+    /*
+     * Only a miss truncated by the viewport lacks information. Convert
+     * the projected fraction back to travel in world units. Full-length
+     * misses and known blockers still contribute their full sample weight.
+     */
+    if (relay && end < 1.0) {
+        float observed = distance * end * start.w / mix(finish.w, start.w, end);
+        missing += 1.0 - smoothstep(0.0, trace.z, observed);
+    }
     return vec3(0.0, 0.0, 0.0);
 }
 
@@ -209,15 +218,24 @@ NXR_GI_ENTRY {
     const int rays = 6;
     float phase = Phase(uvec2(cell)) + resolve.w;
     vec3 incoming = vec3(0.0, 0.0, 0.0);
+    float missing = 0.0;
     NXR_GI_LOOP
     for (int ray = 0; ray < rays; ++ray) {
         float r2 = (float(ray) + 0.5) / float(rays);
         float angle = (float(ray) * 0.61803399 + phase) * 6.28318531;
         vec3 direction = (tangent * cos(angle) + bitangent * sin(angle)) * sqrt(r2) +
             normal * sqrt(1.0 - r2);
-        incoming += TraceBounce(start, direction, extent);
+        incoming += TraceBounce(start, direction, extent, missing);
     }
-    NXR_GI_RETURN(vec4(incoming / float(rays) + EmissiveIrradiance(position, normal, trace.z), 1.0));
+    /*
+     * In rooms without ambient fill, estimate half of the missing solid
+     * angle from the visible strata. Bound the gain at two and fade it
+     * near the viewport edge where the surviving directions are biased.
+     * World emitters are integrated separately and never renormalized.
+     */
+    vec2 margin = min(uv, 1.0 - uv);
+    float support = 0.5 * smoothstep(0.0, 0.125, min(margin.x, margin.y));
+    NXR_GI_RETURN(vec4(incoming / (float(rays) - support * missing) + EmissiveIrradiance(position, normal, trace.z), 1.0));
 }
 #endif
 

@@ -15,12 +15,12 @@ namespace XOS::Nerion {
 namespace {
 
 /**
- * @brief Extend diffuse transport to six world units and refine relays before the final bounce.
+ * @brief Extend diffuse transport to ten world units and refine relays before the final bounce.
  * @details The same bounded number of rays can then reach emitters beyond a near contact,
  * including light reflected onto the foreground of a room.
  */
 constexpr auto kHighQualityIndirect = ScreenSpaceIndirectLightOptions{
-    .max_distance_                 = 6.0f,
+    .max_distance_                 = 10.0f,
     .history_weight_               = 0.85f,
     .half_resolution_sample_limit_ = 512u * 512u,
     .world_diffuse_bounces_        = 2,

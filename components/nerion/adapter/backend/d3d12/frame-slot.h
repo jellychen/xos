@@ -25,6 +25,20 @@ struct FrameSlot {
     ComPtr<ID3D12GraphicsCommandList> list_;
 
     /**
+     * @brief Record first-use copies independently so they precede all drawing in the submission.
+     * @details Both lists share one fence. Cached frames leave this allocator and list idle.
+     */
+    ComPtr<ID3D12CommandAllocator>    upload_allocator_;
+    ComPtr<ID3D12GraphicsCommandList> upload_list_;
+    bool                              uploading_{};
+
+    /**
+     * @brief Borrow the stream's optional timing heap to include cold uploads in frame duration.
+     */
+    ID3D12QueryHeap* upload_timestamps_{};
+    UINT             upload_query_{};
+
+    /**
      * @brief Shader-visible heap, cached handle bases and entry capacity for this slot.
      * @details The bases change together with the heap, after its previous submission retires.
      */
@@ -63,6 +77,19 @@ struct FrameSlot {
      */
     std::vector<UploadPage> uploads_;
     std::size_t             upload_page_{};
+
+    /**
+     * @brief Start the graphics recording on this retired slot.
+     * @param device Direct queue's device.
+     */
+    void Begin(ID3D12Device* device);
+
+    /**
+     * @brief Lazily open the list for new resources without dependencies on this frame's draws.
+     * @param device Direct queue's device.
+     * @return Recording for immutable copies and their transitions to read-only use.
+     */
+    ID3D12GraphicsCommandList* AssetUploads(ID3D12Device* device);
 
     /**
      * @brief Allocate bytes of aligned staging storage for this command list.

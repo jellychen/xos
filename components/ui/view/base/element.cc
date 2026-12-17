@@ -27,6 +27,28 @@ namespace {
  */
 constexpr char kClick[] = "click";
 
+/** @brief Keep Yoga coordinates unrounded until we know the destination pixel grid. */
+YGConfigConstRef LayoutConfig() {
+    static const auto config = [] {
+        std::unique_ptr<YGConfig, decltype(&YGConfigFree)> result(YGConfigNew(), YGConfigFree);
+        YGConfigSetPointScaleFactor(result.get(), 0);
+        return result;
+    }();
+    return config.get();
+}
+
+/** @brief Apply the same resolved padding and borders to layout and paint rectangles. */
+SkRect ContentBounds(YGNodeConstRef node, SkSize size) {
+    const auto inset = [node](YGEdge edge) {
+        return YGNodeLayoutGetPadding(node, edge) + YGNodeLayoutGetBorder(node, edge);
+    };
+    return SkRect::MakeLTRB(
+        inset(YGEdgeLeft),
+        inset(YGEdgeTop),
+        size.width() - inset(YGEdgeRight),
+        size.height() - inset(YGEdgeBottom));
+}
+
 /**
  * @brief Clamp an intrinsic content dimension to the measure mode given by Yoga.
  * @param natural Unconstrained size in logical pixels.
@@ -64,7 +86,9 @@ Element::Element(bool measure) : Element(measure, true) {
  * @param automaticFrame True when OnFrame is required even without a property animation.
  */
 Element::Element(bool measure, bool automaticFrame)
-    : node_(YGNodeNew()), automatic_frame_(automaticFrame), frame_sources_(automaticFrame ? 1 : 0) {
+    : node_(YGNodeNewWithConfig(LayoutConfig())),
+      automatic_frame_(automaticFrame),
+      frame_sources_(automaticFrame ? 1 : 0) {
     // The node stores a borrowed pointer for its static measurement callback.
     if (measure) {
         YGNodeSetContext(node_, this);
@@ -142,7 +166,7 @@ void Element::Layout(SkSize available, YGDirection direction) {
     constexpr int kMaxPasses = 2;
     for (int pass = 0; pass < kMaxPasses; ++pass) {
         YGNodeCalculateLayout(node_, available.width(), available.height(), direction);
-        UpdateBounds();
+        UpdateBounds(GetLayoutScale(), {0, 0});
         if (!YGNodeIsDirty(node_)) {
             break;
         }
@@ -162,14 +186,15 @@ SkRect Element::GetBounds() const noexcept {
  * @return Logical content bounds excluding padding and Yoga borders.
  */
 SkRect Element::GetContentBounds() const noexcept {
-    const auto inset = [this](YGEdge edge) {
-        return YGNodeLayoutGetPadding(node_, edge) + YGNodeLayoutGetBorder(node_, edge);
-    };
-    return SkRect::MakeLTRB(
-        inset(YGEdgeLeft),
-        inset(YGEdgeTop),
-        bounds_.width() - inset(YGEdgeRight),
-        bounds_.height() - inset(YGEdgeBottom));
+    return ContentBounds(node_, {bounds_.width(), bounds_.height()});
+}
+
+/** @brief A translated box can gain or lose a raster pixel without changing its line breaks. */
+SkRect Element::GetLayoutContentBounds() const noexcept {
+    if (bounds_.isEmpty()) {
+        return SkRect::MakeEmpty();
+    }
+    return ContentBounds(node_, {YGNodeLayoutGetWidth(node_), YGNodeLayoutGetHeight(node_)});
 }
 
 /**
@@ -546,6 +571,21 @@ WindowAppearance Element::GetWindowAppearance() const noexcept {
     return root->host_ ? root->host_->window_->GetAppearance() : WindowAppearance{};
 }
 
+/** @brief Retire cached grid alignment when a root changes scenes. */
+void Element::SetHost(ElementHost* host) noexcept {
+    host_ = host;
+    available_.reset();
+}
+
+/** @brief Read the scale captured at frame start, including during a live resize. */
+SkSize Element::GetLayoutScale() const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ ? root->host_->layout_scale_ : SkSize::Make(1, 1);
+}
+
 /**
  * @brief Supply device geometry for callers preparing rendering outside a paint callback.
  * @return Local transform scaled to the host window's current physical pixels.
@@ -556,9 +596,9 @@ SkMatrix Element::GetLocalToDeviceTransform() const noexcept {
         root = root->parent_;
     }
     if (const auto* host = root->host_) {
-        const auto scale = host->window_->GetMetrics().scale_;
+        const auto metrics = host->window_->GetMetrics();
         auto transform = host->GetTransformToWindow(*this, false).value_or(GetTransform());
-        transform.postScale(scale, scale);
+        transform.postScale(metrics.GetPixelScaleX(), metrics.GetPixelScaleY());
         return transform;
     }
     return GetTransform();
@@ -913,13 +953,24 @@ void Element::ClearLayoutBounds() noexcept {
  * @brief Copy Yoga rectangles and refresh cached content when local geometry changes.
  * @return True if the subtree's geometry changed in its parent's coordinates.
  */
-bool Element::UpdateBounds() {
+bool Element::UpdateBounds(SkSize scale, SkPoint remainder) {
     const auto previous = bounds_;
-    bounds_             = SkRect::MakeXYWH(
-        YGNodeLayoutGetLeft(node_),
-        YGNodeLayoutGetTop(node_),
-        YGNodeLayoutGetWidth(node_),
-        YGNodeLayoutGetHeight(node_));
+    // Round shared edges in window pixels. Passing the residual down the tree is
+    // equivalent to snapping absolute origins and subtracting the snapped parent.
+    // A parent's fractional motion can then cancel a child's opposite inset exactly.
+    const auto snap = [](double pixels) {
+        // Match Yoga's tolerance for values that are effectively half a pixel.
+        constexpr double kTolerance = 1e-4;
+        return std::floor(pixels + 0.5 + kTolerance);
+    };
+    const double x = remainder.x() + double(YGNodeLayoutGetLeft(node_)) * scale.width();
+    const double y = remainder.y() + double(YGNodeLayoutGetTop(node_)) * scale.height();
+    const auto left   = snap(x);
+    const auto top    = snap(y);
+    const auto right  = snap(x + double(YGNodeLayoutGetWidth(node_)) * scale.width());
+    const auto bottom = snap(y + double(YGNodeLayoutGetHeight(node_)) * scale.height());
+    bounds_ = SkRect::MakeLTRB(
+        left / scale.width(), top / scale.height(), right / scale.width(), bottom / scale.height());
     const bool moved = bounds_ != previous;
     if (moved) {
         InvalidateParentSpatialIndex();
@@ -930,9 +981,10 @@ bool Element::UpdateBounds() {
     }
     bool changed = resized;
     if (const auto children = ReadLayoutChildren()) {
+        const auto next = SkPoint::Make(x - left, y - top);
         for (const auto& child : *children) {
             if (child->parent_ == this) {
-                changed = child->UpdateBounds() || changed;
+                changed = child->UpdateBounds(scale, next) || changed;
             }
         }
     }

@@ -36,12 +36,12 @@ struct DrawableProbe {
     /**
      * @brief Whether the next drawable request for the test layer should return nil.
      */
-    bool miss_ = false;
+    std::atomic<bool> miss_{true};
 
     /**
      * @brief Whether the fixture supplied the one-shot drawable miss.
      */
-    bool missed_ = false;
+    std::atomic<bool> missed_{false};
 
     /**
      * @brief Completion marker retained by the Metal presentation callback.
@@ -50,9 +50,9 @@ struct DrawableProbe {
 };
 
 /**
- * @brief Borrowed fixture accessed on the AppKit thread only.
+ * @brief A pool worker can finish nextDrawable after the main thread has timed out.
  */
-thread_local DrawableProbe* probe;
+std::shared_ptr<DrawableProbe> activeProbe;
 
 /**
  * @brief Saved implementation restored before the fixture releases its view.
@@ -66,8 +66,8 @@ IMP nextDrawable;
  * @return Native drawable, or nil for the injected miss.
  */
 id<CAMetalDrawable> ObserveNextDrawable(CAMetalLayer* layer, SEL selector) {
-    if (probe && layer == probe->layer_ && probe->miss_) {
-        probe->miss_   = false;
+    const auto probe = std::atomic_load(&activeProbe);
+    if (probe && layer == probe->layer_ && probe->miss_.exchange(false)) {
         probe->missed_ = true;
         return nil;
     }
@@ -162,17 +162,18 @@ bool CheckAppKitMetalRecovery(Application& app) {
         window->SetVSyncEnabled(false);
         const bool started = pumpUntil([&] { return gpuFrames != 0 && native.alphaValue == 1; });
 
-        DrawableProbe state{.layer_ = metal, .miss_ = true};
+        const auto state = std::make_shared<DrawableProbe>();
+        state->layer_ = metal;
         const auto    method = class_getInstanceMethod(metal.class, @selector(nextDrawable));
         nextDrawable         = method_getImplementation(method);
-        probe                = &state;
+        std::atomic_store(&activeProbe, state);
         method_setImplementation(method, reinterpret_cast<IMP>(ObserveNextDrawable));
         window->RequestFrame();
         const bool recovered = started && pumpUntil([&] {
-                                   return state.missed_ && pacedGpu && state.presented_->load();
+                                   return state->missed_ && pacedGpu && state->presented_->load();
                                });
         method_setImplementation(method, nextDrawable);
-        probe = nullptr;
+        std::atomic_store(&activeProbe, std::shared_ptr<DrawableProbe>{});
 
         // Removing the layer's native device has the same recovery requirement as device loss.
         metal.device                 = nil;
@@ -193,8 +194,8 @@ bool CheckAppKitMetalRecovery(Application& app) {
         window->Close();
         if (!recovered || !resumed || !preserved) {
             std::cerr << "Metal recovery: initially visible=" << started
-                      << " missed=" << state.missed_ << " paced=" << pacedGpu
-                      << " presented=" << state.presented_->load() << " raster=" << drewRaster
+                      << " missed=" << state->missed_ << " paced=" << pacedGpu
+                      << " presented=" << state->presented_->load() << " raster=" << drewRaster
                       << " native CPU=" << resumed << " view preserved=" << preserved << '\n';
         }
         return recovered && resumed && preserved && gpuFrames == gpuBeforeFallback && noReadback;

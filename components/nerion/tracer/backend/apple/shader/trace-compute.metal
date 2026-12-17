@@ -6,7 +6,21 @@ struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
 struct TracePrimitive { float4 a; float4 b; float4 c; };
 struct TraceNode { float4 low; float4 high; };
 
-bool IntersectsBounds(TraceNode node, TraceRay ray, float3 inverse, float limit) {
+/**
+ * @brief Test the three slabs without per-axis control flow for ordinary rays.
+ * @details Parallel directions and reciprocal overflow still need the scalar
+ *          interval test to preserve hits on an exact bounding plane.
+ */
+bool IntersectsBounds(TraceNode node, TraceRay ray, float3 inverse, float limit, bool regular) {
+    if (regular) {
+        const float3 a = (node.low.xyz - ray.origin.xyz) * inverse;
+        const float3 b = (node.high.xyz - ray.origin.xyz) * inverse;
+        const float3 entry = min(a, b);
+        const float3 exit = max(a, b);
+        return max(max(entry.x, entry.y), max(entry.z, ray.origin.w)) <=
+               min(min(exit.x, exit.y), min(exit.z, limit));
+    }
+
     float nearDistance = ray.origin.w;
     float farDistance = limit;
     for (int axis = 0; axis < 3; ++axis) {
@@ -35,10 +49,11 @@ TraceHit QueryClosest(TraceRay ray, uint size, const device TraceNode* nodes, co
     hit.u = 0.0;
     hit.v = 0.0;
     hit.primitiveIndex = 0xffffffffu;
-    float3 inverse = 1.0 / ray.direction.xyz;
+    const float3 inverse = 1.0 / ray.direction.xyz;
+    const bool regular = all(isfinite(inverse));
     for (uint index = 0; index < size;) {
         TraceNode node = nodes[index];
-        if (!IntersectsBounds(node, ray, inverse, hit.distance)) {
+        if (!IntersectsBounds(node, ray, inverse, hit.distance, regular)) {
             index = as_type<uint>(node.low.w);
             continue;
         }

@@ -735,16 +735,19 @@ float3 PathAtlasBand(
 }
 
 float3 PathRadiance(
-    texture2d<float, access::read> atlas, float4 metadata, float3 direction, float blur) {
+    texture2d<float, access::read> atlas, float4 metadata, float2 tilt, float3 direction, float blur) {
     bool rgbm = metadata.w == 2;
     int base = int(atlas.get_width()) / 3 - 2;
     if (NXR_PATH_DISTANT != 0 || base <= 0) {
         return PathAtlasTexel(atlas, int2(0), rgbm) * metadata.z;
     }
-    float3 ray = float3(
-        metadata.x * direction.x + metadata.y * direction.z,
-        direction.y,
-        metadata.x * direction.z - metadata.y * direction.x);
+    /*
+     * Use the inverse orientation for both camera misses and lighting samples.
+     * The extra components travel in unused probe lanes, without a second atlas.
+     */
+    float3 axis = float3(tilt.x, metadata.y, tilt.y);
+    float3 turn = 2.0f * cross(axis, direction);
+    float3 ray = direction + metadata.x * turn + cross(axis, turn);
     float3 absolute = abs(ray);
     float2 uv;
     uint face;
@@ -868,7 +871,18 @@ kernel void IntegratePaths(
     // Keep each lane tracing its next sample as soon as its current path terminates.
     // Only the end of the dispatch waits for the longest chain of bounces.
     const uint maxBounces = dispatch.frame.w;
-    const uint lightCount = dispatch.sampling.z;
+    /*
+     * Keep first-hit guides in two trailing tile planes. Camera misses
+     * contribute zero and later bounces cannot overwrite surface detail.
+     */
+    const bool guided = (dispatch.sampling.z & 0x80000000u) != 0;
+    const uint lightCount = dispatch.sampling.z & 0x7fffffffu;
+    float3 albedo = float3(0);
+    float3 normalSum = float3(0);
+    if (guided && dispatch.sampling.w == 0) {
+        albedo = output[index + dispatch.tile.z].xyz;
+        normalSum = output[index + 2u * dispatch.tile.z].xyz;
+    }
     uint bounce = 0;
     uint rng = 0;
     TraceRay ray{};
@@ -896,7 +910,7 @@ kernel void IntegratePaths(
         if (hit.primitiveIndex == kPathMiss) {
             if (bounce == 0) {
                 if (NXR_PATH_SKY != 0) {
-                    radiance = PathRadiance(sky, view.sky, ray.direction.xyz, view.up.w);
+                    radiance = PathRadiance(sky, view.sky, float2(view.curvature[2].w, view.curvature[3].w), ray.direction.xyz, view.up.w);
                     coverage = 1;
                 } else {
                     radiance = view.background.xyz * view.background.w;
@@ -907,12 +921,16 @@ kernel void IntegratePaths(
                     ? PathMisWeight(scatteringPdf, PathEnvironmentPdf(environmentCdf, ray.direction.xyz, uniformEnvironment) / float(previousEnvironmentChoices))
                     : 1.0f;
                 radiance += throughput * PathTransmittance(absorption, ray.direction.w) *
-                            PathRadiance(environment, view.environment, ray.direction.xyz, 0.0f) * weight;
+                            PathRadiance(environment, view.environment, float2(view.curvature[0].w, view.curvature[1].w), ray.direction.xyz, 0.0f) * weight;
             }
         } else {
             coverage = 1;
             throughput *= PathTransmittance(absorption, hit.distance);
             PathSurface surface = PathReadSurface(ray, hit, vertices, faces, materials);
+            if (guided && bounce == 0) {
+                albedo += saturate(surface.color);
+                normalSum += surface.normal;
+            }
             /**
              * Weight an emitter reached through BSDF sampling against direct light sampling.
              */
@@ -1023,7 +1041,7 @@ kernel void IntegratePaths(
                             float3 medium = PathCrossesVolume(surface, direction)
                                 ? (surface.front ? surface.absorption : float3(0)) : absorption;
                             direct = throughput * response * PathTransmittance(medium, kPathInfinity) *
-                                     PathRadiance(environment, view.environment, direction, 0.0f) *
+                                     PathRadiance(environment, view.environment, float2(view.curvature[0].w, view.curvature[1].w), direction, 0.0f) *
                                      (weight * float(lightChoices) / pdf);
                             shadow = PathSpawnRay(surface, direction, kPathInfinity);
                         }
@@ -1117,4 +1135,8 @@ kernel void IntegratePaths(
         }
     }
     output[index] = sum;
+    if (guided) {
+        output[index + dispatch.tile.z] = float4(albedo, 0);
+        output[index + 2u * dispatch.tile.z] = float4(normalSum, 0);
+    }
 }

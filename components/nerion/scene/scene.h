@@ -7,6 +7,8 @@
 #define NXR_SCENE_SCENE_H
 
 #include "../core/color.h"
+#include "../core/vec2.h"
+#include "../core/vec3.h"
 #include "../physics/world-options.h"
 #include "../postprocess/post-effect.h"
 #include "../postprocess/ssaa-options.h"
@@ -331,6 +333,24 @@ public:
     float background_rotation_{};
 
     /**
+     * @brief Rotate the sky without moving the lights.
+     * @param angles XYZ Euler angles in radians. Pass {} to reset all axes.
+     * @details The public background_rotation_ field remains the Y component.
+     */
+    void SetBackgroundRotation(const Vec3& angles) noexcept {
+        background_tilt_     = {angles.x_, angles.z_};
+        background_rotation_ = angles.y_;
+    }
+
+    /**
+     * @brief Read the sky orientation, including direct edits to the yaw.
+     * @return XYZ Euler angles in radians.
+     */
+    [[nodiscard]] Vec3 BackgroundRotation() const noexcept {
+        return {background_tilt_.x_, background_rotation_, background_tilt_.y_};
+    }
+
+    /**
      * @brief Fog shared by Views of this scene. Assign Fog, FogExp2 or std::monostate{}.
      */
     std::variant<std::monostate, Fog, FogExp2> fog_;
@@ -358,6 +378,24 @@ public:
      * @brief Panorama rotation about world Y, in radians.
      */
     float environment_rotation_{};
+
+    /**
+     * @brief Rotate the lighting without moving the visible sky.
+     * @param angles XYZ Euler angles in radians. Pass {} to reset all axes.
+     * @details The public environment_rotation_ field remains the Y component.
+     */
+    void SetEnvironmentRotation(const Vec3& angles) noexcept {
+        environment_tilt_     = {angles.x_, angles.z_};
+        environment_rotation_ = angles.y_;
+    }
+
+    /**
+     * @brief Read the lighting orientation, including direct edits to the yaw.
+     * @return XYZ Euler angles in radians.
+     */
+    [[nodiscard]] Vec3 EnvironmentRotation() const noexcept {
+        return {environment_tilt_.x_, environment_rotation_, environment_tilt_.y_};
+    }
 
     /**
      * @brief Project specular environment samples against the bounds of a captured room.
@@ -419,6 +457,16 @@ public:
     unsigned shadow_map_size_{512};
 
 private:
+
+    /**
+     * @brief Pitch and roll of the visible sky, independent of the illumination.
+     */
+    Vec2 background_tilt_{};
+
+    /**
+     * @brief Pitch and roll shared by diffuse, specular and HDR shadow directions.
+     */
+    Vec2 environment_tilt_{};
 
     /**
      * @brief Optional local projection for the scene's specular environment radiance.

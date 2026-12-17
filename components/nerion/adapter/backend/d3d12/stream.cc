@@ -8,9 +8,9 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Reserve start, render end and an optional end-of-transfer timestamp in execution order.
+ * @brief Reserve optional upload start, raster start, render end and optional readback end.
  */
-static constexpr UINT kQueriesPerSlot = 3;
+static constexpr UINT kQueriesPerSlot = 4;
 
 /**
  * @brief Open the supplied stream or prefer the highest-performance available hardware adapter.
@@ -110,28 +110,12 @@ FrameSlot& Stream::Begin() {
     }
     auto& slot = slots_[next_];
     Wait(slot.completion_);
-    if (!slot.allocator_) {
-        Check(
-            device_->CreateCommandAllocator(
-                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&slot.allocator_)),
-            "create allocator");
-    }
-    Check(slot.allocator_->Reset(), "reset allocator");
-    if (slot.list_) {
-        Check(slot.list_->Reset(slot.allocator_.Get(), nullptr), "reset command list");
-    } else {
-        Check(
-            device_->CreateCommandList(
-                0,
-                D3D12_COMMAND_LIST_TYPE_DIRECT,
-                slot.allocator_.Get(),
-                nullptr,
-                IID_PPV_ARGS(&slot.list_)),
-            "create command list");
-    }
+    slot.Begin(device_.Get());
     if (timestamps_) {
+        slot.upload_timestamps_ = timestamps_.Get();
+        slot.upload_query_      = UINT(next_ * kQueriesPerSlot);
         slot.list_->EndQuery(
-            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(next_ * kQueriesPerSlot));
+            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot.upload_query_ + 1);
     }
     recording_ = true;
     return slot;
@@ -144,20 +128,23 @@ void Stream::MarkReadbackStart() {
     if (timestamps_) {
         auto& slot = slots_[next_];
         slot.list_->EndQuery(
-            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(next_ * kQueriesPerSlot + 1));
+            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot.upload_query_ + 2);
         slot.has_readback_timestamp_ = true;
     }
 }
 
 /**
- * @brief Submit one list and signal its slot before the next recording can overwrite it.
+ * @brief Submit new assets before rendering and protect both recordings with the same fence.
  * @return Completion fence value.
  */
 UINT64 Stream::Submit() {
     auto& slot = slots_[next_];
     if (timestamps_) {
-        const UINT query = UINT(next_ * kQueriesPerSlot);
-        const UINT count = slot.has_readback_timestamp_ ? 3u : 2u;
+        /*
+         * Resolve only initialized queries. Cached frames start at the raster timestamp.
+         */
+        const UINT query = slot.upload_query_ + (slot.uploading_ ? 0u : 1u);
+        const UINT count = (slot.has_readback_timestamp_ ? 3u : 2u) + UINT(slot.uploading_);
         slot.list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + count - 1);
         slot.list_->ResolveQueryData(
             timestamps_.Get(),
@@ -167,10 +154,16 @@ UINT64 Stream::Submit() {
             timestamp_results_.Get(),
             UINT64(query) * sizeof(UINT64));
     }
+    ID3D12CommandList* lists[2];
+    UINT               count = 0;
+    if (slot.uploading_) {
+        Check(slot.upload_list_->Close(), "close asset uploads");
+        lists[count++] = slot.upload_list_.Get();
+    }
     Check(slot.list_->Close(), "close command list");
-    recording_ = false;
-    ID3D12CommandList* lists[]{slot.list_.Get()};
-    queue_->ExecuteCommandLists(1, lists);
+    lists[count++] = slot.list_.Get();
+    recording_     = false;
+    queue_->ExecuteCommandLists(count, lists);
     const auto value  = submitted_ + 1;
     const auto result = queue_->Signal(fence_.Get(), value);
     if (FAILED(result)) {
@@ -193,6 +186,9 @@ void Stream::Cancel(bool sharedWork) noexcept {
     }
     auto& slot = slots_[next_];
     slot.list_.Reset();
+    if (slot.uploading_) {
+        slot.upload_list_.Reset();
+    }
     recording_ = false;
     if (!sharedWork) {
         /*
@@ -292,15 +288,15 @@ std::optional<double> Stream::CollectTime(std::size_t index) {
     if (!slot.timing_pending_) {
         return std::nullopt;
     }
-    const auto        first = index * kQueriesPerSlot;
-    const auto        count = slot.has_readback_timestamp_ ? 3u : 2u;
+    const auto        first = index * kQueriesPerSlot + (slot.uploading_ ? 0u : 1u);
+    const auto        count = (slot.has_readback_timestamp_ ? 3u : 2u) + UINT(slot.uploading_);
     const D3D12_RANGE read{first * sizeof(UINT64), (first + count) * sizeof(UINT64)};
     void*             mapped{};
     Check(timestamp_results_->Map(0, &read, &mapped), "map timestamp results");
     const auto*       ticks     = static_cast<const UINT64*>(mapped) + first;
     const auto        begin     = ticks[0];
     const auto        end       = ticks[count - 1];
-    const auto        renderEnd = ticks[1];
+    const auto        renderEnd = ticks[1 + UINT(slot.uploading_)];
     const D3D12_RANGE noWrite{0, 0};
     timestamp_results_->Unmap(0, &noWrite);
     slot.timing_pending_ = false;

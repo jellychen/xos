@@ -356,7 +356,7 @@ public:
         TraceGpuWork&    work,
         TraceStopToken   stop) {
         const auto count    = static_cast<std::uint32_t>(extent.width_) * extent.height_;
-        const auto required = count * sizeof(glm::vec4);
+        const auto required = work.OutputCount(count) * sizeof(glm::vec4);
         if (hits_.size_ < required) {
             AllocateOutput(required);
         }
@@ -365,15 +365,16 @@ public:
                 frame_,
                 glm::uvec4{
                            static_cast<std::uint32_t>(firstPixel), extent.width_,        count,               node_count_},
-                glm::uvec4{                                sample,         batch, light_count_, unsigned(sample == first)}
+                glm::uvec4{sample, batch, work.LightWord(light_count_), unsigned(sample == first)}
             };
             Dispatch(std::as_bytes(std::span{dispatch}), count);
         });
         if (stop.stop_requested()) {
             return;
         }
-        AccumulateTraceDeviceTile(
-            firstPixel, extent, frame_.x, static_cast<const glm::vec4*>(hits_.mapped_), pixels);
+        const auto* sums = static_cast<const glm::vec4*>(hits_.mapped_);
+        work.AccumulateGuides(firstPixel, extent, frame_.x, sums);
+        AccumulateTraceDeviceTile(firstPixel, extent, frame_.x, sums, pixels);
     }
 
     /**
@@ -435,7 +436,13 @@ private:
             0,
             static_cast<std::uint32_t>(parameters.size()),
             parameters.data());
-        GetVulkanTraceApi().vk_cmd_dispatch_(command_, (count + 63) / 64, 1, 1);
+        /*
+         * Keep this divisor in sync with the local sizes in path-trace.comp
+         * and the two query kernels. More paths per group help hide irregular
+         * BVH fetches without increasing the standalone ray query size.
+         */
+        const auto lanes = path_features_ ? 128u : 64u;
+        GetVulkanTraceApi().vk_cmd_dispatch_(command_, (count + lanes - 1) / lanes, 1, 1);
         VkBufferMemoryBarrier readable{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
         readable.srcAccessMask           = VK_ACCESS_SHADER_WRITE_BIT;
         readable.dstAccessMask           = VK_ACCESS_HOST_READ_BIT;
@@ -583,6 +590,25 @@ private:
                  properties.vendorID,
                  properties.deviceID,
                  bytes});
+            /*
+             * The pipeline cache UUID identifies compiled code. Only IDProperties
+             * identifies the physical adapter that produced the radiance.
+             */
+            if (std::min(properties.apiVersion, instance_version_) >= VK_API_VERSION_1_1) {
+                const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                    vk.vk_get_instance_proc_addr_(instance_, "vkGetPhysicalDeviceProperties2"));
+                if (query) {
+                    VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+                    VkPhysicalDeviceProperties2 info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                    info.pNext = &id;
+                    query(item, &info);
+                    auto& device = result.back();
+                    std::ranges::copy(id.deviceUUID, device.uuid_.emplace().begin());
+                    if (id.deviceLUIDValid) {
+                        std::ranges::copy(id.deviceLUID, device.luid_.emplace().begin());
+                    }
+                }
+            }
         }
         return result;
     }

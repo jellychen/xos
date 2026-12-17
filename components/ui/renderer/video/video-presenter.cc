@@ -149,7 +149,13 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
 #if !defined(XOS_UI_APPKIT) || defined(NXR_UI_APPKIT_METAL)
     auto* context = GrAsDirectContext(PaintDeviceTransform::GetTarget(canvas).recordingContext());
     if (context && context->abandoned()) {
-        context = nullptr;
+        // A lost GPU target cannot display a raster fallback. Keep the decoder surface for
+        // re-import on the replacement device instead of triggering a pointless readback.
+        texture_.reset();
+        previous_.reset();
+        retry_draw_ = refresh_ = false;
+        status.presentation_   = Path::NONE;
+        return Result::Success({});
     }
     if (context && device_ != context->directContextID()) {
         texture_.reset();
@@ -158,7 +164,9 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
         retry_draw_ = refresh_ = false;
         device_                = context->directContextID();
         auto* importer         = VideoImporter::Find(context);
-        gpu_output_            = importer ? importer->Output() : Output::YUV_PLANES;
+        gpu_output_            = importer ? importer->Output()
+                                 : policy_ == VideoPresentationPolicy::COMPATIBLE ? Output::YUV_PLANES
+                                                                                  : Output::PRESENTATION;
     }
     // A CPU snapshot of the GPU picture must not change the decoder's ongoing policy.
     if (context || (!texture_ && !retry_draw_ && !refresh_)) {
@@ -172,6 +180,7 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
         return Result::Success({});
     }
     const auto& surface     = frame_->surface_;
+    bool        allowStaging = AllowsCpu();
     const auto  unsupported = [&] {
         status.presentation_ = Path::NONE;
         return Result::Failure(
@@ -190,6 +199,11 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
     const bool sharing =
         context && (gpu_output_ == Output::PRESENTATION || gpu_output_ == Output::SHARED_RGBA);
     if (context) {
+        // A hardware picture must never take a round trip through host memory on a GPU window
+        // unless the caller has explicitly requested compatible presentation.
+        allowStaging =
+            policy_ == VideoPresentationPolicy::COMPATIBLE ||
+            (policy_ == VideoPresentationPolicy::AUTO && status.hardware_device_.empty());
         retry_draw_ = false;
         // A different backend can re-export even a paused picture directly from the decoder.
         const bool reexport =
@@ -203,6 +217,9 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
             status.presentation_ = Path::NONE;
             return Result::Success(previous_);
         }
+    }
+    if (!allowStaging && (!surface || surface->storage_ == Surface::Storage::CPU)) {
+        return unsupported();
     }
     if (context && surface && surface->format_ != Surface::Format::OTHER) {
         const bool cpu = surface->storage_ == Surface::Storage::CPU;
@@ -223,7 +240,7 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
                 status.presentation_ = Path::NONE;
                 return Result::Success(previous_);
             }
-            if (!texture_ && !busy) {
+            if (allowStaging && !texture_ && !busy) {
                 output_ = gpu_output_ = cpu ? Output::RGBA : Output::YUV_PLANES;
             }
         }
@@ -238,12 +255,12 @@ AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
             return Result::Success(texture_);
         }
     }
-    if (context && surface && surface->format_ == Surface::Format::OTHER) {
+    if (allowStaging && context && surface && surface->format_ == Surface::Format::OTHER) {
         output_ = gpu_output_ = Output::RGBA;
     }
 #endif
     previous_.reset();
-    if (!AllowsCpu()) {
+    if (!allowStaging) {
         return unsupported();
     }
     // Only a first paint or change of destination needs a late conversion.

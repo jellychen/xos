@@ -66,11 +66,12 @@ struct TraceScene {
     bool                       local_clipping_{};
 
     /**
-     * @brief Independent sky and IBL textures, their gains, and world-Y rotation angles.
+     * @brief Independent sky and IBL textures, gains and inverse unit quaternions in XYZW order.
      */
     std::shared_ptr<const Texture> environment_, sky_;
-    float                          environment_intensity_{}, environment_rotation_{};
-    float                          sky_intensity_{}, sky_rotation_{}, sky_blur_{};
+    float                          environment_intensity_{}, sky_intensity_{}, sky_blur_{};
+    glm::vec4                      environment_rotation_{0, 0, 0, 1};
+    glm::vec4                      sky_rotation_{0, 0, 0, 1};
 
     /**
      * @brief Clear color used for primary rays that escape without a visible sky.

@@ -18,7 +18,6 @@
 
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <cmath>
 #include <future>
 #include <utility>
@@ -88,6 +87,27 @@ VideoPlaybackStatus::State ViewState(AV::VideoPlayer::State state) {
  * @brief Keep a playback session and its cancellation state alive across worker results.
  */
 struct VideoSession {
+    /** @brief Sum actual network waits in one tick, including many short range requests. */
+    struct NetworkWait {
+        std::atomic<Window::Clock::duration::rep> since_{};    ///< UI-visible while fetching.
+        Window::Clock::time_point                 start_;      ///< Worker-only current range start.
+        Window::Clock::duration                   elapsed_{};  ///< Worker-only accumulated wait.
+
+        /** @brief Keep queueing, demux and decoder work outside the buffering threshold. */
+        void Update(bool active) noexcept {
+            const auto now = Window::Clock::now();
+            if (active) {
+                start_ = now;
+                since_.store(
+                    (now.time_since_epoch() - elapsed_).count(), std::memory_order_relaxed);
+            } else {
+                since_.store(0, std::memory_order_relaxed);
+                elapsed_ += now - start_;
+            }
+        }
+    };
+
+    std::shared_ptr<NetworkWait> waiting_{};  ///< Present only for HTTP(S) input.
     AV::MediaSource        source_;   ///< Source owned until its audio and video workers stop.
     AV::VideoPlayerOptions options_;  ///< Initial control and decoding settings.
     Common::TaskRunner&    worker_;   ///< Serial worker with the same thread for all calls.
@@ -95,6 +115,8 @@ struct VideoSession {
     std::unique_ptr<Common::StopCallback<std::function<void()>>>
                                      relay_;   ///< Caller cancellation link.
     std::unique_ptr<AV::VideoPlayer> player_;  ///< Worker-owned decoder and audio transport.
+    bool                             play_intent_{};  ///< Resume intent during a drag.
+    std::uint64_t completed_loops_{};  ///< Retain counts if automatic decoder negotiation retries.
 };
 
 }  // namespace
@@ -115,6 +137,7 @@ public:
     struct PositionRequest {
         AV::MediaTime time_;   ///< Source position requested by the user.
         bool          scrub_;  ///< Keep audio suspended for this position.
+        Event completion_{Event::SEEKED};  ///< Distinguish stop and replay from ordinary seeks.
     };
 
     /**
@@ -127,7 +150,22 @@ public:
         try {
             options_ = options;
             session_ = std::make_shared<VideoSession>(
-                VideoSession{std::move(source), options, PlaybackWorker()});
+                VideoSession{{}, std::move(source), options, PlaybackWorker()});
+            if (std::holds_alternative<std::string>(session_->source_.Get())) {
+                auto& observe      = session_->options_.decode_.on_network_wait_;
+                session_->waiting_ = std::make_shared<VideoSession::NetworkWait>();
+                if (observe) {
+                    wait_observer_ =
+                        std::make_shared<std::function<void(bool)>>(std::move(observe));
+                }
+                observe = [waiting = session_->waiting_,
+                           weak    = std::weak_ptr(wait_observer_)](bool active) {
+                    waiting->Update(active);
+                    if (const auto original = weak.lock()) {
+                        (*original)(active);
+                    }
+                };
+            }
             if (auto& callback = session_->options_.on_event_) {
                 observer_ = std::make_shared<AV::VideoPlaybackCallback>(std::move(callback));
                 callback  = [weak = std::weak_ptr(observer_)](const AV::VideoPlaybackEvent& event) {
@@ -141,6 +179,7 @@ public:
                 options.decode_.stop_, [stop]() mutable { stop.request_stop(); });
             session_->options_.decode_.stop_ = stop.get_token();
             status_.state_                   = VideoPlaybackStatus::State::LOADING;
+            ApplySettings();
             play_                            = autoplay_;
             dirty_                           = true;
         } catch (const std::exception& error) {
@@ -152,8 +191,16 @@ public:
      * @brief Cancel input work, then retire the transport on its control thread.
      */
     void Reset() noexcept {
+        ++revision_;
+        pending_seek_.reset();
+        commit_deadline_    = {};
+        cancel_allowed_     = true;
+        software_requested_ = allow_software_retry_ = false;
+        last_path_                                  = VideoPlaybackStatus::Presentation::NONE;
+        notify_presentation_                        = false;
         // Discard late worker notifications before cancelling a blocked open or seek.
         observer_.reset();
+        wait_observer_.reset();
         if (auto old = std::exchange(session_, {})) {
             old->stop_.request_stop();
             try {
@@ -183,12 +230,18 @@ public:
         auto presenter = std::move(presenter_);
         auto status = std::move(status_);
         Reset();
+        status_ = std::move(status);
         if (presenter.HasFrame()) {
             presenter_ = std::move(presenter);
-            status_ = std::move(status);
+        } else {
+            status_.presentation_ = VideoPlaybackStatus::Presentation::NONE;
+            status_.frame_time_.reset();
         }
         status_.state_ = VideoPlaybackStatus::State::FAILED;
+        status_.buffering_ = false;
+        status_.requested_position_.reset();
         status_.error_ = std::move(error);
+        ApplySettings();
     }
 
     /**
@@ -197,8 +250,9 @@ public:
      */
     bool NeedsTick() const noexcept {
         using State = VideoPlaybackStatus::State;
-        return session_ && (pending_.valid() || play_.has_value() || seek_.has_value() || dirty_ ||
-                            begin_scrub_ || presenter_.RefreshRequest() || status_.state_ == State::LOADING ||
+        return session_ && (pending_.valid() || software_requested_ || play_.has_value() ||
+                            seek_.has_value() || dirty_ || begin_scrub_ ||
+                            presenter_.RefreshRequest() || status_.state_ == State::LOADING ||
                             status_.state_ == State::PLAYING || status_.state_ == State::BUFFERING);
     }
 
@@ -206,11 +260,13 @@ public:
      * @brief Apply a finished worker result and post the next tick when needed.
      * @return True if the displayed image changed.
      */
-    bool Poll() {
+    bool Poll(std::optional<PositionRequest>& completed) {
         bool changed = false;
         if (pending_.valid() &&
             pending_.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+            const bool cancelled = active_preview_ && active_preview_->stop_.stop_requested();
             active_preview_.reset();
+            const auto submitted = std::exchange(pending_seek_, {});
             try {
                 auto result = pending_.get();
                 if (!result) {
@@ -220,30 +276,59 @@ public:
                         // retry.
                         status_.state_ = VideoPlaybackStatus::State::FAILED;
                         status_.error_ = std::move(error);
+                        status_.buffering_ = false;
+                        status_.requested_position_.reset();
                         return false;
                     }
                     Fail(std::move(error));
                     return true;
                 }
                 auto [status, frame] = std::move(result).GetValue();
-                if (!seek_ || seek_->scrub_) {
-                    changed = presenter_.SetFrame(std::move(frame), pending_refresh_);
+                if (!cancelled && (!seek_ || seek_->scrub_)) {
+                    if (submitted) {
+                        completed       = submitted;
+                        cancel_allowed_ = true;
+                    }
+                    status.requested_position_ = seek_ ? std::optional(seek_->time_) : std::nullopt;
+                    status.buffering_ = status.state_ == VideoPlaybackStatus::State::BUFFERING;
+                    if (frame) {
+                        status.frame_time_ = frame->timestamp_;
+                    }
+                    changed = !software_requested_ &&
+                              presenter_.SetFrame(std::move(frame), pending_refresh_);
                     if (!changed) {
                         status.presentation_ = status_.presentation_;
                     }
                     status_ = std::move(status);
+                    ApplySettings();
                 }
             } catch (const std::exception& error) {
                 Fail({AV::Error::Code::INTERNAL, error.what()});
                 return true;
             }
-        } else if (
-            pending_.valid() && pending_remote_update_ &&
-            status_.state_ == VideoPlaybackStatus::State::PLAYING &&
-            Window::Clock::now() - pending_since_ >= std::chrono::milliseconds(140)) {
-            status_.state_ = VideoPlaybackStatus::State::BUFFERING;
+        } else if (pending_.valid() && session_->waiting_) {
+            if (seek_ && active_preview_ && active_preview_->deferred_) {
+                CancelPreviewBefore(seek_->time_, seek_->scrub_);
+            }
+            const auto start = session_->waiting_->since_.load(std::memory_order_relaxed);
+            if (start && Window::Clock::now().time_since_epoch() - Window::Clock::duration(start) >=
+                             std::chrono::milliseconds(120)) {
+                status_.buffering_ = true;
+                if (status_.state_ == VideoPlaybackStatus::State::PLAYING) {
+                    status_.state_ = VideoPlaybackStatus::State::BUFFERING;
+                }
+            }
         }
-        StartPending();
+        if (completed && !completed->scrub_) {
+            // A posted seek reply can run just before OnFrame. Hold the exact picture until
+            // paint, with a short deadline for detached, hidden or occluded views.
+            commit_deadline_ = Window::Clock::now() + std::chrono::milliseconds(34);
+        }
+        if (commit_deadline_ == Window::Clock::time_point{} || seek_ || play_ || begin_scrub_ ||
+            dirty_ || presenter_.RefreshRequest() || Window::Clock::now() >= commit_deadline_) {
+            commit_deadline_ = {};
+            StartPending();
+        }
         return changed;
     }
 
@@ -255,11 +340,27 @@ public:
     }
 
     /** @brief Interrupt a stale drag read when the final destination is far away. */
-    void CancelPreviewBefore(AV::MediaTime time) noexcept {
-        if (active_preview_) {
+    void CancelPreviewBefore(AV::MediaTime time, bool scrub) noexcept {
+        if (active_preview_ &&
+            (!scrub || (cancel_allowed_ &&
+                        Window::Clock::now() - pending_since_ >= std::chrono::milliseconds(12)))) {
             const auto earlier = std::min(time, active_preview_->time_);
             const auto later   = std::max(time, active_preview_->time_);
+            active_preview_->deferred_ = false;
             if (later - earlier > std::chrono::milliseconds(180)) {
+                // A fast range may already be completing a partially consumed packet. Allow it
+                // one tick to finish. Stalled requests remain immediately interruptible.
+                if (session_->waiting_) {
+                    const auto start = session_->waiting_->since_.load(std::memory_order_relaxed);
+                    if (start &&
+                        Window::Clock::now().time_since_epoch() - Window::Clock::duration(start) <
+                            std::chrono::milliseconds(12)) {
+                        active_preview_->deferred_ = true;
+                        return;
+                    }
+                }
+                // Let the next preview finish even if the pointer keeps moving.
+                cancel_allowed_ = false;
                 active_preview_->stop_.request_stop();
             }
         }
@@ -272,6 +373,10 @@ public:
         try {
             if (status_.state_ == VideoPlaybackStatus::State::LOADING) {
                 presenter_.SetPolicy(policy_);
+                const auto& decode    = options_.decode_;
+                allow_software_retry_ = policy_ == VideoPresentationPolicy::AUTO &&
+                                        decode.acceleration_ == AV::Acceleration::AUTO &&
+                                        decode.device_.empty() && !decode.device_context_;
             }
             auto acceleration = options_.decode_.acceleration_;
             if (!presenter_.AllowsCpu()) {
@@ -285,20 +390,19 @@ public:
             auto preview =
                 seek_ && seek_->scrub_ ? std::optional(ActivePreview{seek_->time_}) : std::nullopt;
             const auto stop = preview ? preview->stop_.get_token() : Common::StopToken{};
-            // Existing observers can inspect packed pixels unless they opt into surface output.
-            const auto output = options_.on_event_ && presenter_.AllowsCpu()
-                                    ? options_.decode_.output_ : presenter_.Output();
+            const auto output = presenter_.Output();
             std::packaged_task<Result()> task([session = session_,
                                                seek    = seek_,
                                                stop,
                                                output,
-                                               refresh = presenter_.RefreshRequest(),
-                                               beginScrub   = begin_scrub_,
-                                               play         = play_,
-                                               dirty        = dirty_,
-                                               muted        = muted_,
-                                               volume       = options_.volume_,
-                                               loop         = options_.loop_,
+                                               refresh       = presenter_.RefreshRequest(),
+                                               beginScrub    = begin_scrub_,
+                                               play          = play_,
+                                               dirty         = dirty_,
+                                               muted         = muted_,
+                                               volume        = options_.volume_,
+                                               loop          = options_.loop_,
+                                               retrySoftware = software_requested_,
                                                acceleration] {
                 return Tick(
                     *session,
@@ -312,6 +416,7 @@ public:
                     muted,
                     volume,
                     loop,
+                    retrySoftware,
                     acceleration);
             });
             auto                         future = task.get_future();
@@ -341,8 +446,8 @@ public:
             pending_refresh_       = static_cast<bool>(presenter_.RefreshRequest());
             pending_               = std::move(future);
             active_preview_        = std::move(preview);
-            pending_remote_update_ = !seek_ && !begin_scrub_ &&
-                                     std::holds_alternative<std::string>(session_->source_.Get());
+            software_requested_    = false;
+            pending_seek_          = seek_;
             pending_since_ = Window::Clock::now();
             seek_.reset();
             begin_scrub_ = false;
@@ -366,13 +471,14 @@ public:
      * @param muted Current mute setting.
      * @param volume Linear volume.
      * @param loop Whether to repeat playback.
+     * @param retrySoftware Reopen once when this GPU cannot import the automatic decoder.
      * @param acceleration Decoder policy captured before the worker starts opening the source.
      * @return Playback status and shared frame, or a typed error.
      */
     static Result Tick(
         VideoSession&                  session,
-        AV::FrameOutput output,
-        const AV::VideoFramePtr& refresh,
+        AV::FrameOutput                output,
+        const AV::VideoFramePtr&       refresh,
         std::optional<PositionRequest> seek,
         Common::StopToken              previewStop,
         bool                           beginScrub,
@@ -381,9 +487,35 @@ public:
         bool                           muted,
         float                          volume,
         bool                           loop,
+        bool                           retrySoftware,
         AV::Acceleration               acceleration) {
         if (session.stop_.stop_requested()) {
             return Result::Failure({AV::Error::Code::CANCELLED, kVideoSourceClosedText});
+        }
+        if (session.waiting_) {
+            session.waiting_->elapsed_ = {};
+        }
+        if (retrySoftware && session.player_) {
+            // A GPU without a compatible importer can still use a real software decoder. Never
+            // download a hardware picture to upload it again. Reopen only on the owning worker.
+            const auto state = session.player_->GetState();
+            if (!seek) {
+                seek = PositionRequest{
+                    session.player_->Position(), state == AV::VideoPlayer::State::SCRUBBING};
+            }
+            if (!play) {
+                play = state == AV::VideoPlayer::State::SCRUBBING
+                           ? session.play_intent_
+                           : state == AV::VideoPlayer::State::PLAYING ||
+                                 state == AV::VideoPlayer::State::BUFFERING;
+            }
+            session.completed_loops_ += session.player_->LoopCount();
+            session.player_.reset();
+            dirty        = true;
+            acceleration = AV::Acceleration::SOFTWARE;
+        }
+        if (play) {
+            session.play_intent_ = *play;
         }
         if (!session.player_) {
             session.options_.decode_.acceleration_ = acceleration;
@@ -429,7 +561,10 @@ public:
                 return Result::Failure(std::move(started).GetError());
             }
         }
-        auto decoded = player.Update();
+        // A position command has already selected its exact picture. Sampling the clock here
+        // would skip that picture on resume and can trigger another network request.
+        auto decoded =
+            seek ? AV::Result<AV::VideoFramePtr>::Success(player.CurrentFrame()) : player.Update();
         const bool reexport = refresh && decoded && decoded.GetValue() == refresh &&
                               !previewStop.stop_requested();
         auto frame = reexport ? player.RefreshFrame() : std::move(decoded);
@@ -440,24 +575,36 @@ public:
             {.state_           = ViewState(player.GetState()),
              .position_        = player.Position(),
              .duration_        = player.Info().duration_,
-             .hardware_device_ = player.Info().hardware_device_},
+             .hardware_device_ = player.Info().hardware_device_,
+             .loop_count_      = session.completed_loops_ + player.LoopCount()},
             std::move(frame).GetValue()
         });
+    }
+
+    /** @brief Keep the current UI preference even while an older worker result is in flight. */
+    void ApplySettings() noexcept {
+        status_.volume_  = options_.volume_;
+        status_.muted_   = muted_;
+        status_.looping_ = options_.loop_;
     }
 
     struct ActivePreview {
         AV::MediaTime      time_;
         Common::StopSource stop_;
+        bool               deferred_{};  ///< Recheck cancellation after a just-started range read.
     };
 
     std::optional<ActivePreview> active_preview_;     ///< In-flight drag that can be interrupted.
+    Window::Clock::time_point      commit_deadline_{};  ///< Wait for the first paint after a seek.
     Window::Clock::time_point    pending_since_;      ///< Current operation's queue time.
-    bool                   pending_remote_update_{};  ///< Waiting on a network playback update.
+    std::optional<PositionRequest> pending_seek_;       ///< Position currently on the worker.
+    bool                   cancel_allowed_{true};  ///< Limit interruptions during continuous drags.
     bool                   pending_refresh_{};  ///< Outstanding work included a texture re-export.
     VideoView&             view_;             ///< Owner used to wake the UI after a drag seek.
     AV::VideoPlayerOptions options_;          ///< Persistent playback configuration.
     VideoPlaybackStatus    status_;           ///< Last worker result on the UI thread.
     std::shared_ptr<VideoSession>  session_;  ///< Active source, retained by any outstanding job.
+    std::shared_ptr<std::function<void(bool)>> wait_observer_;  ///< Source-scoped network observer.
     std::shared_ptr<AV::VideoPlaybackCallback> observer_;  ///< Current source's worker listener.
     std::future<Result>            pending_;  ///< At most one in-flight decode or open operation.
     std::optional<PositionRequest> seek_;     ///< Newest pending seek for the worker.
@@ -467,6 +614,12 @@ public:
     bool                           autoplay_{};  ///< Whether a new source should start immediately.
     bool                           muted_{};     ///< Whether audio gain is suppressed.
     bool                           cover_{};     ///< Whether the frame is center-cropped.
+    std::shared_ptr<EventCallback> on_event_;    ///< Persistent UI listener across source changes.
+    std::uint64_t revision_{};  ///< Invalidate outstanding events after reentrant controls.
+    VideoPlaybackStatus::Presentation last_path_{};  ///< Last successful device presentation.
+    bool allow_software_retry_{};  ///< Only for fully automatic decoder and presentation choices.
+    bool software_requested_{};    ///< Reopen on the next serial worker operation.
+    bool notify_presentation_{};   ///< Report route changes outside of paint.
     bool notify_failure_{};  ///< Deliver drawing failures outside the paint stack.
     VideoPresentationPolicy policy_{VideoPresentationPolicy::AUTO};  ///< Next source policy.
     Detail::VideoPresenter presenter_;  ///< Current picture and device-specific images.
@@ -489,6 +642,63 @@ VideoView::~VideoView() {
     impl_->Reset();
 }
 
+/** @brief Replace the UI observer without changing the decoder or its output format. */
+void VideoView::SetOnEvent(EventCallback callback) {
+    impl_->on_event_ = callback ? std::make_shared<EventCallback>(std::move(callback)) : nullptr;
+}
+
+/** @brief Notify the typed observer and named element listeners on the owning UI thread. */
+bool VideoView::Notify(Event event, bool changed) {
+    static constexpr std::array names{
+        "loading",
+        "ready",
+        "playing",
+        "paused",
+        "buffering",
+        "buffered",
+        "buffer-failed",
+        "seeking",
+        "seeked",
+        "scrub-started",
+        "scrubbed",
+        "looped",
+        "ended",
+        "position",
+        "frame",
+        "presentation-changed",
+        "settings-changed",
+        "decoder-changed",
+        "stopped",
+        "replayed",
+        "playback-error",
+        "closed"};
+    static_assert(names.size() == static_cast<std::size_t>(Event::CLOSED) + 1);
+    const auto name      = names[static_cast<std::size_t>(event)];
+    const bool named     = HasEventSubscriber(name);
+    const bool transport = changed && HasEventSubscriber(kPlaybackChangedEvent);
+    if (!impl_->on_event_ && !named && !transport) {
+        return true;
+    }
+    const auto keepAlive = weak_from_this().lock();
+    const auto revision  = impl_->revision_;
+    const auto seconds   = std::chrono::duration<double>(Status().position_).count();
+    if (const auto callback = impl_->on_event_) {
+        try {
+            const auto snapshot = Status();
+            (*callback)(event, snapshot);
+        } catch (...) {
+            // A listener cannot convert a successful transport operation into a media error.
+        }
+    }
+    if (named && impl_->revision_ == revision) {
+        static_cast<void>(EmitEvent(name, seconds));
+    }
+    if (transport && impl_->revision_ == revision) {
+        static_cast<void>(EmitEvent(kPlaybackChangedEvent, seconds));
+    }
+    return impl_->revision_ == revision;
+}
+
 /** @brief Preserve the configured decoder policy for generic and typed source opens. */
 void VideoView::Open(AV::MediaSource source) {
     Open(std::move(source), impl_->options_);
@@ -509,20 +719,28 @@ void VideoView::Open(AV::MediaSource source, const AV::VideoPlayerOptions& optio
         impl_->Reset();
         impl_->options_ = options;
         const auto observer = options;
+        impl_->status_.state_ = VideoPlaybackStatus::State::LOADING;
+        impl_->ApplySettings();
+        if (!Notify(Event::LOADING, true)) {
+            return;
+        }
+        const auto revision = impl_->revision_;
         auto opened = AV::VideoPlayer::OpenSource(source, observer);
+        if (revision != impl_->revision_) {
+            return;
+        }
         if (!opened) {
             impl_->Fail(std::move(opened).GetError());
             Invalidate();
             Wake();
-            if (HasEventSubscriber(kPlaybackChangedEvent)) {
-                static_cast<void>(EmitEvent(kPlaybackChangedEvent, 0.0));
-            }
+            Notify(Event::ERROR, true);
             return;
         }
     }
     impl_->Open(std::move(source), options);
     Invalidate();
     Wake();
+    Notify(Status().error_ ? Event::ERROR : Event::LOADING, true);
 }
 
 /**
@@ -539,6 +757,11 @@ void VideoView::OpenFile(const std::filesystem::path& path) {
  */
 void VideoView::OpenMemory(std::vector<std::byte>&& bytes) {
     Open(AV::MediaSource::Memory(std::move(bytes)));
+}
+
+/** @brief Retain shared encoded storage across asynchronous operations. */
+void VideoView::OpenMemory(const AV::MediaSource::SharedBytes& bytes) {
+    Open(AV::MediaSource::Memory(bytes));
 }
 
 /**
@@ -564,15 +787,24 @@ void VideoView::OpenUrl(std::string_view url) {
     Open(AV::MediaSource::Url(url));
 }
 
+/** @brief Apply a per-request network deadline to this source. */
+void VideoView::OpenUrl(std::string_view url, std::chrono::milliseconds requestTimeout) {
+    Open(AV::MediaSource::Url(url, requestTimeout));
+}
+
 /**
 
  * @brief Close the current source and repaint the empty viewport.
 
  */
 void VideoView::Close() {
+    const bool wasOpen = Status().state_ != VideoPlaybackStatus::State::EMPTY;
     impl_->Reset();
     SetFrameUpdatesEnabled(false);
     Invalidate();
+    if (wasOpen) {
+        Notify(Event::CLOSED, true);
+    }
 }
 
 /**
@@ -601,8 +833,8 @@ void VideoView::Pause() {
 
  */
 void VideoView::Stop() {
-    impl_->seek_ = Impl::PositionRequest{};
-    Pause();
+    impl_->play_ = false;
+    RequestPosition({}, Event::STOPPED);
 }
 
 /**
@@ -611,8 +843,8 @@ void VideoView::Stop() {
 
  */
 void VideoView::Replay() {
-    impl_->seek_ = Impl::PositionRequest{};
-    Play();
+    impl_->play_ = true;
+    RequestPosition({}, Event::REPLAYED);
 }
 
 /**
@@ -621,13 +853,30 @@ void VideoView::Replay() {
  * @return True if the position can be queued.
  */
 bool VideoView::Seek(AV::MediaTime time) {
+    return RequestPosition(time, Event::SEEKED);
+}
+
+/** @brief Keep one in-flight command and the latest outstanding position. */
+bool VideoView::RequestPosition(AV::MediaTime time, Event completion) {
+    const bool scrub = completion == Event::SCRUBBED;
     if (!impl_->session_ || time < AV::MediaTime::zero()) {
         return false;
     }
-    impl_->CancelPreviewBefore(time);
-    impl_->seek_ = Impl::PositionRequest{time, false};
+    ++impl_->revision_;
+    impl_->commit_deadline_ = {};
+    impl_->CancelPreviewBefore(time, scrub);
+    if (!scrub) {
+        impl_->begin_scrub_ = false;
+    }
+    impl_->status_.requested_position_ = time;
+    impl_->seek_                       = Impl::PositionRequest{time, scrub, completion};
     impl_->StartPending();
     Wake();
+    if (!impl_->session_) {
+        Notify(Event::ERROR, true);
+        return false;
+    }
+    Notify(Event::SEEKING);
     return true;
 }
 
@@ -635,20 +884,13 @@ bool VideoView::Seek(AV::MediaTime time) {
 void VideoView::BeginScrub() {
     if (impl_->session_) {
         impl_->begin_scrub_ = true;
-        impl_->StartPending();
         Wake();
     }
 }
 
 /** @brief Set the latest drag position and keep successful intermediate frames visible. */
 bool VideoView::ScrubTo(AV::MediaTime time) {
-    if (!impl_->session_ || time < AV::MediaTime::zero()) {
-        return false;
-    }
-    impl_->seek_ = Impl::PositionRequest{time, true};
-    impl_->StartPending();
-    Wake();
-    return true;
+    return RequestPosition(time, Event::SCRUBBED);
 }
 
 /** @brief Commit the latest position on pointer release. */
@@ -665,9 +907,10 @@ bool VideoView::SetVolume(float gain) {
     if (!(gain >= 0 && gain <= 4)) {
         return false;
     }
-    impl_->options_.volume_ = gain;
-    impl_->dirty_           = true;
-    Wake();
+    if (impl_->options_.volume_ != gain) {
+        impl_->options_.volume_ = gain;
+        SettingsChanged();
+    }
     return true;
 }
 
@@ -676,9 +919,10 @@ bool VideoView::SetVolume(float gain) {
  * @param muted True for silence.
  */
 void VideoView::SetMuted(bool muted) {
-    impl_->muted_ = muted;
-    impl_->dirty_ = true;
-    Wake();
+    if (impl_->muted_ != muted) {
+        impl_->muted_ = muted;
+        SettingsChanged();
+    }
 }
 
 /**
@@ -686,9 +930,18 @@ void VideoView::SetMuted(bool muted) {
  * @param loop True to repeat.
  */
 void VideoView::SetLooping(bool loop) {
-    impl_->options_.loop_ = loop;
-    impl_->dirty_         = true;
+    if (impl_->options_.loop_ != loop) {
+        impl_->options_.loop_ = loop;
+        SettingsChanged();
+    }
+}
+
+/** @brief A setting change is visible immediately even when the worker is busy. */
+void VideoView::SettingsChanged() {
+    impl_->ApplySettings();
+    impl_->dirty_ = true;
     Wake();
+    Notify(Event::SETTINGS_CHANGED);
 }
 
 /**
@@ -725,23 +978,102 @@ const VideoPlaybackStatus& VideoView::Status() const noexcept {
  * @return True while the native host should keep polling.
  */
 bool VideoView::PollPlayback() {
-    const auto keepAlive      = weak_from_this().lock();
-    const auto beforeState    = Status().state_;
+    using State          = VideoPlaybackStatus::State;
+    const auto keepAlive = weak_from_this().lock();
+    const auto finish    = [&] {
+        const bool more = impl_->NeedsTick() || impl_->presenter_.RetryDraw() ||
+                          impl_->notify_presentation_ || impl_->notify_failure_;
+        SetFrameUpdatesEnabled(more);
+        return more;
+    };
+    if (std::exchange(impl_->notify_presentation_, false) &&
+        !Notify(Event::PRESENTATION_CHANGED, true)) {
+        return finish();
+    }
+    const bool                           drawFailure = std::exchange(impl_->notify_failure_, false);
+    const auto                           beforeState = Status().state_;
     const auto beforePosition = Status().position_;
-    if (impl_->Poll() || impl_->presenter_.RetryDraw()) {
+    const auto                           beforeLoops    = Status().loop_count_;
+    const bool                           hardware       = !Status().hardware_device_.empty();
+    const auto                           buffering      = Status().buffering_;
+    std::optional<Impl::PositionRequest> completed;
+    const bool                           changed = impl_->Poll(completed);
+    if (changed || completed || impl_->presenter_.RetryDraw()) {
         const auto bounds = GetBounds();
         MarkPaintDirty(SkRect::MakeWH(bounds.width(), bounds.height()));
         InvalidateAt(Window::Clock::now());
     }
-    if ((std::exchange(impl_->notify_failure_, false) ||
-         beforeState != Status().state_ || beforePosition != Status().position_) &&
+
+    const auto state          = Status().state_;
+    const bool decoderChanged = hardware != !Status().hardware_device_.empty();
+    const bool transition     = state != beforeState;
+    if (drawFailure || (transition && state == State::FAILED)) {
+        if (Status().error_ && Status().error_->code_ == AV::Error::Code::NETWORK &&
+            !Notify(Event::BUFFER_FAILED)) {
+            return finish();
+        }
+        Notify(Event::ERROR, true);
+        return finish();
+    }
+    if (buffering != Status().buffering_ &&
+        !Notify(Status().buffering_ ? Event::BUFFERING : Event::BUFFERED)) {
+        return finish();
+    }
+    if (transition) {
+        if (beforeState == State::LOADING && !Notify(Event::READY)) {
+            return finish();
+        }
+        switch (state) {
+        case State::PAUSED:
+            if (!Notify(Event::PAUSED)) {
+                return finish();
+            }
+            break;
+        case State::PLAYING:
+            if (!Notify(Event::PLAYING)) {
+                return finish();
+            }
+            break;
+        case State::SCRUBBING:
+            if (!Notify(Event::SCRUB_STARTED)) {
+                return finish();
+            }
+            break;
+        case State::ENDED:
+            if (!Notify(Event::ENDED)) {
+                return finish();
+            }
+            break;
+        default: break;
+        }
+    }
+    if (beforeState != State::LOADING && decoderChanged && !Notify(Event::DECODER_CHANGED)) {
+        return finish();
+    }
+    if (Status().loop_count_ != beforeLoops && !Notify(Event::LOOPED)) {
+        return finish();
+    }
+    if (completed && !Notify(completed->scrub_ ? Event::SCRUBBED : Event::SEEKED)) {
+        return finish();
+    }
+    if (completed &&
+        (completed->completion_ == Event::STOPPED || completed->completion_ == Event::REPLAYED) &&
+        !Notify(completed->completion_)) {
+        return finish();
+    }
+    if (changed && Status().frame_time_ && !Notify(Event::FRAME)) {
+        return finish();
+    }
+    if (beforePosition != Status().position_ && !Notify(Event::POSITION)) {
+        return finish();
+    }
+    if ((transition || decoderChanged || beforePosition != Status().position_ ||
+         buffering != Status().buffering_) &&
         HasEventSubscriber(kPlaybackChangedEvent)) {
         static_cast<void>(EmitEvent(
             kPlaybackChangedEvent, std::chrono::duration<double>(Status().position_).count()));
     }
-    const auto more = impl_->NeedsTick() || impl_->presenter_.RetryDraw();
-    SetFrameUpdatesEnabled(more);
-    return more;
+    return finish();
 }
 
 /**
@@ -778,15 +1110,22 @@ void VideoView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     SkPaint background;
     background.setColor(SK_ColorBLACK);
     canvas.drawRect(bounds, background);
-    auto result = impl_->presenter_.Image(
-        canvas, impl_->status_, impl_->session_ &&
-            (!impl_->options_.on_event_ || !impl_->presenter_.AllowsCpu()));
+    auto result =
+        impl_->presenter_.Image(canvas, impl_->status_, static_cast<bool>(impl_->session_));
     if (impl_->presenter_.RetryDraw() || impl_->presenter_.RefreshRequest()) {
         SetFrameUpdatesEnabled(true);
         InvalidateAt(Window::Clock::now() + std::chrono::milliseconds(8));
     }
     if (!result) {
         impl_->presenter_.SetFrame({});
+        if (impl_->session_ && impl_->allow_software_retry_ && !Status().hardware_device_.empty() &&
+            result.GetError().code_ == AV::Error::Code::UNSUPPORTED) {
+            impl_->allow_software_retry_ = false;
+            impl_->software_requested_   = true;
+            impl_->commit_deadline_      = {};
+            Wake();
+            return;
+        }
         impl_->Fail(std::move(result).GetError());
         impl_->notify_failure_ = true;
         SetFrameUpdatesEnabled(true);
@@ -794,6 +1133,16 @@ void VideoView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         return;
     }
     if (const auto& image = result.GetValue()) {
+        const auto path = Status().presentation_;
+        if (path != VideoPlaybackStatus::Presentation::NONE) {
+            impl_->commit_deadline_ = {};
+        }
+        if (path != VideoPlaybackStatus::Presentation::NONE && impl_->last_path_ != path) {
+            impl_->last_path_           = path;
+            impl_->notify_presentation_ = true;
+            SetFrameUpdatesEnabled(true);
+            InvalidateAt(Window::Clock::now());
+        }
         canvas.save();
         canvas.clipRect(bounds);
         const auto destination =
@@ -841,6 +1190,8 @@ bool VideoView::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kPresentationAttribute) {
         if (value == "auto") {
             SetPresentationPolicy(VideoPresentationPolicy::AUTO);
+        } else if (value == "compatible") {
+            SetPresentationPolicy(VideoPresentationPolicy::COMPATIBLE);
         } else if (value == "gpu") {
             SetPresentationPolicy(VideoPresentationPolicy::GPU);
         } else if (value == "direct") {
@@ -884,10 +1235,8 @@ bool VideoView::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kVolumeAttribute) {
-        float      gain{};
-        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), gain);
-        return parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() &&
-               SetVolume(gain);
+        const auto gain = Detail::ParseNumber(value);
+        return gain && SetVolume(*gain);
     }
     if (name == kAutoplayAttribute || name == kLoopAttribute || name == kMutedAttribute) {
         const auto flag = Detail::ParseBoolean(value);

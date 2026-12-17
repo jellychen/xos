@@ -15,6 +15,7 @@
 #include "../audio/ffmpeg.h"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -46,11 +47,13 @@ public:
      * @param source Media source description.
      * @param stop Lifetime cancellation token.
      * @param operation Optional cancellation for initial probing.
+     * @param waiting Optional video range observer.
      */
     explicit MediaInput(
-        const MediaSource& source,
-        Common::StopToken  stop      = {},
-        Common::StopToken  operation = {});
+        const MediaSource&        source,
+        Common::StopToken         stop      = {},
+        Common::StopToken         operation = {},
+        std::function<void(bool)> waiting   = {});
 
     /**
      * @brief Close the demuxer and release its I/O buffer.
@@ -110,8 +113,9 @@ public:
     /**
      * @brief Associate per-request cancellation with this input on its owner thread.
      * @param stop Token in addition to the source's lifetime cancellation.
+     * @param transfersOnly During dragging, interrupt only blocking HTTP reads inside the demuxer.
      */
-    void SetOperationStop(Common::StopToken stop) noexcept;
+    void SetOperationStop(Common::StopToken stop, bool transfersOnly = false) noexcept;
 
     /**
      * @brief Convert stream ticks to container-relative time.
@@ -185,6 +189,7 @@ private:
     std::int64_t       cursor_{};    ///< Read cursor used by the AVIO callbacks.
     Common::StopToken  stop_;        ///< Cancellation owned by the caller.
     Common::StopToken  operation_;   ///< Cancellation scoped to the current operation.
+    bool transfers_only_{};  ///< Preserve complete local and cached packets during scrubbing.
     AVFormatContext*   format_{};    ///< Demuxer owning the stream descriptors.
     AVIOContext*       io_{};        ///< Caller-owned FFmpeg I/O context.
 };

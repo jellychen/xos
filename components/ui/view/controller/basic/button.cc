@@ -278,7 +278,7 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             canvas.drawRRect(ring, paint);
         }
     }
-    const auto content = GetContentBounds();
+    const auto content = GetLayoutContentBounds();
     if (content.isEmpty()) {
         return;
     }

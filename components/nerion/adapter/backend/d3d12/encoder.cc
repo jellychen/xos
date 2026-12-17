@@ -4,6 +4,7 @@
  */
 
 #include "encoder.h"
+#include "../../../scene/ibl/rotation.h"
 #include "skia-context.h"
 #include "../../material-cube-uniforms.h"
 #include "../../raster-instance.h"
@@ -1396,10 +1397,10 @@ MeshBuffer& Encoder::UploadGeometry(const std::shared_ptr<const Geometry>& geome
         }
         gpu.resource_ =
             Allocate(device_, desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON);
-        slot_->list_->CopyBufferRegion(
-            gpu.resource_.Get(), 0, upload.resource_, upload.offset_, desc.Width);
+        auto* const list = slot_->AssetUploads(device_);
+        list->CopyBufferRegion(gpu.resource_.Get(), 0, upload.resource_, upload.offset_, desc.Width);
         Transition(
-            slot_->list_.Get(),
+            list,
             gpu.resource_.Get(),
             D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
@@ -1534,7 +1535,7 @@ D3D12_INDEX_BUFFER_VIEW Encoder::UploadIndices(
     const auto bytes  = static_cast<UINT>(indices.size_bytes());
     const auto upload = slot_->Upload(device_, bytes, alignof(std::uint32_t));
     std::memcpy(upload.data_, indices.data(), bytes);
-    auto* const list = slot_->list_.Get();
+    auto* const list = slot_->AssetUploads(device_);
     list->CopyBufferRegion(destination, 0, upload.resource_, upload.offset_, bytes);
     Transition(
         list, destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDEX_BUFFER);
@@ -2441,11 +2442,11 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
              * faces. The projection already includes the View clip scale and jitter.
              */
             const auto& atlas    = material.EnvironmentAtlas();
-            const float rotation = material.unlit_.environment_.env_map_rotation_.y_;
+            const auto& angles   = material.unlit_.environment_.env_map_rotation_;
             const float sky[]{
                 material.color_.r_,
-                std::cos(rotation),
-                std::sin(rotation),
+                1,
+                0,
                 float(draw.cube_target_ || atlas->IsRgba16f())};
             const auto      projected    = ShiftClip(draw.transform_, pass.clip_shift_);
             const auto&     light        = frame.lighting_[pass.lighting_];
@@ -2463,6 +2464,13 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 ray[2] = glm::vec4(inverse * glm::vec3(-projected[3].x, -projected[3].y, 0), 0);
             }
             ray[3] = {forward, float(orthographic)};
+            /*
+             * Rotate the reconstructed ray and its derivatives together.
+             * This fullscreen path has no vertex material block for the sky.
+             */
+            if (angles.x_ != 0 || angles.y_ != 0 || angles.z_ != 0) {
+                ray = glm::mat4_cast(glm::conjugate(EnvironmentToWorld(angles))) * ray;
+            }
             /*
              * The fullscreen sky reads a ray rather than a projected vertex.
              * Reflect the coefficient of screen Y in its inverse transform.

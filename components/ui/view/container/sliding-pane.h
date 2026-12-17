@@ -77,7 +77,7 @@ private:
      * @brief Full and currently displayed widths in logical points.
      */
     const int width_;
-    float     extent_ = 0;
+    float     extent_ = -1;
 
     /**
      * @brief User intent is independent from selection availability.

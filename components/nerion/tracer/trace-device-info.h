@@ -8,6 +8,7 @@
 
 #include "trace-backend.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -71,6 +72,14 @@ struct TraceDeviceInfo {
      * @details An empty value means the driver exposes no separate hardware indicator.
      */
     std::optional<bool> hardware_ray_tracing_;
+
+    /**
+     * @brief Stable physical adapter identifiers shared with external GPU filters.
+     * @details Backend ordinals are not interchangeable. Prefer the UUID, then the
+     *          Windows LUID when the driver cannot expose a cross-API UUID.
+     */
+    std::optional<std::array<std::uint8_t, 16>> uuid_;
+    std::optional<std::array<std::uint8_t, 8>>  luid_;
 };
 
 }  // namespace XOS::Nerion

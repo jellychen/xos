@@ -1004,6 +1004,9 @@ TraceIntegrator::TraceIntegrator(
     if (denoise_) {
         guides_.albedo_.assign(count, Color{0, 0, 0, 0});
         guides_.normal_.assign(count, Color{0, 0, 0, 0});
+        if (tile_renderer_) {
+            gpu_work_.SetGuides(guides_, options.samples_per_pixel_);
+        }
     }
 }
 

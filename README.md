@@ -917,6 +917,54 @@ renderer.SavePng(scene, camera, "frame.png");
 
 用 `renderer.RenderToImage(scene, camera)` 取得 RGBA8 像素。用 `renderer.Add(...)` 添加图层后，调用 `renderer.RenderToImage()` 可输出整棵 View Tree。用 `Resize({width, height})` 更新默认尺寸。构造函数第三个参数可以指定后端，例如 `{.backend_ = XOS::Nerion::Backend::VULKAN}`。创建、绘制和销毁使用同一个提交线程。
 
+### 同一场景的离线路径追踪与 OIDN
+
+把现有的 `Scene` 和 `Camera` 直接交给 `Tracer`。启用 `path_tracing`、`oidn` 并向 xmake 指定 `--oidn_root`。部署时带上对应设备的 Open Image Denoise 运行库和设备插件。下面的函数要求渲染与降噪使用同一物理设备。
+
+```cpp
+#include "components/nerion/tracer/tracer.h"
+#include <stdexcept>
+
+using namespace XOS::Nerion;
+
+/**
+ * @brief 在指定设备渲染场景，完成回调负责接收帧或错误。
+ * @param scene 已设置好灯光、材质和环境的场景。
+ * @param camera 用于本次渲染的相机。
+ * @param backend 显式 CPU 或 GPU 后端，AUTO 只选择 GPU。
+ * @param onComplete 工作线程回调，更新界面时需要切回 UI 线程。
+ * @return 取消句柄，可调用 request_stop() 中断。
+ */
+TraceStopSource RenderStill(
+    const Scene&                     scene,
+    const Camera&                    camera,
+    TraceBackend                     backend,
+    std::function<void(TraceResult)> onComplete) {
+    const auto support = Tracer::CheckBackend(backend);
+    if (!support.available_ || support.devices_.empty()) {
+        throw std::runtime_error(support.reason_);
+    }
+    const auto& device = support.devices_.front();
+    if (!Tracer::SupportsDenoise(device)) {
+        throw std::runtime_error("OIDN unavailable on the selected device");
+    }
+    TraceOptions options;
+    options.UseDevice(device);
+    options.size_              = {1280, 720};
+    options.samples_per_pixel_ = 96;
+    options.max_bounces_       = 12;
+    options.denoise_           = true;
+    options.denoise_guides_    = true;
+    return Tracer::RenderAsync(scene, camera, options, std::move(onComplete));
+}
+```
+
+回调先检查 `result.cancelled_` 和 `result.error_`。有完整帧时，`result.image_` 是显示用 RGBA8，`result.linear_pixels_` 保留线性 HDR。降噪前的设备查询只验证 OIDN 能否识别设备。若驱动或内存分配失败，Tracer 保留原始帧，`result.denoised_` 为假，原因见 `result.denoise_error_`。要求降噪的导出任务必须同时检查渲染成功与 `denoised_`。
+
+`denoise_guides_` 默认开启，沿用每条相机路径首个有效命中的反照率和世界空间法线。关闭后仅过滤 RGB，Alpha 始终沿用原始覆盖率。`denoise_quality_` 可选 `HIGH`、`BALANCED` 和 `FAST`，最后一档需要 OIDN 2.3 或以上。结果中的 `gpu_integration_`、`gpu_denoise_`、`denoise_device_`、`denoise_guides_` 和 `denoise_ms_` 分别报告实际积分、降噪位置、设备名称、辅助通道和耗时。
+
+Tracer 的设备列表独立于实时渲染后端。原生 GPU 按 UUID、LUID 或可唯一识别的 Apple 集成 GPU 匹配。OIDN 使用自己的设备实现，例如在 Apple Silicon 上，MoltenVK 积分和 Metal 降噪可使用同一块 GPU。渲染结果会经过主机缓冲交给 OIDN。WebAssembly 构建不包含原生 OIDN。详见 [Tracer 与 Cycles 同场景对照](benchmark/tracer/README.md)。
+
 ### 构建功能开关
 
 在 `components/nerion/xmake.config.lua` 中将对应字段设为 `false` 并重新配置 xmake。开关默认开启，可单独裁剪模型加载器、压缩几何与纹理解码器、图形后端、物理、Skia、oneTBB 和离线路径追踪。关闭模型格式后，加载器会报告构建配置错误。外部 SDK 仍通过对应的 xmake 参数提供，例如 Skia 使用 `--skia_root=...`，Bullet 使用 `--bullet=y` 或 `--bullet_root=...`，OIDN 使用 `--oidn_root=...`。
@@ -1495,7 +1543,9 @@ python3 benchmark/tests/compare-lighting-sweep.py build/material-light build/lig
 
 `--film` 额外采集 32 样本静帧。报告单独统计 Cycles 参考图高对比边缘上的误差，并输出三倍放大的金环对照图。实时高质量档的验收仍按整帧和各区域独立判定，未达标时命令返回非零状态。单个场景可用 `render_tests --backend=metal --material-light-room=build/material-light/studio.glb --material-light-ibl=build/material-light/studio.hdr --material-light-taa --output=studio-taa-metal.ppm`。
 
-高质量档默认在 6 个世界单位内采集漫反射间接光，可通过 `ScreenSpaceIndirectLightOptions::max_distance_` 调整。启用 GI 历史时，静止相机每次更新会旋转六条漫反射采样方向，用已有历史图积累新的光照样本。相机移动时使用固定的空间采样。镜头切换可调用 `renderer.ResetPostProcessingHistory()`，下一帧从初始方向开始。
+高质量档默认在 10 个世界单位内采集漫反射间接光，可通过 `ScreenSpaceIndirectLightOptions::max_distance_` 调整。在缺少环境补光的多次反弹场景中，采样射线提前离开屏幕时，着色器会根据剩余行程补偿部分间接光，在视口边缘降低补偿。屏幕外物体的遮挡和反射仍是近似值。
+
+启用 GI 历史时，静止相机每次更新会旋转六条漫反射采样方向，用已有历史图积累新的光照样本。相机移动时使用固定的空间采样。镜头切换可调用 `renderer.ResetPostProcessingHistory()`，下一帧从初始方向开始。
 
 用以下命令生成 Eevee 对照，默认省略 `--eevee` 时生成 Cycles 路径追踪参考。两种参考共用几何、镜头、材质和 ACES 输出，用均匀环境近似 Nerion 的补光。Eevee 启用屏幕空间光线追踪、降噪和 Fast GI。Nerion 的 `render_tests --screen-lighting=quality-bench` 测量移动镜头从更新到 GPU 完成的帧耗时，`--screen-lighting=quality-bench-still` 测量固定镜头。导出时可用 `--screen-lighting-history-frames=N` 复测不同的历史长度，默认预热 12 帧。
 
@@ -2621,7 +2671,13 @@ using XOS::Nerion::Environment;
 scene.environment_ = Environment::LoadHdr(
     path, Environment::Resolution::MIPMAPPED_SKY, Environment::HdrDecoding::THREE_JS_R187);
 scene.background_environment_ = scene.environment_;
+scene.SetEnvironmentRotation({0.15f, 0.75f, 0.0f});
+scene.SetBackgroundRotation(scene.EnvironmentRotation());
 ```
+
+角度使用弧度，顺序对应 Three.js 默认的 XYZ 欧拉角。只转灯光时调用 `SetEnvironmentRotation`，只转天空时调用 `SetBackgroundRotation`。两者独立设置，共用纹理时也无需重新生成预滤图。两项设置分别传入 `{}` 即可复位。修改环境贴图、强度或旋转会自动让下一次绘制重新累积 GI、SSR 和 TAA，单独修改天空只重置 TAA。按需绘制的 View 仍需请求重绘。
+
+旧代码可继续给 `environment_rotation_`、`background_rotation_` 赋值，只会改动 Y 轴。正角方向已与 Three.js 对齐。若之前为抵消方向差异给角度加了负号，迁移时请去掉。
 
 该模式在加载时逐面生成缩小层级，绘制时按一个屏幕像素覆盖的范围选择相邻两级。额外的天空图集最多约 73 MiB，`DETAILED_SKY` 仅保留最清晰的一级，最多约 49 MiB。普通 `AUTO` 模式省去独立天空图集。开启背景模糊、全景小于 1024×512 或设备纹理尺寸受限时，背景使用照明图集。
 

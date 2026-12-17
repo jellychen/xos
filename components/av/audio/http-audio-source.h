@@ -16,11 +16,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace XOS::Detail {
 
 /**
- * @brief Reads one window of an encoded audio resource at a time.
+ * @brief Reads an encoded resource using verified byte ranges.
  * @details Servers that ignore ranges may return a complete response within the body limit.
  */
 class HttpAudioSource final {
@@ -36,8 +38,15 @@ public:
      * @param download GET operation bound to a Net session that outlives this source.
      * @param url URL or a path relative to the session.
      * @param request Request overrides used for each range.
+     * @param video Whether to keep a short history of encoded ranges for video seeking.
+     * @param waiting Optional observer for network waits, including retry backoff.
      */
-    HttpAudioSource(Download download, std::string_view url, Net::RequestOptions request);
+    HttpAudioSource(
+        Download                  download,
+        std::string_view          url,
+        Net::RequestOptions       request,
+        bool                      video   = false,
+        std::function<void(bool)> waiting = {});
 
     /**
      * @brief Get the size reported by the server.
@@ -66,6 +75,12 @@ private:
      * @param offset Start of the requested HTTP range in bytes.
      */
     void Fetch(std::int64_t offset);
+
+    /**
+     * @brief Isolate observer exceptions from the HTTP transport.
+     * @param active True while a range request or its retries are pending.
+     */
+    void NotifyWait(bool active) const noexcept;
 
     /**
      * @brief GET operation using Net's connection pooling and request policy.
@@ -98,6 +113,10 @@ private:
      * @brief Strong ETag or Last-Modified date sent as If-Range on later requests.
      */
     std::string validator_;
+
+    bool                      video_{};  ///< Enable bounded history only for the video cursor.
+    std::function<void(bool)> waiting_;  ///< Called only on cache misses.
+    std::vector<std::pair<std::int64_t, std::string>> history_;  ///< Most recent ranges last.
 };
 
 }  // namespace XOS::Detail

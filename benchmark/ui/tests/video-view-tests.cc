@@ -210,9 +210,13 @@ void CheckXmlAcceleration(const std::filesystem::path& path) {
     using namespace XOS::AV;
     Require(IsVideoViewSupported() != XOS::SystemSupport::UNSUPPORTED, "Missing VideoView backend");
     std::string error;
-    auto software = std::dynamic_pointer_cast<VideoView>(BuildLayoutXml(
-        R"xml(<VideoView src="video.mp4" hardware-acceleration="false"/>)xml",
-        {.directory_ = path.parent_path()}, error));
+    std::vector<std::string> actions;
+    auto                     software = std::dynamic_pointer_cast<VideoView>(BuildLayoutXml(
+        R"xml(<VideoView src="video.mp4" hardware-acceleration="false" volume="0.25"
+                on-loading="prepare" on-ready="show" on-paused="pause"/>)xml",
+        {.directory_ = path.parent_path(),
+                             .on_event_ = [&](std::string_view name, ViewEvent&) { actions.emplace_back(name); }},
+        error));
     Require(static_cast<bool>(software), "Invalid software acceleration XML");
     Require(!software->SetAttribute("hardware-acceleration", "invalid"), "Invalid policy accepted");
     Require(software->HardwareAcceleration() == Acceleration::SOFTWARE, "Lost XML decoder policy");
@@ -220,6 +224,10 @@ void CheckXmlAcceleration(const std::filesystem::path& path) {
         *software,
         [&] { return software->Status().state_ == State::PAUSED; },
         "Software decoder did not prepare the video");
+    Require(
+        actions == std::vector<std::string>{"prepare", "show", "pause"} &&
+            software->Status().volume_ == 0.25f,
+        "XML subscribers missed source startup or volume configuration");
     Require(
         software->Status().hardware_device_.empty(), "Forced software policy selected hardware");
     CheckPicture(*software, false);
@@ -321,6 +329,188 @@ void CheckControls(VideoView& view) {
     Require(view.Status().state_ == State::EMPTY, "Close retained the previous session");
 }
 
+using Event = VideoView::Event;
+
+/** @brief Exercise listener lifetime, worker isolation, seek completion and loop transitions. */
+void CheckEvents(const std::filesystem::path& path) {
+    VideoView          view;
+    const auto         ui = std::this_thread::get_id();
+    std::vector<Event> events;
+    bool               valid  = true;
+    int                seeked = 0;
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus& status) {
+        valid &= ui == std::this_thread::get_id();
+        events.push_back(event);
+        if (event == Event::SEEKING) {
+            valid &= status.requested_position_.has_value();
+        } else if (event == Event::SEEKED) {
+            ++seeked;
+            valid &= !status.requested_position_ && status.frame_time_ &&
+                     *status.frame_time_ <= status.position_;
+        } else if (event == Event::PRESENTATION_CHANGED) {
+            valid &= status.presentation_ == VideoPlaybackStatus::Presentation::RGBA;
+        } else if (event == Event::READY) {
+            throw std::runtime_error("Intentional listener failure");
+        }
+    });
+    view.OpenFile(path);
+    CheckControls(view);
+    Require(
+        valid && seeked == 5 && events.front() == Event::LOADING && events.back() == Event::CLOSED,
+        "Invalid UI event order, thread, or number of committed seeks");
+    for (const auto expected :
+         {Event::READY,
+          Event::PLAYING,
+          Event::PAUSED,
+          Event::SEEKING,
+          Event::SCRUB_STARTED,
+          Event::SCRUBBED,
+          Event::POSITION,
+          Event::FRAME,
+          Event::PRESENTATION_CHANGED,
+          Event::SETTINGS_CHANGED,
+          Event::STOPPED,
+          Event::REPLAYED}) {
+        Require(std::ranges::find(events, expected) != events.end(), "A playback event was lost");
+    }
+    Require(
+        std::ranges::find(events, Event::ERROR) == events.end(),
+        "Cancellation was reported as failure");
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus& status) {
+        events.push_back(event);
+        if (event == Event::READY) {
+            view.Close();
+            valid &= status.state_ == State::PAUSED;
+        }
+    });
+    view.OpenFile(path);
+    Pump(view, [&] { return view.Status().state_ == State::EMPTY; }, "Closing in READY failed");
+    Require(valid && events.back() == Event::CLOSED, "Stale events after close from callback");
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus&) { events.push_back(event); });
+    view.OpenFile(path);
+    view.SetLooping(true);
+    Require(view.Seek(1950ms), "Seek during open failed");
+    view.Play();
+    Pump(view, [&] { return view.Status().loop_count_ != 0; }, "Player did not loop");
+    Require(std::ranges::find(events, Event::LOOPED) != events.end(), "Missing loop event");
+    view.SetLooping(false);
+    Require(view.Seek(1950ms), "End seek failed");
+    Pump(view, [&] { return view.Status().state_ == State::ENDED; }, "Video did not end");
+    Require(std::ranges::find(events, Event::ENDED) != events.end(), "Missing end event");
+    view.SetOnEvent({});
+    const auto count = events.size();
+    view.Close();
+    Require(events.size() == count, "Listener remained after unsubscribe");
+
+    // Replacing the source inside an error callback must suppress the retired event batch.
+    bool parsed = false;
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus& status) {
+        if (event == Event::ERROR && status.error_ &&
+            status.error_->code_ == XOS::AV::Error::Code::PARSE) {
+            view.OpenFile(path);
+            parsed = status.state_ == State::FAILED && !status.buffering_;
+        }
+    });
+    view.OpenMemory(std::vector<std::byte>(128, std::byte{0x35}));
+    Pump(
+        view,
+        [&] { return parsed && view.Status().state_ == State::PAUSED; },
+        "Corrupt memory input was misclassified or prevented recovery");
+}
+
+/** @brief Check notification order for a slow first response, timeout or malformed range. */
+void CheckNetworkEvents(VideoView& view, std::string_view url, bool failure, bool slow) {
+    std::vector<Event> events;
+    bool               valid = true;
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus& status) {
+        if (event == Event::BUFFERING) {
+            valid &= status.buffering_;
+        } else if (event == Event::BUFFERED) {
+            valid &= !status.buffering_ && !status.error_;
+        } else if (event == Event::BUFFER_FAILED || event == Event::ERROR) {
+            valid &= !status.buffering_ && status.error_ &&
+                     status.error_->code_ == XOS::AV::Error::Code::NETWORK;
+        }
+        events.push_back(event);
+    });
+    view.OpenUrl(url, slow ? 1500ms : 100ms);
+    const auto deadline = std::chrono::steady_clock::now() + 8s;
+    while (view.Status().state_ == State::LOADING && std::chrono::steady_clock::now() < deadline) {
+        view.PollPlayback();
+        std::this_thread::sleep_for(5ms);
+    }
+    const auto count = [&](Event event) { return std::ranges::count(events, event); };
+    Require(
+        valid && count(Event::LOADING) == 1 && (!slow || count(Event::BUFFERING) == 1),
+        "Missing or duplicated network wait notification");
+    if (failure) {
+        Require(
+            view.Status().state_ == State::FAILED && count(Event::BUFFER_FAILED) == 1 &&
+                count(Event::BUFFERED) == 0 && count(Event::ERROR) == 1 &&
+                events[events.size() - 2] == Event::BUFFER_FAILED && events.back() == Event::ERROR,
+            "Network failure should report buffer-failed followed by playback-error");
+    } else {
+        Require(
+            view.Status().state_ == State::PAUSED && count(Event::BUFFERED) == 1 &&
+                count(Event::BUFFER_FAILED) == 0 && count(Event::ERROR) == 0 &&
+                std::ranges::find(events, Event::BUFFERED) <
+                    std::ranges::find(events, Event::READY),
+            "Network recovery was reported incorrectly");
+    }
+    view.SetOnEvent({});
+    view.Close();
+}
+
+/** @brief Arm a slow range after preparation so the error is in the seek, not the open. */
+void CheckRemoteSeek(VideoView& view, std::string_view url, const std::filesystem::path& marker) {
+    view.SetHardwareAcceleration(XOS::AV::Acceleration::SOFTWARE);
+    view.OpenUrl(url, 3s);
+    Pump(
+        view, [&] { return view.Status().state_ == State::PAUSED; }, "Could not open seek fixture");
+    Require(view.Status().duration_.has_value(), "Seek test requires a finite clip");
+    const auto         target = *view.Status().duration_ * 3 / 4;
+    std::vector<Event> events;
+    view.SetOnEvent([&](Event event, const VideoPlaybackStatus&) { events.push_back(event); });
+    std::ofstream(marker).put('1');
+    Require(view.ScrubTo(target), "Remote drag was rejected");
+    Pump(view, [&] { return view.Status().buffering_; }, "Seek did not report a range wait");
+    const auto count = [&](Event event) { return std::ranges::count(events, event); };
+    if (url.ends_with("failure.mp4")) {
+        const auto deadline = std::chrono::steady_clock::now() + 4s;
+        while (!view.Status().error_ && std::chrono::steady_clock::now() < deadline) {
+            view.PollPlayback();
+            std::this_thread::sleep_for(4ms);
+        }
+        Require(
+            view.Status().error_ && view.Status().error_->code_ == XOS::AV::Error::Code::NETWORK &&
+                count(Event::BUFFER_FAILED) == 1 && count(Event::ERROR) == 1 &&
+                !count(Event::BUFFERED) && view.Status().frame_time_.has_value(),
+            "Failed seek did not retain the last good frame and network cause");
+    } else {
+        const auto cancel = url.ends_with("cancel.mp4");
+        const auto start  = std::chrono::steady_clock::now();
+        if (cancel) {
+            Require(view.EndScrub(0ms), "Could not supersede blocked range");
+        }
+        Pump(
+            view,
+            [&] { return !view.Status().buffering_ && !view.Status().requested_position_; },
+            "Remote seek did not settle");
+        Require(
+            view.Status().position_ == (cancel ? XOS::AV::MediaTime{} : target) &&
+                count(Event::BUFFERED) == 1 && !count(Event::BUFFER_FAILED) &&
+                !count(Event::ERROR) && count(cancel ? Event::SEEKED : Event::SCRUBBED) == 1,
+            "Recovery returned a stale frame or notified a spurious failure");
+        if (cancel) {
+            Require(
+                std::chrono::steady_clock::now() - start < 1s && !count(Event::SCRUBBED),
+                "Seek waited for the cancelled network transfer");
+        }
+    }
+    view.SetOnEvent({});
+    view.Close();
+}
+
 }  // namespace
 
 /**
@@ -338,21 +528,69 @@ int main(int argc, char** argv) {
         }
         auto view = std::dynamic_pointer_cast<VideoView>(ViewFactory{}.Create("VideoView"));
         Require(static_cast<bool>(view), "VideoView is not registered as a UI component");
+        if (argc == 4 && std::string_view(argv[1]) == "--url-seek") {
+            CheckRemoteSeek(*view, argv[2], argv[3]);
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--url") {
             view->OpenUrl(argv[2]);
             CheckControls(*view);
+            using namespace XOS::AV;
+            using Type = VideoPlaybackEvent::Type;
+            std::vector<Type> stages;
+            auto              opened = VideoPlayer::OpenSource(
+                MediaSource::Url(argv[2]), {.on_event_ = [&](const VideoPlaybackEvent& event) {
+                    stages.push_back(event.type_);
+                }});
+            Require(
+                opened &&
+                    stages ==
+                        std::vector{Type::OPENING, Type::BUFFERING, Type::BUFFERED, Type::READY},
+                "AV input wait and recovery were not coalesced during open");
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--url-slow") {
+            CheckNetworkEvents(*view, argv[2], false, true);
+            bool cancelled = false;
+            bool stale     = false;
+            view->SetOnEvent([&](Event event, const VideoPlaybackStatus&) {
+                if (event == Event::BUFFERING) {
+                    view->Close();
+                    cancelled = true;
+                } else if (
+                    event == Event::BUFFERED || event == Event::BUFFER_FAILED ||
+                    event == Event::ERROR) {
+                    stale = true;
+                }
+            });
+            view->OpenUrl(argv[2]);
+            Pump(*view, [&] { return cancelled; }, "A network wait could not be cancelled");
+            std::this_thread::sleep_for(250ms);
+            Require(
+                !view->PollPlayback() && !stale && view->Status().state_ == State::EMPTY,
+                "A retired HTTP session notified the next view");
+            view->SetOnEvent({});
             return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--url-error") {
+            CheckNetworkEvents(
+                *view, argv[2], true, std::string_view(argv[2]).ends_with("slow-error.mp4"));
             using namespace XOS::AV;
             std::optional<Error::Code> reported;
-            auto                       player = VideoPlayer::OpenSource(
+            std::vector<VideoPlaybackEvent::Type> stages;
+            auto                                  player = VideoPlayer::OpenSource(
                 MediaSource::Url(argv[2], 100ms),
                 {.on_event_ = [&](const VideoPlaybackEvent& event) {
+                    stages.push_back(event.type_);
                     if (event.error_) {
                         reported = event.error_->code_;
                     }
                 }});
+            using Type = VideoPlaybackEvent::Type;
+            Require(
+                stages ==
+                    std::vector{Type::OPENING, Type::BUFFERING, Type::BUFFER_FAILED, Type::ERROR},
+                "AV range failure was not delivered once in order");
             Require(
                 !player && player.GetError().code_ == Error::Code::NETWORK &&
                     reported == Error::Code::NETWORK,
@@ -368,6 +606,7 @@ int main(int argc, char** argv) {
             CheckMetalRetirement(path);
             using XOS::AV::Acceleration;
             for (const bool hardware : {false, true}) {
+                view->SetPresentationPolicy(VideoPresentationPolicy::COMPATIBLE);
                 view->SetHardwareAcceleration(
                     hardware ? Acceleration::REQUIRED : Acceleration::SOFTWARE);
                 view->Open(XOS::AV::MediaSource::File(path));
@@ -405,6 +644,50 @@ int main(int argc, char** argv) {
                           << " and raster fallback passed" << std::endl;
                 view->Close();
             }
+            view->SetPresentationPolicy(VideoPresentationPolicy::AUTO);
+            bool switched = false;
+            view->SetOnEvent([&](Event event, const VideoPlaybackStatus& status) {
+                if (event == Event::DECODER_CHANGED) {
+                    switched = status.hardware_device_.empty();
+                }
+            });
+            view->Open(XOS::AV::MediaSource::File(path), {});
+            Pump(
+                *view,
+                [&] { return view->Status().state_ == State::PAUSED; },
+                "Automatic open failed");
+            Require(
+                !view->Status().hardware_device_.empty(), "Auto test expected a hardware decoder");
+            Require(view->Seek(1300ms), "Automatic seek failed");
+            Pump(
+                *view,
+                [&] { return view->Status().position_ == 1300ms; },
+                "Automatic seek stalled");
+            CheckMetalVideo(*view, true, VideoPlaybackStatus::Presentation::NONE, false);
+            Pump(*view, [&] { return switched; }, "Missing importer did not switch to software");
+            Require(
+                view->Status().position_ == 1300ms && view->Status().state_ == State::PAUSED,
+                "Decoder change lost the paused position");
+            CheckMetalVideo(*view, true, VideoPlaybackStatus::Presentation::YUV_UPLOAD, false);
+            view->SetOnEvent({});
+            view->Close();
+            std::atomic_bool packed{};
+            view->Open(
+                XOS::AV::MediaSource::File(path),
+                {.decode_   = {.acceleration_ = Acceleration::REQUIRED},
+                 .on_event_ = [&](const XOS::AV::VideoPlaybackEvent& event) {
+                     if (event.frame_ && !event.frame_->pixels_.empty()) {
+                         packed = true;
+                     }
+                 }});
+            Pump(*view, [&] { return view->Status().state_ == State::PAUSED; }, "Auto open failed");
+            CheckMetalVideo(*view, false, VideoPlaybackStatus::Presentation::SHARED_TEXTURE);
+            CheckMetalVideo(*view, false, VideoPlaybackStatus::Presentation::NONE, false);
+            Require(
+                !packed && view->Status().error_ &&
+                    view->Status().error_->code_ == XOS::AV::Error::Code::UNSUPPORTED,
+                "Hardware auto mode staged a picture through CPU memory");
+            view->Close();
             for (const auto policy :
                  {VideoPresentationPolicy::GPU, VideoPresentationPolicy::DIRECT}) {
                 view->SetPresentationPolicy(policy);
@@ -429,6 +712,7 @@ int main(int argc, char** argv) {
         }
 #endif
         CheckCloseDuringOpen();
+        CheckEvents(path);
         CheckCompositing(path);
         CheckXmlAcceleration(path);
         view->OpenFile(path);
@@ -444,7 +728,7 @@ int main(int argc, char** argv) {
         Require(
             std::get<XOS::AV::MediaSource::SharedBytes>(source.Get())->data() == storage,
             "Owned memory source copied its byte allocation");
-        view->Open(std::move(source));
+        view->OpenMemory(std::get<XOS::AV::MediaSource::SharedBytes>(source.Get()));
         CheckControls(*view);
 
         view->OpenFile(path.parent_path() / "missing.mp4");

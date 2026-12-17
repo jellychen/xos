@@ -1618,7 +1618,7 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
  * @brief Schedule placement for dropdowns without repainting idle windows during a move.
  */
 void AppKitWindow::OnPositionChanged() noexcept {
-        NotifyDesktopPlacementChanged();
+    NotifyDesktopPlacementChanged();
     for (NSWindow* child in window_.childWindows) {
         if (child.styleMask & NSWindowStyleMaskNonactivatingPanel) {
             RequestFrame();
@@ -2171,7 +2171,7 @@ bool AppKitWindow::PerformNativeFrameAction(WindowFrameAction action) {
         return false;
     }
     if (action == WindowFrameAction::MINIMIZE || action == WindowFrameAction::MAXIMIZE ||
-        action == WindowFrameAction::RESTORE) {
+        action == WindowFrameAction::RESTORE || action == WindowFrameAction::TOGGLE_MAXIMIZE) {
         if (updating_layer_) {
             pending_frame_action_ = action;
             return true;

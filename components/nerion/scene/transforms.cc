@@ -4,6 +4,7 @@
  */
 
 #include "transforms.h"
+#include "ibl/rotation.h"
 #include "../adapter/raster-material.h"
 #include "../adapter/draw-material-pool.h"
 #include "../adapter/morph-deltas.h"
@@ -538,15 +539,15 @@ void AddEnvironmentShadows(
     /*
      * Keep camera.w unchanged. The atlas already includes these sources, so
      * a second pass through the punctual BRDF would count their energy twice.
+     * Light sources move with the panorama. Sampling uses the inverse
+     * transform, so applying the lookup rotation here would reverse shadows.
      */
+    const auto toWorld = EnvironmentToWorld(scene.EnvironmentRotation());
     for (const auto& source : scene.environment_->ShadowSources()) {
         if (index >= end || plan.faces_ >= ShadowUniforms::capacity_) {
             break;
         }
-        const auto& ray = source.direction_;
-        const auto& env = lighting.environment_;
-        const glm::vec3 direction{
-            env.y * ray.x - env.z * ray.z, ray.y, env.y * ray.z + env.z * ray.x};
+        const auto direction = toWorld * source.direction_;
         const LightShadow settings{
             .bias_ = -0.25f / plan.tile_size_, .normal_bias_ = 0.5f * texel, .radius_ = 24};
         const auto face = AddShadow(plan, index, settings, 1);
@@ -1812,11 +1813,9 @@ SceneDrawRange AppendSceneDraws(
     bool                         environmentShadows,
     int                          volumeExtent) {
     if (!coverageOnly && scene.environment_) {
+        const auto lookup = EnvironmentLookup(scene.EnvironmentRotation());
         lighting.environment_ = {
-            std::max(0.0f, scene.environment_intensity_),
-            std::cos(scene.environment_rotation_),
-            std::sin(scene.environment_rotation_),
-            0};
+            std::max(0.0f, scene.environment_intensity_), lookup.x, lookup.y, 0};
         if (const auto& box = scene.GetEnvironmentBox()) {
             const auto& origin                = box->capture_position_;
             const auto& low                   = box->minimum_;
@@ -1825,6 +1824,13 @@ SceneDrawRange AppendSceneDraws(
             lighting.environment_box_minimum_ = {low.x_, low.y_, low.z_, 0};
             lighting.environment_box_maximum_ = {high.x_, high.y_, high.z_, 0};
         }
+        /*
+         * The bounds consume only XYZ. Store the remaining orientation
+         * components after setting the box so SSR and forward draws receive
+         * identical data without growing the per-view constant buffer.
+         */
+        lighting.environment_box_minimum_.w = lookup.z;
+        lighting.environment_box_maximum_.w = lookup.w;
     }
     auto shadowPlan = !traceCapture && !coverageOnly && scene.shadows_enabled_
                           ? std::make_unique<ShadowPlan>()
@@ -1923,7 +1929,11 @@ SceneDrawRange AppendSceneDraws(
         0.0f,
         coverageOnly,
         reflected,
-        !traceCapture && scene.IsHighQualityRenderingEnabled());
+        /*
+         * The cone falloff belongs to the light distribution, including when
+         * a path tracer captures the scene without allocating shadow maps.
+         */
+        scene.IsHighQualityRenderingEnabled());
     const auto count = draws.size() - first;
     if (traceCapture) {
         // The integrator traces secondary rays in world space and applies clipping at each hit.
