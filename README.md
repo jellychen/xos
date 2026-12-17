@@ -2667,17 +2667,29 @@ const auto asset = XOS::Nerion::GLTFLoader{}.Load(
 
 ```cpp
 using XOS::Nerion::Environment;
+using XOS::Nerion::EulerOrder;
 
 scene.environment_ = Environment::LoadHdr(
     path, Environment::Resolution::MIPMAPPED_SKY, Environment::HdrDecoding::THREE_JS_R187);
 scene.background_environment_ = scene.environment_;
-scene.SetEnvironmentRotation({0.15f, 0.75f, 0.0f});
-scene.SetBackgroundRotation(scene.EnvironmentRotation());
+scene.environment_rotation_.Set(0.15f, 0.75f, -0.2f, EulerOrder::YXZ);
+scene.background_rotation_ = scene.environment_rotation_;
+scene.background_rotation_.y_ += 0.3f;
 ```
 
-角度使用弧度，顺序对应 Three.js 默认的 XYZ 欧拉角。只转灯光时调用 `SetEnvironmentRotation`，只转天空时调用 `SetBackgroundRotation`。两者独立设置，共用纹理时也无需重新生成预滤图。两项设置分别传入 `{}` 即可复位。修改环境贴图、强度或旋转会自动让下一次绘制重新累积 GI、SSR 和 TAA，单独修改天空只重置 TAA。按需绘制的 View 仍需请求重绘。
+实时渲染与 Tracer 共用这两组设置。`environment_rotation_` 控制环境光和反射，`background_rotation_` 控制相机直接看到的天空。上例先让天空与照明对齐，再单独调整天空的 Y 角。赋值会复制当时的姿态。要让两者始终同步，动画每帧更新照明后再复制一次。纯色 `background_` 没有方向，显示全景时需要设置 `background_environment_`。
 
-旧代码可继续给 `environment_rotation_`、`background_rotation_` 赋值，只会改动 Y 轴。正角方向已与 Three.js 对齐。若之前为抵消方向差异给角度加了负号，迁移时请去掉。
+角度用弧度表示，参数始终按 X、Y、Z 传入。默认按 Three.js 的 XYZ 局部轴顺序旋转，也可选 XZY、YXZ、YZX、ZXY 或 ZYX。直接改 `order_` 会按新顺序解释原来的角度，调用 `Reorder` 则保持画面朝向。旧写法 `scene.SetEnvironmentRotation({x, y, z})` 和 `scene.SetBackgroundRotation({x, y, z})` 使用 XYZ。给字段赋一个数字只更新 Y，赋 `{}` 则清零三轴并恢复 XYZ。
+
+也可以指定任意旋转轴或按 X、Y、Z、W 排列的四元数。两种方法都会归一化输入并替换当前朝向。零轴、零四元数或非有限输入会抛出 `std::invalid_argument`，保留修改前的姿态。
+
+```cpp
+scene.environment_rotation_.SetFromAxisAngle({1, 2, -3}, 1.27f);
+scene.background_rotation_.SetFromQuaternion({-4, -2, 1, 3});
+scene.background_rotation_.Reorder(EulerOrder::ZYX);
+```
+
+旋转时复用同一份纹理和预滤图。照明改变会使 GI、SSR 和 TAA 在下一次绘制时重新累积，单独调整天空只重置 TAA。按需绘制的 View 需要请求重绘。Tracer 在提交时捕获场景，修改后重新调用 `Tracer::RenderAsync`。对比两条路径的操作见[环境旋转测试](benchmark/tests/three-scene-review.md#单独验证环境旋转)。
 
 该模式在加载时逐面生成缩小层级，绘制时按一个屏幕像素覆盖的范围选择相邻两级。额外的天空图集最多约 73 MiB，`DETAILED_SKY` 仅保留最清晰的一级，最多约 49 MiB。普通 `AUTO` 模式省去独立天空图集。开启背景模糊、全景小于 1024×512 或设备纹理尺寸受限时，背景使用照明图集。
 

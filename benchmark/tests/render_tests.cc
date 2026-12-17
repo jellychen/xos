@@ -4971,6 +4971,29 @@ void TestDirectionalEnvironment(XOS::Nerion::Isolated& renderer) {
     Expect(ReadPixel(rotated, 16, 16) == ReadPixel(relit, 16, 16) &&
                ReadPixel(rotated, 0, 0) != ReadPixel(relit, 0, 0),
            "TAA reused a stale sky or rotated the probe with the sky");
+
+    /*
+     * With both axes at a quarter turn the inverse XYZ transform samples +Y on a
+     * forward-facing mirror, while YXZ samples -X. Change only the order on the same
+     * converged high-quality view to exercise both the lookup and history keys.
+     */
+    scene.SetHighQualityRendering();
+    scene.SetEnvironmentRotation({pi / 2, pi / 2, 0});
+    scene.background_rotation_         = scene.environment_rotation_;
+    const auto xyz                     = renderer.RenderToImage(view, {33, 33});
+    scene.environment_rotation_.order_ = EulerOrder::YXZ;
+    const auto yxz                     = renderer.RenderToImage(view, {33, 33});
+    Expect(
+        ReadPixel(xyz, 16, 16)[1] > ReadPixel(yxz, 16, 16)[1] + 40 &&
+            ReadPixel(xyz, 0, 0) == ReadPixel(yxz, 0, 0),
+        "High-quality reflection ignored the Euler order or changed the sky");
+    scene.background_rotation_.order_ = EulerOrder::YXZ;
+    const auto skyYxz                 = renderer.RenderToImage(view, {33, 33});
+    Expect(
+        ReadPixel(skyYxz, 16, 16) == ReadPixel(yxz, 16, 16) &&
+            ReadPixel(skyYxz, 0, 0) != ReadPixel(yxz, 0, 0),
+        "High-quality sky order changed the lighting or reused the previous sky");
+    scene.SetHighQualityRendering(false);
     scene.environment_intensity_ = scene.background_intensity_ = 0;
     const auto dark = renderer.RenderToImage(view, {33, 33});
     ExpectPixel(dark, 16, 16, {0, 0, 0, 255}, 1);

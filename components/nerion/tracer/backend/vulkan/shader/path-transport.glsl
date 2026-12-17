@@ -421,14 +421,20 @@ vec3 PathMetalScale(PathSurface surface, float cosine) {
     return vec3(1) + surface.metalness * multiple * (1.0f / energy - 1);
 }
 
-float PathDiffuseProbability(PathSurface surface) {
+/*
+ * The opaque material slot encodes the clearcoat instead of volume absorption.
+ * Return diffuse, base GGX and coating probabilities for both sampling and MIS.
+ */
+vec3 PathLobeWeights(PathSurface surface) {
     if (surface.model != 2) {
-        return 1;
+        return vec3(1, 0, 0);
     }
     vec3 luminance = vec3(0.2126f, 0.7152f, 0.0722f);
     float diffuse = dot((1 - surface.metalness) * surface.color, luminance);
     float gloss = 2 * dot(mix(surface.specular, surface.color, surface.metalness), luminance);
-    return diffuse + gloss > 0 ? diffuse / (diffuse + gloss) : 1.0f;
+    float coating = surface.transmission == 0 ? surface.absorption.x * 0.15 : 0.0;
+    float sum = diffuse + gloss + coating;
+    return sum > 0 ? vec3(diffuse, gloss, coating) / sum : vec3(1, 0, 0);
 }
 
 vec3 PathGgx(float roughness, float nv, float nl, vec3 normal, vec3 halfVector) {
@@ -463,13 +469,23 @@ vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out floa
     vec3 f0 = mix(surface.specular, surface.color, surface.metalness);
     vec3 fresnel = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
     vec3 terms = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
-    float probability = PathDiffuseProbability(surface);
-    pdf = probability * diffusePdf + (1 - probability) * terms.z;
+    vec3 weights = PathLobeWeights(surface);
+    pdf = weights.x * diffusePdf + weights.y * terms.z;
     float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
     float grazingView2 = grazingView * grazingView;
     vec3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
                      ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
-    return (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
+    vec3 response = (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
+    if (weights.z > 0) {
+        /*
+         * Include the probability of sampling the same direction through the top layer.
+         */
+        vec3 coat = PathGgx(surface.absorption.y, nv, nl, surface.normal, halfVector);
+        float strength = surface.absorption.x * (0.04 + 0.96 * grazing2 * grazing2 * grazing);
+        pdf += weights.z * coat.z;
+        response = response * (1 - strength) + vec3(strength * coat.x * coat.y * nl);
+    }
+    return response;
 }
 
 vec3 PathVisibleMicrofacet(
@@ -499,8 +515,12 @@ vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates) {
     vec3 axis = abs(n.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
     vec3 tangent = normalize(cross(axis, n));
     vec3 bitangent = cross(n, tangent);
-    if (selector < PathDiffuseProbability(surface)) {
+    vec3 weights = PathLobeWeights(surface);
+    if (selector < weights.x) {
         return tangent * disk.x + bitangent * disk.y + n * sqrt(1 - elevation);
+    }
+    if (weights.z > 0 && selector >= weights.x + weights.y) {
+        surface.roughness = surface.absorption.y;
     }
     return reflect(-view, PathVisibleMicrofacet(surface, view, tangent, bitangent, disk));
 }
@@ -921,6 +941,9 @@ vec4 IntegrateVulkanPath(
         if (surface.model == 2u && minimumPdf < view.gradient[0].w) {
             float roughnessFloor = sqrt(0.5f * sqrt(1 - minimumPdf / view.gradient[0].w));
             surface.roughness = max(surface.roughness, roughnessFloor);
+            if (surface.transmission == 0 && surface.absorption.x > 0) {
+                surface.absorption.y = max(surface.absorption.y, roughnessFloor);
+            }
         }
         bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
         uint lightChoices = lightCount + uint(sampleEnvironment) + uint(emitterCount > 0u);

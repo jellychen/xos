@@ -37,9 +37,14 @@ void WriteArray(std::ostream& file, const std::vector<T>& data) {
 
 /**
  * @brief Convert packed cubemaps to linear equirectangular input in Blender world coordinates.
+ * @param file Binary replay stream receiving the linear RGB rows.
+ * @param map Source radiance atlas for either the sky or the scene lighting.
+ * @param rotation World-to-atlas quaternion in XYZW order.
+ * @param strength Linear intensity multiplier.
+ * @param level Normalized prefilter level already resolved at scene capture.
  */
 void WriteSky(
-    std::ostream& file, const Texture& map, const glm::vec4& rotation, float strength, float blur) {
+    std::ostream& file, const Texture& map, const glm::vec4& rotation, float strength, float level) {
     constexpr int width = 1024, height = width / 2;
     constexpr auto pi = std::numbers::pi_v<float>;
     std::vector<glm::vec3> row(width);
@@ -50,7 +55,7 @@ void WriteSky(
             const glm::vec3 direction{
                 std::cos(angle) * std::cos(latitude), std::sin(angle) * std::cos(latitude),
                 std::sin(latitude)};
-            row[x] = Detail::SampleTraceEnvironment(map, direction, rotation, blur) * strength;
+            row[x] = Detail::SampleTraceEnvironment(map, direction, rotation, level) * strength;
         }
         WriteArray(file, row);
     }
@@ -148,7 +153,7 @@ void WriteInputs(std::ostream& file, const Detail::TraceScene& data) {
         WriteSky(file, *data.environment_, data.environment_rotation_, data.environment_intensity_, 0);
     }
     if (data.sky_) {
-        WriteSky(file, *data.sky_, data.sky_rotation_, data.sky_intensity_, data.sky_blur_);
+        WriteSky(file, *data.sky_, data.sky_rotation_, data.sky_intensity_, data.sky_level_);
     }
     WriteArray(file, data.vertices_);
     WriteArray(file, data.faces_);

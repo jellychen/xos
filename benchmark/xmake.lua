@@ -192,6 +192,9 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         set_default(false)
         add_deps("nerion")
         add_files("tests/environment-rotation.cc")
+        if not NXR_FEATURES or NXR_FEATURES.path_tracing then
+            add_defines("NXR_ENVIRONMENT_TRACING")
+        end
     target_end()
     target("nerion_scene_replay")
         set_kind("binary")

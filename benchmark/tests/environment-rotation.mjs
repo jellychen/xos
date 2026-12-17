@@ -1,6 +1,6 @@
 /**
  * @file environment-rotation.mjs
- * @brief Run with THREE_DIRECTORY OUTPUT to generate r187 references and the native pose list.
+ * @brief Run with THREE_DIRECTORY OUTPUT [PANORAMA.hdr] to generate r187 references and the native pose list.
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -8,8 +8,8 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const { chromium } = createRequire(import.meta.url)(process.env.NXR_PLAYWRIGHT_MODULE ?? "playwright");
-const [, , three, output] = process.argv;
-if (!three || !output) throw new Error("Expected THREE_DIRECTORY OUTPUT");
+const [, , three, output, hdr] = process.argv;
+if (!three || !output) throw new Error("Expected THREE_DIRECTORY OUTPUT [PANORAMA.hdr]");
 
 const half = Math.PI / 2;
 const zero = [0, 0, 0];
@@ -28,13 +28,26 @@ const poses = [
     ["blur", tilt, tilt, 0.66, 0.85, 0.55],
     ["dark", tilt, tilt, 0, 0.8],
     ["no-sky", tilt, tilt, 0.9, 0],
+    /*
+     * Keep the numeric angles fixed while changing the order. The two maps use
+     * different orders in every pose to detect accidentally shared state.
+     */
+    ...["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"].map((order, i, orders) => [
+        "order-" + order.toLowerCase(), tilt, [-0.63, 0.78, 0.41], 1, 1, 0, order, orders[5 - i],
+    ]),
+    ["pole", [0.73, half, -0.73], [-0.63, -half, -0.63]],
+    ["axis", [1, 2, -3], [-3, 1, 2], 1, 1, 0, "axis", "axis", 1.27, -0.68],
+    ["quaternion", [1, 3, -2], [-4, -2, 1], 1, 1, 0, "quat", "quat", 4, 3],
+    ["reorder", tilt, tilt, 1, 1, 0, "reorder", "reorder"],
     ["restored", zero, zero],
-].map(([id, light, sky, intensity = 1, background = 1, blur = 0]) =>
-    ({ id, light, sky, intensity, background, blur }));
+].map(([id, light, sky, intensity = 1, background = 1, blur = 0,
+        lightOrder = "XYZ", skyOrder = "XYZ", lightW = 0, skyW = 0]) =>
+    ({ id, light, sky, intensity, background, blur, lightOrder, skyOrder, lightW, skyW }));
 
 await mkdir(output, { recursive: true });
 await writeFile(join(output, "poses.txt"), poses.map(pose =>
-    [pose.id, ...pose.light, ...pose.sky, pose.intensity, pose.background, pose.blur].join(" ") + "\n").join(""));
+    [pose.id, ...pose.light, ...pose.sky, pose.intensity, pose.background, pose.blur,
+     pose.lightOrder, pose.skyOrder, pose.lightW, pose.skyW].join(" ") + "\n").join(""));
 const browser = await chromium.launch({
     executablePath: process.env.NXR_CHROMIUM,
     args: ["--use-gl=angle", "--use-angle=" + (process.env.NXR_REFERENCE_ANGLE ?? "default")],
@@ -51,17 +64,22 @@ try {
         ["/three.core.js", await readFile(join(three, "build", "three.core.js"))],
         ["/timing.js", await readFile(new URL("./three-frame-completion.mjs", import.meta.url))],
     ]);
+    if (hdr) {
+        const loader = await readFile(join(three, "examples/jsm/loaders/HDRLoader.js"), "utf8");
+        sources.set("/HDRLoader.js", loader.replace("from 'three'", "from './three.module.js'"));
+        sources.set("/sky.hdr", await readFile(hdr));
+    }
     await page.route("**/*", route => {
         const path = new URL(route.request().url()).pathname;
         if (!sources.has(path)) return route.abort();
         return route.fulfill({
-            contentType: path === "/" ? "text/html" : "text/javascript",
+            contentType: path === "/" ? "text/html" : path === "/sky.hdr" ? "application/octet-stream" : "text/javascript",
             headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
             body: sources.get(path),
         });
     });
     await page.goto("http://127.0.0.1/");
-    const result = await page.evaluate(async poses => {
+    const result = await page.evaluate(async ({ poses, loadHdr }) => {
         const THREE = await import("/three.module.js");
         const { ProfileCompletedFrames } = await import("/timing.js");
         if (THREE.REVISION !== "187") throw new Error("Expected Three.js r187");
@@ -74,24 +92,30 @@ try {
         const camera = new THREE.PerspectiveCamera(42, 640 / 432, 0.1, 100);
         camera.position.z = 6;
         const scene = new THREE.Scene();
-        const pixels = new Float32Array(512 * 256 * 4);
-        /*
-         * Keep spatial frequencies low so PMREM kernel differences and
-         * undersampling cannot hide a missing rotation or a swapped axis.
-         */
-        for (let y = 0; y < 256; y++) {
-            const theta = Math.PI * (y + 0.5) / 256;
-            for (let x = 0; x < 512; x++) {
-                const phi = 2 * Math.PI * ((x + 0.5) / 512 - 0.5);
-                pixels.set([0.5 + 0.42 * Math.sin(theta) * Math.cos(phi), 0.5 + 0.42 * Math.cos(theta),
-                    0.5 + 0.42 * Math.sin(theta) * Math.sin(phi), 1], 4 * (y * 512 + x));
+        let map;
+        if (loadHdr) {
+            const { HDRLoader } = await import("/HDRLoader.js");
+            map = await new HDRLoader().loadAsync("/sky.hdr");
+        } else {
+            const pixels = new Float32Array(512 * 256 * 4);
+            /*
+             * Keep spatial frequencies low so PMREM kernel differences and
+             * undersampling cannot hide a missing rotation or a swapped axis.
+             */
+            for (let y = 0; y < 256; y++) {
+                const theta = Math.PI * (y + 0.5) / 256;
+                for (let x = 0; x < 512; x++) {
+                    const phi = 2 * Math.PI * ((x + 0.5) / 512 - 0.5);
+                    pixels.set([0.5 + 0.42 * Math.sin(theta) * Math.cos(phi), 0.5 + 0.42 * Math.cos(theta),
+                        0.5 + 0.42 * Math.sin(theta) * Math.sin(phi), 1], 4 * (y * 512 + x));
+                }
             }
+            map = new THREE.DataTexture(pixels, 512, 256, THREE.RGBAFormat, THREE.FloatType);
+            map.flipY = true;
+            map.minFilter = map.magFilter = THREE.LinearFilter;
+            map.needsUpdate = true;
         }
-        const map = new THREE.DataTexture(pixels, 512, 256, THREE.RGBAFormat, THREE.FloatType);
-        map.flipY = true;
         map.mapping = THREE.EquirectangularReflectionMapping;
-        map.minFilter = map.magFilter = THREE.LinearFilter;
-        map.needsUpdate = true;
         scene.environment = scene.background = map;
         const plane = new THREE.PlaneGeometry(1.26, 1.26);
         const sphere = new THREE.SphereGeometry(0.65, 64, 32);
@@ -108,10 +132,26 @@ try {
                 scene.add(mesh);
             }
         });
+        /*
+         * Convert inputs through r187 itself. Do not export the resolved Euler angles
+         * to the native side, otherwise errors in axis or quaternion conversion go unseen.
+         */
+        function orient(target, values, mode, w) {
+            if (mode === "axis") {
+                const axis = new THREE.Vector3(...values).normalize();
+                target.setFromQuaternion(new THREE.Quaternion().setFromAxisAngle(axis, w), "YXZ");
+            } else if (mode === "quat") {
+                target.setFromQuaternion(new THREE.Quaternion(...values, w).normalize(), "ZXY");
+            } else if (mode === "reorder") {
+                target.set(...values, "XYZ").reorder("YZX");
+            } else {
+                target.set(...values, mode);
+            }
+        }
         const images = {};
         for (const pose of poses) {
-            scene.environmentRotation.set(...pose.light);
-            scene.backgroundRotation.set(...pose.sky);
+            orient(scene.environmentRotation, pose.light, pose.lightOrder, pose.lightW);
+            orient(scene.backgroundRotation, pose.sky, pose.skyOrder, pose.skyW);
             scene.environmentIntensity = pose.intensity;
             scene.backgroundIntensity = pose.background;
             scene.backgroundBlurriness = pose.blur;
@@ -126,7 +166,7 @@ try {
         }, 7, 100);
         renderer.dispose();
         return { driver, timing, images };
-    }, poses);
+    }, { poses, loadHdr: !!hdr });
     for (const [id, bytes] of Object.entries(result.images)) {
         await writeFile(join(output, id + ".png"), Buffer.from(bytes, "base64"));
     }

@@ -56,7 +56,19 @@ cp "$OUT/three/poses.txt" "$OUT/$BACKEND/"
 "$BIN/nerion_environment_tests" "$BACKEND" "$OUT/$BACKEND"
 ```
 
-在支持的机器上分别以 `metal`、`gles`、`vulkan`、`d3d12` 作为 `BACKEND`，GLES 可在命令末尾追加 ANGLE 动态库目录。合并四个子目录后运行 `python3 benchmark/tests/check-environment-rotation.py "$OUT"`。程序检查 14 组姿态、四种受光材质、所有后端组合与复位后的整图一致性，结果写入 `rotation.json`。性能采样另用 7 帧预热和 100 帧连续旋转，计时到 GPU 完成，排除截图与文件写入。
+在支持的机器上分别以 `metal`、`gles`、`vulkan`、`d3d12` 作为 `BACKEND`，GLES 可在命令末尾追加 ANGLE 动态库目录。合并四个子目录后运行 `python3 benchmark/tests/check-environment-rotation.py "$OUT"`。默认检查全部四个实时后端。只测本机时，用 `--backends` 明确列出实测后端，报告只覆盖这些设备。性能采样另用 7 帧预热和 100 帧连续旋转，计时到 GPU 完成，排除截图与文件写入。
+
+启用光追时，同一程序还接受 `trace-cpu`、`trace-metal-native`、`trace-metal-compute`、`trace-vulkan-compute`、`trace-vulkan-native`、`trace-directx`、`trace-cuda`。为每个后端创建独立目录并放入同一份 `poses.txt`。GPU 请求要求在指定设备上完成积分。以下命令检查有三个实时后端和四条光追路径的一次采集。
+
+```sh
+python3 benchmark/tests/check-environment-rotation.py "$OUT" \
+    --backends metal gles vulkan \
+    --tracers trace-cpu trace-metal-native trace-metal-compute trace-vulkan-compute
+```
+
+默认全景把世界方向编码为 RGB。要加测真实 HDR，请换一个空的 `OUT`，在 Node 命令末尾加 `"$HDR"`、原生采集命令末尾加 `--hdr="$HDR"`、比较命令末尾加 `--hdr`。此时实时渲染用浮点中间缓冲保留暗部。Tracer 定量采集固定为每像素 16 次采样、两次反弹、关闭降噪。需要查看降噪效果时，另外复制姿态文件到预览目录并追加 `--oidn`，程序要求每像素 96 次采样且指定设备成功执行带辅助通道的 OIDN。预览不参与误差统计。
+
+`rotation.json` 逐项记录 24 个姿态、材质检测区、天空、全帧误差和不同像素数。测试覆盖六种欧拉顺序、轴角、四元数、极点、等价重排、独立旋转、强度、模糊和复位。实时路径与 r187 比较整帧及四种材质。Tracer 与 r187 比较天空和镜面朝向，另外在各积分器之间比较整帧。多次反弹和像素采样会改变光追结果，报告单独列出相对 r187 的整帧误差。恢复原姿态时每条路径都必须逐像素还原自己的首帧。
 
 设置环境变量 `NXR_PROFILE_CAPTURE=1` 后用 `three-examples-audit.mjs --jobs 1` 单独采集上述样例。对回放程序添加 `--benchmark` 选项。每组预热 7 帧，统计 100 帧至 GPU 完成的时延，分开测固定相机与沿 X 轴每帧平移 0.001 的相机。PNG 和 PPM 读回在计时区间外。输入冻结，光照贴图在计时前累积，不计加载、烘焙、窗口呈现或 UI 合成。浏览器端通过 WebGL fence 观察完成，含任务队列等待。对照固定和最终移动姿态，两个姿态都通过图像容差再看速度。兼容层的耗时不代表对应原生硬件。
 

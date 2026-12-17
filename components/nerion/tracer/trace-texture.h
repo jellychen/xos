@@ -27,14 +27,14 @@ namespace XOS::Nerion::Detail {
  * @param texture CPU-readable radiance atlas.
  * @param direction World-space unit heading.
  * @param rotation Inverse environment orientation in XYZW order.
- * @param blur Perceptual roughness in [0, 1].
+ * @param normalizedLevel Atlas position from sharp (zero) to diffuse (one).
  * @return Linear HDR radiance.
  */
 [[nodiscard]] glm::vec3 SampleTraceEnvironment(
     const Texture&   texture,
     const glm::vec3& direction,
     const glm::vec4& rotation,
-    float            blur = 0) noexcept;
+    float            normalizedLevel = 0) noexcept;
 
 /**
  * @brief Sample a standard Nerion material cubemap using its edge-padded faces.

@@ -6,8 +6,8 @@
 #ifndef NXR_SCENE_MATERIAL_ENVIRONMENT_PARAMETERS_H
 #define NXR_SCENE_MATERIAL_ENVIRONMENT_PARAMETERS_H
 
-#include "../../core/vec3.h"
 #include "../cube-texture.h"
+#include "../ibl/panorama-rotation.h"
 
 namespace XOS::Nerion {
 
@@ -54,9 +54,9 @@ struct MeshEnvironmentParameters {
     std::shared_ptr<const CubeTexture> env_map_;
 
     /**
-     * @brief Orientation of the cube around its world axes, in radians and XYZ Euler order.
+     * @brief Cube orientation in radians. An explicit cube uses its own order and angles.
      */
-    Vec3 env_map_rotation_{};
+    PanoramaRotation env_map_rotation_{};
 
     /**
      * @brief Blend operation used when the material has an environment cube.

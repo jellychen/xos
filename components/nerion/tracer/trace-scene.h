@@ -69,9 +69,14 @@ struct TraceScene {
      * @brief Independent sky and IBL textures, gains and inverse unit quaternions in XYZW order.
      */
     std::shared_ptr<const Texture> environment_, sky_;
-    float                          environment_intensity_{}, sky_intensity_{}, sky_blur_{};
+    float                          environment_intensity_{}, sky_intensity_{};
     glm::vec4                      environment_rotation_{0, 0, 0, 1};
     glm::vec4                      sky_rotation_{0, 0, 0, 1};
+
+    /**
+     * @brief Normalized atlas level for camera misses, from sharp to diffuse.
+     */
+    float sky_level_{};
 
     /**
      * @brief Clear color used for primary rays that escape without a visible sky.

@@ -167,14 +167,14 @@ glm::vec4 SampleTraceTexture(const Texture& texture, glm::vec2 uv) noexcept {
  * @param texture CPU-readable atlas.
  * @param direction Unit world direction.
  * @param rotation Inverse environment orientation in XYZW order.
- * @param blur Perceptual roughness between zero and one.
+ * @param normalizedLevel Atlas position from sharp (zero) to diffuse (one).
  * @return Filtered linear radiance.
  */
 glm::vec3 SampleTraceEnvironment(
     const Texture&   texture,
     const glm::vec3& direction,
     const glm::vec4& rotation,
-    float            blur) noexcept {
+    float            normalizedLevel) noexcept {
     const auto size = texture.GetImage().size_;
     const auto rgbm = !texture.IsRgba16f();
     if (texture.PixelBytes().empty()) {
@@ -192,7 +192,7 @@ glm::vec3 SampleTraceEnvironment(
         size.height_ == kCubeRows * (base + 2)
              ? 0
              : std::max(0, static_cast<int>(std::bit_width(static_cast<unsigned>(base))) - 4);
-    const float lod    = std::clamp(blur, 0.0f, 1.0f) * last;
+    const float lod    = std::clamp(normalizedLevel, 0.0f, 1.0f) * last;
     const auto  sample = [&](int level) {
         const int  extent = base >> level;
         const int  stride = extent + 2;

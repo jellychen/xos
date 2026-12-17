@@ -6,10 +6,10 @@
 #include "trace-surface.h"
 #include "trace-texture.h"
 #include "../scene/cube-texture.h"
+#include "../scene/ibl/rotation.h"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -242,11 +242,13 @@ glm::vec3 UnlitTraceColor(
             env.env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
                 ? NormalizeOr(glm::refract(incoming, n, env.refraction_ratio_), reflected)
                 : reflected;
-        const auto r      = env.env_map_rotation_;
-        auto       matrix = glm::rotate(glm::mat4{1}, -r.z_, glm::vec3{0, 0, 1});
-        matrix            = glm::rotate(matrix, -r.y_, glm::vec3{0, 1, 0});
-        matrix            = glm::rotate(matrix, -r.x_, glm::vec3{1, 0, 0});
-        const auto sample = SampleTraceCube(*env.env_map_->Atlas(), glm::mat3{matrix} * direction);
+
+        /*
+         * Material cubes keep their own orientation even when they share the scene's atlas.
+         * Invert the complete product to map world reflections into cube coordinates.
+         */
+        const auto lookup = glm::conjugate(EnvironmentToWorld(env.env_map_rotation_));
+        const auto sample = SampleTraceCube(*env.env_map_->Atlas(), lookup * direction);
         const auto strength = env.reflectivity_ * SampleMap(scene, hit, basic.specular_map_).r;
         switch (env.combine_) {
         case MeshEnvironmentParameters::Combine::ADD: return color + sample * strength;

@@ -503,7 +503,7 @@ void ResolveMiss(
     if (!path.bounces_) {
         if (scene.sky_) {
             path.radiance_ += SampleTraceEnvironment(
-                                  *scene.sky_, direction, scene.sky_rotation_, scene.sky_blur_) *
+                                  *scene.sky_, direction, scene.sky_rotation_, scene.sky_level_) *
                               scene.sky_intensity_;
             path.coverage_ = 1;
         } else {

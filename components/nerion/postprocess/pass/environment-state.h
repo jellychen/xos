@@ -6,6 +6,8 @@
 #ifndef NXR_POSTPROCESS_PASS_ENVIRONMENT_STATE_H
 #define NXR_POSTPROCESS_PASS_ENVIRONMENT_STATE_H
 
+#include "../../scene/ibl/panorama-rotation.h"
+
 #include <array>
 #include <memory>
 
@@ -44,10 +46,15 @@ struct EnvironmentState {
     std::weak_ptr<const Environment> sky_;
 
     /**
-     * @brief Intrinsic XYZ angles and intensity for each map, plus sky roughness.
+     * @brief Record each order with its angles so changing only the order invalidates history.
      */
-    std::array<float, 4> illumination_{};
-    std::array<float, 5> background_{};
+    PanoramaRotation illumination_{};
+    PanoramaRotation background_{};
+
+    /**
+     * @brief Light intensity, visible sky intensity and sky roughness, in that order.
+     */
+    std::array<float, 3> radiance_{};
 
     /**
      * @brief Local reflection box minimum, maximum and capture position.

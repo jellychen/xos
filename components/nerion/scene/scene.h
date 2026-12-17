@@ -7,7 +7,6 @@
 #define NXR_SCENE_SCENE_H
 
 #include "../core/color.h"
-#include "../core/vec2.h"
 #include "../core/vec3.h"
 #include "../physics/world-options.h"
 #include "../postprocess/post-effect.h"
@@ -24,6 +23,7 @@
 #include "render-quality.h"
 #include "ibl/environment-box.h"
 #include "ibl/environment.h"
+#include "ibl/panorama-rotation.h"
 
 #include <cstdint>
 #include <memory>
@@ -328,26 +328,25 @@ public:
     float background_blurriness_{};
 
     /**
-     * @brief Rotate the visible sky about world Y, in radians.
+     * @brief Independent visible sky orientation. Edit x_, y_ and z_ in radians or call Set().
+     * @details Assigning a scalar changes only yaw. Assign {} to restore the identity and XYZ.
      */
-    float background_rotation_{};
+    PanoramaRotation background_rotation_{};
 
     /**
-     * @brief Rotate the sky without moving the lights.
-     * @param angles XYZ Euler angles in radians. Pass {} to reset all axes.
-     * @details The public background_rotation_ field remains the Y component.
+     * @brief Set the visible sky orientation without changing the other panorama.
+     * @param angles Euler angles and order. A Vec3 uses XYZ and {} resets all axes.
      */
-    void SetBackgroundRotation(const Vec3& angles) noexcept {
-        background_tilt_     = {angles.x_, angles.z_};
-        background_rotation_ = angles.y_;
+    void SetBackgroundRotation(const PanoramaRotation& angles) noexcept {
+        background_rotation_ = angles;
     }
 
     /**
-     * @brief Read the sky orientation, including direct edits to the yaw.
-     * @return XYZ Euler angles in radians.
+     * @brief Read the visible sky orientation, including any direct edits.
+     * @return Independent copy of the angles and their order.
      */
-    [[nodiscard]] Vec3 BackgroundRotation() const noexcept {
-        return {background_tilt_.x_, background_rotation_, background_tilt_.y_};
+    [[nodiscard]] PanoramaRotation BackgroundRotation() const noexcept {
+        return background_rotation_;
     }
 
     /**
@@ -375,26 +374,25 @@ public:
     bool environment_shadows_enabled_{true};
 
     /**
-     * @brief Panorama rotation about world Y, in radians.
+     * @brief Independent lighting orientation. Edit x_, y_ and z_ in radians or call Set().
+     * @details Assigning a scalar changes only yaw. Assign {} to restore the identity and XYZ.
      */
-    float environment_rotation_{};
+    PanoramaRotation environment_rotation_{};
 
     /**
-     * @brief Rotate the lighting without moving the visible sky.
-     * @param angles XYZ Euler angles in radians. Pass {} to reset all axes.
-     * @details The public environment_rotation_ field remains the Y component.
+     * @brief Set the lighting orientation without changing the other panorama.
+     * @param angles Euler angles and order. A Vec3 uses XYZ and {} resets all axes.
      */
-    void SetEnvironmentRotation(const Vec3& angles) noexcept {
-        environment_tilt_     = {angles.x_, angles.z_};
-        environment_rotation_ = angles.y_;
+    void SetEnvironmentRotation(const PanoramaRotation& angles) noexcept {
+        environment_rotation_ = angles;
     }
 
     /**
-     * @brief Read the lighting orientation, including direct edits to the yaw.
-     * @return XYZ Euler angles in radians.
+     * @brief Read the lighting orientation, including any direct edits.
+     * @return Independent copy of the angles and their order.
      */
-    [[nodiscard]] Vec3 EnvironmentRotation() const noexcept {
-        return {environment_tilt_.x_, environment_rotation_, environment_tilt_.y_};
+    [[nodiscard]] PanoramaRotation EnvironmentRotation() const noexcept {
+        return environment_rotation_;
     }
 
     /**
@@ -457,16 +455,6 @@ public:
     unsigned shadow_map_size_{512};
 
 private:
-
-    /**
-     * @brief Pitch and roll of the visible sky, independent of the illumination.
-     */
-    Vec2 background_tilt_{};
-
-    /**
-     * @brief Pitch and roll shared by diffuse, specular and HDR shadow directions.
-     */
-    Vec2 environment_tilt_{};
 
     /**
      * @brief Optional local projection for the scene's specular environment radiance.

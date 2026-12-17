@@ -7,14 +7,14 @@
 #define NXR_ADAPTER_MATERIAL_CUBE_UNIFORMS_H
 
 #include "draw.h"
+#include "../scene/ibl/rotation.h"
 
 #include <algorithm>
-#include <glm/gtc/matrix_transform.hpp>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Match the GPU cube controls and rows of the inverse XYZ rotation.
+ * @brief Match the GPU cube controls and rows of the inverse authored rotation.
  */
 struct MaterialCubeUniforms {
     /**
@@ -39,15 +39,13 @@ struct MaterialCubeUniforms {
     [[nodiscard]] static MaterialCubeUniforms
     Pack(const Draw& draw, const MeshEnvironmentParameters& settings, bool basic) {
         /*
-         * The columns of Rx Ry Rz become the rows of its inverse. Zero-strength
+         * The local-to-world columns become the rows of its inverse. Zero-strength
          * materials still override scene IBL and only need the control row.
          */
         Matrix      rotation{1};
         const auto& angles = settings.env_map_rotation_;
         if (settings.reflectivity_ != 0 && (angles.x_ != 0 || angles.y_ != 0 || angles.z_ != 0)) {
-            rotation = glm::rotate(rotation, angles.x_, glm::vec3{1, 0, 0});
-            rotation = glm::rotate(rotation, angles.y_, glm::vec3{0, 1, 0});
-            rotation = glm::rotate(rotation, angles.z_, glm::vec3{0, 0, 1});
+            rotation = glm::mat4_cast(EnvironmentToWorld(angles));
         }
 
         /*

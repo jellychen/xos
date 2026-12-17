@@ -233,7 +233,7 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
      * Rotate directions into the authored panorama before sampling. Bake
      * the inverse once for both the importance distribution and path hits.
      */
-    const auto lookup = [](const Vec3& angles) {
+    const auto lookup = [](const PanoramaRotation& angles) {
         if (!std::isfinite(angles.x_) || !std::isfinite(angles.y_) || !std::isfinite(angles.z_)) {
             throw std::invalid_argument("Path tracing requires finite panorama angles");
         }
@@ -260,8 +260,14 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
             throw std::invalid_argument(
                 "Path tracing requires finite sky rotation, intensity and blur");
         }
-        captured.sky_blur_ = std::clamp(scene.background_blurriness_, 0.0f, 1.0f);
-        captured.sky_      = scene.background_environment_->RadianceAtlas(captured.sky_blur_ > 0);
+
+        /*
+         * The prefilter bakes roughness = 1 - sqrt(1 - level). Invert it once for both
+         * CPU and device camera rays. Lighting rays still use the sharp radiance atlas.
+         */
+        const float blur        = std::clamp(scene.background_blurriness_, 0.0f, 1.0f);
+        captured.sky_level_     = blur * (2.0f - blur);
+        captured.sky_           = scene.background_environment_->RadianceAtlas(blur > 0);
         captured.sky_intensity_ = std::max(0.0f, scene.background_intensity_);
         captured.sky_rotation_  = lookup(scene.BackgroundRotation());
         if (!captured.sky_ && captured.sky_intensity_ > 0) {

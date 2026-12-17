@@ -32,7 +32,7 @@ macOS 同时测试 ANGLE、Metal 与 Vulkan 时，Skia Ganesh 需要启用 `skia
 
 运行 `nerion_tracer_tests metal-native metal-compute vulkan-compute` 检查本机支持的设备。Windows 的 DirectX Compute、CUDA 和支持硬件光追的 Vulkan 需要在相应机器单独运行。测试会对比显式 CPU 参考值，覆盖负 UV、重复与镜像寻址、sRGB 过滤、透明裁剪、法线、高光和零次反弹时的网格光源。
 
-多实例可复用同一 Texture 的像素和采样设置。每次提交仅打包使用的 UV 通道，设备按命中点重建切线空间并对发光三角形按功率采样。RGBA8 使用基础纹理层。扩展属性区的向量索引以 24 位有效整数传递，最多容纳 2²⁴ 个 16 字节向量。未实现的材质功能（如 clearcoat 和单独的 alphaMap）、裁剪平面或超限输入会返回 `INTEGRATION_UNAVAILABLE`。GPU 模式仍由主机管理场景捕获、数据打包、提交、结果交付以及按需的显示转换。
+多实例可复用同一 Texture 的像素和采样设置。每次提交仅打包使用的 UV 通道，设备按命中点重建切线空间并对发光三角形按功率采样。RGBA8 使用基础纹理层。扩展属性区的向量索引以 24 位有效整数传递，最多容纳 2²⁴ 个 16 字节向量。GPU 支持不透射、没有法线贴图的 Standard 材质使用标量清漆强度和粗糙度。清漆叠加透射、法线贴图或清漆贴图，以及其他未实现的材质功能（如独立 alphaMap）、裁剪平面或超限输入会返回 `INTEGRATION_UNAVAILABLE`。GPU 模式仍由主机管理场景捕获、数据打包、提交、结果交付以及按需的显示转换。
 
 性能表不会把 GPU 求交配合主机积分的旧日志作为 GPU 成绩。保留原始计时、场景哈希、各后端的独立像素误差及覆盖范围。局部覆盖的用例只能验证所捕获的内容。
 

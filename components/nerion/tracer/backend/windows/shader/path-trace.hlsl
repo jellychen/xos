@@ -197,39 +197,21 @@ float3 PathVisibleMicrofacetstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3
     return (((_e232 * _e234) + (_e236 * _e238)) + (_e241 * _e243));
 }
 
-float PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(inout PathSurface surface_1)
+/*
+ * Opaque layers reuse the volume slots for coat strength and roughness.
+ * Normalize all three proposal densities together for environment MIS.
+ */
+float3 PathLobeWeights(PathSurface surface)
 {
-    float3 luminance = (float3)0;
-    float diffuse = (float)0;
-    float gloss = (float)0;
-    float local_1 = (float)0;
-
-    uint _e137 = surface_1.model;
-    if ((_e137 != 2u)) {
-        return 1.0;
+    if (surface.model != 2u) {
+        return float3(1, 0, 0);
     }
-    luminance = float3(0.2126, 0.7152, 0.0722);
-    float _e140 = surface_1.metalness;
-    float3 _e143 = surface_1.color;
-    float3 _e145 = luminance;
-    diffuse = dot((_e143 * (1.0 - _e140)), _e145);
-    float3 _e148 = surface_1.specular;
-    float3 _e150 = surface_1.color;
-    float _e152 = surface_1.metalness;
-    float3 _e155 = luminance;
-    gloss = (2.0 * dot(lerp(_e148, _e150, (_e152).xxx), _e155));
-    float _e158 = diffuse;
-    float _e159 = gloss;
-    if (((_e158 + _e159) > 0.0)) {
-        float _e162 = diffuse;
-        float _e163 = diffuse;
-        float _e164 = gloss;
-        local_1 = (_e162 / (_e163 + _e164));
-    } else {
-        local_1 = 1.0;
-    }
-    float _e167 = local_1;
-    return _e167;
+    float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float diffuseWeight = dot((1 - surface.metalness) * surface.color, luma);
+    float glossWeight = 2 * dot(lerp(surface.specular, surface.color, surface.metalness), luma);
+    float coatWeight = surface.transmission == 0 ? 0.15 * surface.absorption.x : 0;
+    float total = diffuseWeight + glossWeight + coatWeight;
+    return total > 0 ? float3(diffuseWeight, glossWeight, coatWeight) / total : float3(1, 0, 0);
 }
 
 float3 PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(inout PathSurface surface_2, inout float3 view_1, inout float3 variates)
@@ -269,11 +251,10 @@ float3 PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3v
     float3 _e175 = n_1;
     float3 _e176 = tangent_1;
     bitangent_1 = cross(_e175, _e176);
-    float _e178 = selector;
     PathSurface _e179 = surface_2;
     param = _e179;
-    const float _e180 = PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(param);
-    if ((_e178 < _e180)) {
+    float3 weights = PathLobeWeights(param);
+    if (selector < weights.x) {
         float3 _e182 = tangent_1;
         float _e184 = disk_1[0u];
         float3 _e186 = bitangent_1;
@@ -285,6 +266,9 @@ float3 PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3v
     float3 _e197 = view_1;
     PathSurface _e199 = surface_2;
     param_1 = _e199;
+    if (weights.z > 0 && selector >= weights.x + weights.y) {
+        param_1.roughness = surface_2.absorption.y;
+    }
     float3 _e200 = view_1;
     param_2 = _e200;
     float3 _e201 = tangent_1;
@@ -1047,8 +1031,6 @@ float3 PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf
     float param_39 = (float)0;
     float3 param_40 = (float3)0;
     float3 param_41 = (float3)0;
-    float probability = (float)0;
-    PathSurface param_42 = (PathSurface)0;
     float grazingView = (float)0;
     float grazingView2_ = (float)0;
     float3 diffuse_1 = (float3)0;
@@ -1117,15 +1099,8 @@ float3 PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf
     param_41 = _e224;
     const float3 _e225 = PathGgxf1f1f1vf3vf3_(param_37, param_38, param_39, param_40, param_41);
     terms_1 = _e225;
-    PathSurface _e226 = surface_10;
-    param_42 = _e226;
-    const float _e227 = PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(param_42);
-    probability = _e227;
-    float _e228 = probability;
-    float _e229 = diffusePdf;
-    float _e231 = probability;
-    float _e234 = terms_1[2u];
-    pdf_1 = ((_e228 * _e229) + ((1.0 - _e231) * _e234));
+    float3 weights = PathLobeWeights(surface_10);
+    pdf_1 = weights.x * diffusePdf + weights.y * terms_1.z;
     float _e237 = nv_2;
     float _e241 = surface_10.roughness;
     float _e243 = surface_10.roughness;
@@ -1146,7 +1121,15 @@ float3 PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf
     float _e275 = terms_1[0u];
     float _e278 = terms_1[1u];
     float _e281 = nl_2;
-    return ((_e269 + (((_e271 * _e272) * _e275) * _e278)) * _e281);
+    float3 base = (_e269 + _e271 * _e272 * _e275 * _e278) * _e281;
+    if (weights.z > 0) {
+        param_37 = surface_10.absorption.y;
+        float3 coat = PathGgxf1f1f1vf3vf3_(param_37, param_38, param_39, param_40, param_41);
+        float strength = surface_10.absorption.x * (0.04 + 0.96 * grazing2_ * grazing2_ * grazing);
+        pdf_1 += weights.z * coat.z;
+        base = base * (1 - strength) + strength * coat.x * coat.y * nl_2;
+    }
+    return base;
 }
 
 float3 PathEvaluatestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(inout PathSurface surface_11, inout float3 view_5, inout float3 outgoing_2, inout float pdf_2)
@@ -3931,6 +3914,9 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
                 float _e551 = surface_14.roughness;
                 float _e552 = roughnessFloor;
                 surface_14.roughness = max(_e551, _e552);
+                if (surface_14.transmission == 0 && surface_14.absorption.x > 0) {
+                    surface_14.absorption.y = max(surface_14.absorption.y, _e552);
+                }
             }
             bool _e555 = hasEnvironment;
             phi_4833_ = _e555;

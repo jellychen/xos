@@ -192,38 +192,23 @@ fn PathVisibleMicrofacetstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41
     return (((_e232 * _e234) + (_e236 * _e238)) + (_e241 * _e243));
 }
 
-fn PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surface_1: ptr<function, PathSurface>) -> f32 {
-    var luminance: vec3<f32>;
-    var diffuse: f32;
-    var gloss: f32;
-    var local_1: f32;
-
-    let _e137 = (*surface_1).model;
-    if (_e137 != 2u) {
-        return 1f;
+/*
+ * Opaque records have no volume. Use their two free components for the coating
+ * and keep its selection probability in the same distribution as the base.
+ */
+fn PathLobeWeights(surface: PathSurface) -> vec3<f32> {
+    if (surface.model != 2u) {
+        return vec3(1f, 0f, 0f);
     }
-    luminance = vec3<f32>(0.2126f, 0.7152f, 0.0722f);
-    let _e140 = (*surface_1).metalness;
-    let _e143 = (*surface_1).color;
-    let _e145 = luminance;
-    diffuse = dot((_e143 * (1f - _e140)), _e145);
-    let _e148 = (*surface_1).specular;
-    let _e150 = (*surface_1).color;
-    let _e152 = (*surface_1).metalness;
-    let _e155 = luminance;
-    gloss = (2f * dot(mix(_e148, _e150, vec3(_e152)), _e155));
-    let _e158 = diffuse;
-    let _e159 = gloss;
-    if ((_e158 + _e159) > 0f) {
-        let _e162 = diffuse;
-        let _e163 = diffuse;
-        let _e164 = gloss;
-        local_1 = (_e162 / (_e163 + _e164));
-    } else {
-        local_1 = 1f;
+    let luminance = vec3(0.2126f, 0.7152f, 0.0722f);
+    let diffuse = dot(surface.color * (1f - surface.metalness), luminance);
+    let gloss = 2f * dot(mix(surface.specular, surface.color, surface.metalness), luminance);
+    let coat = select(0f, 0.15f * surface.absorption.x, surface.transmission == 0f);
+    let total = diffuse + gloss + coat;
+    if (total > 0f) {
+        return vec3(diffuse, gloss, coat) / total;
     }
-    let _e167 = local_1;
-    return _e167;
+    return vec3(1f, 0f, 0f);
 }
 
 fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_2: ptr<function, PathSurface>, view_1: ptr<function, vec3<f32>>, variates: ptr<function, vec3<f32>>) -> vec3<f32> {
@@ -235,7 +220,6 @@ fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     var axis: vec3<f32>;
     var tangent_1: vec3<f32>;
     var bitangent_1: vec3<f32>;
-    var param: PathSurface;
     var param_1: PathSurface;
     var param_2: vec3<f32>;
     var param_3: vec3<f32>;
@@ -262,11 +246,8 @@ fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     let _e175 = n_1;
     let _e176 = tangent_1;
     bitangent_1 = cross(_e175, _e176);
-    let _e178 = selector;
-    let _e179 = (*surface_2);
-    param = _e179;
-    let _e180 = PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param));
-    if (_e178 < _e180) {
+    let weights = PathLobeWeights(*surface_2);
+    if (selector < weights.x) {
         let _e182 = tangent_1;
         let _e184 = disk_1[0u];
         let _e186 = bitangent_1;
@@ -278,6 +259,9 @@ fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     let _e197 = (*view_1);
     let _e199 = (*surface_2);
     param_1 = _e199;
+    if (weights.z > 0f && selector >= weights.x + weights.y) {
+        param_1.roughness = (*surface_2).absorption.y;
+    }
     let _e200 = (*view_1);
     param_2 = _e200;
     let _e201 = tangent_1;
@@ -1021,8 +1005,6 @@ fn PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     var param_39: f32;
     var param_40: vec3<f32>;
     var param_41: vec3<f32>;
-    var probability: f32;
-    var param_42: PathSurface;
     var grazingView: f32;
     var grazingView2_: f32;
     var diffuse_1: vec3<f32>;
@@ -1091,15 +1073,8 @@ fn PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     param_41 = _e224;
     let _e225 = PathGgxf1f1f1vf3vf3_((&param_37), (&param_38), (&param_39), (&param_40), (&param_41));
     terms_1 = _e225;
-    let _e226 = (*surface_10);
-    param_42 = _e226;
-    let _e227 = PathDiffuseProbabilitystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_42));
-    probability = _e227;
-    let _e228 = probability;
-    let _e229 = diffusePdf;
-    let _e231 = probability;
-    let _e234 = terms_1[2u];
-    (*pdf_1) = ((_e228 * _e229) + ((1f - _e231) * _e234));
+    let weights = PathLobeWeights(*surface_10);
+    (*pdf_1) = weights.x * diffusePdf + weights.y * terms_1.z;
     let _e237 = nv_2;
     let _e241 = (*surface_10).roughness;
     let _e243 = (*surface_10).roughness;
@@ -1120,7 +1095,15 @@ fn PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     let _e275 = terms_1[0u];
     let _e278 = terms_1[1u];
     let _e281 = nl_2;
-    return ((_e269 + (((_e271 * _e272) * _e275) * _e278)) * _e281);
+    var response = (_e269 + _e271 * _e272 * _e275 * _e278) * _e281;
+    if (weights.z > 0f) {
+        param_37 = (*surface_10).absorption.y;
+        let coat = PathGgxf1f1f1vf3vf3_(&param_37, &param_38, &param_39, &param_40, &param_41);
+        let strength = (*surface_10).absorption.x * (0.04f + 0.96f * grazing2_ * grazing2_ * grazing);
+        (*pdf_1) += weights.z * coat.z;
+        response = response * (1f - strength) + vec3(strength * coat.x * coat.y * nl_2);
+    }
+    return response;
 }
 
 fn PathEvaluatestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(surface_11: ptr<function, PathSurface>, view_5: ptr<function, vec3<f32>>, outgoing_2: ptr<function, vec3<f32>>, pdf_2: ptr<function, f32>) -> vec3<f32> {
@@ -3778,6 +3761,9 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 let _e551 = surface_14.roughness;
                 let _e552 = roughnessFloor;
                 surface_14.roughness = max(_e551, _e552);
+                if (surface_14.transmission == 0f && surface_14.absorption.x > 0f) {
+                    surface_14.absorption.y = max(surface_14.absorption.y, _e552);
+                }
             }
             let _e555 = hasEnvironment;
             phi_4833_ = _e555;

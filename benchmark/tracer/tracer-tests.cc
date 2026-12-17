@@ -3,6 +3,8 @@
  * @brief Verify scene snapshots, CPU and GPU trace agreement, and asynchronous cancellation.
  */
 
+#include "../../components/nerion/postprocess/pass/environment-state.h"
+#include "../../components/nerion/scene/ibl/rotation.h"
 #include "components/nerion/scene/camera/perspective.h"
 #include "components/nerion/scene/camera/orthographic.h"
 #include "components/nerion/scene/cube-render-target.h"
@@ -797,6 +799,89 @@ void CheckMaterialInventory(TraceBackend backend) {
                 "A built-in material returned invalid radiance or coverage");
         }
     }
+}
+
+/**
+ * @brief Verify angle conversions and the independent lifetime of temporal lighting and sky data.
+ */
+void CheckPanoramaRotations() {
+    PanoramaRotation pose{0.27f, -0.6f, 0.8f, EulerOrder::ZXY};
+    const auto       original = Detail::EnvironmentToWorld(pose);
+
+    /*
+     * Either sign of a unit quaternion describes the same physical orientation.
+     */
+    for (const auto order :
+         {EulerOrder::XYZ,
+          EulerOrder::XZY,
+          EulerOrder::YXZ,
+          EulerOrder::YZX,
+          EulerOrder::ZYX,
+          EulerOrder::ZXY}) {
+        pose.Reorder(order);
+        Require(
+            pose.order_ == order &&
+                std::abs(glm::dot(original, Detail::EnvironmentToWorld(pose))) > 0.99999f,
+            "Reordering the panorama moved a light source");
+    }
+
+    /*
+     * A yaw animation must leave the other axes and the authored order intact.
+     */
+    pose.Set(0.25f, 0, -0.5f);
+    pose = 1;
+    pose += 0.25f;
+    pose -= 0.5f;
+    const PanoramaRotation expected{0.25f, 0.75f, -0.5f, EulerOrder::ZXY};
+    Require(pose == expected && float(pose) == 0.75f, "Legacy yaw modified another component");
+
+    /*
+     * An invalid absolute edit must not leave a partially updated orientation.
+     */
+    const auto reject = [&](auto edit) {
+        try {
+            edit();
+        } catch (const std::invalid_argument&) {
+            Require(pose == expected, "Invalid input corrupted the previous orientation");
+            return;
+        }
+        throw std::runtime_error("Invalid panorama orientation was accepted");
+    };
+    reject([&] { pose.SetFromAxisAngle({}, 1); });
+    reject([&] { pose.SetFromAxisAngle({1, 0, 0}, std::numeric_limits<float>::infinity()); });
+    reject([&] { pose.SetFromQuaternion({}); });
+    reject([&] { pose.SetFromQuaternion({0, std::numeric_limits<float>::quiet_NaN(), 0, 1}); });
+    pose = {};
+    Require(pose == PanoramaRotation{}, "Reset retained a tilt or non-default order");
+
+    /*
+     * The inverse quaternion's two tilt components can cancel at a pole. Decode the
+     * actual packed representation as a shader would to detect a half-angle error.
+     */
+    const auto packed = Detail::EnvironmentLookup({0.73f, std::numbers::pi_v<float> / 2, -0.73f});
+    const auto ray    = packed.z == 0 && packed.w == 0
+                            ? glm::vec3{packed.y, 0, packed.x}
+                            : glm::quat{packed.x, packed.z, packed.y, packed.w} * glm::vec3{0, 0, 1};
+    Require(glm::length(ray - glm::vec3{-1, 0, 0}) < 1e-5f, "Incorrect packed lookup at a pole");
+
+    /*
+     * Changing only the visible sky must not invalidate indirect light accumulated by a view.
+     */
+    Scene scene;
+    scene.environment_ = Environment::FromEquirectangular({1, 1}, std::array{1.0f, 1.0f, 1.0f});
+    scene.background_environment_ = scene.environment_;
+    scene.environment_rotation_   = expected;
+    scene.background_rotation_    = scene.environment_rotation_;
+    using Detail::EnvironmentState;
+    const auto light                  = EnvironmentState::Capture(scene, false);
+    const auto color                  = EnvironmentState::Capture(scene, true);
+    scene.background_rotation_.order_ = EulerOrder::XYZ;
+    Require(
+        light == EnvironmentState::Capture(scene, false) &&
+            color != EnvironmentState::Capture(scene, true),
+        "Sky order did not invalidate just the final color history");
+    scene.environment_rotation_.order_ = EulerOrder::ZYX;
+    Require(light != EnvironmentState::Capture(scene, false), "Stale IBL history after order edit");
 }
 
 /**
@@ -2012,8 +2097,8 @@ void CheckDeviceIntegration(TraceBackend backend) {
         {2, 2},
         std::array{0.34f, 0.59f, 0.8f, 1.1f, 0.22f, 0.13f, 0.09f, 0.21f, 0.61f, 0.72f, 0.4f, 0.2f});
     scene.background_environment_ = scene.environment_;
-    scene.SetEnvironmentRotation({0.35f, 0.71f, -0.18f});
-    scene.SetBackgroundRotation({-0.44f, 0.95f, 0.38f});
+    scene.SetEnvironmentRotation({0.35f, 0.71f, -0.18f, EulerOrder::YZX});
+    scene.SetBackgroundRotation({-0.44f, 0.95f, 0.38f, EulerOrder::ZXY});
     scene.background_blurriness_  = 0.52f;
     auto cpuOptions               = options;
     cpuOptions.backend_           = TraceBackend::CPU;
@@ -2068,7 +2153,39 @@ void CheckDeviceIntegration(TraceBackend backend) {
         cancelled.cancelled_ && cancelled.linear_pixels_.empty() && cancelled.error_.empty(),
         "GPU integration did not cancel after a completed preview");
 
-    standard.clearcoat_ = 0.5f;
+    /*
+     * A smooth top layer on a black substrate isolates the contribution of the coat.
+     * Verify positive reflected energy as well as agreement with the CPU estimator.
+     */
+    Scene coated;
+    coated.environment_           = scene.environment_;
+    coated.environment_rotation_  = scene.environment_rotation_;
+    standard.color_               = {0, 0, 0, 1};
+    standard.metalness_           = 1;
+    standard.clearcoat_           = 1;
+    standard.clearcoat_roughness_ = 0.2f;
+    coated.CreateChild<Mesh>(Geometry::Plane(3, 3), standard);
+    const auto coatedCpu  = RenderFixture(coated, camera, cpuOptions);
+    const auto coatedGpu  = RenderFixture(coated, camera, options);
+    float      coatError  = 0;
+    float      coatEnergy = 0;
+    for (std::size_t index = 0; index < coatedCpu.linear_pixels_.size(); ++index) {
+        const auto a = coatedCpu.linear_pixels_[index];
+        const auto b = coatedGpu.linear_pixels_[index];
+        coatError += std::abs(a.r_ - b.r_) + std::abs(a.g_ - b.g_) + std::abs(a.b_ - b.b_);
+        coatEnergy += b.r_ + b.g_ + b.b_;
+    }
+    Require(
+        coatedGpu.gpu_integration_ && coatEnergy > 0.01f * pixelCount &&
+            coatError / (pixelCount * 3) < 0.004f,
+        "GPU clearcoat omitted or changed the rotated environment response");
+
+    /*
+     * A transmitting medium uses the absorption lanes. Do not alias those lanes with
+     * a coat or restart the rejected job on another device.
+     */
+    standard.metalness_    = 0;
+    standard.transmission_ = 0.5f;
     scene.CreateChild<Mesh>(Geometry::Plane(0.1f, 0.1f), standard);
     const auto rejected =
         RenderFixture(scene, camera, options, TraceError::INTEGRATION_UNAVAILABLE);
@@ -2281,6 +2398,7 @@ int main(int argc, char** argv) {
         CheckPunctualBoundaries(TraceBackend::CPU);
         CheckLightInventory(TraceBackend::CPU);
         CheckMaterialInventory(TraceBackend::CPU);
+        CheckPanoramaRotations();
         CheckEnvironmentInventory(TraceBackend::CPU);
         CheckAdaptivePrecision(TraceBackend::CPU);
         CheckAdaptivePixelOrder(TraceBackend::CPU);

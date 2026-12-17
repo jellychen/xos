@@ -53,9 +53,24 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw
     unsigned   kind{};
     bool       flat{};
     if (const auto* standard = material.Standard()) {
+        /*
+         * Opaque surfaces have no interior medium. Their unused absorption lanes carry
+         * clearcoat strength and roughness without changing the five-vector device stride.
+         * A separate coating normal, textured lobes or a participating medium require more
+         * data. Reject them explicitly until the device can represent both layers.
+         */
+        if (standard->clearcoat_ > 0) {
+            if (standard->transmission_ > 0 || standard->normal_map_ || standard->clearcoat_map_ ||
+                standard->clearcoat_roughness_map_ || standard->clearcoat_normal_map_) {
+                return {};
+            }
+            absorption.x = std::clamp(standard->clearcoat_, 0.0f, 1.0f);
+            absorption.y = std::clamp(standard->clearcoat_roughness_, 0.015f, 1.0f);
+        }
+
         const auto sheen = Rgb(standard->sheen_color_);
         if (standard->metallic_roughness_map_ || standard->specular_color_map_ ||
-            standard->specular_intensity_map_ || standard->ao_map_ || standard->clearcoat_ > 0 ||
+            standard->specular_intensity_map_ || standard->ao_map_ ||
             standard->anisotropy_ > 0 || standard->iridescence_ > 0 ||
             standard->diffuse_roughness_ > 0 || glm::any(glm::greaterThan(sheen, glm::vec3{0})) ||
             (standard->transmission_ > 0 &&
@@ -162,7 +177,7 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
         glm::vec4{scene.eye_, scene.near_},
         glm::vec4{scene.forward_, scene.far_},
         glm::vec4{scene.right_, float(scene.orthographic_)},
-        glm::vec4{scene.up_, scene.sky_blur_},
+        glm::vec4{scene.up_, scene.sky_level_},
         glm::vec4{scene.bounds_[0], scene.bounds_[1], scene.bounds_[2], scene.bounds_[3]},
         glm::vec4{Rgb(scene.background_), scene.background_.a_},
         lighting.ambient_
