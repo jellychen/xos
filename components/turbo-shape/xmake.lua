@@ -1,7 +1,11 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
     set_project("turbo-shape")
+    set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
+    if os.isfile(path.join(os.scriptdir(), "../interpreter-py/options.lua")) then
+        includes("../interpreter-py/options.lua")
+    end
 end
 
 includes("xmake.config.lua")
@@ -36,10 +40,23 @@ enabled.modifier = enabled.modifier and enabled.surface
 enabled.sculpter = enabled.sculpter and enabled.surface
 enabled.voxels = enabled.voxels and enabled.tessellation
 enabled.tris = enabled.tris and enabled.soup and enabled.surface
+enabled.scripter = enabled.scripter and enabled.base
 enabled.convert = enabled.convert and
     (enabled.bvh or (enabled.surface and enabled.soup) or
      (enabled.voxels and (enabled.surface or enabled.soup)))
 TURBO_SHAPE_ENABLED = enabled
+
+-- The combined build may already have registered this target. The kernel-only
+-- profile skips the repository's normal component list.
+if enabled.scripter then
+    if get_config("interpreter_py") == false or
+        (XOS_COMPONENTS and not XOS_COMPONENTS["interpreter-py"]) then
+        raise("--turbo_shape_scripter=y requires interpreter-py")
+    end
+    if standalone or has_config("turbo_shape_only") or not has_config("interpreter_py") then
+        includes("../interpreter-py/xmake.lua")
+    end
+end
 
 if enabled.uv_unfold or enabled.surface then
     add_requires("eigen 3.4.0")
@@ -101,12 +118,20 @@ if enabled.base then
         for name, active in pairs(enabled) do
             if active then
                 add_defines("TS_HAS_" .. name:upper() .. "=1", {public = true})
-                if name ~= "convert" and name ~= "uv_unfold" and name ~= "modifier" then
+                if name ~= "convert" and name ~= "uv_unfold" and name ~= "modifier"
+                    and name ~= "scripter" then
                     add_files(name .. "/**.cc")
+                end
+                if enabled.scripter then
+                    local binding = name == "uv_unfold" and "unfold" or name
+                    add_files("scripter/" .. binding .. "*.cc")
                 end
             end
         end
 
+        if enabled.scripter then
+            add_deps("interpreter-py", {public = true})
+        end
         if enabled.convert then
             add_conversions()
         end
@@ -115,8 +140,12 @@ if enabled.base then
         end
         if enabled.surface then
             exclude_unavailable("surface/modifier/**.cc", enabled.modifier)
+            exclude_unavailable("surface/boolean/**.cc", enabled.boolean)
             exclude_unavailable("surface/operator/vertex/op-weld.cc", enabled.soup and enabled.convert)
             exclude_unavailable("surface/operator/deformation/op-convex-hull.cc", enabled.bvh)
+        end
+        if enabled.sculpter then
+            exclude_unavailable("sculpter/voxel-remesh.cc", enabled.voxels and enabled.convert and enabled.bvh)
         end
         if enabled.soup then
             exclude_unavailable("soup/boolean/*.cc", enabled.boolean)

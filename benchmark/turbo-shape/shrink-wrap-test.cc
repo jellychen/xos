@@ -6,6 +6,7 @@
 #include "surface-state.h"
 #include "surface-topology.h"
 
+#include <surface/doctor/doctor.h>
 #include <surface/operator/deformation/op.h>
 
 #include <array>
@@ -123,7 +124,7 @@ void CheckFailures(const std::shared_ptr<Mesh>& target) {
 
     /*
      * Four vertices nearest to the same target slot would collapse a face.
-     * Reject the entire candidate and preserve all source property pages.
+     * Check the requested coordinates and diagnose the collapsed face separately.
      */
     options         = {};
     options.method_ = ShrinkMethod::NEAREST_VERTEX;
@@ -132,8 +133,15 @@ void CheckFailures(const std::shared_ptr<Mesh>& target) {
     }
     saved = mesh->MakeSnapshot();
     RequireSurface(
-        !edit.ShrinkWrap(*target, options) && mesh->SharesStateWith(*saved),
-        "Collapsed projection became visible");
+        edit.ShrinkWrap(*target, options) && mesh->IsManifoldTopology() &&
+            Doctor::Inspect(*mesh).degenerate_faces_.size() == 1,
+        "Projection changed topology or lost the collapsed face");
+    for (auto v : mesh->Vertices()) {
+        RequireSurface(
+            mesh->GetPosition(v) == target->GetPosition(Vertex(2)) &&
+                mesh->GetPosition(v) != saved->GetPosition(v),
+            "Nearest vertex projection or COW isolation failed");
+    }
 
     /*
      * A larger mesh forces several worker ranges. Compare to the analytic plane.

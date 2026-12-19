@@ -13,6 +13,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +25,11 @@ namespace {
 using Detail::RailTargets;
 using Detail::SelectedVertex;
 using Detail::SlideVertex;
+
+/**
+ * @brief Two incident rails per selected vertex, indexed by the original mesh slot.
+ */
+using SlideGraph = std::unordered_map<IndexType, SelectedVertex>;
 
 /**
  * @brief Slide epsilon.
@@ -45,12 +53,8 @@ constexpr float kSlideEpsilon = 1.0e-7F;
  * @param edge Edge to process.
  * @return True on success, false if the input or operation is invalid.
  */
-[[nodiscard]] bool
-AddNeighbor(std::vector<SelectedVertex>* data, Vertex vertex, Vertex neighbor, Edge edge) {
-    if (data == nullptr || vertex.Index() >= data->size()) {
-        return false;
-    }
-    SelectedVertex& selected = (*data)[vertex.Index()];
+[[nodiscard]] bool AddNeighbor(SlideGraph& data, Vertex vertex, Vertex neighbor, Edge edge) {
+    SelectedVertex& selected = data[vertex.Index()];
     for (std::uint8_t index = 0U; index < selected.degree_; ++index) {
         if (selected.edges_[index] == edge) {
             return true;
@@ -73,19 +77,19 @@ AddNeighbor(std::vector<SelectedVertex>* data, Vertex vertex, Vertex neighbor, E
  * @return Handle of the requested vertex.
  */
 [[nodiscard]] Vertex
-FindComponentStart(const std::vector<SelectedVertex>& graph, Vertex seed, std::size_t edgeCount) {
-    if (graph[seed.Index()].degree_ == 1U) {
+FindComponentStart(const SlideGraph& graph, Vertex seed, std::size_t edgeCount) {
+    if (graph.at(seed.Index()).degree_ == 1U) {
         return seed;
     }
     Vertex previous;
     Vertex current = seed;
     for (std::size_t step = 0U; step <= edgeCount; ++step) {
-        const SelectedVertex& selected = graph[current.Index()];
+        const SelectedVertex& selected = graph.at(current.Index());
         const Vertex          next =
             selected.neighbors_[0] != previous ? selected.neighbors_[0] : selected.neighbors_[1];
         previous = current;
         current  = next;
-        if (graph[current.Index()].degree_ == 1U) {
+        if (graph.at(current.Index()).degree_ == 1U) {
             return current;
         }
         if (current == seed) {
@@ -208,11 +212,11 @@ FindComponentStart(const std::vector<SelectedVertex>& graph, Vertex seed, std::s
  * @return True if the requested operation succeeds.
  */
 [[nodiscard]] bool AppendComponentSlides(
-    const Mesh*                  mesh,
-    const std::vector<Vertex>&   vertices,
-    const std::vector<Halfedge>& halfedges,
-    bool                         closed,
-    std::vector<SlideVertex>*    result) {
+    const Mesh*               mesh,
+    std::span<const Vertex>   vertices,
+    std::span<const Halfedge> halfedges,
+    bool                      closed,
+    std::vector<SlideVertex>* result) {
     if (mesh == nullptr || result == nullptr || vertices.size() < 2U ||
         halfedges.size() != vertices.size() - (closed ? 0U : 1U)) {
         return false;
@@ -254,21 +258,6 @@ FindComponentStart(const std::vector<SelectedVertex>& graph, Vertex seed, std::s
     return true;
 }
 
-/**
- * @brief Applies the slides.
- * @param mesh Surface mesh borrowed for the operation.
- * @param slides Slides.
- * @param offset Displacement or starting offset.
- */
-void ApplySlides(Mesh* mesh, const std::vector<SlideVertex>& slides, float offset) {
-    const float factor = std::abs(offset);
-    for (const SlideVertex& slide : slides) {
-        const glm::vec3 position =
-            slide.start_ + factor * (offset < 0.0F ? slide.side_0_ : slide.side_1_);
-        mesh->SetPosition(slide.vertex_, Point(position.x, position.y, position.z));
-    }
-}
-
 }
 
 /**
@@ -301,102 +290,137 @@ bool OP::Drift(
         return false;
     }
 
-    std::vector<std::uint8_t>   edgeSelected(mesh_->EdgesSize(), 0U);
-    std::vector<SelectedVertex> graph(mesh_->VerticesSize());
-    std::vector<Edge>           selectedEdges;
-    selectedEdges.reserve(count);
-    for (std::size_t index = 0U; index < count; ++index) {
-        const Halfedge halfedge = halfedges[index];
-        if (!mesh_->IsValid(halfedge) || mesh_->IsDeleted(halfedge)) {
+    std::vector<SlideVertex> slides;
+    if (count == 1) {
+        const auto h = halfedges[0];
+        if (!mesh_->Available(h) || mesh_->IsBoundary(mesh_->GetEdge(h))) {
             return false;
         }
-        const Edge edge = mesh_->GetEdge(halfedge);
-        if (!mesh_->IsValid(edge) || mesh_->IsDeleted(edge) || mesh_->IsBoundary(edge)) {
+        const auto       edge = mesh_->GetEdge(h);
+        const std::array vertices{mesh_->GetVertex(edge, 0), mesh_->GetVertex(edge, 1)};
+        const std::array sides{mesh_->FindHalfedge(vertices[0], vertices[1])};
+        if (!AppendComponentSlides(mesh_.get(), vertices, sides, false, &slides)) {
             return false;
         }
-        if (edgeSelected[edge.Index()] != 0U) {
-            continue;
+    } else {
+        /*
+         * The unvisited edges are also the deduplication set. Reuse both
+         * ordered scratch ranges between separate selected components.
+         */
+        std::unordered_set<IndexType> pending;
+        SlideGraph                    graph;
+        pending.reserve(count);
+        graph.reserve(2 * count);
+        std::vector<Edge> selectedEdges;
+        selectedEdges.reserve(count);
+        for (std::size_t index = 0U; index < count; ++index) {
+            const Halfedge halfedge = halfedges[index];
+            if (!mesh_->IsValid(halfedge) || mesh_->IsDeleted(halfedge)) {
+                return false;
+            }
+            const Edge edge = mesh_->GetEdge(halfedge);
+            if (!mesh_->IsValid(edge) || mesh_->IsDeleted(edge) || mesh_->IsBoundary(edge)) {
+                return false;
+            }
+            if (!pending.insert(edge.Index()).second) {
+                continue;
+            }
+            const Vertex first  = mesh_->GetVertex(edge, 0U);
+            const Vertex second = mesh_->GetVertex(edge, 1U);
+            if (!AddNeighbor(graph, first, second, edge) ||
+                !AddNeighbor(graph, second, first, edge)) {
+                return false;
+            }
+            selectedEdges.push_back(edge);
         }
-        edgeSelected[edge.Index()] = 1U;
-        const Vertex first         = mesh_->GetVertex(edge, 0U);
-        const Vertex second        = mesh_->GetVertex(edge, 1U);
-        if (!AddNeighbor(&graph, first, second, edge) ||
-            !AddNeighbor(&graph, second, first, edge)) {
-            return false;
-        }
-        selectedEdges.push_back(edge);
-    }
-    if (selectedEdges.empty()) {
-        return false;
-    }
-
-    std::vector<std::uint8_t> edgeVisited(mesh_->EdgesSize(), 0U);
-    std::vector<SlideVertex>  slides;
-    slides.reserve(selectedEdges.size() + 1U);
-    for (const Edge seedEdge : selectedEdges) {
-        if (edgeVisited[seedEdge.Index()] != 0U) {
-            continue;
-        }
-        const Vertex start =
-            FindComponentStart(graph, mesh_->GetVertex(seedEdge, 0U), selectedEdges.size());
-        if (!start.IsValid()) {
+        if (selectedEdges.empty()) {
             return false;
         }
 
         std::vector<Vertex>   vertices;
         std::vector<Halfedge> orientedHalfedges;
-        vertices.reserve(selectedEdges.size() + 1U);
-        orientedHalfedges.reserve(selectedEdges.size());
-        Vertex previous;
-        Vertex current = start;
-        bool   closed  = false;
-        for (std::size_t step = 0U; step <= selectedEdges.size(); ++step) {
-            vertices.push_back(current);
-            const SelectedVertex& selected = graph[current.Index()];
-            Edge                  nextEdge;
-            Vertex                nextVertex;
-            for (std::uint8_t slot = 0U; slot < selected.degree_; ++slot) {
-                if (selected.neighbors_[slot] != previous &&
-                    edgeVisited[selected.edges_[slot].Index()] == 0U) {
-                    nextEdge   = selected.edges_[slot];
-                    nextVertex = selected.neighbors_[slot];
+        slides.reserve(selectedEdges.size() + 1U);
+        for (const Edge seedEdge : selectedEdges) {
+            if (!pending.contains(seedEdge.Index())) {
+                continue;
+            }
+            const Vertex start =
+                FindComponentStart(graph, mesh_->GetVertex(seedEdge, 0U), selectedEdges.size());
+            if (!start.IsValid()) {
+                return false;
+            }
+
+            vertices.clear();
+            orientedHalfedges.clear();
+            Vertex previous;
+            Vertex current = start;
+            bool   closed  = false;
+            for (std::size_t step = 0U; step <= selectedEdges.size(); ++step) {
+                vertices.push_back(current);
+                const SelectedVertex& selected = graph.at(current.Index());
+                Edge                  nextEdge;
+                Vertex                nextVertex;
+                for (std::uint8_t slot = 0U; slot < selected.degree_; ++slot) {
+                    if (selected.neighbors_[slot] != previous &&
+                        pending.contains(selected.edges_[slot].Index())) {
+                        nextEdge   = selected.edges_[slot];
+                        nextVertex = selected.neighbors_[slot];
+                        break;
+                    }
+                }
+                if (!nextEdge.IsValid()) {
+                    break;
+                }
+                const Halfedge oriented = mesh_->FindHalfedge(current, nextVertex);
+                if (!oriented.IsValid() || mesh_->GetEdge(oriented) != nextEdge) {
+                    return false;
+                }
+                pending.erase(nextEdge.Index());
+                orientedHalfedges.push_back(oriented);
+                previous = current;
+                current  = nextVertex;
+                if (current == start) {
+                    closed = true;
+                    break;
+                }
+                if (graph.at(current.Index()).degree_ == 1U) {
+                    vertices.push_back(current);
                     break;
                 }
             }
-            if (!nextEdge.IsValid()) {
-                break;
-            }
-            const Halfedge oriented = mesh_->FindHalfedge(current, nextVertex);
-            if (!oriented.IsValid() || mesh_->GetEdge(oriented) != nextEdge) {
+            if (!AppendComponentSlides(mesh_.get(), vertices, orientedHalfedges, closed, &slides)) {
                 return false;
             }
-            edgeVisited[nextEdge.Index()] = 1U;
-            orientedHalfedges.push_back(oriented);
-            previous = current;
-            current  = nextVertex;
-            if (current == start) {
-                closed = true;
-                break;
-            }
-            if (graph[current.Index()].degree_ == 1U) {
-                vertices.push_back(current);
-                break;
-            }
-        }
-        if (!AppendComponentSlides(mesh_.get(), vertices, orientedHalfedges, closed, &slides)) {
-            return false;
         }
     }
 
-    if (context) {
-        context->vs_.clear();
-        context->vs_.reserve(slides.size());
-        for (const SlideVertex& slide : slides) {
-            context->vs_.push_back({slide.vertex_, slide.start_, slide.side_0_, slide.side_1_});
+    /*
+     * A one-shot slide already has its complete endpoint list. Only an
+     * interactive session needs the starting state for later absolute drags.
+     */
+    if (!context && !mesh_->HasVertexProperty("v:normal") && !mesh_->HasFaceProperty("f:normal")) {
+        const float factor = std::abs(offset);
+        for (const auto& slide : slides) {
+            const auto p = slide.start_ + factor * (offset < 0 ? slide.side_0_ : slide.side_1_);
+            mesh_->SetPosition(slide.vertex_, Point(p.x, p.y, p.z));
         }
+        return true;
+    }
+
+    OPDriftContext pending(mesh_);
+    pending.vs_.reserve(slides.size());
+    for (const auto& slide : slides) {
+        pending.vs_.push_back({slide.vertex_, slide.start_, slide.side_0_, slide.side_1_});
+    }
+    if (!pending.normals_.Bind(*mesh_, pending.vs_)) {
+        return false;
+    }
+    pending.Apply(offset);
+    if (context) {
+        context->vs_             = std::move(pending.vs_);
+        context->normals_        = std::move(pending.normals_);
         context->percent_offset_ = offset;
     }
-    ApplySlides(mesh_.get(), slides, offset);
     return true;
 }
 

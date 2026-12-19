@@ -20,7 +20,8 @@ struct MemoryStats {
     std::size_t used_heap_bytes_ = 0;
 
     /**
-     * @brief Bytes currently allocated to the engine heap.
+     * @brief Total heap footprint in bytes. QuickJS reports the larger of its logical
+     *          estimate including external buffers and its allocator counter.
      */
     std::size_t total_heap_bytes_ = 0;
 

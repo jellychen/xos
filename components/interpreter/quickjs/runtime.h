@@ -114,6 +114,15 @@ public:
         FieldSelection   fields);
 
     /**
+     * @brief Evaluate a script and directly pin the resulting ArrayBuffer.
+     * @param script Borrowed script source.
+     * @param sourceName Name for diagnostics.
+     * @return Shared access to the original allocation.
+     * @throws std::runtime_error If execution or pinning fails.
+     */
+    [[nodiscard]] ArrayBuffer EvaluateBuffer(std::string_view script, std::string_view sourceName);
+
+    /**
      * @brief Execute source and retain the object returned by QuickJS.
      * @param script Borrowed JavaScript source.
      * @param sourceName Resource name used for diagnostics.
@@ -201,6 +210,32 @@ public:
     [[nodiscard]] Object CreateObject(const Value& data);
 
     /**
+     * @brief Create a JavaScript ArrayBuffer backed by a fixed native allocation.
+     * @param data Nonempty shared ownership transferred to the backing store.
+     * @param size Number of writable bytes.
+     * @return Persistent handle to the buffer.
+     */
+    [[nodiscard]] Object ShareBuffer(std::shared_ptr<void> data, std::size_t size);
+
+    /**
+     * @brief Materialize a byte range or shared storage in the active engine.
+     * @param value Borrowed bytes or an owning buffer, consumed synchronously.
+     * @return Retained JS wrapper.
+     */
+    [[nodiscard]] Object CreateBuffer(const NativeValue& value);
+
+    /**
+     * @brief Pin an ArrayBuffer by property name or existing object handle.
+     * @param target Receiver or null for the global object.
+     * @param property Name to resolve, or no name for the receiver itself.
+     * @return Original shared storage without a JavaScript handle.
+     * @throws std::runtime_error If the selected value cannot be pinned safely.
+     */
+    [[nodiscard]] ArrayBuffer ReadBuffer(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> property);
+
+    /**
      * @brief Create an unbound object with writable fields and staged native callbacks.
      * @param fields Named data, existing objects and native functions to install.
      * @return Handle to the new JavaScript object.
@@ -244,6 +279,19 @@ public:
         std::span<const NativeValue>    arguments,
         bool                            copyResult,
         FieldSelection                  fields);
+
+    /**
+     * @brief Call a function and pin the result inside the same context scope.
+     * @param target Retained receiver, or null for a global call.
+     * @param method Method name, or no name for a direct call.
+     * @param arguments Host inputs valid through argument conversion.
+     * @return Shared access to the original allocation.
+     * @throws std::runtime_error If the call or pinning fails.
+     */
+    [[nodiscard]] ArrayBuffer CallBuffer(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> method,
+        std::span<const NativeValue>    arguments);
 
     /**
      * @brief Call a JavaScript function and retain the result's identity.
@@ -377,6 +425,21 @@ private:
     [[nodiscard]] std::shared_ptr<ObjectHandle> RetainHandle(JSValueConst value);
 
     /**
+     * @brief Pin the storage of a fixed, live, writable ArrayBuffer in the entered context.
+     * @param value Borrowed engine value.
+     * @return Shared access to the original bytes.
+     * @throws std::runtime_error If the value cannot provide stable writable storage.
+     */
+    [[nodiscard]] ArrayBuffer PinBuffer(JSValueConst value);
+
+    /**
+     * @brief Create a new JS wrapper sharing an existing native buffer's storage.
+     * @param buffer Storage borrowed until the wrapper obtains its own reference.
+     * @return ArrayBuffer in the active context.
+     */
+    [[nodiscard]] JsValue OpenBuffer(const ArrayBuffer& buffer);
+
+    /**
      * @brief Expose a persistent handle through the public object API.
      * @param value Borrowed object reference.
      * @return Handle scoped to this context.
@@ -456,7 +519,7 @@ private:
      * @param value Callback result moved from the host.
      * @return Owned reference for the QuickJS caller.
      */
-    [[nodiscard]] JsValue Return(NativeResult value);
+    [[nodiscard]] JsValue Return(NativeResult&& value);
 
     /**
      * @brief Create a callable with deferred native destruction.
@@ -478,11 +541,22 @@ private:
     void Define(JSValueConst receiver, std::string_view name, JsValue value, int flags);
 
     /**
+     * @brief Install a native method or accessors on a private class prototype or instance.
+     * @param receiver Destination object.
+     * @param method Member descriptor prepared during registration.
+     * @param flags Property attributes.
+     * @param make Factory creating a callable with receiver checks and lifetime handling.
+     */
+    template <class Make>
+    void DefineMember(JSValueConst receiver, const NativeMethod& method, int flags, Make&& make);
+
+    /**
      * @brief Stage a namespace before publishing any of its members.
      * @param fields Borrowed data and callable descriptors.
+     * @param flags Attributes for each staged member.
      * @return Owned namespace object.
      */
-    [[nodiscard]] JsValue MakeObject(std::span<const Binding> fields);
+    [[nodiscard]] JsValue MakeObject(std::span<const Binding> fields, int flags);
 
     /**
      * @brief Reuse a live native wrapper or create one with an engine finalizer.
@@ -509,7 +583,15 @@ private:
      * @param depth Zero-based nesting level.
      * @return Owned JavaScript value.
      */
-    [[nodiscard]] JsValue ToJs(const Value& value, std::size_t depth = 0);
+    [[nodiscard]] inline JsValue ToJs(const Value& value, std::size_t depth = 0);
+
+    /**
+     * @brief Allocate a string, buffer or container after checking the transfer depth.
+     * @param value Non-scalar payload to materialize.
+     * @param depth Current depth, used to bound recursive children.
+     * @return Owned JavaScript value.
+     */
+    [[nodiscard]] JsValue ToJsPayload(const Value& value, std::size_t depth);
 
     /**
      * @brief Start a bounded transfer with a fresh cycle detection stack.

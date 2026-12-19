@@ -11,34 +11,28 @@
 namespace XOS::TS::Surface::FaceOps {
 
 /**
- * @brief Applies the catmull clark operation to the current selection.
- * @param level Refinement or hierarchy level.
- * @return True if the requested operation succeeds.
+ * @brief Refines a nonempty mesh using Catmull-Clark stencils.
+ * @param level Positive number of refinements.
+ * @return True only when all requested steps ran on a mesh with faces.
  */
 bool OP::CatmullClark(int level) {
-    if (level < 1) {
+    if (!mesh_ || level < 1 || !mesh_->FacesCount()) {
         return false;
     }
 
-    if (mesh_) {
-        for (int i = 0; i < level; ++i) {
-            CatmullClarkSubdivision(*mesh_);
-        }
-
-        return true;
+    for (int i = 0; i < level; ++i) {
+        CatmullClarkSubdivision(*mesh_);
     }
 
-    return false;
+    return true;
 }
 
 /**
- * @brief Retrieves the coplanar subdivision of the face editing operation.
- * @return True if the requested operation succeeds.
+ * @brief Splits each polygon around its center without moving its original corners.
+ * @return True only when all requested steps ran on a mesh with faces.
  */
 bool OP::CoplanarSubdivision() {
-    assert(mesh_);
-
-    if (0 == mesh_->FacesCount()) {
+    if (!mesh_ || !mesh_->FacesCount()) {
         return false;
     }
 
@@ -148,7 +142,13 @@ bool OP::CoplanarSubdivision() {
             auto v3 = mesh_->ToVertex(h3);
             auto f0 = cacheFaces[i];
 
-            mesh_->SetHalfedge(v0, h1);
+            /*
+             * InsertVertex already selected the outgoing side of an open rim.
+             * A new spoke is a valid representative only at an interior midpoint.
+             */
+            if (!mesh_->IsBoundary(mesh_->OppositeHalfedge(h0))) {
+                mesh_->SetHalfedge(v0, h1);
+            }
 
             mesh_->SetHalfedge(center, h2);
 
@@ -175,24 +175,22 @@ bool OP::CoplanarSubdivision() {
 }
 
 /**
- * @brief Applies the coplanar subdivision operation to the current selection.
- * @param level Refinement or hierarchy level.
- * @return True if the requested operation succeeds.
+ * @brief Applies the requested number of coplanar refinement steps.
+ * @param level Positive number of refinements.
+ * @return True only when all requested steps ran on a mesh with faces.
  */
 bool OP::CoplanarSubdivision(int level) {
     if (level < 1) {
         return false;
     }
 
-    if (mesh_) {
-        for (int i = 0; i < level; ++i) {
-            CoplanarSubdivision();
+    for (int i = 0; i < level; ++i) {
+        if (!CoplanarSubdivision()) {
+            return false;
         }
-
-        return true;
     }
 
-    return false;
+    return true;
 }
 
 }

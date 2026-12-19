@@ -70,7 +70,8 @@ std::shared_ptr<Mesh> BevelSession::Run(
         options->width_,
         options->segments_count_,
         options->clamp_overlap_,
-        &options->object_world_);
+        &options->object_world_,
+        options);
 }
 
 }

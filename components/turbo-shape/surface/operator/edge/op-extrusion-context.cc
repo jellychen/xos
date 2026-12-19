@@ -5,6 +5,8 @@
 
 #include "op-extrusion-context.h"
 
+#include <cmath>
+
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
@@ -42,28 +44,15 @@ float OPExtrusionContext::Offset() const {
  */
 void OPExtrusionContext::SetOffset(float offset) {
     assert(related_mesh_);
-    if (!std::isfinite(offset) || offset == 0 || offset_ == offset || !expected_ ||
-        !related_mesh_->SharesStateWith(*expected_)) {
+    if (vs_.empty() || vertex_slots_ != related_mesh_->VerticesSize() || !std::isfinite(offset) ||
+        offset == 0 || offset == offset_) {
         return;
     }
-
     for (const auto& item : vs_) {
-        if (!related_mesh_->Available(item.vertex_)) {
-            return;
-        }
+        const auto p = item.dir_ * offset + item.start_;
+        related_mesh_->SetPosition(item.vertex_, Point(p.x, p.y, p.z));
     }
-    auto candidate = related_mesh_->MakeSnapshot();
-
-    for (const auto& i : vs_) {
-        auto& v = i.vertex_;
-        auto  p = i.dir_ * offset + i.start_;
-        candidate->SetPosition(v, Point(p.x, p.y, p.z));
-    }
-    if (!related_mesh_->TryCommit(*candidate)) {
-        return;
-    }
-    expected_ = std::move(candidate);
-    offset_   = offset;
+    offset_ = offset;
 }
 
 }

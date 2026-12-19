@@ -7,6 +7,7 @@
 #include "base/math/nearest.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -119,22 +120,54 @@ void DistanceGrid::Rasterize(const std::vector<Triangle3>& triangles) {
     Columns              band;
     const float          threshold = std::sqrt(0.75f) * spacing_;
     std::vector<Lattice> fringe;
-    Visit([&](const Lattice& p, float value) {
-        if (std::abs(value) > threshold) {
-            return;
+    /*
+     * All samples in a column arrive in ascending depth order. Resolve
+     * neighboring columns once and advance one cursor per neighbor. Keep
+     * the first-insertion order for reproducible surface-net vertex indices.
+     */
+    for (const auto& [key, line] : lines_) {
+        const auto seed = std::find_if(line.begin(), line.end(), [&](auto sample) {
+            return std::abs(sample.second) <= threshold;
+        });
+        if (seed == line.end()) {
+            continue;
         }
-
-        for (int i = -1; i <= 1; ++i) {
-            for (int j = -1; j <= 1; ++j) {
-                for (int k = -1; k <= 1; ++k) {
-                    const auto q = p + Lattice(i, j, k);
-                    if (Active(q)) {
-                        Insert(band[Column(q.x, q.y)], q.z, At(q));
-                    }
+        std::array<Key, 9>         keys;
+        std::array<const Line*, 9> neighbors;
+        std::array<Line*, 9>       output{};
+        std::array<size_t, 9>      cursor{};
+        size_t                     count  = 0;
+        const auto                 origin = Position(key, 0);
+        for (int x = origin.x - 1; x <= origin.x + 1; ++x) {
+            for (int y = origin.y - 1; y <= origin.y + 1; ++y) {
+                const auto found = lines_.find(Column(x, y));
+                if (found != lines_.end()) {
+                    keys[count]        = found->first;
+                    neighbors[count++] = &found->second;
                 }
             }
         }
-    });
+        for (auto it = seed; it != line.end(); ++it) {
+            if (std::abs(it->second) > threshold) {
+                continue;
+            }
+            const int z = it->first;
+            for (size_t i = 0; i < count; ++i) {
+                const auto& adjacent = *neighbors[i];
+                auto&       next     = cursor[i];
+                while (next < adjacent.size() && adjacent[next].first < z - 1) {
+                    ++next;
+                }
+                while (next < adjacent.size() && adjacent[next].first <= z + 1) {
+                    if (!output[i]) {
+                        output[i] = &band[keys[i]];
+                    }
+                    const auto [depth, value] = adjacent[next++];
+                    Insert(*output[i], depth, value);
+                }
+            }
+        }
+    }
     if (limit_ > 2 * spacing_) {
         for (const auto& [key, line] : band) {
             for (auto [z, value] : line) {

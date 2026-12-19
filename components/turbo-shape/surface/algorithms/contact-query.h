@@ -10,6 +10,8 @@
 #include "base/math/spatial/aabb/bounds.h"
 
 #include <array>
+#include <span>
+#include <cstdint>
 #include <vector>
 
 namespace XOS::TS::Surface::Detail {
@@ -46,6 +48,34 @@ struct ContactTriangle {
     std::vector<ContactTriangle>&         triangles,
     std::vector<XOS::TS::Detail::Bounds>& boxes);
 
+/**
+ * @brief Constructs the prospective triangulation of the polygons touched by an edit.
+ * @param mesh Source of live face and vertex handles.
+ * @param faces Affected face handles, each exactly once.
+ * @param moved One byte per vertex slot identifying the moving vertices.
+ * @param targets Requested positions. Leave both spans empty for the current coordinates.
+ * @param triangles Appended triangle connectivity.
+ * @param boxes Appended bounds in triangle order.
+ * @return True if every requested face can be tessellated.
+ */
+[[nodiscard]] bool ContactPatch(
+    const Mesh&                           mesh,
+    std::span<const Face>                 faces,
+    std::span<const uint8_t>              moved,
+    std::span<const Point>                targets,
+    std::vector<ContactTriangle>&         triangles,
+    std::vector<XOS::TS::Detail::Bounds>& boxes);
+
+/**
+ * @brief Reuses a checked topology while auditing all changed face geometry and contacts.
+ * @param verified Immutable input that passed IsManifoldSurface before the edit.
+ * @param candidate Private position edit with unchanged connectivity.
+ * @return True after checking contacts and rechecking topology if any links changed.
+ */
+[[nodiscard]] bool ValidPositionUpdate(const Mesh& verified, const Mesh& candidate);
+
+struct ContactIndex;
+
 using FacePair = std::array<Face, 2>;
 
 /**
@@ -80,13 +110,17 @@ inline bool ReadRing(const Mesh& mesh, Face face, std::vector<Halfedge>& ring) {
  * @param verified True only if a full topology audit has already validated the live rings.
  * @param pairs Optional output. Null enables early termination on the first contact.
  * @param unresolved Optional output for untriangulable faces. Null rejects the first such face.
+ * @param index Optional output of Cartesian bounds and handles for a successful query.
+ * @param previous Optional certified source for an edit. Unchanged pairs retain their verdict.
  * @return False for an illegal contact or incomplete tessellation.
  */
 [[nodiscard]] bool ScanContacts(
     const Mesh&            mesh,
     bool                   verified,
     std::vector<FacePair>* pairs,
-    std::vector<Face>*     unresolved);
+    std::vector<Face>*     unresolved,
+    ContactIndex*          index    = nullptr,
+    const ContactIndex*    previous = nullptr);
 
 }
 

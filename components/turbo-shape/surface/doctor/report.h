@@ -87,15 +87,23 @@ struct Report {
     std::vector<Face> zero_volume_shells_;
 
     /**
-     * @brief Requires a closed manifold with a complete and clean geometric inspection.
-     * @return True when all solid acceptance tests passed.
+     * @brief Accepts inspected open patches and applies solid checks to closed inputs.
+     * @return False for incomplete checks, invalid incidence, degeneracy or contact.
      */
-    [[nodiscard]] bool IsClean() const noexcept {
-        return watertight_ && manifold_ && complete_ && open_halfedges_.empty() &&
+    [[nodiscard]] bool IsCleanSurface() const noexcept {
+        return (watertight_ || !open_halfedges_.empty()) && manifold_ && complete_ &&
                isolated_vertices_.empty() && invalid_vertices_.empty() &&
                degenerate_edges_.empty() && degenerate_faces_.empty() &&
                unresolved_faces_.empty() && intersections_.empty() && reversed_faces_.empty() &&
                zero_volume_shells_.empty();
+    }
+
+    /**
+     * @brief Requires a closed manifold with a complete and clean geometric inspection.
+     * @return True when all solid acceptance tests passed.
+     */
+    [[nodiscard]] bool IsClean() const noexcept {
+        return watertight_ && open_halfedges_.empty() && IsCleanSurface();
     }
 };
 

@@ -39,6 +39,8 @@ int main() {
 | 需求 | 公开接口与限制 |
 | --- | --- |
 | 运行脚本、共享堆、注入宿主功能 | `Evaluate`、`RunFile`、`CreateContext`、`Bind`、`BindClass` |
+| 判断返回值类型 | [Value 类型查询](#value-类型查询)提供精确类型、类型名和常用分类判断 |
+| 直接访问二进制内存 | [共享 ArrayBuffer](#共享-arraybuffer)使用 `GetBuffer()` 取地址，`ShareBuffer()` 接入已有智能指针 |
 | 操作 JS 对象或函数 | `Object` 支持读写属性、调用、构造、提取数据和原生实例。句柄仅在所属 context 内使用 |
 | 保持原生对象身份 | [返回同一个共享实例](#c-和-js-共享-dom-节点)，存活的包装可用 `===` 比较 |
 | 诊断与回收 | `SetExceptionHandler`、`CollectGarbage`、`GetMemoryStats`。错误位置、堆栈文本和内存统计口径随引擎而异 |
@@ -50,7 +52,7 @@ int main() {
 
 核心库、扩展和独立的 [Inspector](inspector/README.md) 分别提供 `IsCurrentSystemSupported()`。请根据实际构建查询支持情况。
 
-- Windows、macOS、Linux 可选 V8 或内置的 QuickJS-NG v0.15.1。构建内置后端前，从完整工作副本将带有本项目修改的源码复制到 `quickjs/upstream/`。Inspector 另需启用 WebSocket 的 CivetWeb，V8 还需要匹配的 `v8-inspector.h`。[QuickJS-NG 上游版本](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)
+- Windows、macOS、Linux 可选 V8 或内置的 QuickJS-NG v0.15.1。内置后端直接编译仓库中的 `quickjs/upstream/`。Inspector 另需启用 WebSocket 的 CivetWeb，V8 还需要匹配的 `v8-inspector.h`。[QuickJS-NG 上游版本](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)
 - 使用 `--interpreter_quickjs_root=/path/to/sdk` 可换成匹配的 QuickJS-NG SDK，包含 `include/quickjs.h` 和 `lib/libqjs.a` 或 `lib/qjs.lib`。外部 SDK 缺少内置调试钩子，Inspector 返回 `UNSUPPORTED`。外部 0.15.1 版本的 `Array.prototype.push` 通过通用属性写入保留稀疏数组的空位。内置版本在引擎中修正了该问题，密集数组仍可使用快速路径。
 - Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin、Emscripten、WASI 和 Generic 默认提供支持查询。目标有 `val` 且显式提供兼容 QuickJS SDK 时，构建系统可选择该 SDK。请在具体目标上验证。
 - 缺少所需后端时返回 `XOS::SystemSupport::UNSUPPORTED`。回退构建允许创建空的 `Interpreter`，调用 `InstallAll()`、`Console::Install()` 和 `Performance::Install()` 查询支持。用 `XOS_INTERPRETER_AVAILABLE` 保护脚本执行代码，调试代码用 `XOS_INTERPRETER_HAS_INSPECTOR`。
@@ -193,27 +195,39 @@ js.Run("trace.info('answer', 42)");
 
 ## 绑定 C++ 类
 
-```cpp
-class Counter {
-public:
-    explicit Counter(int start = 0) : count_(start) {}
-    int Add(int delta) { return count_ += delta; }
+把成员变量和成员函数放在同一份列表里。注册一次后，宿主直接传 `shared_ptr`，JS 也可以用 `new` 创建实例。
 
-private:
-    int count_;
+```cpp
+struct Counter {
+    int value_ = 0;
+    const int limit_ = 100;
+    int Add(int delta) { return value_ += delta; }
 };
 
-js.BindClass<Counter>("Counter", {{"add", &Counter::Add}});
-js.BindClass<Counter, int>("StartedCounter", {{"add", &Counter::Add}});
-js.Bind("shared", std::make_shared<Counter>(10), {{"add", &Counter::Add}});
+js.BindClass<Counter>("Counter", {
+    {"value", &Counter::value_},
+    {"limit", &Counter::limit_},
+    {"add", &Counter::Add},
+});
 
-auto counter = js.New("StartedCounter", 38);
-const auto result = counter.CallMethod<int>("add", 2);
+auto counter = std::make_shared<Counter>();
+js.Bind("counter", counter);
+js.Run("counter.value = 40; counter.add(2)");
+const int result = counter->value_;  // 42
+counter->value_ = 7;
+const int current = js.Evaluate<int>("counter.value");  // 7
 ```
 
-`BindClass<T>()` 使用默认构造函数。`BindClass<T, Args...>()` 按填写的类型绑定一个有参构造函数。方法列表支持普通和 `const` 成员函数。已有的 C++ 对象通过 `std::shared_ptr<T>` 绑定时保留对象身份。JS 用 `new` 创建的 C++ 实例随 JS 包装对象的回收释放，仍存活的实例在解释器销毁时释放。
+JS 访问 `value` 会直接读写当前的 C++ 实例。写入前会检查类型，转换失败时字段保持原值。`const` 字段和 `std::string_view` 等借用视图只提供读取。链式描述符可以用 `Class<Counter>{}.Property("value", &Counter::value_)`。方法支持普通和 `const` 成员函数。
 
-构造需要注入宿主依赖时，可以使用 `BindClass<T>(name, factory, methods)`。工厂可捕获宿主状态，并返回共享或独占智能指针。没有方法需要注册时可省略 `methods`。
+`BindClass<T>()` 使用默认构造函数，`BindClass<T, Args...>()` 指定构造参数。使用工厂时，解释器可以从返回类型推导出类，支持直接返回实例、`std::shared_ptr<T>` 和 `std::unique_ptr<T>`。按值返回的实例直接构造在共享存储中，支持禁用拷贝和移动的类型。需要指定基类时仍可显式写出 `BindClass<T>(name, factory, methods)`。
+
+```cpp
+js.BindClass("StartedCounter", [](int n) { return Counter{n}; },
+             {{"value", &Counter::value_}, {"add", &Counter::Add}});
+auto started = js.New("StartedCounter", 40);
+const int answer = started.CallMethod<int>("add", 2);  // 42
+```
 
 `Bind(name, object, methods)` 为该对象单独指定方法。需要复用已注册的类原型和对象身份时，直接使用 `Bind(name, object)`。
 
@@ -410,6 +424,14 @@ const auto doubled = js.Call<int>("double", width);
 
 ## 长期持有和调用 JavaScript 函数
 
+多次调用同一个全局函数时，用 `GetFunction<R>()` 只查找一次。返回的 C++ 可调用对象保存原函数，后续改写同名全局属性不会改变它。调用时没有显式接收者，需要保留 `this` 时使用 `CallMethod<R>()` 或按全局名称调用 `js.Call<R>()`。
+
+```cpp
+js.Run("globalThis.sum = (a, b) => a + b");
+auto sum = js.GetFunction<int>("sum");
+const int total = sum(40, 2);  // 42
+```
+
 ```cpp
 using XOS::Interpreter::Object;
 
@@ -425,6 +447,82 @@ const auto count = counter.CallMethod<int>("add", 5);
 `Object` 是 JS 对象的强引用。C++ 可以保存它，用 `Call<T>()` 调用函数，用 `CallMethod<T>()` 调用方法并保留 `this`。`Evaluate<void>()` 和 `Call<void>()` 会执行脚本并跳过结果转换。需要独立的 C++ 数据时，用 `GetValue<T>()` 获取对象快照。
 
 最后一个 C++ 句柄释放后，引擎可以回收 JS 中也已不可达的对象。回调捕获的 C++ 状态和通过 `new` 创建的 C++ 实例在 GC 完成后释放。原生回调捕获 `Object` 会继续持有该 JS 对象。
+
+## Value 类型查询
+
+```cpp
+using namespace XOS::Interpreter;
+const Value value = js.Evaluate("({ count: 42 })");
+const ValueType type = value.GetType();  // ValueType::OBJECT
+const auto name = value.GetTypeName();   // "object"
+if (value.IsObject()) {
+    const Value* count = value.Find("count");
+    if (count && count->IsNumber()) {
+        const int result = FromValue<int>(*count);
+    }
+}
+```
+
+`GetType()`、`Is(ValueType::BUFFER)` 和各类判断直接检查存储标记。`GetTypeName()` 返回静态 `std::string_view`，可取 `null`、`bool`、`int64`、`uint64`、`double`、`string`、`array`、`object`、`buffer`。查询不会分配内存，也不会触发数据转换。
+
+常用分类有 `IsNull()`、`IsBool()`、`IsNumber()`、`IsString()`、`IsArray()`、`IsObject()` 和 `IsBuffer()`。JS 数字在两个后端中可能存成不同数值类型，用 `IsNumber()` 统一判断。这里查询的是 C++ 数据快照，JS 的 `undefined` 和 `null` 都转为 `null`。要保留函数、原型和对象身份，请直接获取 `Object`。
+
+## 共享 ArrayBuffer
+
+### 宿主直接读写 JS 内存
+
+```cpp
+using namespace XOS::Interpreter;
+js.Run("globalThis.data = new Uint8Array([1, 2, 3]).buffer");
+if (js.SupportsBufferAccess()) {
+    auto buffer = js.GetBuffer("data");
+    std::uint8_t* address = buffer.Data();
+    const std::size_t size = buffer.Size();
+    if (size > 0) {
+        address[0] = 42;
+    }
+    const int first = js.Evaluate<int>("new Uint8Array(data)[0]");  // 42
+
+    js.Bind("clear", [](ArrayBuffer bytes) {
+        for (auto& byte : bytes.Bytes()) {
+            byte = 0;
+        }
+    });
+    js.Run("clear(data)");
+}
+```
+
+`Data()` 返回原内存地址，`Size()` 返回字节数，`Bytes()` 返回可写的 `std::span<std::uint8_t>`。空缓冲区长度为 0。**持有 `ArrayBuffer` 的时间必须覆盖所有裸指针和 span 的使用。** 直接从临时对象取裸指针或视图会被编译器拒绝。复制 `ArrayBuffer` 只增加共享引用。首次获取时引擎可能建立所有权记录，整个过程不复制字节内容。
+
+| 场景 | 写法 |
+| --- | --- |
+| 获取全局缓冲区 | `js.GetBuffer("data")` 或 `js.Get<ArrayBuffer>("data")` |
+| 从已有 JS 对象读取 | `object.GetBuffer("data")`，对象本身就是缓冲区时用 `object.GetBuffer()` |
+| 从脚本或函数取得缓冲区 | `js.Evaluate<ArrayBuffer>("new ArrayBuffer(1024)")`、`js.Call<ArrayBuffer>("make")`、`fn.Call<ArrayBuffer>()` |
+| 共享字节并创建新的 JS 包装 | `js.Bind("other", buffer)`、`js.ToObject(buffer)`，也可直接从 C++ 回调返回 `buffer` |
+| 同时保持 JS 的 `===` 和附加属性 | `auto object = js.Get<Object>("data");`，重复传递 `object`，用 `object.GetBuffer()` 取内存 |
+| 需要独立数据快照 | `auto value = js.Get<Value>("data");`，再用 `value.GetBuffer()` 借用快照中的只读字节 |
+
+只接受仍连接到内存、长度固定且可写的普通 `ArrayBuffer`。对 TypedArray 或 DataView，应取其 `.buffer`，并按照 `.byteOffset` 和 `.byteLength` 限制访问范围。对已分离、可调整长度、不可变的缓冲区以及 `SharedArrayBuffer`，接口会拒绝访问。
+
+JS 释放包装、触发 GC 或销毁解释器后，已有的 C++ `ArrayBuffer` 仍保留原内存，最后一个所有者释放时才回收。JS 执行 `transfer()` 后旧包装失效，已有 C++ 视图继续指向原分配。转移时若需要扩缩容或更改可写性，引擎可以创建独立存储。需要操作转移后的数据时，请获取新包装对应的视图。共享所有权不会同步并发读写，建议在解释器线程使用。
+
+### 将宿主已有内存交给 JS
+
+```cpp
+if (js.SupportsSharedBuffer()) {
+    constexpr std::size_t kSize = 1024 * 1024;
+    auto memory = std::make_shared<std::uint8_t[]>(kSize);
+    auto object = js.ShareBuffer(memory, kSize);
+    js.Bind("pixels", object);
+    js.Run("new Uint8Array(pixels)[0] = 255");
+    const int first = memory[0];  // 255
+}
+```
+
+`ShareBuffer()` 接受 `std::shared_ptr<std::uint8_t[]>` 或 `std::shared_ptr<std::byte[]>`。长度必须在实际可写范围内，地址必须保持固定。每块内存只注册一次，重复调用请复用返回的 `Object`。宿主可以提前释放自己的智能指针。自定义删除器应能在其他线程安全执行，并且不能调用解释器。
+
+`SupportsBufferAccess()` 在 V8 和内置 QuickJS 上可用。`SupportsSharedBuffer()` 表示可直接接入宿主分配的内存，支持内置 QuickJS 和关闭内存沙箱的 V8。外部 QuickJS SDK 缺少安全固定内存所需的扩展，两项查询均为 `false`。无法共享时可以传 `std::span<const std::byte>` 或 `std::vector<std::byte>`，引擎会持有独立副本。
 
 ## JSON 与 C++ 对象转换
 
@@ -516,7 +614,7 @@ QuickJS 采用引用计数和循环引用回收。内置版本可设置 `--inter
 
 分代开关只在创建运行时时设置回收策略，解释执行和对象分配共用相同的代码。没有循环的临时对象通常在最后一次引用释放时就能回收。只有自动循环回收实际占用较多时间时，减少扫描范围才可能带来明显收益。设置硬内存上限后，自动回收也会扫描全堆。建议先用业务脚本对比吞吐量、内存峰值和停顿时间，再决定是否开启。
 
-`GetMemoryStats()` 以字节为单位。QuickJS 的 `used_heap_bytes_` 来自引擎内存估算，`total_heap_bytes_` 和 `malloced_bytes_` 来自分配器统计，`heap_limit_bytes_` 为 0 表示未设置限制。V8 单列外部内存、物理内存和持久句柄用量等信息。引擎未提供的字段为 0，不能将各字段简单相加。原生业务资源另由宿主记账，进程 RSS 由操作系统提供。
+`GetMemoryStats()` 以字节为单位。QuickJS 的 `used_heap_bytes_` 是包含外部缓冲区的逻辑用量估算，`malloced_bytes_` 保留分配器原始计数，`total_heap_bytes_` 取两者较大值，`heap_limit_bytes_` 为 0 表示未设置限制。V8 单列外部内存、物理内存和持久句柄用量等信息。引擎未提供的字段为 0，不能将各字段简单相加。原生业务资源另由宿主记账，进程 RSS 由操作系统提供。
 
 ## 数据转换和扩展
 
@@ -524,7 +622,7 @@ QuickJS 采用引用计数和循环引用回收。内置版本可设置 `--inter
 - C++ 容器作为普通 JS 数组或对象发布。JS 的 TypedArray 和 Set 可以读成数组，字符串键的 Map 可以读成对象。JS `null`、`undefined` 和数组空位可读为空的 `optional`。`void` 返回 JS `null`。超出 JS 安全整数范围的 C++ 整数使用 `BigInt`。转换会检查类型和数值范围，拒绝循环引用、超过 64 层的容器及超过 100 万个节点的 JS 值。
 - 为业务类型特化 `XOS::Interpreter::ValueConverter<T>`，可分别提供 `static Value ToValue(const T&)` 和 `static T FromValue(const Value&)`。同一套转换适用于类的构造参数、方法、函数及对象属性。
 - 固定签名先检查实参数量，再按目标 C++ 类型转换。JS Number 能精确表示为 `int32_t` 时可直接传给对应参数。需要可变参数时，声明一个 `std::span<const Value>` 参数即可接收当次调用的全部数据参数。需要保留转换数据时才准备缓冲，短参数列表使用栈空间。传递 `Object` 时直接复用现有 JS 对象。分组绑定只进入一次 JS 上下文。
-- Val 的 `Value::Buffer()`、C++ 字节 span 和 `std::vector<std::byte>` 可发布为 JS `ArrayBuffer`。用 `Bind(name, bytes)` 直接绑定字节 span 或 `std::vector<std::byte>`，会把字节一次复制到引擎的独立缓冲区。C++ 可将 `ArrayBuffer`、`DataView` 和 8 位无符号 TypedArray 读为独立数据，也可用 `Object` 保留原 JS 对象。
+- Val 的 `Value::Buffer()`、C++ 字节 span 和 `std::vector<std::byte>` 可发布为 JS `ArrayBuffer`。向 `Bind`、`Set`、`Call`、`New` 和 `ToObject` 直接传入字节 span 或 `std::vector<std::byte>`，会把字节一次复制到引擎的独立缓冲区。同步传入的字节和字符串需要在参数转换期间保持有效。C++ 可将 `ArrayBuffer`、`DataView` 和 8 位无符号 TypedArray 读为独立数据，也可用 `Object` 保留原 JS 对象。
 - 已准备好的 `std::vector<Value>` 可以用 `Bind(name, std::move(items))` 交给转换层复用数组存储。JS 会持有自己的数组，已有 JS 对象需要共享身份时使用 `Object`。
 - C++ 回调抛出的异常可以在 JS 中捕获。`Evaluate()` 和 `EvaluateObject()` 报告脚本错误时会包含源文件名和行号。
 
@@ -567,6 +665,8 @@ python3 benchmark/run-clean.py --interpreter_only=y -m release -- xmake test int
 ```
 
 配置好 Release 构建后运行 `xmake build interpreter_bench` 和 `xmake run interpreter_bench`。基准输出双向调用、类方法、实例返回和构造、数组转换和二进制绑定的预热后中位耗时，单位为 `ns/op`。
+
+`Read 1 MiB snapshot` 与 `Read 1 MiB pinned` 都从同一个现有 JS 对象读取长度和最后一个字节。前者每次生成独立的 `Value`，后者复用已固定的存储。`Call 1 MiB buffer` 每次传入一个普通字节容器，`Call 1 MiB shared` 复用预先创建的 JS 包装，并在每次调用前改变末字节。共享测试不计首次创建成本，结果只代表获取内存和调用的开销。处理完整 1 MiB 数据的业务耗时需要另外测量。
 
 - macOS 默认选择标准 Homebrew 路径下 `brew install node` 提供的 V8 头文件和共享库。运行脚本直接调用 V8 C++ API。
 - Linux 和 Windows 默认使用 xmake 的 V8 13.5.212.10 静态包。ARM64 目标通过 `--interpreter_v8_root` 指定匹配的 SDK，缺少 SDK 时使用回退版本。Windows 默认包使用 VS 2022 和 `MT` 运行库，配置时传入 `--runtimes=MT`。

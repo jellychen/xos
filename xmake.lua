@@ -299,6 +299,8 @@ option("memberlist_only")
     set_description("Configure only the memberlist component and its verification targets")
 option_end()
 
+includes("components/interpreter-py/options.lua")
+
 option("interpreter")
     set_default("auto")
     set_showmenu(true)
@@ -1067,6 +1069,7 @@ local profiles = {
     {"link_probe_only", "link-probe"}, {"net_icmp_tracer_only", "net-icmp-tracer"},
     {"net_proxy_only", "net-proxy"}, {"lanhello_only", "lanhello"},
     {"memberlist_only", "memberlist"}, {"interpreter_only", "interpreter"},
+    {"interpreter_py_only", "interpreter-py"},
     {"gl_context_only", "gl-context"},
     {"val_only", "val"}, {"ini_only", "ini"}, {"toml_only", "toml"}, {"timer_only", "timer"},
     {"include_blob_only", "include-blob"},
@@ -1226,6 +1229,7 @@ if get_config("ui_nerion") == true and not XOS_BUILD_UI_NERION then
 end
 
 local components = {
+    {"interpreter-py", enabled("interpreter-py", false)},
     {"rtc", enabled("rtc", false)},
     {"picasso", enabled("picasso")},
     {"mimalloc", enabled("mimalloc", common_platform.system ~= "generic")},

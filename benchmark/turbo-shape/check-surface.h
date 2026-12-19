@@ -8,6 +8,7 @@
 
 #include "solid-fixtures.h"
 #include <convert/csg-polygon.h>
+#include <surface/doctor/doctor.h>
 #include <surface/mesh.h>
 
 namespace XOS::TS::Test {
@@ -40,8 +41,26 @@ inline bool CheckSurface(const CsgPolygon& polygon, const Measure& measure) {
         }
     }
 
+    return Surface::Doctor::Inspect(*mesh).IsClean();
+}
+
+/**
+ * @brief Reconstructs every material region independently, without merging contact points.
+ * @param parts Separate solids in clipping order.
+ * @return True when every nonempty part has a closed fan at each vertex.
+ */
+inline bool CheckParts(const std::vector<CsgPolygon>& parts) {
+    for (const auto& part : parts) {
+        Measure local;
+        part.LoopAsMeshSoup(&local);
+        if (part.Empty() || !CheckSurface(part, local) || local.degenerate_ || local.repeated_ ||
+            local.Unpaired() || local.BrokenFans()) {
+            return false;
+        }
+    }
     return true;
 }
+
 }
 
 #endif

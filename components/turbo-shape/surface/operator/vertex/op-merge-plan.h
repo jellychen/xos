@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace XOS::TS::Surface::VertexOps {
@@ -59,28 +60,26 @@ struct FacePlan {
 /**
  * @brief Collects the face plans.
  * @param mesh Surface mesh borrowed for the operation.
- * @param selectedMask Selection mask indexed by mesh element.
+ * @param selected Selected vertices whose original fans supply all affected faces.
  * @param plans Plans.
  * @return True if the requested operation succeeds.
  */
 bool CollectFacePlans(
-    const Mesh*                   mesh,
-    std::span<const std::uint8_t> selectedMask,
-    std::vector<FacePlan>*        plans);
+    const Mesh*             mesh,
+    std::span<const Vertex> selected,
+    std::vector<FacePlan>*  plans);
 
 /**
  * @brief Builds the contracted face loops.
  * @param selectedMask Selection mask indexed by mesh element.
  * @param mergedVertex Merged vertex.
- * @param vertexStamps Vertex stamps.
  * @param plans Plans.
  * @return True on success, false if the input or operation is invalid.
  */
 bool BuildContractedFaceLoops(
-    std::span<const std::uint8_t> selectedMask,
-    Vertex                        mergedVertex,
-    std::vector<std::uint32_t>*   vertexStamps,
-    std::vector<FacePlan>*        plans);
+    const std::unordered_set<IndexType>& selectedMask,
+    Vertex                               mergedVertex,
+    std::vector<FacePlan>*               plans);
 
 }
 

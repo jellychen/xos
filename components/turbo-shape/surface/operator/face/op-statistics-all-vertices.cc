@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-marks.h"
+
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -21,9 +23,20 @@ bool OP::StatisticsAllVertices(const Face* faces, size_t count, std::vector<Vert
         return false;
     }
 
-    std::vector<bool> vertexBitMask;
-    vertexBitMask.resize(mesh_->VerticesSize(), false);
+    /*
+     * A manifold face has a simple loop. No global vertex mask is needed
+     * for a single polygon, including on very large mirrored cages.
+     */
+    if (count == 1) {
+        if (mesh_->Available(*faces)) {
+            for (auto vertex : mesh_->Vertices(*faces)) {
+                vertices.push_back(vertex);
+            }
+        }
+        return true;
+    }
 
+    Surface::Detail::SelectionMarks seen;
     for (size_t i = 0; i < count; ++i) {
         auto f = faces[i];
         if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
@@ -33,12 +46,9 @@ bool OP::StatisticsAllVertices(const Face* faces, size_t count, std::vector<Vert
         for (auto v : mesh_->Vertices(f)) {
             assert(mesh_->IsValid(v) && !mesh_->IsDeleted(v));
 
-            if (vertexBitMask[v.Index()]) {
-                continue;
+            if (seen.Insert(v.Index())) {
+                vertices.emplace_back(v);
             }
-            vertexBitMask[v.Index()] = true;
-
-            vertices.emplace_back(v);
         }
     }
 

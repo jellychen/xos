@@ -8,6 +8,8 @@
 #include "soup/soup.h"
 #include "op-percent-offset-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
@@ -17,21 +19,21 @@ namespace XOS::TS {
  * @return True if the requested operation succeeds.
  */
 bool SoupOP::Smoothing(float blending, SoupPercentOffsetContext* context) {
+    if (!std::isfinite(blending) || !soup_ || (context && context->soup_.get() != soup_) ||
+        soup_->Empty() || !soup_->Check()) {
+        return false;
+    }
+
     blending = std::clamp(blending, 0.f, 1.0f);
     if (XOS::TS::Base::IsZero(blending) && nullptr == context) {
         return false;
     }
 
-    if (!soup_ || soup_->Empty()) {
-        return false;
-    }
-
+    auto                                     vertices = soup_->vertices_;
+    std::vector<SoupPercentOffsetContext::V> changes;
     if (context) {
-        context->vs_.clear();
-        context->percent_ = blending;
+        changes.reserve(vertices.Count());
     }
-
-    auto&       vertices              = soup_->vertices_;
     const auto& facesVerticesStart    = soup_->faces_vertices_start_;
     const auto& facesVerticesCount    = soup_->faces_vertices_count_;
     const auto& facesIndices          = soup_->faces_indices_;
@@ -40,10 +42,6 @@ bool SoupOP::Smoothing(float blending, SoupPercentOffsetContext* context) {
     assert(verticesCount > 0);
     const auto facesCount = facesVerticesCount.Count();
     assert(facesCount > 0);
-
-    if (context) {
-        context->vs_.reserve(verticesCount);
-    }
 
     std::vector<glm::vec3> verticesNewPosition;
     verticesNewPosition.resize(verticesCount);
@@ -110,7 +108,7 @@ bool SoupOP::Smoothing(float blending, SoupPercentOffsetContext* context) {
             change.vertex_ = i;
             change.start_  = position;
             change.target_ = positionNew;
-            context->vs_.emplace_back(change);
+            changes.emplace_back(change);
         }
 
         if (!XOS::TS::Base::IsZero(blending)) {
@@ -118,9 +116,13 @@ bool SoupOP::Smoothing(float blending, SoupPercentOffsetContext* context) {
         }
     }
 
-    if (!XOS::TS::Base::IsZero(blending)) {
-        soup_->vertices_normal_.Clear();
-        soup_->faces_normal_.Clear();
+    if (!XOS::TS::Base::IsZero(blending) && !soup_->TryCommitPositions(vertices)) {
+        return false;
+    }
+    if (context) {
+        context->vertex_count_ = verticesCount;
+        context->vs_           = std::move(changes);
+        context->percent_      = blending;
     }
 
     return true;

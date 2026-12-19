@@ -171,6 +171,23 @@ public:
 private:
 
     /**
+     * @brief Validates a proposed position array against the current polygon topology.
+     * @param positions Candidate positions in vertex order.
+     * @param requireClosed Require complete closed vertex fans.
+     * @return True for a finite, locally manifold surface.
+     */
+    [[nodiscard]] bool CheckSurface(
+        const Span::XContainer<Span::Vec3F32>& positions,
+        bool                                   requireClosed) const;
+
+    /**
+     * @brief Publishes a validated deformation without replacing externally owned buffers.
+     * @param positions Candidate positions in vertex order.
+     * @return False when the proposed positions or existing fans are invalid.
+     */
+    [[nodiscard]] bool TryCommitPositions(const Span::XContainer<Span::Vec3F32>& positions);
+
+    /**
      * @brief UID.
      */
     const uint64_t uid_ = XOS::TS::Base::UniqueID::Next();

@@ -53,11 +53,11 @@ bool OP::Extrusion(
      * PullOut partitions open chains and closed rings, preserving winding and
      * allocating a single duplicate at each shared endpoint.
      */
-    auto strip = std::make_shared<OPPulloutContext>(mesh_);
-    if (!PullOut(edges, count, strip)) {
+    auto working = mesh_->MakeSnapshot();
+    auto strip   = std::make_shared<OPPulloutContext>(working);
+    if (!OP(working).PullOut(edges, count, strip)) {
         return false;
     }
-    auto working = std::move(strip->pending_);
 
     std::vector<OPExtrusionContext::V> moved;
     moved.reserve(strip->vs_.size());
@@ -84,14 +84,12 @@ bool OP::Extrusion(
         moved.push_back({item.vertex_, item.start_, direction});
     }
 
-    if (!mesh_->TryCommit(*working)) {
-        return false;
-    }
+    mesh_->SwapState(*working);
     if (context) {
-        context->expected_ = std::move(working);
-        context->offset_   = offset;
-        context->vs_       = std::move(moved);
-        context->faces_    = std::move(strip->faces_);
+        context->vertex_slots_ = mesh_->VerticesSize();
+        context->offset_       = offset;
+        context->vs_           = std::move(moved);
+        context->faces_        = std::move(strip->faces_);
     }
     return true;
 }

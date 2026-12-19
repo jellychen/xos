@@ -5,6 +5,10 @@
 
 #include "op-center-split-context.h"
 
+#include "surface/algorithms/normals.h"
+
+#include <cmath>
+
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -37,28 +41,40 @@ float OPCenterSplitContext::Offset() const {
 }
 
 /**
- * @brief Updates the offset.
- * @param offset Displacement or starting offset.
- * @return True on success, false if the input or operation is invalid.
+ * @brief Matches the live centers independently of unrelated property writes.
+ * @return True when all captured centers still have their last assigned coordinate.
+ */
+bool OPCenterSplitContext::HasCenters() const {
+    for (const auto& v : vs_) {
+        if (!related_mesh_->Available(v.vertex_) ||
+            ToGLM(related_mesh_->GetPosition(v.vertex_)) != v.start_position_ + offset_ * v.dir_) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Writes absolute center heights without changing any of the radial links.
+ * @param offset Signed distance from the unshifted centers.
+ * @return True only for a new displacement.
  */
 bool OPCenterSplitContext::SetOffset(float offset) {
-    assert(related_mesh_);
-
-    if (XOS::TS::Base::Equal(offset_, offset)) {
+    if (Empty() || !std::isfinite(offset) || Base::Equal(offset_, offset) || !HasCenters()) {
         return false;
     }
-
-    if (vs_.empty()) {
-        return false;
-    }
-
-    offset_ = offset;
-
     for (const auto& v : vs_) {
-        auto p = v.start_position_ + offset_ * v.dir_;
+        const auto p = v.start_position_ + offset * v.dir_;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return false;
+        }
+    }
+    for (const auto& v : vs_) {
+        const auto p = v.start_position_ + offset * v.dir_;
         related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
     }
-
+    normals_.Refresh(*related_mesh_);
+    offset_ = offset;
     return true;
 }
 

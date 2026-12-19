@@ -1,125 +1,55 @@
 /**
  * @file op-substantialize.cc
- * @brief Op substantialize for halfedge mesh.
+ * @brief Publishes shells and their interactive controls together.
  */
 
 #include "op.h"
 
-#include "surface/algorithms/normals.h"
-#include "surface/operator/statistics/op.h"
 #include "op-substantialize-context.h"
+#include "position-drag.h"
+#include "solidify.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
 
 namespace XOS::TS::Surface::DeformationOps {
 
 /**
- * @brief Applies the substantialize operation to the current selection.
- * @param context Shared operation substantialize context handle.
- * @param forwad Forwad.
- * @param back Back.
- * @return True if the requested operation succeeds.
+ * @brief Thickens an open surface with the original angle-weighted vertex normals.
+ * @param context Optional interactive controls for the same mesh.
+ * @param front Outward displacement, clamped to zero.
+ * @param back Inward displacement, clamped to zero.
+ * @return True when a closed shell was published.
  */
-bool OP::Substantialize(
-    std::shared_ptr<OPSubstantializeContext> context,
-    float                                    forwad,
-    float                                    back) {
-    assert(mesh_);
-    forwad = std::max(0.0f, forwad);
-    back   = std::max(0.0f, back);
-
-    std::set<Halfedge> hs;
-
-    for (auto h : mesh_->Halfedges()) {
-        if (mesh_->IsBoundary(h)) {
-            hs.insert(h);
-        }
-    }
-
-    if (hs.empty()) {
+bool OP::Substantialize(std::shared_ptr<OPSubstantializeContext> context, float front, float back) {
+    if (!mesh_ || !std::isfinite(front) || !std::isfinite(back) ||
+        (context && context->related_mesh_ != mesh_)) {
         return false;
     }
 
-    std::vector<Halfedge> holesHalfedges;
-    while (!hs.empty()) {
-        auto iter = hs.begin();
-        auto h    = *iter;
-        hs.erase(iter);
-        holesHalfedges.emplace_back(h);
-
-        auto current = mesh_->NextHalfedge(h);
-        while (true) {
-            auto iter = hs.find(current);
-            assert(hs.end() != iter);
-            hs.erase(iter);
-            current = mesh_->NextHalfedge(current);
-            if (h == current) {
-                break;
-            }
-        }
-    }
-
-    if (holesHalfedges.empty()) {
-        return false;
-    }
-
+    const Solidify shell{.front_ = std::max(0.f, front), .back_ = std::max(0.f, back)};
+    std::optional<OPSubstantializeContext> staging;
     if (context) {
-        context->front_offset_ = forwad;
-        context->back_offset_  = back;
+        staging.emplace(mesh_);
+    }
+    SolidifyMap map;
+    auto        candidate = shell.Build(*mesh_, map, staging ? &*staging : nullptr);
+    if (!candidate || map.walls_.empty()) {
+        return false;
     }
 
-    std::vector<glm::vec3> verticesNormal;
-    verticesNormal.resize(mesh_->VerticesSize());
-    for (auto v : mesh_->Vertices()) {
-        verticesNormal[v.Index()] = ToGLM(VertexNormal(*(mesh_.get()), v));
+    mesh_->SwapState(*candidate);
+    if (context) {
+        context->front_vertices_.swap(staging->front_vertices_);
+        context->back_vertices_.swap(staging->back_vertices_);
+        context->front_offset_ = shell.front_;
+        context->back_offset_  = shell.back_;
+        context->positions_    = mesh_->ObservePositions();
+        const auto firstBack   = context->front_vertices_.size();
+        context->packed_       = Detail::PositionDrag::Packed(context->front_vertices_, 0) &&
+                           Detail::PositionDrag::Packed(context->back_vertices_, firstBack);
     }
-
-    std::vector<Vertex> verticesSymmetry;
-    verticesSymmetry.resize(mesh_->VerticesSize());
-    for (auto v : mesh_->Vertices()) {
-        auto       p  = ToGLM(mesh_->GetPosition(v));
-        auto       n  = verticesNormal[v.Index()];
-        const auto pF = p + forwad * n;
-        const auto pB = p - back * n;
-        mesh_->SetPosition(v, Point(pF.x, pF.y, pF.z));
-        auto newVertex              = mesh_->AddVertex(Point(pB.x, pB.y, pB.z));
-        verticesSymmetry[v.Index()] = newVertex;
-
-        if (context) {
-            context->AddFrontVertex(v, p, n);
-            context->AddBackVertex(newVertex, p, -n);
-        }
-    }
-
-    std::vector<Vertex> faceVertices;
-    for (auto f : mesh_->Faces()) {
-        faceVertices.clear();
-        for (auto v : mesh_->Vertices(f)) {
-            faceVertices.emplace_back(verticesSymmetry[v.Index()]);
-        }
-        std::reverse(std::begin(faceVertices), std::end(faceVertices));
-        mesh_->AddFace(faceVertices);
-    }
-
-    auto                currentHalfedgeSize = mesh_->HalfedgesSize();
-    std::vector<Vertex> newFaceVertices;
-    for (const auto& h : holesHalfedges) {
-        auto current = h;
-        while (true) {
-            auto next = mesh_->NextHalfedge(current);
-            auto v0   = mesh_->FromVertex(current);
-            auto v1   = mesh_->ToVertex(current);
-            newFaceVertices.clear();
-            newFaceVertices.emplace_back(v0);
-            newFaceVertices.emplace_back(v1);
-            newFaceVertices.emplace_back(verticesSymmetry[v1.Index()]);
-            newFaceVertices.emplace_back(verticesSymmetry[v0.Index()]);
-            mesh_->AddFace(newFaceVertices);
-            if (next.Index() > currentHalfedgeSize) {
-                break;
-            }
-            current = next;
-        }
-    }
-
     return true;
 }
 

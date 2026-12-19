@@ -1,0 +1,14 @@
+case,runs,before_us,after_us,ratio
+bench 0 2400,5,48.2680,41.2880,1.169
+bench 64 10,5,8913.7700,6745.2620,1.321
+bench 320 1,5,220077.2920,138468.8340,1.589
+generator-perf 8 13 full,65,2114.2500,2019.0840,1.047
+generator-perf 8 13 last,65,503.9590,485.5420,1.038
+generator-perf 8 13 repeat,65,1.0840,1.0830,1.001
+generator-perf 8 13 --cage full,65,2649.7090,2656.3750,0.997
+generator-perf 8 13 --cage last,65,974.2080,972.5410,1.002
+generator-perf 8 13 --cage repeat,65,441.5830,1.2080,365.549
+generator-perf 16 13 --cage full,65,18629.7920,18241.9170,1.021
+generator-perf 16 13 --cage last,65,4368.0420,4376.4160,0.998
+generator-perf 16 13 --cage repeat,65,2074.4160,2.6670,777.809
+speed 50000,3,6339844.5410,5705824.1460,1.111

@@ -14,11 +14,11 @@ namespace XOS::TS::Surface::EdgeOps {
  * @return True if the requested operation succeeds.
  */
 bool OP::Collapse(const Halfedge h, Vertex* result) {
-    if (!mesh_ || !mesh_->Available(h) || !mesh_->IsCollapseOk(h)) {
+    if (!mesh_ || !mesh_->CanContractLink(h)) {
         return false;
     }
 
-    auto vertex = mesh_->ToVertex(h);
+    const auto vertex = mesh_->ToVertex(h);
     mesh_->CollapseUnchecked(h);
     if (result) {
         *result = vertex;

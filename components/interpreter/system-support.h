@@ -41,6 +41,18 @@ enum class Backend {
 [[nodiscard]] bool SupportsBytecode() noexcept;
 
 /**
+ * @brief Check support for accessing an engine-created ArrayBuffer in place.
+ * @return True when the engine can pin fixed writable storage for the host.
+ */
+[[nodiscard]] bool SupportsBufferAccess() noexcept;
+
+/**
+ * @brief Check whether JavaScript can safely use host-owned ArrayBuffer storage.
+ * @return True when external storage and its finalizer are supported by this build.
+ */
+[[nodiscard]] bool SupportsSharedBuffer() noexcept;
+
+/**
  * @brief Query the JavaScript interpreter capabilities of the current system and build.
  * @details The query does not initialize an interpreter.
  * @return The component's system support level.

@@ -8,8 +8,7 @@
 
 #include "op-merge-plan.h"
 
-#include <cstdint>
-#include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace XOS::TS::Surface::VertexOps {
@@ -17,50 +16,16 @@ namespace XOS::TS::Surface::VertexOps {
 namespace MergeDetail {
 
 /**
- * @brief Reports the first failed topological constraint of a proposed vertex merge.
+ * @brief Traverses only selected edges to exclude a contraction of disjoint fans.
+ * @param mesh Manifold source with valid selected handles.
+ * @param first One member of the selection.
+ * @param selected Original vertex indices to contract.
+ * @return True when the induced edge graph is connected.
  */
-enum class MergeFailure : std::uint8_t {
-    /**
-     * @brief No failure was detected.
-     */
-    NONE,
-
-    /**
-     * @brief Missing or inconsistent selection data.
-     */
-    INVALID_INPUT,
-
-    /**
-     * @brief The selection forms more than one connected component.
-     */
-    DISCONNECTED_SELECTION,
-
-    /**
-     * @brief A face boundary would be invalid after merging.
-     */
-    INVALID_FACE_LOOP,
-
-    /**
-     * @brief A face would collapse after merging.
-     */
-    DEGENERATE_FACE,
-};
-
-/**
- * @brief Validates the merge preflight.
- * @param mesh Surface mesh borrowed for the operation.
- * @param selectedMask Selection mask indexed by mesh element.
- * @param mergedVertex Merged vertex.
- * @param mergedPosition Merged position.
- * @param plans Plans.
- * @return Validate merge preflight.
- */
-MergeFailure ValidateMergePreflight(
-    const Mesh*                   mesh,
-    std::span<const std::uint8_t> selectedMask,
-    Vertex                        mergedVertex,
-    const Point*                  mergedPosition,
-    const std::vector<FacePlan>*  plans);
+bool ConnectedSelection(
+    const Mesh&                          mesh,
+    Vertex                               first,
+    const std::unordered_set<IndexType>& selected);
 
 }
 

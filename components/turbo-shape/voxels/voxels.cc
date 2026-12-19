@@ -135,6 +135,20 @@ bool Voxels::Laplacian() {
 }
 
 /**
+ * @brief Detaches shared distance samples before changing local connectivity.
+ * @return True if ambiguous cells required sign corrections.
+ */
+bool Voxels::ResolveAmbiguities() {
+    if (Empty()) {
+        return false;
+    }
+    if (grid_.use_count() > 1) {
+        grid_ = std::make_shared<Detail::DistanceGrid>(*grid_);
+    }
+    return grid_->ResolveAmbiguities();
+}
+
+/**
  * @brief Retrieves the signed flood fill of the voxels.
  * @return True if the requested operation succeeds.
  */

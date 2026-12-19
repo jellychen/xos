@@ -9,6 +9,7 @@
 #include "tess/face-triangles.h"
 #include "tessellation/quad-split.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -93,7 +94,33 @@ bool CheckFan(
  * @return True for a nonempty oriented manifold not explicitly marked as damaged.
  */
 bool Soup::IsManifoldSurface(bool requireClosed) const {
-    const auto          points  = vertices_.View();
+    return CheckSurface(vertices_, requireClosed);
+}
+
+/**
+ * @brief Copies proposed positions only after checking the complete surface.
+ * @param positions Position buffer produced by the edit.
+ * @return True when all candidate positions were committed.
+ */
+bool Soup::TryCommitPositions(const Span::XContainer<Span::Vec3F32>& positions) {
+    if (positions.Count() != vertices_.Count() || !CheckSurface(positions, false)) {
+        return false;
+    }
+    std::copy_n(positions.Data(), positions.Count(), vertices_.Data());
+    vertices_normal_.Clear();
+    faces_normal_.Clear();
+    return true;
+}
+
+/**
+ * @brief Checks each face and vertex fan with the proposed positions.
+ * @param positions Position buffer in vertex order.
+ * @param requireClosed Reject any open fan.
+ * @return True if every ring and vertex link is valid.
+ */
+bool Soup::CheckSurface(const Span::XContainer<Span::Vec3F32>& positions, bool requireClosed)
+    const {
+    const auto          points  = positions.View();
     const auto          sizes   = faces_vertices_count_.View();
     const auto          starts  = faces_vertices_start_.View();
     const auto          indices = faces_indices_.View();

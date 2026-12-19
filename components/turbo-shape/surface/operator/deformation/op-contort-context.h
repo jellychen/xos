@@ -11,6 +11,7 @@
 #include "base/math/vector.h"
 #include "base/math/matrix.h"
 #include "surface/mesh.h"
+#include "position-drag.h"
 
 namespace XOS::TS::Surface::DeformationOps {
 
@@ -64,6 +65,11 @@ public:
 private:
 
     /**
+     * @brief Non-owning position identity and layout captured at initialization.
+     */
+    Detail::PositionDrag drag_;
+
+    /**
      * @brief Initial values indexed by physical vertex slot. Deleted slots remain unused.
      */
     std::vector<V> vs_;
@@ -82,11 +88,6 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
-
-    /**
-     * @brief Last published version, used to reject drags after an external edit or undo.
-     */
-    std::shared_ptr<const Mesh> version_;
 };
 
 }

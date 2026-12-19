@@ -9,7 +9,7 @@
 #include "base/require.h"
 #include "base/containers/noncopyable.h"
 #include "base/math/vector.h"
-#include "surface/mesh.h"
+#include "surface/operator/drag-normals.h"
 
 namespace XOS::TS::Surface::EdgeOps {
 
@@ -66,6 +66,17 @@ public:
     void SetPercentOffset(float percentOffset);
 
 private:
+
+    /**
+     * @brief Writes the selected vertices from the two original rails.
+     * @param amount Signed rail distance in the range [-1,1].
+     */
+    void Apply(float amount);
+
+    /**
+     * @brief Local normal dependencies, empty when the mesh has no cached normals.
+     */
+    Surface::Detail::DragNormals normals_;
 
     /**
      * @brief Offset of the percent.

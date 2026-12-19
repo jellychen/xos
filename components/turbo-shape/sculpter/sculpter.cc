@@ -7,6 +7,8 @@
 
 #include "brushes/operations.h"
 
+#include "surface/doctor/doctor.h"
+
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -98,6 +100,80 @@ bool Session::Apply(const Brush& brush, const Sample& sample) {
         }
         CancelStroke();
         return false;
+    } catch (...) {
+        CancelStroke();
+        throw;
+    }
+}
+
+/**
+ * @brief Keeps stamp positions independent of the input device event rate.
+ * @param brush Frozen tool parameters.
+ * @param samples Raw pointer samples including the first hit.
+ * @param spacing Maximum distance between stamps measured in radii.
+ * @return True after a checked, atomic stroke commit.
+ */
+bool Session::ApplyStroke(const Brush& brush, std::span<const Sample> samples, double spacing) {
+    if (samples.empty() || !(spacing > 0 && spacing <= 1)) {
+        return false;
+    }
+    double length = 0;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        if (!ValidSample(samples[i])) {
+            return false;
+        }
+        if (i) {
+            length += glm::distance(samples[i - 1].center_, samples[i].center_);
+        }
+    }
+    const double intervals = std::ceil(length / (spacing * brush.radius_));
+    if (!(intervals >= 0 && intervals <= 1000000) || !BeginStroke(brush)) {
+        return false;
+    }
+
+    try {
+        if (IsAnchored(brush.tool_) || length == 0) {
+            auto hit    = samples.back();
+            hit.center_ = samples.front().center_;
+            hit.normal_ = samples.front().normal_;
+            (void)Dab(hit);
+        } else if (brush.tool_ == Tool::DENSITY) {
+            for (const auto& hit : samples) {
+                (void)Dab(hit);
+            }
+        } else {
+            (void)Dab(samples.front());
+            size_t index = 1;
+            double start = 0;
+            for (size_t i = 1; i < samples.size(); ++i) {
+                const auto&  a       = samples[i - 1];
+                const auto&  b       = samples[i];
+                const double segment = glm::distance(a.center_, b.center_);
+                const double finish  = start + segment;
+                while (segment > 0 && index < size_t(intervals)) {
+                    const double distance = length * (double(index) / intervals);
+                    if (distance > finish) {
+                        break;
+                    }
+                    const double t = (distance - start) / segment;
+                    Sample       hit;
+                    hit.center_   = glm::mix(a.center_, b.center_, t);
+                    hit.normal_   = glm::mix(a.normal_, b.normal_, t);
+                    hit.drag_     = glm::mix(a.drag_, b.drag_, t);
+                    hit.pressure_ = std::lerp(a.pressure_, b.pressure_, t);
+                    hit.angle_    = std::lerp(a.angle_, b.angle_, t);
+                    (void)Dab(hit);
+                    ++index;
+                }
+                start = finish;
+            }
+            (void)Dab(samples.back());
+        }
+        if (preview_ == current_ || !Surface::Doctor::Inspect(*preview_).IsCleanSurface()) {
+            CancelStroke();
+            return false;
+        }
+        return EndStroke();
     } catch (...) {
         CancelStroke();
         throw;

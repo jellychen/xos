@@ -12,7 +12,10 @@
 
 namespace XOS::TS::Detail {
 
-using EmitLoop = std::function<void(std::span<const glm::dvec3>, int)>;
+/**
+ * @brief Receives a ring, its side classification and isolated contacts strictly inside it.
+ */
+using EmitLoop = std::function<void(std::span<const glm::dvec3>, int, std::span<const glm::dvec3>)>;
 
 /**
  * @brief Splits a polygon along the proposed internal edge.

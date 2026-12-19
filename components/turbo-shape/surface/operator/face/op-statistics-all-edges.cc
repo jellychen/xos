@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-marks.h"
+
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -20,9 +22,7 @@ bool OP::StatisticsAllEdges(const Face* faces, size_t count, std::vector<Edge>& 
         return false;
     }
 
-    std::vector<bool> edgeBitMask;
-    edgeBitMask.resize(mesh_->EdgesSize(), false);
-
+    Surface::Detail::SelectionMarks seen;
     for (size_t i = 0; i < count; ++i) {
         auto f = faces[i];
         if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
@@ -34,12 +34,9 @@ bool OP::StatisticsAllEdges(const Face* faces, size_t count, std::vector<Edge>& 
             auto e = mesh_->GetEdge(h);
             assert(mesh_->IsValid(e) && !mesh_->IsDeleted(e));
 
-            if (edgeBitMask[e.Index()]) {
-                continue;
+            if (seen.Insert(e.Index())) {
+                edges.emplace_back(e);
             }
-            edgeBitMask[e.Index()] = true;
-
-            edges.emplace_back(e);
         }
     }
 

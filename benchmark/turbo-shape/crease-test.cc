@@ -162,10 +162,39 @@ void CheckBoundaries() {
 
     Mesh crossing;
     Solids::Box(crossing);
-    Solids::Box(crossing, {.5f, .5f, .5f}, {2, 2, 2});
+    Solids::Box(crossing, {.25f, .25f, .25f}, {1.25f, 1.25f, 1.25f});
     const auto prior = crossing.MakeSnapshot();
     RequireSurface(
-        !Edit::Apply(crossing) && crossing.SharesStateWith(*prior), "Intersecting input");
+        !Edit::Apply(crossing, {.inspect_geometry_ = true}) && crossing.SharesStateWith(*prior),
+        "Explicit geometry diagnosis missed intersecting cages");
+    RequireSurface(
+        Edit::Apply(crossing) && crossing.IsManifoldTopology(true) && crossing.FacesCount() == 48 &&
+            !Doctor::Inspect(crossing).intersections_.empty(),
+        "Ordinary subdivision lost the two crossing shells");
+}
+
+/**
+ * @brief Checks all rim representatives after direct planar subdivision of open meshes.
+ */
+void CheckOpenSubdivision() {
+    for (unsigned i = 0; i < 128; ++i) {
+        for (const auto kind : {SampleKind::SHEET, SampleKind::TUBE}) {
+            auto mesh = MakeSample(kind, 5 + i % 6, 4 + i % 4, i % 3 == 1, i, i % 3 == 2);
+            LabelSurface(*mesh, i);
+            const auto     before   = mesh->MakeSnapshot();
+            const auto     original = SurfaceState(*mesh);
+            const auto     boundary = Doctor::Inspect(*mesh).open_halfedges_.size();
+            const unsigned levels   = 1 + i % 2;
+            RequireSurface(OP(mesh).CoplanarSubdivision(levels), "Planar refinement failed");
+            const auto report = Doctor::Inspect(*mesh);
+            RequireSurface(
+                report.IsCleanSurface() && report.open_halfedges_.size() == (boundary << levels) &&
+                    SurfaceState(*before) == original,
+                "Planar refinement lost a boundary");
+            const bool sheet = kind == SampleKind::SHEET;
+            CheckTopology(*mesh, sheet ? 1 : 2, sheet ? 1 : 0);
+        }
+    }
 }
 
 /**
@@ -400,7 +429,7 @@ bool CheckCage(unsigned seed, FILE* stream) {
     const SubdivisionOptions options{
         .levels_   = levels,
         .boundary_ = seed / 8 % 2 ? SubdivisionBoundary::KEEP_CORNERS : SubdivisionBoundary::SMOOTH,
-        .prevent_folds_ = false};
+        .inspect_geometry_ = true};
     SubdivisionReport report;
     const auto        result = Edit::Preview(*cage, options, &report);
     RequireSurface(cage->SharesStateWith(*before), "Weighted preview mutated the source");
@@ -477,6 +506,7 @@ int main(int argc, char** argv) {
     try {
         CheckWeights();
         CheckBoundaries();
+        CheckOpenSubdivision();
         for (int mode = 0; mode < 4; ++mode) {
             CheckCharts(mode);
         }

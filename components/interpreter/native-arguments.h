@@ -6,6 +6,7 @@
 #ifndef COMPONENTS_INTERPRETER_NATIVE_ARGUMENTS_H
 #define COMPONENTS_INTERPRETER_NATIVE_ARGUMENTS_H
 
+#include "array-buffer.h"
 #include "data-conversion.h"
 #include "native-object.h"
 
@@ -23,13 +24,18 @@ class ObjectHandle;
 class Runtime;
 
 /**
- * @brief Data, a persistent object, native ownership, or bytes for synchronous publication.
+ * @brief Owned data or handles, with borrowed text and bytes for synchronous operations only.
  */
-using NativeValue =
-    std::variant<Value, std::shared_ptr<ObjectHandle>, std::span<const std::byte>, NativeObject>;
+using NativeValue = std::variant<
+    Value,
+    std::shared_ptr<ObjectHandle>,
+    std::span<const std::byte>,
+    NativeObject,
+    std::string_view,
+    ArrayBuffer>;
 
 /**
- * @brief Borrows one V8 callback's arguments and their native data scratch space.
+ * @brief Borrows one engine callback's arguments and their native data scratch space.
  */
 class NativeArguments final {
 public:
@@ -48,6 +54,28 @@ public:
      * @return Integer, or nullopt for arguments that need the general converter.
      */
     [[nodiscard]] std::optional<std::int32_t> ReadInt32(std::size_t index) const;
+
+    /**
+     * @brief Read a finite JavaScript Number directly, without coercion or scratch storage.
+     * @param index Argument position, already validated against Size.
+     * @return Number or nullopt when the general converter must handle the value.
+     */
+    [[nodiscard]] std::optional<double> ReadDouble(std::size_t index) const;
+
+    /**
+     * @brief Read a Boolean without applying JavaScript truthiness.
+     * @param index Argument position, already validated against Size.
+     * @return Boolean or nullopt for other argument types.
+     */
+    [[nodiscard]] std::optional<bool> ReadBool(std::size_t index) const;
+
+    /**
+     * @brief Pin the original ArrayBuffer without allocating a persistent JS handle.
+     * @param index Argument position, already validated against Size.
+     * @return Shared access to the original fixed byte range.
+     * @throws std::exception If the input is not a supported writable ArrayBuffer.
+     */
+    [[nodiscard]] ArrayBuffer ReadBuffer(std::size_t index) const;
 
     /**
      * @brief Convert one argument into owned data.
@@ -98,7 +126,7 @@ private:
     /**
      * @brief Bind the current callback information without converting its arguments.
      * @param runtime Entered runtime that owns the arguments.
-     * @param info V8 callback information valid until the synchronous native call returns.
+     * @param info Engine callback information valid until the synchronous native call returns.
      * @param count Number of arguments passed from JavaScript.
      */
     NativeArguments(Runtime& runtime, const void* info, std::size_t count)
@@ -117,7 +145,7 @@ private:
     Runtime& runtime_;
 
     /**
-     * @brief Borrowed callback information whose type is private to the V8 bridge.
+     * @brief Borrowed callback information whose type is private to the selected backend.
      */
     const void* info_;
 

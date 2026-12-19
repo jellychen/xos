@@ -1,6 +1,6 @@
 /**
  * @file non-manifold.h
- * @brief Non manifold for halfedge mesh.
+ * @brief Separates and trims pinched boundary corners.
  */
 
 #ifndef TS_SURFACE_OPERATOR_CHAMFER_V_NON_MANIFOLD_H
@@ -14,16 +14,16 @@
 namespace XOS::TS::Surface::Chamfer::V {
 
 /**
- * @brief Non manifold for chamfer editing.
+ * @brief Repairs vertices shared by otherwise independent open fans.
  */
 class NonManifold final : public XOS::TS::Base::Noncopyable {
 public:
 
     /**
-     * @brief Evaluates the prepared topology using the supplied positions.
+     * @brief Separates boundary fans before beveling their independent corners.
      * @param mesh Shared mesh handle passed by reference.
-     * @param weight Weight.
-     * @return True if the requested operation succeeds.
+     * @param weight Positive fraction of the shortest incident edge.
+     * @return False without publication if there is no pinch or the cuts do not fit.
      */
     static bool Exec(std::shared_ptr<Mesh>& mesh, float weight = 0.1f);
 };

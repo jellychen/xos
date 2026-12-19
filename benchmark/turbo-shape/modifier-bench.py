@@ -29,6 +29,8 @@ def main():
     parser.add_argument("parallel", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--stack", action="store_true")
+    parser.add_argument("--previous", type=Path,
+                        help="Include the earlier checked parallel modifier executable")
     parser.add_argument("--commit", action="store_true",
                         help="Measure checked stack publication on the two new builds")
     parser.add_argument("--quads", action="store_true")
@@ -36,23 +38,35 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--samples", type=int, default=5)
     args = parser.parse_args()
+    if args.previous and args.stack:
+        parser.error("--previous compares individual modifiers only")
     if args.commit and not args.stack:
         parser.error("--commit requires --stack")
     if min(args.rounds, args.samples) < 1 or not args.samples % 2:
         parser.error("Use positive counts and an odd number of samples")
     sizes = [320, 320, 0] if args.quads else [256, 208, 1]
-    builds = {"before" if args.stack else "original": args.baseline,
-              "serial": args.serial, "parallel": args.parallel}
+    builds = {"before" if args.stack else "original": args.baseline}
+    if args.previous:
+        builds["previous"] = args.previous
+    builds.update(serial=args.serial, parallel=args.parallel)
     modes = list(builds)
     records, reference, totals = [], {}, {}
+    operations = None
     for index in range(args.rounds):
         rotation = index % len(modes)
         for name in modes[rotation:] + modes[:rotation]:
             with_commit = args.commit and name != "before"
             options = [*sizes, args.samples, 1] if with_commit else [*sizes, args.samples]
             results, peak = run(builds[name], options, args.memory)
-            if len(set(row[0] for row in results)) != (4 + int(with_commit) if args.stack else 12):
-                raise ValueError(f"Missing operation in {name}")
+            labels = {row[0] for row in results}
+            if len(labels) != len(results) or len(labels) != (4 + int(with_commit) if args.stack else 12):
+                raise ValueError(f"Missing or duplicate operation in {name}")
+            if with_commit:
+                labels.remove("commit")
+            if operations is None:
+                operations = labels
+            elif operations != labels:
+                raise ValueError(f"Unexpected operation set in {name}")
             for label, milliseconds, digest in results:
                 if digest != reference.setdefault(label, digest):
                     raise ValueError(f"Round {index} mismatched {label} in {name}")

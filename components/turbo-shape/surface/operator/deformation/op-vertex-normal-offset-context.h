@@ -10,6 +10,7 @@
 #include "base/containers/noncopyable.h"
 #include "base/math/vector.h"
 #include "surface/mesh.h"
+#include "position-drag.h"
 
 namespace XOS::TS::Surface::DeformationOps {
 
@@ -63,6 +64,11 @@ public:
 private:
 
     /**
+     * @brief Non-owning position identity and layout captured at initialization.
+     */
+    Detail::PositionDrag drag_;
+
+    /**
      * @brief Offset from the reference position.
      */
     float offset_ = 0;
@@ -76,11 +82,6 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
-
-    /**
-     * @brief Retained version preventing stale slider updates after undo or an external edit.
-     */
-    std::shared_ptr<const Mesh> version_;
 };
 
 }

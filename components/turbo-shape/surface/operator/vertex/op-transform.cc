@@ -1,72 +1,82 @@
 /**
  * @file op-transform.cc
- * @brief Op transform for halfedge mesh.
+ * @brief Applies projective edits to absolute vertex positions.
  */
 
 #include "op.h"
 
+#include "surface/operator/deformation/op.h"
+
+#include <cmath>
+#include <memory>
+
 namespace XOS::TS::Surface::VertexOps {
 
 /**
- * @brief Applies a transformation to the specified geometry.
- * @param matrix Transformation matrix.
- * @return True if the requested operation succeeds.
+ * @brief Transforms all vertices and reverses winding for reflections.
+ * @param matrix Finite nonsingular projective transformation.
+ * @return True if the coordinates were transformed.
  */
 bool OP::Transform(const glm::mat4& matrix) {
-    assert(mesh_);
-
-    for (auto v : mesh_->Vertices()) {
-        const auto& position = mesh_->GetPosition(v);
-
-        auto p3 = glm::vec3(position[0], position[1], position[2]);
-
-        /*
-         * Multiply the matrix with the vector.
-         */
-        auto p4 = matrix * glm::vec4(p3, 1.0);
-
-        /*
-         * Divide the vector by the w component.
-         */
-        p3.x = p4.x / p4.w;
-        p3.y = p4.y / p4.w;
-        p3.z = p4.z / p4.w;
-
-        mesh_->SetPosition(v, Point(p3.x, p3.y, p3.z));
-    }
-
-    return true;
+    return mesh_ && DeformationOps::OP(mesh_).Transform(matrix);
 }
 
 /**
- * @brief Applies a transformation to the specified geometry.
- * @param vertices Vertex data in traversal order.
- * @param count Number of entries to process.
- * @param matrix Transformation matrix.
- * @return True if the requested operation succeeds.
+ * @brief Transforms a selection from immutable input coordinates, including repeated handles.
+ * @param vertices Selected handles borrowed for this call.
+ * @param count Number of supplied handles.
+ * @param matrix Transformation in model coordinates.
+ * @return False on a stale handle, projective pole or nonfinite target.
  */
 bool OP::Transform(const Vertex* vertices, size_t count, const glm::mat4& matrix) {
-    assert(mesh_);
-    if (nullptr == vertices || 0 == count) {
+    if (!mesh_ || !vertices || !count) {
         return false;
     }
 
-    for (size_t i = 0; i < count; ++i) {
-        auto v = vertices[i];
-        if (!mesh_->IsValid(v) || mesh_->IsDeleted(v)) {
-            continue;
-        }
-
-        const auto& position = mesh_->GetPosition(v);
-        auto        p3       = glm::vec3(position[0], position[1], position[2]);
-        auto        p4       = matrix * glm::vec4(p3, 1.0);
-        p3.x                 = p4.x / p4.w;
-        p3.y                 = p4.y / p4.w;
-        p3.z                 = p4.z / p4.w;
-
-        mesh_->SetPosition(v, Point(p3.x, p3.y, p3.z));
+    /*
+     * Always read the source. The same corner may occur in several incident edges.
+     * A sign change of w would send the intervening geometry through infinity.
+     */
+    Point                    local[2];
+    std::unique_ptr<Point[]> buffer;
+    if (count > 2) {
+        buffer = std::make_unique_for_overwrite<Point[]>(count);
     }
-
+    auto* targets = buffer ? buffer.get() : local;
+    float first   = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const auto v = vertices[i];
+        if (!mesh_->Available(v)) {
+            return false;
+        }
+        const auto p = matrix * glm::vec4(ToGLM(mesh_->GetPosition(v)), 1);
+        if (!std::isfinite(p.w) || p.w == 0 || (i && (first < 0) != (p.w < 0))) {
+            return false;
+        }
+        first        = p.w;
+        const auto q = glm::vec3(p) / p.w;
+        if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) {
+            return false;
+        }
+        targets[i] = Point(q.x, q.y, q.z);
+    }
+    /*
+     * A single page cannot partially detach. For a selection spanning several
+     * pages, finish all required COW allocations before the first assignment.
+     */
+    if (count > 2 || (count == 2 && vertices[0].Index() / kSegmentCellSize !=
+                                        vertices[1].Index() / kSegmentCellSize)) {
+        for (size_t i = 0; i < count; ++i) {
+            const auto& from = mesh_->GetPosition(vertices[i]);
+            const auto& to   = targets[i];
+            if (from[0] != to[0] || from[1] != to[1] || from[2] != to[2]) {
+                static_cast<void>(mesh_->vpoint_(vertices[i]));
+            }
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        mesh_->vpoint_.Set(vertices[i], targets[i]);
+    }
     return true;
 }
 

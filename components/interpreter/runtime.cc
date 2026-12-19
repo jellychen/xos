@@ -372,11 +372,34 @@ decltype(auto) Runtime::WithArguments(const CallInfo& info, F&& function) {
  * @param result Transferred data, retained JavaScript object or native class instance.
  */
 void Runtime::ReturnValue(const CallInfo& info, NativeResult&& result) {
-    const auto context = isolate_->GetCurrentContext();
     if (const auto* data = std::get_if<Value>(&result)) {
-        info.GetReturnValue().Set(ToJavaScript(isolate_, context, *data));
+        /*
+         * V8 can write primitive results directly into the callback's return slot.
+         * Larger integers still go through the exact Number or BigInt conversion.
+         */
+        switch (data->GetType()) {
+        case Val::Type::INT64: {
+            /**
+             * @brief Signed payload tested before narrowing.
+             */
+            const auto number = *data->As<std::int64_t>();
+            if (std::in_range<std::int32_t>(number)) {
+                info.GetReturnValue().Set(static_cast<std::int32_t>(number));
+                return;
+            }
+            break;
+        }
+        case Val::Type::DOUBLE:     info.GetReturnValue().Set(*data->As<double>()); return;
+        case Val::Type::BOOL:       info.GetReturnValue().Set(*data->As<bool>()); return;
+        case Val::Type::NULL_VALUE: info.GetReturnValue().SetNull(); return;
+        default:                    break;
+        }
+        info.GetReturnValue().Set(ToJavaScript(isolate_, isolate_->GetCurrentContext(), *data));
+    } else if (const auto* buffer = std::get_if<ArrayBuffer>(&result)) {
+        info.GetReturnValue().Set(OpenBuffer(*buffer));
     } else if (auto* object = std::get_if<NativeObject>(&result)) {
-        info.GetReturnValue().Set(WrapNativeObject(context, std::move(*object)));
+        info.GetReturnValue().Set(
+            WrapNativeObject(isolate_->GetCurrentContext(), std::move(*object)));
     } else {
         info.GetReturnValue().Set(OpenObject(std::get<std::shared_ptr<ObjectHandle>>(result)));
     }
@@ -387,13 +410,13 @@ void Runtime::ReturnValue(const CallInfo& info, NativeResult&& result) {
  */
 IsolateState::IsolateState() {
     Platform::Get();
-    allocator_.reset(v8::ArrayBuffer::Allocator::NewDefaultAllocator());
 
     /**
-     * @brief Creation options binding ArrayBuffer allocation to this runtime.
+     * @brief Each backing store shares its allocator so a pinned buffer can outlive the isolate.
      */
     v8::Isolate::CreateParams parameters;
-    parameters.array_buffer_allocator = allocator_.get();
+    parameters.array_buffer_allocator_shared.reset(
+        v8::ArrayBuffer::Allocator::NewDefaultAllocator());
     isolate_                          = v8::Isolate::New(parameters);
     if (!isolate_) {
         throw std::runtime_error("could not create V8 isolate");
@@ -583,6 +606,26 @@ Value Runtime::Evaluate(
          */
         const auto result = RunScript(isolate_, scope.context_, script, sourceName);
         return copyResult ? FromJavaScript(isolate_, scope.context_, result, fields) : Value{};
+    } catch (const std::exception& error) {
+        throw std::runtime_error(scope.DescribeError(sourceName, error.what()));
+    }
+}
+
+/**
+ * @brief Evaluate a script and directly pin the resulting ArrayBuffer.
+ * @param script Borrowed script source.
+ * @param sourceName Name for diagnostics.
+ * @return Shared access to the original allocation.
+ * @throws std::runtime_error If execution or pinning fails.
+ */
+ArrayBuffer Runtime::EvaluateBuffer(std::string_view script, std::string_view sourceName) {
+    /**
+     * @brief Keep the completion value live until its memory has a native owner.
+     */
+    ContextScope scope(*this);
+    try {
+        DispatchDebugger();
+        return PinBuffer(RunScript(isolate_, scope.context_, script, sourceName));
     } catch (const std::exception& error) {
         throw std::runtime_error(scope.DescribeError(sourceName, error.what()));
     }
@@ -1064,8 +1107,14 @@ v8::Local<v8::Value> Runtime::OpenValue(v8::Local<v8::Context> context, const Na
     if (const auto* bytes = std::get_if<std::span<const std::byte>>(&value)) {
         return MakeArrayBuffer(isolate_, *bytes);
     }
+    if (const auto* text = std::get_if<std::string_view>(&value)) {
+        return MakeString(isolate_, *text);
+    }
     if (const auto* object = std::get_if<std::shared_ptr<ObjectHandle>>(&value)) {
         return OpenObject(*object);
+    }
+    if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
+        return OpenBuffer(*buffer);
     }
     return WrapNativeObject(context, std::get<NativeObject>(value));
 }
@@ -1102,6 +1151,19 @@ Value Runtime::ReadObject(const ObjectHandle& target, FieldSelection fields) {
 }
 
 /**
+ * @brief Open a binary argument without an intermediate Value snapshot.
+ * @param value Borrowed byte range or pinned backing store.
+ * @return Retained JS ArrayBuffer.
+ */
+Object Runtime::CreateBuffer(const NativeValue& value) {
+    /**
+     * @brief Handle scope for constructing and retaining the new wrapper.
+     */
+    ContextScope scope(*this);
+    return RetainObject(OpenValue(scope.context_, value));
+}
+
+/**
  * @brief Create a JavaScript object without binding a global name.
  * @param data Native value to convert in the current isolate.
  * @return Persistent handle to the new object.
@@ -1116,6 +1178,114 @@ Object Runtime::CreateObject(const Value& data) {
     } catch (const std::exception& error) {
         throw std::runtime_error(scope.DescribeError("<to object>", error.what()));
     }
+}
+
+/**
+ * @brief Resolve one buffer in the current context and pin its backing store.
+ * @param target Receiver or null for globalThis.
+ * @param property Optional property to read once.
+ * @return Shared access to the original allocation.
+ * @throws std::runtime_error If lookup or validation fails.
+ */
+ArrayBuffer Runtime::ReadBuffer(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> property) {
+    /**
+     * @brief Protect the receiver and any exception thrown by a property getter.
+     */
+    ContextScope scope(*this);
+    try {
+        /**
+         * @brief A direct handle needs no lookup or additional persistent reference.
+         */
+        const auto receiver = ResolveTarget(scope.context_, target);
+        if (property) {
+            return PinBuffer(
+                RequireLocal(receiver->Get(scope.context_, MakeString(isolate_, *property))));
+        }
+        return PinBuffer(receiver);
+    } catch (const std::exception& error) {
+        throw std::runtime_error(scope.DescribeError(property.value_or("<buffer>"), error.what()));
+    }
+}
+
+/**
+ * @brief Alias the shared backing store without copying bytes or retaining the isolate.
+ * @param value Borrowed value in the current handle scope.
+ * @return Writable storage whose address remains stable until the last owner is released.
+ * @throws std::runtime_error If the input is not a writable fixed ArrayBuffer.
+ */
+ArrayBuffer Runtime::PinBuffer(v8::Local<v8::Value> value) {
+    if (!value->IsArrayBuffer()) {
+        throw std::runtime_error("expected an ArrayBuffer");
+    }
+
+    /**
+     * @brief Older V8 releases predate immutable buffers and their query.
+     */
+    const auto buffer    = value.As<v8::ArrayBuffer>();
+    const auto immutable = []<class B>(B* candidate) {
+        if constexpr (requires { candidate->IsImmutable(); }) {
+            return candidate->IsImmutable();
+        } else {
+            return false;
+        }
+    };
+    if (buffer->WasDetached() || buffer->IsResizableByUserJavaScript() || immutable(*buffer)) {
+        throw std::runtime_error("expected a live, fixed, writable ArrayBuffer");
+    }
+
+    /**
+     * @brief Alias the original bytes, sharing V8's existing ownership record.
+     */
+    auto       store = buffer->GetBackingStore();
+    auto*      data  = store->Data();
+    const auto size  = store->ByteLength();
+    return ArrayBuffer(std::move(store), data, size);
+}
+
+/**
+ * @brief Reuse the V8 backing store without registering the raw address a second time.
+ * @param buffer Previously pinned storage, or an empty native buffer.
+ * @return New wrapper in the entered context.
+ */
+v8::Local<v8::ArrayBuffer> Runtime::OpenBuffer(const ArrayBuffer& buffer) {
+    if (!buffer.storage_) {
+        return v8::ArrayBuffer::New(isolate_, 0);
+    }
+    return v8::ArrayBuffer::New(
+        isolate_, std::static_pointer_cast<v8::BackingStore>(buffer.storage_));
+}
+
+/**
+ * @brief Give V8 one shared owner and release it on backing store destruction.
+ * @param data Fixed writable native allocation.
+ * @param size Length in bytes, checked before calling V8.
+ * @return Retained ArrayBuffer sharing the allocation.
+ * @throws std::length_error If the allocation is larger than V8 allows.
+ */
+Object Runtime::ShareBuffer(std::shared_ptr<void> data, std::size_t size) {
+    if (size > v8::ArrayBuffer::kMaxByteLength) {
+        throw std::length_error("shared buffer exceeds the V8 ArrayBuffer limit");
+    }
+
+    /**
+     * @brief Owner outlives any one JS object, including after a buffer transfer.
+     */
+    ContextScope scope(*this);
+    auto         owner = std::make_unique<std::shared_ptr<void>>(std::move(data));
+    auto         store = v8::ArrayBuffer::NewBackingStore(
+        owner->get(),
+        size,
+        [](void*, std::size_t, void* payload) noexcept {
+            delete static_cast<std::shared_ptr<void>*>(payload);
+        },
+        owner.get());
+    if (!store) {
+        throw std::runtime_error("could not create shared ArrayBuffer storage");
+    }
+    owner.release();
+    return RetainObject(v8::ArrayBuffer::New(isolate_, std::move(store)));
 }
 
 /**
@@ -1186,22 +1356,6 @@ v8::Local<v8::Value> Runtime::InvokeJavaScript(
     std::optional<std::string_view> method,
     std::span<const NativeValue>    arguments,
     bool                            construct) {
-    /**
-     * @brief Receiver and callable. A direct function call uses an undefined receiver.
-     */
-    const auto           object   = ResolveTarget(context, target);
-    v8::Local<v8::Value> callable = object;
-    v8::Local<v8::Value> receiver = v8::Undefined(isolate_);
-    if (method) {
-        callable = RequireLocal(object->Get(context, MakeString(isolate_, *method)));
-        receiver = object;
-    }
-    if (!callable->IsObject() || !(construct ? callable.As<v8::Object>()->IsConstructor()
-                                             : callable.As<v8::Object>()->IsCallable())) {
-        throw std::invalid_argument(
-            construct ? "JavaScript value is not a constructor"
-                      : "JavaScript value is not callable");
-    }
     if (arguments.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::length_error("too many JavaScript call arguments");
     }
@@ -1218,6 +1372,28 @@ v8::Local<v8::Value> Runtime::InvokeJavaScript(
     }
     for (std::size_t index = 0; index < arguments.size(); ++index) {
         values[index] = OpenValue(context, arguments[index]);
+    }
+
+    /*
+     * Materialize borrowed inputs before a debugger or property getter can reenter the host.
+     */
+    const auto object = ResolveTarget(context, target);
+    DispatchDebugger();
+
+    /**
+     * @brief Receiver and callable. A direct function call uses an undefined receiver.
+     */
+    v8::Local<v8::Value> callable = object;
+    v8::Local<v8::Value> receiver = v8::Undefined(isolate_);
+    if (method) {
+        callable = RequireLocal(object->Get(context, MakeString(isolate_, *method)));
+        receiver = object;
+    }
+    if (!callable->IsObject() || !(construct ? callable.As<v8::Object>()->IsConstructor()
+                                             : callable.As<v8::Object>()->IsCallable())) {
+        throw std::invalid_argument(
+            construct ? "JavaScript value is not a constructor"
+                      : "JavaScript value is not callable");
     }
     if (construct) {
         return RequireLocal(callable.As<v8::Object>()->CallAsConstructor(
@@ -1247,8 +1423,6 @@ Value Runtime::CallValue(
      */
     ContextScope scope(*this);
     try {
-        DispatchDebugger();
-
         /**
          * @brief Completion data copied before V8 clears its handle scope.
          */
@@ -1256,6 +1430,29 @@ Value Runtime::CallValue(
         auto       value =
             copyResult ? FromJavaScript(isolate_, scope.context_, result, fields) : Value{};
         return value;
+    } catch (const std::exception& error) {
+        throw std::runtime_error(scope.DescribeError(method.value_or("<call>"), error.what()));
+    }
+}
+
+/**
+ * @brief Call a function and pin the result inside the same context scope.
+ * @param target Retained receiver, or null for a global call.
+ * @param method Method name, or no name for a direct call.
+ * @param arguments Host inputs valid through argument conversion.
+ * @return Shared access to the original allocation.
+ * @throws std::runtime_error If the call or pinning fails.
+ */
+ArrayBuffer Runtime::CallBuffer(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> method,
+    std::span<const NativeValue>    arguments) {
+    /**
+     * @brief Resolve and pin in one entry without allocating a persistent handle.
+     */
+    ContextScope scope(*this);
+    try {
+        return PinBuffer(InvokeJavaScript(scope.context_, target, method, arguments));
     } catch (const std::exception& error) {
         throw std::runtime_error(scope.DescribeError(method.value_or("<call>"), error.what()));
     }
@@ -1279,8 +1476,6 @@ Object Runtime::CallObject(
      */
     ContextScope scope(*this);
     try {
-        DispatchDebugger();
-
         /**
          * @brief Object result pinned before releasing collected callbacks.
          */
@@ -1311,7 +1506,6 @@ std::shared_ptr<void> Runtime::CallNative(
      */
     ContextScope scope(*this);
     try {
-        DispatchDebugger();
         return UnwrapNativeObject(
             InvokeJavaScript(scope.context_, target, method, arguments), nativeType);
     } catch (const std::exception& error) {
@@ -1588,19 +1782,30 @@ void Runtime::PublishObject(
     CallbackList pending;
     for (const auto& method : methods) {
         /**
-         * @brief Non-constructible method bound directly to the existing C++ object.
+         * @brief Bind each method or accessor to the instance retained by this runtime.
          */
         const auto methodKey = MakeString(isolate_, method.name_);
-        const auto function  = MakeFunction(
-            scope.context_,
-            methodKey,
-            pending,
-            [this, receiver = object.get(), invoke = method.invoke_](const CallInfo& info) {
-                ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
-                                return invoke(receiver, arguments);
-                            }));
-            });
-        DefineBinding(scope.context_, wrapper, methodKey, function, v8::None);
+        const auto make      = [&](const NativeMethod::Invoker& invoke) {
+            return MakeFunction(
+                scope.context_,
+                methodKey,
+                pending,
+                [this, receiver = object.get(), invoke](const CallInfo& info) {
+                    ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
+                                    return invoke(receiver, arguments);
+                                }));
+                });
+        };
+        const auto function = make(method.invoke_);
+        if (method.setter_) {
+            /**
+             * @brief An empty setter creates a read-only accessor.
+             */
+            const auto setter = *method.setter_ ? make(*method.setter_) : v8::Local<v8::Function>{};
+            wrapper->SetAccessorProperty(methodKey, function, setter, v8::None);
+        } else {
+            DefineBinding(scope.context_, wrapper, methodKey, function, v8::None);
+        }
     }
     objects_.push_back(object);
     try {
@@ -1667,47 +1872,65 @@ void Runtime::PublishClass(
      * @brief Signature limiting callbacks to receivers of this registered class.
      */
     const auto signature = v8::Signature::New(isolate_, type);
-    for (const auto& method : methods) {
-        pending.push_back(
-            std::make_unique<Callback>(
-                [this, classId, invoke = method.invoke_](const CallInfo& info) {
-                    /**
-                     * @brief Native instance record kept alive by the active receiver.
-                     */
-                    const auto* instance = ReadNativeInstance(info.This());
-                    if (!instance || instance->class_id_ != classId) {
-                        throw std::invalid_argument("invalid receiver for native method");
-                    }
+    const auto make      = [&](const NativeMethod::Invoker& invoke) {
+        pending.push_back(std::make_unique<Callback>([this, classId, invoke](const CallInfo& info) {
+            /**
+             * @brief Native instance record kept alive by the active receiver.
+             */
+            const auto* instance = ReadNativeInstance(info.This());
+            if (!instance || instance->class_id_ != classId) {
+                throw std::invalid_argument("invalid receiver for native method");
+            }
 
-                    /**
-                     * @brief Owned wrappers already keep the native object alive. Borrowed wrappers
-                     * pin it only for the duration of this call.
-                     */
-                    std::shared_ptr<void> pinned;
-                    const auto* owned = std::get_if<std::shared_ptr<void>>(&instance->owner_);
-                    if (!owned) {
-                        pinned = instance->LockObject();
-                        if (!pinned) {
-                            throw std::runtime_error("native C++ object has expired");
-                        }
-                        owned = &pinned;
-                    }
-                    ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
-                                    return invoke(owned->get(), arguments);
-                                }));
-                }));
+            /**
+             * @brief Owned wrappers already keep the native object alive. Borrowed wrappers
+             * pin it only for the duration of this call.
+             */
+            std::shared_ptr<void> pinned;
+            const auto*           owned = std::get_if<std::shared_ptr<void>>(&instance->owner_);
+            if (!owned) {
+                pinned = instance->LockObject();
+                if (!pinned) {
+                    throw std::runtime_error("native C++ object has expired");
+                }
+                owned = &pinned;
+            }
+            ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
+                            return invoke(owned->get(), arguments);
+                        }));
+        }));
 
         /**
          * @brief Non-constructible prototype method tied to this class.
          */
-        const auto function = v8::FunctionTemplate::New(
+        return v8::FunctionTemplate::New(
             isolate_,
             Dispatch,
             MakeExternal(isolate_, pending.back().get()),
             signature,
             0,
             v8::ConstructorBehavior::kThrow);
-        type->PrototypeTemplate()->Set(MakeString(isolate_, method.name_), function, v8::DontEnum);
+    };
+
+    /*
+     * Choose the descriptor at registration. Calls need no member-kind dispatch.
+     */
+    for (const auto& method : methods) {
+        /**
+         * @brief Prototype property and its receiver-checked method or getter.
+         */
+        const auto key      = MakeString(isolate_, method.name_);
+        const auto function = make(method.invoke_);
+        if (method.setter_) {
+            /**
+             * @brief Omit the setter entirely for read-only fields.
+             */
+            const auto setter =
+                *method.setter_ ? make(*method.setter_) : v8::Local<v8::FunctionTemplate>{};
+            type->PrototypeTemplate()->SetAccessorProperty(key, function, setter, v8::DontEnum);
+        } else {
+            type->PrototypeTemplate()->Set(key, function, v8::DontEnum);
+        }
     }
 
     /**

@@ -1,6 +1,6 @@
 /**
  * @file op-connect.cc
- * @brief Op connect for halfedge mesh.
+ * @brief Connects distinct polygon corners while preserving existing boundary edges.
  */
 
 #include "op.h"
@@ -8,13 +8,17 @@
 namespace XOS::TS::Surface::VertexOps {
 
 /**
- * @brief Applies the connect operation to the current selection.
+ * @brief Connects two distinct vertices belonging to a common polygon.
  * @param v0 First vertex.
  * @param v1 Second vertex.
- * @return Connect.
+ * @return Existing side, newly inserted chord or invalid handle for an invalid pair.
  */
 Halfedge OP::Connect(const Vertex v0, const Vertex v1) {
-    if (!mesh_) {
+    /*
+     * A repeated endpoint resolves to the same incoming halfedge. Reject
+     * before the low-level edge allocator can create a loop in release mode.
+     */
+    if (!mesh_ || v0 == v1) {
         return {};
     }
 
@@ -45,6 +49,14 @@ Halfedge OP::Connect(const Vertex v0, const Vertex v1) {
                     return mesh_->OppositeHalfedge(current);
                 }
 
+                /*
+                 * A valid diagonal splits one disk and adds precisely one
+                 * twin pair. Never duplicate an edge from another face.
+                 */
+                const auto existing = mesh_->FindHalfedge(v0, v1);
+                if (existing.IsValid()) {
+                    return existing;
+                }
                 return mesh_->InsertEdge(current, h1);
             }
         }

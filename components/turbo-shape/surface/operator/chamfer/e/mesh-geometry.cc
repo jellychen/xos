@@ -5,6 +5,8 @@
 
 #include "mesh-geometry.h"
 
+#include <cmath>
+
 namespace XOS::TS::Surface::Chamfer::E {
 
 /**
@@ -61,22 +63,21 @@ glm::vec3 FaceNormal(const Mesh* mesh, const Face* face) {
         return {};
     }
 
-    glm::vec3           normal{0, 0, 0};
-    std::vector<Vertex> vertices;
-    vertices.reserve(mesh->Valence(*face));
-    for (const auto vertex : mesh->Vertices(*face)) {
-        vertices.emplace_back(vertex);
+    /*
+     * Integrate the area about a local origin. This avoids a per-face
+     * allocation and cancellation of large absolute coordinates.
+     */
+    const auto&      base = mesh->ToVertexPosition(mesh->GetHalfedge(*face));
+    const glm::dvec3 origin(base[0], base[1], base[2]);
+    glm::dvec3       normal(0), previous(0);
+    for (auto vertex : mesh->Vertices(*face)) {
+        const auto& p       = mesh->GetPosition(vertex);
+        const auto  current = glm::dvec3(p[0], p[1], p[2]) - origin;
+        normal += glm::cross(previous, current);
+        previous = current;
     }
-
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const auto p0 = ToVec3(&mesh->GetPosition(vertices[i]));
-        const auto p1 = ToVec3(&mesh->GetPosition(vertices[(i + 1) % vertices.size()]));
-        normal.x += (p0.y - p1.y) * (p0.z + p1.z);
-        normal.y += (p0.z - p1.z) * (p0.x + p1.x);
-        normal.z += (p0.x - p1.x) * (p0.y + p1.y);
-    }
-
-    return NormalizeOrZero(&normal);
+    const double length = std::hypot(normal.x, normal.y, normal.z);
+    return length > 0 && std::isfinite(length) ? glm::vec3(normal / length) : glm::vec3(0);
 }
 
 /**
@@ -90,14 +91,15 @@ glm::vec3 FaceCentroid(const Mesh* mesh, const Face* face) {
         return {};
     }
 
-    glm::vec3 centroid{0, 0, 0};
-    size_t    count = 0;
+    glm::dvec3 centroid(0);
+    size_t     count = 0;
     for (const auto vertex : mesh->Vertices(*face)) {
-        centroid += ToVec3(&mesh->GetPosition(vertex));
+        const auto& p = mesh->GetPosition(vertex);
+        centroid += glm::dvec3(p[0], p[1], p[2]);
         ++count;
     }
 
-    return count > 0 ? centroid / static_cast<float>(count) : centroid;
+    return count > 0 ? glm::vec3(centroid / double(count)) : glm::vec3(0);
 }
 
 /**
@@ -113,7 +115,8 @@ glm::vec3 FaceInwardDirection(
     const Face*   face,
     const Vertex* edgeStart,
     const Vertex* edgeEnd) {
-    if (nullptr == mesh || nullptr == face || nullptr == edgeStart || nullptr == edgeEnd) {
+    if (nullptr == mesh || nullptr == face || nullptr == edgeStart || nullptr == edgeEnd ||
+        !mesh->Available(*face) || !mesh->Available(*edgeStart) || !mesh->Available(*edgeEnd)) {
         return {};
     }
 

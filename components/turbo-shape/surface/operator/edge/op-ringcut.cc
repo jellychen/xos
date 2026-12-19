@@ -1,200 +1,169 @@
 /**
  * @file op-ringcut.cc
- * @brief Op ringcut for halfedge mesh.
+ * @brief Splits opposite edges of even-sided face strips in a private COW version.
  */
 
 #include "op.h"
 
-namespace XOS::TS::Surface::EdgeOps {
+#include "op-ringcut-context.h"
+#include "surface/algorithms/edge-parameter.h"
 
+#include <cmath>
+#include <numeric>
+
+namespace XOS::TS::Surface::EdgeOps {
 namespace {
 
 /**
- * @brief Applies the count edges of face operation to the current selection.
- * @param mesh Surface mesh borrowed for the operation.
- * @param h Halfedge handle in the active mesh.
- * @return Count edges of face.
+ * @brief Walks the two directions of the strip, joining the starting cut when the ring closes.
+ * @param mesh Writable candidate with manifold connectivity.
+ * @param edge Selected input edge.
+ * @param split Inserts a midpoint and optionally records its oriented rail.
+ * @return Initial halfedge on success, preserving the original slot order.
  */
-size_t CountEdgesOfFace(Mesh* mesh, const Halfedge h) {
-    assert(mesh && mesh->IsValid(h) && !mesh->IsDeleted(h));
-
-    /*
-     * Count the number of face halfedges.
-     */
-    size_t faceHalfedgesCount = 1;
-    auto   ht                 = h;
-    while (true) {
-        /*
-         * Get the next halfedge.
-         */
-        ht = mesh->NextHalfedge(ht);
-
-        if (ht == h) {
-            break;
+Halfedge SplitStrip(Mesh& mesh, Edge edge, const auto& split) {
+    const auto start    = mesh.GetHalfedge(edge, 0);
+    const auto canSplit = [&](Halfedge h) {
+        return !mesh.IsBoundary(h) && mesh.Valence(mesh.GetFace(h)) % 2 == 0;
+    };
+    auto first = start;
+    if (!canSplit(first)) {
+        first = mesh.OppositeHalfedge(start);
+        if (!canSplit(first)) {
+            return {};
         }
-
-        /*
-         * Increment the number of face halfedges.
-         */
-        faceHalfedgesCount++;
     }
+    split(first, false);
+    const auto second       = mesh.OppositeHalfedge(mesh.NextHalfedge(first));
+    const auto initialFaces = mesh.FacesCount();
+    for (const auto seed : {first, second}) {
+        auto current = seed;
+        while (!mesh.IsBoundary(current)) {
+            const auto face = mesh.GetFace(current);
+            /*
+             * A quad with one split now has five sides. Compare the two local
+             * walks before using the general polygon count.
+             */
+            const auto candidate = mesh.PrevHalfedge(mesh.PrevHalfedge(current));
+            const bool quad      = mesh.NextNHalfedge(current, 3) == candidate;
+            const auto count     = quad ? 5 : mesh.Valence(face);
+            if (seed == first && face == mesh.GetFace(second)) {
+                if (count < 4 || count % 2 != 0) {
+                    return {};
+                }
+                /*
+                 * Only the closing chord joins two existing splits. Two faces can
+                 * share more than one side, so exclude a parallel closing edge.
+                 */
+                const auto opposite = mesh.NextNHalfedge(current, count / 2);
+                if (mesh.FindHalfedge(mesh.ToVertex(opposite), mesh.ToVertex(current)).IsValid()) {
+                    return {};
+                }
+                mesh.InsertEdge(opposite, current);
+                return start;
+            }
 
-    return faceHalfedgesCount;
+            /*
+             * The incoming edge already added one side. An even count now
+             * means the original face was odd and ends this strip.
+             */
+            if (count % 2 == 0) {
+                break;
+            }
+            if (mesh.FacesCount() - initialFaces >= initialFaces) {
+                return {};
+            }
+            const auto opposite = quad ? candidate : mesh.NextNHalfedge(current, count / 2 + 1);
+            split(opposite, seed == first);
+            const auto next = mesh.OppositeHalfedge(mesh.NextHalfedge(opposite));
+            mesh.InsertEdge(opposite, current);
+            current = next;
+        }
+    }
+    return mesh.FacesCount() > initialFaces ? start : Halfedge();
+}
 }
 
 /**
- * @brief Applies the center position of halfedge operation to the current selection.
- * @param mesh Surface mesh borrowed for the operation.
- * @param h Halfedge handle in the active mesh.
- * @return Center position of halfedge.
- */
-glm::vec3 CenterPositionOfHalfedge(Mesh* mesh, const Halfedge h) {
-    assert(mesh && mesh->IsValid(h) && !mesh->IsDeleted(h));
-
-    auto v0 = ToGLM(mesh->GetPosition(mesh->ToVertex(h)));
-
-    auto v1 = ToGLM(mesh->GetPosition(mesh->ToVertex(mesh->OppositeHalfedge(h))));
-
-    return 0.5f * (v0 + v1);
-}
-
-}
-
-/**
- * @brief Applies the ring cut operation to the current selection.
- * @param edge Edge to process.
- * @param context Shared operation ringcut context handle.
- * @return Ring cut.
+ * @brief Creates a midpoint ring and initializes an optional interactive preview.
+ * @param edge Edge identifying the starting face pair.
+ * @param context Preview bound to this same mesh.
+ * @return A live starting side or an invalid handle if no safe cut exists.
  */
 Halfedge OP::RingCut(const Edge edge, std::shared_ptr<OPRingcutContext> context) {
-    assert(mesh_);
-
-    if (!mesh_ || !mesh_->IsValid(edge) || mesh_->IsDeleted(edge)) {
+    if (!mesh_ || !mesh_->Available(edge) || (context && context->related_mesh_ != mesh_)) {
         return {};
     }
 
-    auto h0 = mesh_->GetHalfedge(edge, 0);
-    auto h1 = mesh_->GetHalfedge(edge, 1);
-
-    bool success = false;
-
-    bool edgeIsCenterSplit = false;
-
-    std::vector<Edge> newInsertEdges;
-
-    do {
-        if (mesh_->IsBoundary(h0)) {
-            break;
+    /*
+     * A strip can revisit a face. Connect the strip once and only install its
+     * control records after the final chord has been accepted.
+     */
+    Mesh                work(*mesh_);
+    Mesh::SplitChannels channels(work);
+    OPRingcutContext    records(mesh_);
+    const bool          attributes =
+        context && (work.vprops_.PropertiesCount() > 3 || work.hprops_.PropertiesCount() > 1);
+    const bool capture =
+        context || work.HasFaceProperty("f:normal") || work.HasVertexProperty("v:normal");
+    const auto split = [&](Halfedge side, bool reverse) {
+        const auto from = work.FromVertex(side);
+        const auto to   = work.ToVertex(side);
+        const auto a    = work.GetPosition(from);
+        const auto b    = work.GetPosition(to);
+        Point      p;
+        for (int axis = 0; axis < 3; ++axis) {
+            p[axis] = std::midpoint(a[axis], b[axis]);
         }
-
-        auto edgesCount = CountEdgesOfFace(mesh_.get(), h0);
-
-        if (edgesCount % 2 == 1) {
-            break;
+        const auto vertex = work.AddVertex(p);
+        /*
+         * Project the rounded midpoint once, matching InsertVertex on short rails.
+         * Mesh growth keeps column descriptors stable throughout the strip.
+         */
+        const auto t     = Surface::Detail::EdgeParameter(ToGLM(a), ToGLM(b), ToGLM(p));
+        const auto other = work.SplitSide(side, vertex, channels, t);
+        if (!capture) {
+            return;
         }
-
-        h0 = CenterSplitSlant(h0);
-
-        h1 = mesh_->OppositeHalfedge(mesh_->NextHalfedge(h0));
-
-        edgeIsCenterSplit = true;
-
-        auto current = h0;
-
-        while (true) {
-            if (mesh_->IsBoundary(current)) {
-                break;
-            }
-
-            if (mesh_->GetFace(current) == mesh_->GetFace(h1)) {
-                auto edgesCount = CountEdgesOfFace(mesh_.get(), current);
-
-                if (edgesCount % 2 != 0) {
-                    return success ? h0 : Halfedge();
-                }
-
-                auto hn = mesh_->NextNHalfedge(current, edgesCount / 2);
-
-                auto newH = mesh_->InsertEdge(hn, current);
-
-                newInsertEdges.emplace_back(mesh_->GetEdge(newH));
-
-                success = true;
-
-                return h0;
-            }
-
-            auto edgesCount = CountEdgesOfFace(mesh_.get(), current);
-
-            if (edgesCount % 2 == 0) {
-                break;
-            }
-
-            auto hn = mesh_->NextNHalfedge(current, edgesCount / 2 + 1);
-
-            hn = CenterSplitSlant(hn);
-
-            auto hnOpposite = mesh_->OppositeHalfedge(mesh_->NextHalfedge(hn));
-
-            auto newH = mesh_->InsertEdge(hn, current);
-
-            newInsertEdges.emplace_back(mesh_->GetEdge(newH));
-
-            success = true;
-
-            current = hnOpposite;
+        records.vs_.push_back({vertex, ToGLM(a), ToGLM(b)});
+        if (reverse) {
+            records.reverse_end_ = records.vs_.size();
         }
-    } while (0);
-
-    do {
-        if (mesh_->IsBoundary(h1)) {
-            break;
+        if (attributes) {
+            records.attributes_.push_back({
+                from,
+                to,
+                {    work.PrevHalfedge(side),  work.NextHalfedge(side),  side, {}},
+                {work.OppositeHalfedge(side), work.PrevHalfedge(other), other, {}},
+                t > .5
+            });
         }
-
-        auto edgesCount = CountEdgesOfFace(mesh_.get(), h1);
-
-        if (edgeIsCenterSplit) {
-            if (edgesCount % 2 == 0) {
-                break;
+    };
+    const auto result = SplitStrip(work, edge, split);
+    if (!result.IsValid() || !records.normals_.Bind(work, records.vs_)) {
+        return {};
+    }
+    records.normals_.Refresh(work);
+    if (context) {
+        for (auto& attr : records.attributes_) {
+            const auto left  = work.NextHalfedge(attr.left_.middle_);
+            const auto right = work.NextHalfedge(attr.right_.middle_);
+            if (left != attr.left_.to_) {
+                attr.left_.copy_ = work.OppositeHalfedge(left);
             }
-        } else {
-            if (edgesCount % 2 == 1) {
-                break;
+            if (right != attr.right_.from_) {
+                attr.right_.copy_ = work.OppositeHalfedge(right);
             }
-
-            h1 = CenterSplitSlant(h1);
         }
-
-        auto current = h1;
-
-        while (true) {
-            if (mesh_->IsBoundary(current)) {
-                break;
-            }
-
-            auto edgesCount = CountEdgesOfFace(mesh_.get(), current);
-
-            if (edgesCount % 2 == 0) {
-                break;
-            }
-
-            auto hn = mesh_->NextNHalfedge(current, edgesCount / 2 + 1);
-
-            hn = CenterSplitSlant(hn);
-
-            auto hnOpposite = mesh_->OppositeHalfedge(mesh_->NextHalfedge(hn));
-
-            auto newH = mesh_->InsertEdge(hn, current);
-
-            newInsertEdges.emplace_back(mesh_->GetEdge(newH));
-
-            success = true;
-
-            current = hnOpposite;
-        }
-    } while (0);
-
-    return success ? h0 : Halfedge();
+        context->normals_        = std::move(records.normals_);
+        context->vs_             = std::move(records.vs_);
+        context->attributes_     = std::move(records.attributes_);
+        context->reverse_end_    = records.reverse_end_;
+        context->vertex_slots_   = work.VerticesSize();
+        context->percent_offset_ = .5f;
+    }
+    mesh_->SwapState(work);
+    return result;
 }
 
 }

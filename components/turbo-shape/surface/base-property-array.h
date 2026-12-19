@@ -8,6 +8,8 @@
 
 #include "base/require.h"
 
+#include <span>
+
 namespace XOS::TS::Surface {
 
 /**
@@ -99,6 +101,19 @@ public:
      * @brief Performs the finish access step for halfedge connectivity.
      */
     virtual void FinishAccess() = 0;
+
+    /**
+     * @brief Copies mapped entries from a separate column without changing unmapped entries.
+     * @param source Read-only column with the same value type.
+     * @param slots Source slot per destination. SIZE_MAX leaves the destination unchanged.
+     * @return False for incompatible columns, aliasing or invalid indices. Custom storage
+     *     without a mapping implementation rejects a rebuild without changing its inputs.
+     */
+    [[nodiscard]] virtual bool CopyMapped(
+        [[maybe_unused]] const BasePropertyArray& source,
+        [[maybe_unused]] std::span<const size_t>  slots) {
+        return false;
+    }
 
 protected:
 

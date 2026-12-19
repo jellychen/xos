@@ -5,7 +5,7 @@ TURBO_SHAPE_COMPONENTS = {
     base         = true, -- Math, containers, COW, graph and parallel primitives
     tessellation = true, -- Requires base
     bvh          = true, -- Requires base, includes convex hull and surface projection
-    boolean      = true, -- Requires bvh and tessellation
+    boolean      = true, -- Requires bvh and tessellation, includes surface/boolean with surface
     subdivision  = true, -- Requires base
     surface      = true, -- Requires tessellation
     modifier     = true, -- Non-destructive modifier stack, requires surface
@@ -16,6 +16,7 @@ TURBO_SHAPE_COMPONENTS = {
     tris         = true, -- Requires soup and surface, quad remeshing also requires bvh
     convert      = true, -- Only conversions between enabled representations
     uv_unfold    = true, -- Independent Eigen-only UV solver
+    scripter     = false, -- Optional Python bindings through interpreter-py, requires base
 }
 
 TURBO_SHAPE_OPTIONS = {

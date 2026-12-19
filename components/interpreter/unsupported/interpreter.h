@@ -44,6 +44,22 @@ public:
     }
 
     /**
+     * @brief Check support for reading and writing a JS buffer in place.
+     * @return True when GetBuffer can pin a writable fixed-length ArrayBuffer.
+     */
+    [[nodiscard]] static bool SupportsBufferAccess() noexcept {
+        return XOS::Interpreter::SupportsBufferAccess();
+    }
+
+    /**
+     * @brief Check support for sharing host-owned ArrayBuffer memory without copying.
+     * @return True when ShareBuffer can use fixed host memory in this build.
+     */
+    [[nodiscard]] static bool SupportsSharedBuffer() noexcept {
+        return XOS::Interpreter::SupportsSharedBuffer();
+    }
+
+    /**
      * @brief Create a sibling with the same unsupported backend.
      * @return An empty context for extension registration.
      */

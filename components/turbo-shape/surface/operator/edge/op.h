@@ -41,7 +41,7 @@ public:
      * @param second Outgoing boundary side at the second start vertex, traversed in reverse.
      * @param options Intermediate rings, cyclic offset and final closure policy.
      * @param created Optional face list replaced in row order only after successful publication.
-     * @return False for invalid rims, folded cells, illegal contacts or a failed manifold check.
+     * @return False for incompatible rims, duplicate links or unmet closure requirements.
      * @details Rim area vectors must agree after reversing the second traversal. The entire
      * candidate, including unrelated components, is checked before changing the live mesh.
      */
@@ -230,7 +230,7 @@ public:
         float                               offset);
 
     /**
-     * @brief Stages the selected rim until its context receives a valid displacement.
+     * @brief Connects side faces on the selected rim and records its new vertices.
      * @param edges Edges participating in the operation.
      * @param count Number of entries to process.
      * @param context Shared operation pullout context handle.

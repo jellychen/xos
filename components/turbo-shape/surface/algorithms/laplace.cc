@@ -5,6 +5,7 @@
 
 #include "laplace.h"
 
+#include "face-ring.h"
 #include "misc.h"
 #include "base/parallel/parallel.h"
 
@@ -558,12 +559,21 @@ void UniformLaplaceMatrix(const Mesh& mesh, SparseMatrix& laplacian) {
     triplets.reserve(8 * n);
 
     for (auto vi : mesh.Vertices()) {
-        Scalar sumWeights = 0.0;
-        for (auto vj : mesh.Vertices(vi)) {
-            sumWeights += 1.0;
-            triplets.emplace_back(vi.Index(), vj.Index(), 1.0);
+        const auto first  = mesh.GetHalfedge(vi);
+        auto       side   = first;
+        size_t     degree = 0;
+        if (first.IsValid()) {
+            do {
+                if (!mesh.Available(side) || mesh.FromVertex(side) != vi ||
+                    ++degree > mesh.HalfedgesSize()) {
+                    throw std::invalid_argument("Invalid Laplace vertex fan");
+                }
+                const auto opposite = mesh.OppositeHalfedge(side);
+                triplets.emplace_back(vi.Index(), mesh.ToVertex(side).Index(), 1.0);
+                side = mesh.NextHalfedge(opposite);
+            } while (side != first);
         }
-        triplets.emplace_back(vi.Index(), vi.Index(), -sumWeights);
+        triplets.emplace_back(vi.Index(), vi.Index(), -static_cast<Scalar>(degree));
     }
 
     laplacian.resize(n, n);
@@ -591,8 +601,14 @@ void LaplaceMatrix(const Mesh& mesh, SparseMatrix& laplacian, bool clamp) {
     Base::ParallelFor(slots, 2048, [&](size_t i) {
         const Face face(i);
         if (!mesh.IsDeleted(face)) {
-            const auto n = mesh.Valence(face);
-            if (n && n > kLimit / n) {
+            size_t n = 0;
+            if (!Detail::VisitFaceRing(mesh, face, [&](Halfedge) {
+                    ++n;
+                    return true;
+                })) {
+                throw std::invalid_argument("Invalid Laplace face cycle");
+            }
+            if (n > kLimit / n) {
                 throw std::length_error("Polygon exceeds sparse matrix capacity");
             }
             offsets[i + 1] = n * n;

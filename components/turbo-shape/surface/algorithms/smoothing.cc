@@ -8,12 +8,14 @@
 #include "misc.h"
 #include "laplace.h"
 
+#include <stdexcept>
+
 namespace XOS::TS::Surface {
 
 namespace {
 
 /**
- * @brief Computes the explicit update on a private, validated working copy.
+ * @brief Computes the explicit update without modifying connectivity.
  * @param mesh Mesh receiving the simultaneous position changes.
  * @param iterations Number of update passes.
  * @param useUniformLaplace Whether to use uniform Laplacian weights.
@@ -88,7 +90,7 @@ bool Smooth(Mesh& mesh, unsigned int iterations, bool useUniformLaplace) {
 
     /*
      * Reject nonfinite components before the low-level position setter can
-     * substitute a zero point. Narrowing overflow is caught by the final audit.
+     * substitute a zero point.
      */
     if (!coordinates.allFinite()) {
         return false;
@@ -100,26 +102,26 @@ bool Smooth(Mesh& mesh, unsigned int iterations, bool useUniformLaplace) {
 }
 
 /**
- * @brief Protects both the input traversal and the final publication against degeneracy.
+ * @brief Evaluates all stencils before writing the final coordinate columns.
  * @param mesh Live version whose property handles must remain valid.
  * @param iterations Number of half-steps, with zero acting as a no-op.
  * @param useUniformLaplace Use uniform weights when enabled.
  * @return True if the mesh is valid and the edit was accepted.
  */
 bool TryExplicitSmoothing(Mesh& mesh, unsigned int iterations, bool useUniformLaplace) {
-    if (!mesh.IsManifoldSurface()) {
-        return false;
-    }
     if (!iterations || !mesh.VerticesCount()) {
         return true;
     }
-    auto candidate = mesh.MakeSnapshot();
-    return Smooth(*candidate, iterations, useUniformLaplace) && mesh.TryCommitPositions(*candidate);
+    try {
+        return Smooth(mesh, iterations, useUniformLaplace);
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
 }
 
 /**
  * @brief Retains the original in-place interface for callers that ignore rejected edits.
- * @param mesh Live version, left intact when a candidate collapses.
+ * @param mesh Mesh whose topology remains unchanged throughout smoothing.
  * @param iterations Number of half-steps.
  * @param useUniformLaplace Whether to weight neighbors uniformly.
  */

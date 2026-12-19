@@ -355,6 +355,82 @@ public:
     }
 
     /**
+     * @brief Read a stable name for the stored type without converting the payload.
+     * @return Lowercase type name with static storage duration.
+     */
+    [[nodiscard]] std::string_view GetTypeName() const noexcept {
+        switch (type_) {
+        case Type::NULL_VALUE: return "null";
+        case Type::BOOL:       return "bool";
+        case Type::INT64:      return "int64";
+        case Type::UINT64:     return "uint64";
+        case Type::DOUBLE:     return "double";
+        case Type::STRING:     return "string";
+        case Type::ARRAY:      return "array";
+        case Type::OBJECT:     return "object";
+        case Type::BUFFER:     return "buffer";
+        }
+        return "unknown";
+    }
+
+    /**
+     * @brief Compare the stored type without attempting a conversion.
+     * @param type Exact type to test.
+     * @return True only for the specified representation.
+     */
+    [[nodiscard]] bool Is(Type type) const noexcept {
+        return type_ == type;
+    }
+
+    /**
+     * @brief Test for a numeric payload without coercing strings or booleans.
+     * @return True for signed integers, unsigned integers and doubles.
+     */
+    [[nodiscard]] bool IsNumber() const noexcept {
+        return Is(Type::INT64) || Is(Type::UINT64) || Is(Type::DOUBLE);
+    }
+
+    /**
+     * @brief Check for a boolean flag.
+     * @return True only when the stored type is BOOL.
+     */
+    [[nodiscard]] bool IsBool() const noexcept {
+        return Is(Type::BOOL);
+    }
+
+    /**
+     * @brief Check for a string, including empty text.
+     * @return True only when the stored type is STRING.
+     */
+    [[nodiscard]] bool IsString() const noexcept {
+        return Is(Type::STRING);
+    }
+
+    /**
+     * @brief Check for an array, including an empty one.
+     * @return True only when the stored type is ARRAY.
+     */
+    [[nodiscard]] bool IsArray() const noexcept {
+        return Is(Type::ARRAY);
+    }
+
+    /**
+     * @brief Check for a keyed object.
+     * @return True only when the stored type is OBJECT.
+     */
+    [[nodiscard]] bool IsObject() const noexcept {
+        return Is(Type::OBJECT);
+    }
+
+    /**
+     * @brief Check for a binary buffer, including a zero-length one.
+     * @return True only when the stored type is BUFFER.
+     */
+    [[nodiscard]] bool IsBuffer() const noexcept {
+        return Is(Type::BUFFER);
+    }
+
+    /**
      * @brief Check for explicit null.
      * @return True if this handle is null.
      */

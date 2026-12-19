@@ -5,8 +5,6 @@
 
 #include "op-sphericize-context.h"
 
-#include "position-edit.h"
-
 namespace XOS::TS::Surface::DeformationOps {
 
 /**
@@ -35,7 +33,7 @@ float OPSphericizeContext::PercentOffset() const {
  * @param offset Absolute fraction of the captured displacement, clamped to the unit interval.
  */
 void OPSphericizeContext::SetPercentOffset(float offset) {
-    Detail::UpdateFraction(*related_mesh_, version_, vs_, offset, percent_offset_);
+    drag_.UpdateFraction(*related_mesh_, vs_, offset, percent_offset_);
 }
 
 }

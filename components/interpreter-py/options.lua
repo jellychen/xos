@@ -1,0 +1,23 @@
+option("interpreter_py")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Enable the embedded CPython component in a combined build")
+option_end()
+
+option("interpreter_py_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the Python interpreter and its tests")
+option_end()
+
+option("interpreter_py_python")
+    set_default("")
+    set_showmenu(true)
+    set_description("CPython executable matching the target SDK (defaults to python3)")
+option_end()
+
+option("interpreter_py_shared")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build a shared library with a private CPython link dependency")
+option_end()

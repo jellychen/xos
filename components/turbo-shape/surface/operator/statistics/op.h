@@ -73,9 +73,9 @@ public:
     glm::vec3 VertexCenter(const Vertex* vertices, size_t count) const;
 
     /**
-     * @brief Applies the propagate connected operation to the current selection.
-     * @param container Shared shared ptr<mesh handle.
-     * @return Propagate connected.
+     * @brief Counts edge-connected face components in first-face order.
+     * @param container Optional vector receiving new components with custom properties.
+     * @return Number of components, or zero on empty or invalid input without appending.
      */
     size_t PropagateConnected(std::vector<std::shared_ptr<Mesh>>* container);
 

@@ -5,6 +5,8 @@
 
 #include "op-contort-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
@@ -28,42 +30,30 @@ float SoupContortContext::GetRotateAngle() const {
 }
 
 /**
- * @brief Rotates the to.
- * @param angle Rotation or opening angle in radians.
+ * @brief Recomputes the twist from its original positions.
+ * @param angle Absolute twist angle in degrees.
  */
 void SoupContortContext::RotateTo(float angle) {
-    if (vs_.empty() || !soup_ || soup_->Empty()) {
+    if (!std::isfinite(angle) || vs_.empty() || !soup_ || soup_->VerticesCount() != vertex_count_) {
+        return;
+    }
+    if (rotate_angle_ == angle) {
         return;
     }
 
-    if (XOS::TS::Base::Equal(rotate_angle_, angle)) {
-        return;
-    }
-
-    /*
-     * Offset.
-     */
-    auto offsetAngle = angle - rotate_angle_;
-
-    rotate_angle_ = angle;
-
-    auto&      vertices      = soup_->vertices_;
-    const auto verticesCount = vertices.Count();
-    assert(verticesCount > 0);
-
+    auto positions = soup_->vertices_;
     for (const auto& v : vs_) {
-        if (v.vertex_ >= verticesCount) {
-            continue;
+        if (v.vertex_ >= vertex_count_) {
+            return;
         }
-
-        auto& position = vertices[v.vertex_];
-        auto  m =
-            glm::rotate(glm::mat4(1.0), glm::radians(offsetAngle) * v.weight_, axis_of_rotation_);
-        position = XOS::TS::Math::Transform(m, position, true);
+        const auto matrix =
+            glm::rotate(glm::mat4(1), glm::radians(angle) * v.weight_, axis_of_rotation_);
+        positions[v.vertex_] =
+            angle == 0 ? v.start_ : XOS::TS::Math::Transform(matrix, v.start_, true);
     }
-
-    soup_->vertices_normal_.Clear();
-    soup_->faces_normal_.Clear();
+    if (soup_->TryCommitPositions(positions)) {
+        rotate_angle_ = angle;
+    }
 }
 
 }

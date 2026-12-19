@@ -11,6 +11,7 @@
 
 #include <deque>
 #include <optional>
+#include <span>
 
 namespace XOS::TS::Sculpter {
 
@@ -45,6 +46,17 @@ public:
      */
     Session& operator=(const Session&) = delete;
 
+#if defined(TS_HAS_VOXELS) && defined(TS_HAS_CONVERT) && defined(TS_HAS_BVH)
+    /**
+     * @brief Rebuilds a closed sculpt as one undoable sparse distance field edit.
+     * @details Reprojects masks, paint colors and face sets. UV charts and arbitrary
+     * topology-specific properties stay on the original history version.
+     * @param voxelSize Positive voxel spacing in model units.
+     * @return False for a busy or stale session, invalid input or an unsafe result.
+     */
+    [[nodiscard]] bool VoxelRemesh(float voxelSize);
+#endif
+
     /**
      * @brief Executes a single sample and publishes one validated history step.
      * @param brush Tool and symmetry settings.
@@ -52,6 +64,18 @@ public:
      * @return False for a miss, invalid edit, active stroke or external mesh change.
      */
     [[nodiscard]] bool Apply(const Brush& brush, const Sample& sample);
+
+    /**
+     * @brief Resamples a complete stroke by arc length and records one undo step.
+     * @details Pressure and normals are interpolated. Anchored handles use the
+     * first hit and final displacement. Refinement keeps explicit sample events.
+     * @param brush Settings frozen across the stroke.
+     * @param samples Ordered pointer samples in mesh coordinates.
+     * @param spacing Maximum stamp spacing in brush radii, in (0, 1].
+     * @return False on a miss, invalid input or an unsafe resulting surface.
+     */
+    [[nodiscard]] bool
+    ApplyStroke(const Brush& brush, std::span<const Sample> samples, double spacing = .25);
 
     /**
      * @brief Freezes the tool settings and starts a private edit.

@@ -1,0 +1,15 @@
+faces,entry,sample,ns
+102,VertexOps.Connect,1,4583
+102,VertexOps.Connect,2,1042
+102,VertexOps.Chamfer.2,1,14875
+102,VertexOps.Chamfer.2,2,8375
+102,VertexOps.Merge,1,32209
+102,VertexOps.Merge,2,23167
+102,EdgeOps.RingCut,1,4958
+102,EdgeOps.RingCut,2,3959
+102,FaceOps.Merge,1,1208
+102,FaceOps.Merge,2,834
+102,FaceOps.Extrude.1,1,7709
+102,FaceOps.Extrude.1,2,6750
+102,FaceOps.Inset,1,7583
+102,FaceOps.Inset,2,5625

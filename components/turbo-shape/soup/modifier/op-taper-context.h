@@ -85,6 +85,11 @@ private:
      * @brief Polygon soup associated with the current operation.
      */
     std::shared_ptr<Soup> soup_;
+
+    /**
+     * @brief Source vertex count recorded before constructing the preview.
+     */
+    size_t vertex_count_ = 0;
 };
 
 }

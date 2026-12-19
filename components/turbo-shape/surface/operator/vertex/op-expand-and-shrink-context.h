@@ -9,7 +9,7 @@
 #include "base/require.h"
 #include "base/containers/noncopyable.h"
 #include "base/math/vector.h"
-#include "surface/mesh.h"
+#include "surface/operator/vertex-motion.h"
 
 namespace XOS::TS::Surface::VertexOps {
 
@@ -52,15 +52,39 @@ public:
      * @brief Returns the current displacement.
      * @return Offset.
      */
-    float Offset() const;
+    float Offset() const {
+        return offset_;
+    }
 
     /**
      * @brief Updates the offset.
      * @param offset Displacement or starting offset.
      */
-    void SetOffset(float offset);
+    [[gnu::always_inline]] void SetOffset(float offset) {
+        if (vs_.size() != 1) {
+            SetSelectionOffset(offset);
+            return;
+        }
+        if (!std::isfinite(offset) || Base::Equal(offset_, offset)) {
+            return;
+        }
+        const auto& v = vs_.front();
+        if (Surface::Detail::VertexMotion::MoveOne(
+                *related_mesh_,
+                v.vertex_,
+                v.start_ + v.dir_ * offset_,
+                v.start_ + v.dir_ * offset)) {
+            offset_ = offset;
+        }
+    }
 
 private:
+
+    /**
+     * @brief Applies a common offset to all captured positions as one batch.
+     * @param offset Absolute displacement from the start.
+     */
+    void SetSelectionOffset(float offset);
 
     /**
      * @brief Offset from the reference position.
@@ -76,6 +100,11 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
+
+    /**
+     * @brief Reuses the selected vertex buffers across drag samples.
+     */
+    std::shared_ptr<Surface::Detail::VertexMotion> motion_;
 };
 
 }

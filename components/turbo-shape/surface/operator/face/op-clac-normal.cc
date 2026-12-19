@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-normal.h"
+
 #include "surface/algorithms/normals.h"
 
 namespace XOS::TS::Surface::FaceOps {
@@ -22,13 +24,12 @@ bool OP::CalcNormal() {
 /**
  * @brief Computes normals from the incident geometry.
  * @param face Face to process.
- * @return Normal.
- * @throws std::runtime_error Mesh or face invalidata.
+ * @return Unit normal, or zero for a selection with no net direction.
+ * @throws std::runtime_error Invalid mesh or face.
  */
 glm::vec3 OP::CalcNormal(const Face face) {
     if (!mesh_ || !mesh_->IsValid(face) || mesh_->IsDeleted(face)) {
-        throw std::runtime_error("mesh or face invalidata");
-        return {};
+        throw std::runtime_error("Invalid mesh or face");
     }
 
     return ToGLM(FaceNormal(*mesh_, face));
@@ -38,7 +39,7 @@ glm::vec3 OP::CalcNormal(const Face face) {
  * @brief Computes normals from the incident geometry.
  * @param faces Faces participating in the operation.
  * @param count Number of entries to process.
- * @return Normal.
+ * @return Unit normal, or zero for a selection with no net direction.
  */
 glm::vec3 OP::CalcNormal(const Face* faces, size_t count) {
     assert(mesh_);
@@ -64,7 +65,7 @@ glm::vec3 OP::CalcNormal(const Face* faces, size_t count) {
         return {0, 0, 0};
     }
 
-    return glm::normalize(normal);
+    return Surface::Detail::SelectionNormal(normal);
 }
 
 }

@@ -20,9 +20,6 @@ bool SetSubdivisionUV(Mesh& mesh, const SubdivisionUV& uv, std::string_view laye
     if (uv.Empty()) {
         return true;
     }
-    if (!mesh.IsManifoldSurface()) {
-        return false;
-    }
     size_t corners = 0;
     if (!uv.corners_.empty()) {
         for (auto face : mesh.Faces()) {

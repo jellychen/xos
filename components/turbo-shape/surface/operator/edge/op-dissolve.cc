@@ -1,9 +1,11 @@
 /**
  * @file op-dissolve.cc
- * @brief Op dissolve for halfedge mesh.
+ * @brief Dissolves a shared edge by joining two simple face rings.
  */
 
 #include "op.h"
+
+#include "surface/scoped-recycler.h"
 
 namespace XOS::TS::Surface::EdgeOps {
 
@@ -13,20 +15,16 @@ namespace XOS::TS::Surface::EdgeOps {
  * @return True if the requested operation succeeds.
  */
 bool OP::Dissolve(Halfedge h) {
-    assert(mesh_);
-
-    if (!mesh_->IsValid(h) || mesh_->IsDeleted(h) || mesh_->IsBoundary(h)) {
-        return false;
-    }
-
-    auto opposite = mesh_->OppositeHalfedge(h);
-    if (mesh_->IsBoundary(opposite)) {
+    if (!mesh_ || !mesh_->Available(h) || mesh_->IsBoundary(h)) {
         return false;
     }
 
     /*
-     * Remove the halfedge from the mesh.
+     * IsRemovalOk inside RemoveEdge requires two distinct faces sharing only
+     * the selected edge and its endpoints. Splicing their remaining paths
+     * yields a simple ring and joins two consecutive wedges at each endpoint.
      */
+    const Surface::Detail::ScopedRecycler scope(Surface::Detail::ScopedRecycler::Mode::Discard);
     return mesh_->RemoveEdge(mesh_->GetEdge(h));
 }
 
@@ -36,7 +34,7 @@ bool OP::Dissolve(Halfedge h) {
  * @return True if the requested operation succeeds.
  */
 bool OP::Dissolve(Edge e) {
-    if (!mesh_->IsValid(e) || mesh_->IsDeleted(e) || mesh_->IsBoundary(e)) {
+    if (!mesh_ || !mesh_->Available(e) || mesh_->IsBoundary(e)) {
         return false;
     }
 

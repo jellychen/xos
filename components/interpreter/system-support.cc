@@ -30,6 +30,30 @@ bool SupportsBytecode() noexcept {
 }
 
 /**
+ * @brief Report whether an engine buffer can be retained without copying its contents.
+ * @return True for V8 and the bundled QuickJS with shared storage ownership.
+ */
+bool SupportsBufferAccess() noexcept {
+#if XOS_INTERPRETER_HAS_V8 || defined(XOS_QUICKJS_BUNDLED)
+    return true;
+#else
+    return false;
+#endif
+}
+
+/**
+ * @brief Check support for external storage without initializing an engine.
+ * @return True for V8 without its memory sandbox and the bundled QuickJS with safe transfer.
+ */
+bool SupportsSharedBuffer() noexcept {
+#if (XOS_INTERPRETER_HAS_V8 && !defined(V8_ENABLE_SANDBOX)) || defined(XOS_QUICKJS_BUNDLED)
+    return true;
+#else
+    return false;
+#endif
+}
+
+/**
  * @brief Report the current system and build's JavaScript interpreter support.
  * @return The component's system support level.
  */

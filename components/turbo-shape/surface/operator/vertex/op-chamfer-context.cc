@@ -5,6 +5,8 @@
 
 #include "op-chamfer-context.h"
 
+#include "surface/operator/deformation/position-edit.h"
+
 namespace XOS::TS::Surface::VertexOps {
 
 /**
@@ -32,24 +34,16 @@ float OPChamferContext::PercentOffset() const {
  * @param percentOffset Relative offset as a fraction of the reference length.
  */
 void OPChamferContext::SetPercentOffset(float percentOffset) {
-    assert(related_mesh_);
-
-    if (!(percentOffset > 0 && percentOffset < 1) || percent_offset_ == percentOffset) {
+    if (!(percentOffset > 0 && percentOffset < 1)) {
         return;
     }
-
-    for (const auto& corner : vs_) {
-        if (!related_mesh_->Available(corner.vertex_)) {
-            return;
-        }
-    }
-    percent_offset_ = percentOffset;
-
-    for (const auto& v : vs_) {
-        auto p = v.start_ * (1 - percent_offset_) + v.end_ * percent_offset_;
-
-        related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
-    }
+    DeformationOps::Detail::UpdateDrag(
+        *related_mesh_,
+        vs_,
+        percentOffset,
+        percent_offset_,
+        [](const V& v, float value) { return v.start_ * (1 - value) + v.end_ * value; },
+        &motion_);
 }
 
 }

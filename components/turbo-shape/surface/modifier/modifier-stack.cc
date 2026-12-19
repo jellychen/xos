@@ -5,9 +5,6 @@
 
 #include "modifier-stack.h"
 
-#include "surface/algorithms/intersections.h"
-#include "surface/inspector-troubleshoot.h"
-
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -191,7 +188,7 @@ const Mesh* ModifierStack::Evaluate(const Mesh& source) {
      * An empty stack should never pin property pages on the source.
      */
     if (IsEmpty()) {
-        return IsManifoldWithoutIntersections(source, closed_) ? &source : nullptr;
+        return source.IsManifoldTopology(closed_) ? &source : nullptr;
     }
 
     /*
@@ -199,9 +196,8 @@ const Mesh* ModifierStack::Evaluate(const Mesh& source) {
      * invalidates cached geometry even when element counts are unchanged.
      */
     if (!root_ || !source.SharesStateWith(*root_)) {
-        const bool valid = root_ && source.SharesGeometryWith(*root_)
-                               ? TroubleshootInspector(&source).IsValidUpdate(*root_, closed_)
-                               : IsManifoldWithoutIntersections(source, closed_);
+        const bool valid =
+            (root_ && source.SharesTopologyWith(*root_)) || source.IsManifoldTopology(closed_);
         if (!valid) {
             return nullptr;
         }
@@ -226,14 +222,11 @@ const Mesh* ModifierStack::Evaluate(const Mesh& source) {
             }
 
             /*
-             * A callback may manipulate raw mesh storage. Certify its entire
-             * changed geometry before another stage or a preview can see it.
-             * Attribute-only edits inherit the already checked geometry.
+             * Only callbacks that replace connectivity can change the link
+             * structure. A position-only result inherits the same boundary.
              */
             const bool valid =
-                next->SharesGeometryWith(*current)
-                    ? TroubleshootInspector(next.get()).IsValidUpdate(*current, closed_)
-                    : IsManifoldWithoutIntersections(*next, closed_);
+                next->SharesTopologyWith(*current) || next->IsManifoldTopology(closed_);
             if (!valid) {
                 return nullptr;
             }
@@ -261,7 +254,7 @@ std::shared_ptr<Mesh> ModifierStack::Preview(const Mesh& source) {
 }
 
 /**
- * @brief Rejects contacts beyond shared features before consuming the stack and publishing.
+ * @brief Publishes the complete stack, leaving geometric diagnostics to the caller.
  * @param source Control mesh that receives the complete evaluated edit.
  * @return True if all operations succeeded.
  * @throws std::exception Callback failures propagate before publication.

@@ -3,11 +3,11 @@
  * @brief Stresses page isolation, multi-step undo, branch replay and malformed surface rejection.
  */
 
-#include "surface-state.h"
-#include "surface-topology.h"
+#include "surface-operator-rollback.h"
 
 #include <surface/access-accelerator.h>
 #include <surface/bean/status.h>
+#include <surface/doctor/doctor.h>
 #include <surface/operator/edge/op.h>
 #include <surface/operator/face/op.h>
 
@@ -129,7 +129,11 @@ void CheckRejections() {
             RequireSurface(!mesh->IsCollapseOk(side), "Collapsed triangle accepted");
             mesh->Collapse(side);
             RequireSurface(
-                !EdgeOps::OP(mesh).Collapse(side, nullptr), "Operator bypassed contraction guard");
+                EdgeOps::OP(mesh).Collapse(side, nullptr) && mesh->IsManifoldTopology() &&
+                    mesh->VerticesCount() + 1 == root->VerticesCount() &&
+                    !Doctor::Inspect(*mesh).IsCleanSurface(),
+                "Local contraction changed connectivity or escaped diagnosis");
+            *mesh = *root;
         } else {
             const Edge edge(seed == 12 ? 13 : 1);
             RequireSurface(!mesh->IsFlipOk(edge), "Degenerate or polygonal flip accepted");
@@ -151,8 +155,9 @@ void CheckRejections() {
 void CheckPages() {
     const auto root = MakeSample(SampleKind::TORUS, 64, 49, true, 27);
     LabelSurface(*root, 27);
-    const auto        saved   = SurfaceState(*root);
-    auto              current = root->MakeSnapshot();
+    const auto saved   = SurfaceState(*root);
+    auto       current = root->MakeSnapshot();
+    CheckManifold(*current, 0, 0);
     AccessAccelerator cache(current.get());
     cache.Build();
     const Vertex last(kSegmentCellSize - 1), next(kSegmentCellSize), far(2 * kSegmentCellSize);
@@ -167,12 +172,14 @@ void CheckPages() {
             &current->GetPosition(next) == &root->GetPosition(next),
         "Wrong detached page");
     auto sibling = current->MakeSnapshot();
+    CheckManifold(*sibling, 0, 0);
     current->SetPosition(next, root->GetPosition(next) + Point(0, 0, 0.25f));
     RequireSurface(
         &current->GetPosition(next) != &sibling->GetPosition(next) &&
             &current->GetPosition(far) == &sibling->GetPosition(far),
         "Sibling page sharing failed");
     cache.Release();
+    CheckManifold(*current, 0, 0);
 
     /*
      * A property schema belongs to one version. Test removal, recreation with
@@ -182,14 +189,17 @@ void CheckPages() {
     current->RemoveVertexProperty(label);
     auto text  = current->AddVertexProperty<std::string>("v:sample", "old");
     auto named = current->MakeSnapshot();
+    CheckManifold(*named, 0, 0);
     text.Set(next, "new");
     RequireSurface(
         named->GetVertexProperty<std::string>("v:sample")[next] == "old",
         "String property leaked through shared storage");
     *current = *root;
+    CheckManifold(*current, 0, 0);
     RequireSurface(
         SurfaceState(*current) == saved && SurfaceState(*root) == saved, "Schema rollback failed");
     current->MakeIndependent();
+    CheckManifold(*current, 0, 0);
     RequireSurface(
         &current->GetPosition(far) != &root->GetPosition(far) && SurfaceState(*current) == saved,
         "Explicit detachment changed values or kept shared pages");
@@ -217,6 +227,7 @@ void CheckPages() {
     }
     for (unsigned i = 0; i < tasks.size(); ++i) {
         const auto branch = tasks[i].get();
+        CheckManifold(*branch, 0, 0);
         const auto values = branch->GetVertexProperty<uint32_t>("v:sample");
         for (unsigned j = 0; j < kSegmentCellSize; ++j) {
             RequireSurface(values[Vertex(j)] == i + j, "Sibling property write raced");
@@ -232,12 +243,12 @@ void CheckChain() {
     auto mesh = MakeSample(SampleKind::TORUS, 38, 31, true, 3);
     LabelSurface(*mesh, 3);
     std::vector<std::shared_ptr<Mesh>> versions;
-    std::vector<std::vector<uint32_t>> words;
+    AddHistoryAttributes(*mesh);
+    std::vector<HistoryEvidence> words;
     for (unsigned step = 0; step < 64; ++step) {
-        mesh->InspectorTroubleshoot();
-        CheckTopology(*mesh);
+        words.emplace_back(*mesh);
         versions.push_back(mesh->MakeSnapshot());
-        words.push_back(SurfaceState(*mesh));
+        words.back().Verify(*versions.back());
         if (step % 4 == 0) {
             const Edge edge((step * 167u) % mesh->EdgesSize());
             RequireSurface(EdgeOps::OP(mesh).CenterSplit(edge).IsValid(), "Chain split rejected");
@@ -250,16 +261,16 @@ void CheckChain() {
             mesh->SetPosition(vertex, mesh->GetPosition(vertex) + Point(0.0001f, 0, 0));
             mesh->GetVertexProperty<uint32_t>("v:sample").Set(vertex, step);
         }
+        CheckManifold(*mesh);
     }
 
     const auto restore = [&](size_t i) {
         *mesh = *versions[i];
-        RequireSurface(
-            SurfaceState(*mesh) == words[i], "Restored version differs from recorded words");
+        words[i].Verify(*mesh);
         auto branch = mesh->MakeSnapshot();
         branch->GetVertexProperty<uint32_t>("v:sample").Set(Vertex(0), 0);
-        RequireSurface(
-            SurfaceState(*versions[i]) == words[i], "Late branch write changed the undo chain");
+        CheckManifold(*branch);
+        words[i].Verify(*versions[i]);
     };
     for (size_t i = versions.size(); i > 0; --i) {
         restore(i - 1);
@@ -283,9 +294,9 @@ void CheckCompaction() {
     auto       root    = mesh->MakeSnapshot();
     const Face patch[] = {Face(0), Face(1), Face(8), Face(9)};
     RequireSurface(FaceOps::OP(mesh).Delete(patch, 4), "Patch deletion failed");
+    CheckManifold(*mesh, 1, 1);
     mesh->GarbageCollection();
-    mesh->InspectorTroubleshoot();
-    CheckTopology(*mesh, 1, 1);
+    CheckManifold(*mesh, 1, 1);
     RequireSurface(
         vertex[Vertex(0)] == 31 && side[Halfedge(0)] == 32 && face[Face(0)] == 33,
         "Compaction overwrote a user column");
@@ -294,13 +305,24 @@ void CheckCompaction() {
         remaining.push_back(f);
     }
     mesh->DeleteFaces(remaining);
+    CheckManifold(*mesh);
     mesh->GarbageCollection();
     RequireSurface(
         !mesh->VerticesSize() && !mesh->FacesSize() && !mesh->EdgesSize(),
         "Empty mesh retained tombstones");
-    mesh->InspectorTroubleshoot();
+    CheckManifold(*mesh);
     *mesh = *root;
+    CheckManifold(*mesh, 1, 1);
     RequireSurface(SurfaceState(*mesh) == saved, "Compaction rollback lost the original mesh");
+    const auto verify = [](const auto& column, const auto& elements, unsigned expected) {
+        RequireSurface(bool(column), "Compaction lost a user column");
+        for (auto item : elements) {
+            RequireSurface(column[item] == expected, "Compaction changed an attribute");
+        }
+    };
+    verify(mesh->GetVertexProperty<uint32_t>("v:garbage-collection"), mesh->Vertices(), 31);
+    verify(mesh->GetHalfedgeProperty<uint32_t>("h:garbage-collection"), mesh->Halfedges(), 32);
+    verify(mesh->GetFaceProperty<uint32_t>("f:garbage-collection"), mesh->Faces(), 33);
 }
 
 /**
@@ -319,23 +341,27 @@ size_t CheckLarge(unsigned seed, bool report) {
     RequireSurface(root->FacesCount() > 100000, "Stress mesh too small");
     const auto before = SurfaceState(*root);
 
-    auto       current = root->MakeSnapshot();
+    auto current = root->MakeSnapshot();
+    CheckManifold(*current);
     const Edge e((seed * 1543u) % current->EdgesSize());
     RequireSurface(EdgeOps::OP(current).CenterSplit(e).IsValid(), "Large split rejected");
+    CheckManifold(*current);
     const auto split  = SurfaceState(*current);
     auto       middle = current->MakeSnapshot();
     current->DeleteFace(Face((seed * 577u) % current->FacesSize()));
-    current->InspectorTroubleshoot();
+    CheckManifold(*current);
     current->GarbageCollection();
-    current->InspectorTroubleshoot();
-    CheckTopology(*current);
+    CheckManifold(*current);
     const auto after = SurfaceState(*current);
     const auto redo  = current->MakeSnapshot();
     *current         = *middle;
+    CheckManifold(*current);
     RequireSurface(SurfaceState(*current) == split, "Large intermediate undo failed");
     *current = *root;
+    CheckManifold(*current);
     RequireSurface(SurfaceState(*current) == before, "Large root undo failed");
     *current = *redo;
+    CheckManifold(*current);
     RequireSurface(
         SurfaceState(*current) == after && SurfaceState(*root) == before, "Large redo failed");
     if (report) {
@@ -359,8 +385,10 @@ size_t CheckLarge(unsigned seed, bool report) {
  */
 int main(int argc, char** argv) {
     try {
-        CheckDiagnostics();
-        CheckRejections();
+        if (argc == 1) {
+            CheckDiagnostics();
+            CheckRejections();
+        }
         CheckPages();
         CheckChain();
         CheckCompaction();

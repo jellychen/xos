@@ -7,6 +7,7 @@
 #include "surface-topology.h"
 
 #include <surface/algorithms/normals.h>
+#include <surface/doctor/doctor.h>
 #include <surface/operator/edge/op.h>
 
 #if defined(TS_HAS_MODIFIER)
@@ -149,15 +150,19 @@ void CheckAttributes() {
     const auto b    = AddCap(*mesh, 9, 2, 1, false);
     LabelSurface(*mesh, 39);
     VertexNormals(*mesh);
-    auto uv   = mesh->AddHalfedgeProperty<glm::vec2>("h:topo:uv");
-    auto mask = mesh->AddVertexProperty<float>("v:sculpt:mask");
-    auto tex  = mesh->AddVertexProperty<TexCoord>("v:tex");
+    auto uv     = mesh->AddHalfedgeProperty<glm::vec2>("h:topo:uv");
+    auto light  = mesh->AddHalfedgeProperty<glm::vec2>("h:uv:light", glm::vec2(0));
+    auto detail = mesh->AddVertexProperty<glm::vec2>("v:uv:detail", glm::vec2(0));
+    auto mask   = mesh->AddVertexProperty<float>("v:sculpt:mask");
+    auto tex    = mesh->AddVertexProperty<TexCoord>("v:tex");
     for (auto v : mesh->Vertices()) {
         const float t = mesh->GetPosition(v)[2] / 2;
         mask.Set(v, t);
         tex.Set(v, TexCoord(v.Index() % 9, t));
         const auto side = mesh->OppositeHalfedge(mesh->GetHalfedge(v));
         uv.Set(side, glm::vec2(v.Index() % 9, t));
+        light.Set(side, glm::vec2(2 * t - 1, 16 + t));
+        detail.Set(v, glm::vec2(4 + t, 2 - 4 * t));
     }
     const auto        input = SurfaceState(*mesh);
     const auto        saved = mesh->MakeSnapshot();
@@ -167,6 +172,8 @@ void CheckAttributes() {
     /*
      * Publication replaces column descriptors. Fetch fresh handles before reading.
      */
+    const auto lightMap  = mesh->GetHalfedgeProperty<glm::vec2>("h:uv:light");
+    const auto detailMap = mesh->GetVertexProperty<glm::vec2>("v:uv:detail");
     const auto corners   = mesh->GetHalfedgeProperty<glm::vec2>("h:topo:uv");
     const auto texture   = mesh->GetVertexProperty<TexCoord>("v:tex");
     const auto weights   = mesh->GetVertexProperty<float>("v:sculpt:mask");
@@ -185,7 +192,9 @@ void CheckAttributes() {
             const Vertex source(v.Index() % 9 + (t > 0.5f ? 9 : 0));
             const auto   old = saved->OppositeHalfedge(saved->GetHalfedge(source));
             RequireSurface(
-                weights[v] == t && texture[v][0] == v.Index() % 9 && texture[v][1] == t &&
+                lightMap[side] == glm::vec2(2 * t - 1, 16 + t) &&
+                    detailMap[v] == glm::vec2(4 + t, 2 - 4 * t) && weights[v] == t &&
+                    texture[v][0] == v.Index() % 9 && texture[v][1] == t &&
                     corners[side] == glm::vec2(v.Index() % 9, t) && labels[v] == labels[source] &&
                     sides[side] == sides[old],
                 "Incorrect corner, tag or vertex interpolation");
@@ -220,13 +229,22 @@ void CheckRejection() {
                 mesh->SharesStateWith(*snapshot),
             "Rejected bridge changed state");
     };
+    auto invalid = mesh->AddHalfedgeProperty<glm::vec2>("h:uv:bad", glm::vec2(0));
+    invalid.Set(mesh->OppositeHalfedge(a), glm::vec2(std::numeric_limits<float>::infinity(), 0));
+    reject(a, b, {2, 0, true});
+    *mesh = *input;
     reject(a, a);
     reject(a, mesh->NextHalfedge(a));
     reject(a, Halfedge());
     reject(mesh->OppositeHalfedge(a), b);
     reject(a, b, {UINT32_MAX});
-    reject(a, b, {0, 6});
-    reject(a, b, {3, 6});
+    for (unsigned cuts : {0u, 3u}) {
+        auto twisted = mesh->MakeSnapshot();
+        RequireSurface(
+            OP(twisted).BridgeLoops(a, b, {cuts, 6}) && twisted->IsManifoldTopology(true) &&
+                !Doctor::Inspect(*twisted).IsClean() && mesh->SharesStateWith(*input),
+            "Twisted strip lost its connectivity or escaped diagnosis");
+    }
 
     /*
      * Check both a malformed input and a valid open third component. Closure
@@ -241,7 +259,10 @@ void CheckRejection() {
     reject(mesh->NextHalfedge(a), b);
     *mesh = *input;
     mesh->SetPosition(mesh->FromVertex(b), mesh->FromVertexPosition(a));
-    reject(a, b);
+    RequireSurface(
+        OP(mesh).BridgeLoops(a, b) && mesh->IsManifoldTopology(true) &&
+            !Doctor::Inspect(*mesh).degenerate_edges_.empty(),
+        "Coincident anchors should be diagnosed outside the bridge operation");
     *mesh = *input;
 
     /*
@@ -249,11 +270,21 @@ void CheckRejection() {
      * it. All of the halfedge incidence checks would pass on their own.
      */
     AddCap(*mesh, 8, 1, 2, true);
-    reject(a, b);
-    reject(a, b, {3, 0, false});
-    *mesh              = *input;
-    const auto flipped = AddCap(*mesh, 12, 4, 1, true);
-    reject(a, flipped);
+    for (unsigned cuts : {0u, 3u}) {
+        auto branch = mesh->MakeSnapshot();
+        RequireSurface(
+            OP(branch).BridgeLoops(a, b, {cuts, 0, false}) && branch->IsManifoldSurface() &&
+                Doctor::CheckSelfIntersections(*branch) == Doctor::IntersectionStatus::INTERSECTING,
+            "Bridge lost a fan or the independent crossing report");
+        CheckTopology(*branch, 1, 3);
+    }
+    *mesh               = *input;
+    const auto flipped  = AddCap(*mesh, 12, 4, 1, true);
+    auto       reversed = mesh->MakeSnapshot();
+    RequireSurface(
+        OP(reversed).BridgeLoops(a, flipped) && reversed->IsManifoldTopology() &&
+            !Doctor::Inspect(*reversed).IsCleanSurface(),
+        "Opposite spatial orientations changed strip incidence");
     reject(a, b, {2, 0, true});
     RequireSurface(OP(mesh).BridgeLoops(a, b), "Unrelated boundary not preserved");
     CheckTopology(*mesh, 1, 3);

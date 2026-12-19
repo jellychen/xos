@@ -9,12 +9,12 @@
 #include "base/require.h"
 #include "base/containers/noncopyable.h"
 #include "base/math/vector.h"
-#include "surface/mesh.h"
+#include "surface/operator/drag-normals.h"
 
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
- * @brief operation ringcut context for edge editing.
+ * @brief Moves the vertices of one connected ring on their original edge rails.
  */
 class OPRingcutContext final : public XOS::TS::Base::Noncopyable {
     friend class OP;
@@ -68,9 +68,59 @@ private:
     float percent_offset_ = 0;
 
     /**
-     * @brief Vs in storage order.
+     * @brief Corner handles on either side of a rail. Each new chord has its own UV corner.
+     */
+    struct Side {
+        /**
+         * @brief Source corners in rail order, inserted corner, and its optional copy on a chord.
+         */
+        Halfedge from_, to_, middle_, copy_;
+    };
+
+    /**
+     * @brief Interpolation sources for one edge on a mesh with custom attributes.
+     */
+    struct Attributes {
+        /**
+         * @brief Original endpoint vertices.
+         */
+        Vertex from_, to_;
+
+        /**
+         * @brief Independent forward and reverse face corners, including UV seams.
+         */
+        Side left_, right_;
+
+        /**
+         * @brief Endpoint that supplied the last discrete attribute values.
+         */
+        bool far_ = false;
+    };
+
+    /**
+     * @brief Starting coordinates of each inserted vertex, in split order.
      */
     std::vector<V> vs_;
+
+    /**
+     * @brief Optional per-rail properties, absent for geometry-only edits.
+     */
+    std::vector<Attributes> attributes_;
+
+    /**
+     * @brief Rails following the first one up to this end index run in the opposite direction.
+     */
+    size_t reverse_end_ = 1;
+
+    /**
+     * @brief Vertex slots after the initial cut, used to discard retired handles.
+     */
+    size_t vertex_slots_ = 0;
+
+    /**
+     * @brief Dependencies of existing normal caches.
+     */
+    Surface::Detail::DragNormals normals_;
 
     /**
      * @brief Shared ownership of the related mesh.

@@ -175,6 +175,10 @@ py -3 benchmark/ipc/try-ipc.py
 
 `interpreter` 将 V8 嵌入桌面 C++ 应用，支持同进程创建多个独立实例，以及向 JavaScript 暴露常量、函数、对象和类。构建、原生实例返回和性能复测见 [Interpreter 使用说明](components/interpreter/README.md)。
 
+## Python 3 脚本引擎
+
+`interpreter-py` 提供 C++20 双向绑定。宿主添加 `add_deps("interpreter-py")` 后，即可执行脚本、绑定函数和类、注册原生包。参阅[接入示例与性能基准](components/interpreter-py/README.md)。如果原生实例与脚本回调互相持有，可直接运行 [TraceReferences 引用回收示例](components/interpreter-py/README.md#tracereferences)。
+
 ## OS 系统接口
 
 `os` 是 C++20 静态库，提供进程环境变量、文件和目录操作、原生描述符及能力查询。接口以 Python `os` 和 `os.path` 为参考。参阅 [OS 构建和用法](components/os/README.md)。

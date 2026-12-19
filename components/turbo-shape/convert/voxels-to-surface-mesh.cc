@@ -27,6 +27,14 @@ public:
     }
 
     /**
+     * @brief Preallocates the welded vertices and two edges per surface-net quad.
+     * @param count Exact number of generated vertices.
+     */
+    void ReserveVertices(size_t count) override {
+        mesh_->reserve(count, 2 * count, count);
+    }
+
+    /**
      * @brief Receives a generated vertex in model coordinates.
      * @param x X component.
      * @param y Y component.

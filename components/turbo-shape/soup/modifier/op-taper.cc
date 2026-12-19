@@ -9,6 +9,8 @@
 #include "soup/misc/utilities.h"
 #include "op-taper-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
@@ -19,7 +21,8 @@ namespace XOS::TS {
  * @return True if the requested operation succeeds.
  */
 bool SoupOP::Taper(float percent, XOS::TS::Math3D::CoordinateDir dir, SoupTaperContext* context) {
-    if (!soup_ || soup_->Empty()) {
+    if (!std::isfinite(percent) || !soup_ || (context && context->soup_.get() != soup_) ||
+        soup_->Empty() || !soup_->Check()) {
         return false;
     }
 
@@ -36,14 +39,8 @@ bool SoupOP::Taper(float percent, XOS::TS::Math3D::CoordinateDir dir, SoupTaperC
     auto boxMin = box.GetMin();
     auto boxMax = box.GetMax();
 
-    if (context) {
-        context->vs_.clear();
-        context->percent_ = percent;
-    }
-
-    auto      axis = XOS::TS::Math3D::DirVector(dir);
-    glm::vec3 s0   = {0, 0, 0};
-    glm::vec3 s1   = {0, 0, 0};
+    glm::vec3 s0 = {0, 0, 0};
+    glm::vec3 s1 = {0, 0, 0};
 
     switch (dir) {
     case XOS::TS::Math3D::CoordinateDir::NX: {
@@ -89,7 +86,11 @@ bool SoupOP::Taper(float percent, XOS::TS::Math3D::CoordinateDir dir, SoupTaperC
     } break;
     }
 
-    auto&      vertices      = soup_->vertices_;
+    auto                             vertices = soup_->vertices_;
+    std::vector<SoupTaperContext::V> changes;
+    if (context) {
+        changes.reserve(vertices.Count());
+    }
     const auto verticesCount = vertices.Count();
     assert(verticesCount > 0);
 
@@ -112,8 +113,8 @@ bool SoupOP::Taper(float percent, XOS::TS::Math3D::CoordinateDir dir, SoupTaperC
         }
 
         if (context) {
-            context->vs_.emplace_back();
-            auto& ref   = context->vs_.back();
+            changes.emplace_back();
+            auto& ref   = changes.back();
             ref.vertex_ = i;
             ref.start_  = position;
             ref.dir_    = dir;
@@ -124,9 +125,13 @@ bool SoupOP::Taper(float percent, XOS::TS::Math3D::CoordinateDir dir, SoupTaperC
         }
     }
 
-    if (!XOS::TS::Base::IsZero(percent)) {
-        soup_->vertices_normal_.Clear();
-        soup_->faces_normal_.Clear();
+    if (!XOS::TS::Base::IsZero(percent) && !soup_->TryCommitPositions(vertices)) {
+        return false;
+    }
+    if (context) {
+        context->vertex_count_ = verticesCount;
+        context->vs_           = std::move(changes);
+        context->percent_      = percent;
     }
 
     return true;

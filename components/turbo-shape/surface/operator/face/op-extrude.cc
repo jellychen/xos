@@ -14,9 +14,9 @@
 namespace XOS::TS::Surface::FaceOps {
 
 /**
- * @brief Inserts the private side walls and records the displaced vertices.
+ * @brief Inserts the side walls and records the displaced vertices.
  * @param cluster Region whose border loops are traversed on the working mesh.
- * @param context Private displacement records discarded on failure.
+ * @param context Displacement records for the selected regions.
  * @return True if at least one rim was inserted.
  */
 bool OP::BuildOffset(const MeshConnectedFacesCluster& cluster, OPExtrudeContext& context) {

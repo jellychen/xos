@@ -13,11 +13,11 @@
 namespace XOS::TS::Surface {
 
 /**
- * @brief Computes an explicit smoothing edit on a private version.
- * @param mesh Polygon surface, unchanged if validation fails.
+ * @brief Computes simultaneous smoothing steps before writing vertex positions.
+ * @param mesh Manifold polygon surface with finite positions.
  * @param iterations Number of simultaneous half-steps. Zero leaves the mesh unchanged.
  * @param useUniformLaplace Select equal neighbor weights instead of clamped cotangents.
- * @return True when the requested iterations preserve a valid surface.
+ * @return True when the solver produced finite coordinates. Connectivity stays unchanged.
  */
 [[nodiscard]] bool
 TryExplicitSmoothing(Mesh& mesh, unsigned int iterations, bool useUniformLaplace);

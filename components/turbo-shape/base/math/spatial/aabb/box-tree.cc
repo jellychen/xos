@@ -76,12 +76,52 @@ void BoxTree::BuildForOverlap(std::span<const Bounds> boxes) {
      * potentially overlapping primitive and use the same narrow phase.
      */
     constexpr double kAreaBudget = 128;
-    if (!(nodeArea <= kAreaBudget * primitiveArea) || !(primitiveArea > 0)) {
+    const auto       affordable  = [&] {
+        if (!(primitiveArea > 0) || !(nodeArea <= 4 * kAreaBudget * primitiveArea)) {
+            return false;
+        }
+        if (nodeArea <= kAreaBudget * primitiveArea) {
+            return true;
+        }
+
+        /*
+         * Long grid rows can inflate upper-level area without increasing
+         * the number of tested leaves. Sample complete leaf queries before
+         * paying for a spatial rebuild. Stop on excessive work.
+         */
+        constexpr uint32_t kSamples = 64;
+        constexpr uint32_t kVisits  = 512;
+        uint32_t           budget   = kSamples * kVisits;
+        for (uint32_t i = 0; i < kSamples; ++i) {
+            const auto index =
+                static_cast<uint32_t>((uint64_t(2 * i + 1) * leaves) / (2 * kSamples));
+            const auto&              query = nodes_[leaves - 1 + index].bounds_;
+            std::array<uint32_t, 32> pending;
+            size_t                   used = 0;
+            pending[used++]               = 0;
+            while (used) {
+                if (!budget--) {
+                    return false;
+                }
+                const auto& node = nodes_[pending[--used]];
+                if (!node.count_ && node.bounds_.Overlaps(query)) {
+                    pending[used++] = node.first_;
+                    pending[used++] = node.first_ + 1;
+                }
+            }
+        }
+        return true;
+    };
+    if (!affordable()) {
         Build(boxes);
         return;
     }
-    order_.resize(count);
-    std::iota(order_.begin(), order_.end(), 0u);
+
+    /*
+     * The complete tree indexes consecutive primitives directly. An empty
+     * permutation identifies this layout for the pair traversal.
+     */
+    order_.clear();
 }
 
 /**

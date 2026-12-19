@@ -10,6 +10,8 @@
 #include "base/containers/noncopyable.h"
 #include "constants.h"
 
+#include <vector>
+
 namespace XOS::TS {
 
 class CsgPolygon;
@@ -25,6 +27,22 @@ class CsgPolygon;
  */
 [[nodiscard]] bool
 Compute(CsgPolygon* a, CsgPolygon* b, CsgPolygon* result, Boolean op = Boolean::UNION);
+
+/**
+ * @brief Computes a set as separately editable closed solids when a weld is singular.
+ * @param a First closed manifold.
+ * @param b Second closed manifold.
+ * @param parts Replaced on success. Empty for an empty set. Never weld the entries together.
+ * @param op Requested set operation.
+ * @return False if the operands cannot be represented exactly by the supported partition.
+ * @details On point or edge contact a union with empty interior intersection retains two
+ * solids. A crossing XOR is partitioned into its two directed differences.
+ */
+[[nodiscard]] bool ComputeParts(
+    const CsgPolygon&        a,
+    const CsgPolygon&        b,
+    std::vector<CsgPolygon>& parts,
+    Boolean                  op = Boolean::UNION);
 
 }
 

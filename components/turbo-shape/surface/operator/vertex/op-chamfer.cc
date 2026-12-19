@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "corner-cut.h"
+
 #include "op-chamfer-context.h"
 
 namespace XOS::TS::Surface::VertexOps {
@@ -16,21 +18,20 @@ namespace XOS::TS::Surface::VertexOps {
  * @return True if the requested operation succeeds.
  */
 bool OP::Chamfer(std::shared_ptr<OPChamferContext> context, float percentOffset) {
-    if (!mesh_ || !(percentOffset > 0 && percentOffset < 1)) {
+    if (!mesh_ || (context && context->related_mesh_ != mesh_)) {
         return false;
     }
-
-    for (auto v : mesh_->Vertices()) {
-        if (mesh_->IsIsolated(v) || mesh_->IsBoundary(v)) {
-            continue;
-        }
-
-        /*
-         * The original vertex range excludes new corners introduced by earlier cuts.
-         */
-        Chamfer(v, context, percentOffset);
+    std::vector<OPChamferContext::V> entries;
+    auto                             candidate =
+        Detail::CutCorners(*mesh_, nullptr, percentOffset, true, context ? &entries : nullptr);
+    if (!candidate) {
+        return false;
     }
-
+    if (context) {
+        context->motion_.reset();
+        context->vs_             = std::move(entries);
+        context->percent_offset_ = percentOffset;
+    }
     return true;
 }
 
@@ -45,114 +46,20 @@ bool OP::Chamfer(
     const Vertex                      vertex,
     std::shared_ptr<OPChamferContext> context,
     float                             percentOffset) {
-    if (!mesh_ || !(percentOffset > 0 && percentOffset < 1) || !mesh_->Available(vertex) ||
-        mesh_->IsBoundary(vertex) || mesh_->IsIsolated(vertex)) {
+    if (!mesh_ || (context && context->related_mesh_ != mesh_)) {
         return false;
     }
-
-    /*
-     * Context.
-     */
+    std::vector<OPChamferContext::V> entries;
+    auto                             candidate =
+        Detail::CutCorners(*mesh_, &vertex, percentOffset, true, context ? &entries : nullptr);
+    if (!candidate) {
+        return false;
+    }
     if (context) {
+        context->motion_.reset();
+        context->vs_             = std::move(entries);
         context->percent_offset_ = percentOffset;
     }
-
-    const auto positionStart = mesh_->GetPosition(vertex);
-
-    auto h = mesh_->GetHalfedge(vertex);
-
-    Halfedge start;
-
-    auto current = h;
-
-    Halfedge last;
-
-    /*
-     * Opposite halfedge pointing at the same vertex as last.
-     */
-    Halfedge lastToSameVertex;
-
-    std::vector<Vertex> newVertices;
-
-    while (true) {
-        auto next = mesh_->NextHalfedge(mesh_->OppositeHalfedge(current));
-
-        const auto positionEnd = mesh_->GetPosition(mesh_->ToVertex(current));
-
-        auto newVertexPosition = positionStart * (1 - percentOffset) + positionEnd * percentOffset;
-
-        auto newVertex = mesh_->AddVertex(newVertexPosition);
-
-        newVertices.emplace_back(newVertex);
-
-        /*
-         * Insert the new vertex.
-         */
-        current = mesh_->InsertVertex2(current, newVertex);
-
-        if (!start.IsValid()) {
-            start = current;
-        }
-
-        if (context) {
-            OPChamferContext::V v;
-
-            v.vertex_ = newVertex;
-
-            v.start_ = ToGLM(positionStart);
-
-            v.end_ = ToGLM(positionEnd);
-
-            context->vs_.emplace_back(v);
-
-            context->related_mesh_ = mesh_;
-        }
-
-        auto tempLast = current;
-
-        auto tempLastToSameVertex = mesh_->OppositeHalfedge(mesh_->NextHalfedge(current));
-
-        if (lastToSameVertex.IsValid() && !mesh_->IsBoundary(lastToSameVertex) &&
-            !mesh_->IsBoundary(current)) {
-            /*
-             * Insert the edge.
-             */
-            mesh_->InsertEdge(lastToSameVertex, current);
-        }
-
-        last = tempLast;
-
-        lastToSameVertex = tempLastToSameVertex;
-
-        current = next;
-
-        if (current == start) {
-            if (lastToSameVertex.IsValid() && !mesh_->IsBoundary(lastToSameVertex) &&
-                !mesh_->IsBoundary(current)) {
-                /*
-                 * Insert the edge.
-                 */
-                mesh_->InsertEdge(lastToSameVertex, current);
-            }
-
-            /*
-             * Break the loop.
-             */
-            break;
-        }
-    }
-
-    /*
-     * Reverse new vertices array.
-     */
-    std::reverse(newVertices.begin(), newVertices.end());
-
-    /*
-     * Add face.
-     */
-    mesh_->DeleteVertex(vertex);
-    mesh_->AddFace(newVertices);
-
     return true;
 }
 

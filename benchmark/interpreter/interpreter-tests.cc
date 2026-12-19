@@ -31,6 +31,11 @@ void CheckJsonConversions();
  */
 void CheckHostWorkflow();
 
+/**
+ * @brief Check live class fields, typed callbacks and shared ArrayBuffer ownership.
+ */
+void CheckHostApi();
+
 }  // namespace XOS::Interpreter::Test
 
 /**
@@ -1626,6 +1631,7 @@ int main() {
         CheckTypedData();
         XOS::Interpreter::Test::CheckJsonConversions();
         XOS::Interpreter::Test::CheckHostWorkflow();
+        XOS::Interpreter::Test::CheckHostApi();
         CheckGlobalOperations();
         CheckLargeTransfers();
         CheckObjectCalls();

@@ -8,7 +8,7 @@
 namespace XOS::TS::Surface::UVOps {
 
 /**
- * @brief Determines whether the selected elements connect across the mesh.
+ * @brief Opens the marked seams by splitting incident vertex fans.
  * @return True if the requested operation succeeds.
  */
 bool OP::BreakThrough() {
@@ -26,14 +26,14 @@ bool OP::BreakThrough() {
 }
 
 /**
- * @brief Determines whether the selected elements connect across the mesh.
+ * @brief Opens the marked seams by splitting incident vertex fans.
  * @param v Vertex handle in the active mesh.
  * @return True if the requested operation succeeds.
  */
 bool OP::BreakThrough(const Vertex v) {
     assert(mesh_);
 
-    if (!has_stitched_) {
+    if (!has_stitched_ || !mesh_->Available(v) || mesh_->IsIsolated(v)) {
         return false;
     }
 

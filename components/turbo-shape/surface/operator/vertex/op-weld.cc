@@ -5,11 +5,12 @@
 
 #include "op.h"
 
-#include "op-merge-topology.h"
+#include "loop-hash.h"
+#include "weld-face.h"
 #include "convert/soup.h"
 #include "soup/soup.h"
-#include "weld-face.h"
-#include "loop-hash.h"
+#include "surface/remap-properties.h"
+#include "surface/scoped-recycler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -57,67 +58,23 @@ uint64_t EdgeKey(IndexType first, IndexType second) noexcept {
     return (uint64_t(std::min(first, second)) << 32U) | std::max(first, second);
 }
 
-/**
- * @brief Applies the remap properties operation to the current selection.
- * @param source Source geometry or buffer.
- * @param destination Destination.
- * @param sources Sources.
- * @throws std::length_error Invalid welded property layout.
- * @throws std::out_of_range Welded property source is unavailable.
- */
-void RemapProperties(
-    const PropertyContainer& source,
-    PropertyContainer*       destination,
-    std::span<const size_t>  sources) {
-    if (destination->size() != sources.size() ||
-        sources.size() > std::numeric_limits<size_t>::max() - source.size()) {
-        throw std::length_error("Invalid welded property layout");
-    }
-
-    for (const size_t slot : sources) {
-        if (slot >= source.size()) {
-            throw std::out_of_range("Welded property source is unavailable");
-        }
-    }
-
-    for (const auto& property : source.Arrays()) {
-        if (destination->Exists(property->Name())) {
-            continue;
-        }
-        std::unique_ptr<BasePropertyArray> copy(property->Clone());
-
-        /*
-         * Tail staging prevents a reordered corner from overwriting a later source slot.
-         */
-        copy->resize(source.size() + sources.size());
-        for (size_t index = 0U; index < sources.size(); ++index) {
-            copy->Copy(sources[index], source.size() + index);
-        }
-
-        for (size_t index = 0U; index < sources.size(); ++index) {
-            copy->Copy(source.size() + index, index);
-        }
-        copy->resize(sources.size());
-        destination->Arrays().push_back(std::move(copy));
-    }
-}
-
 }
 
 /**
- * @brief Applies the weld operation to the current selection.
- * @param targets Targets.
- * @param replacements Replacements.
- * @return Shared ownership of the resulting mesh.
+ * @brief Rebuilds the welded mesh with one connected fan at each contracted vertex.
+ * @param targets One canonical target per source vertex slot.
+ * @param replacements Receives the rebuilt vertex mapping only on success.
+ * @return Shared ownership of the valid result, or null on rejection.
  */
 std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vertex>* replacements) {
     try {
         if (!mesh_ || !replacements || targets.size() != mesh_->VerticesSize()) {
             return {};
         }
-        std::vector<Vertex>  mapped(targets.size());
-        std::vector<size_t>  vertexSources;
-        std::vector<uint8_t> touchedRoots(targets.size(), 0U);
+        const Surface::Detail::ScopedRecycler scope;
+        std::vector<Vertex>                   mapped(targets.size());
+        std::vector<size_t>                   vertexSources;
+        std::vector<uint8_t>                  touchedRoots(targets.size(), 0U);
         for (const Vertex vertex : mesh_->Vertices()) {
             const Vertex target = targets[vertex.Index()];
             if (!mesh_->Available(target) || targets[target.Index()] != target) {
@@ -182,17 +139,6 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
                 }
                 stamps[vertex.Index()] = sourceFace.Index();
             }
-            if (face.touched_) {
-                /*
-                 * Shortcut: no global self-intersection test; add BVH preflight for collision
-                 * cleanup.
-                 */
-                MergeDetail::PolygonMetrics metrics;
-                if (!MergeDetail::CalculatePolygonMetrics(mesh_.get(), face.vertices_, &metrics) ||
-                    !MergeDetail::IsNonDegenerate(&metrics)) {
-                    return {};
-                }
-            }
             auto       key      = CanonicalLoop(face.vertices_);
             const auto previous = faceKeys.find(key);
             if (previous != faceKeys.end() && (face.touched_ || faces[previous->second].touched_)) {
@@ -217,8 +163,9 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
         }
         std::unordered_map<uint64_t, Edge> edgeSources;
         edgeSources.reserve(mesh_->EdgesCount());
-        std::vector<IndexType> looseEdges;
+        bool hadBoundary = false;
         for (const Edge edge : mesh_->Edges()) {
+            hadBoundary |= mesh_->IsBoundary(edge);
             const Vertex first  = mapped[mesh_->GetVertex(edge, 0U).Index()];
             const Vertex second = mapped[mesh_->GetVertex(edge, 1U).Index()];
             if (first == second) {
@@ -229,22 +176,12 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
                 continue;
             }
             if (!surfaceEdges.contains(key)) {
-                looseEdges.push_back(first.Index());
-                looseEdges.push_back(second.Index());
+                return {};
             }
         }
 
         auto soup = std::make_shared<XOS::TS::Soup>(
-            vertexSources.size(),
-            0U,
-            0U,
-            0U,
-            0U,
-            cornersCount,
-            0U,
-            faces.size(),
-            0U,
-            looseEdges.size() / 2U);
+            vertexSources.size(), 0U, 0U, 0U, 0U, cornersCount, 0U, faces.size(), 0U, 0U);
         for (size_t index = 0U; index < vertexSources.size(); ++index) {
             const auto& point =
                 mesh_->GetPosition(Vertex(static_cast<IndexType>(vertexSources[index])));
@@ -262,9 +199,6 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
             }
         }
 
-        for (size_t index = 0U; index < looseEdges.size(); ++index) {
-            soup->LooseEdgesIndices()[index] = looseEdges[index];
-        }
         auto rebuilt = XOS::TS::Convert::SoupConversion::ToMesh(soup.get());
         if (!rebuilt || rebuilt->VerticesCount() != vertexSources.size() ||
             rebuilt->FacesCount() != faces.size() || rebuilt->EdgesCount() != edgeSources.size()) {
@@ -284,6 +218,9 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
             ++incidents[second.Index()];
             const bool firstFace  = rebuilt->GetFace(firstHalf).IsValid();
             const bool secondFace = rebuilt->GetFace(secondHalf).IsValid();
+            if ((!firstFace && !secondFace) || (!hadBoundary && firstFace != secondFace)) {
+                return {};
+            }
             if (firstFace != secondFace) {
                 ++surfaceBoundaries[first.Index()];
                 ++surfaceBoundaries[second.Index()];
@@ -323,10 +260,14 @@ std::shared_ptr<Mesh> OP::Weld(std::span<const Vertex> targets, std::vector<Vert
                 halfedgeSlots[halfedge.Index()] = original.corners_[index].Index();
             }
         }
-        RemapProperties(mesh_->vprops_, &rebuilt->vprops_, vertexSources);
-        RemapProperties(mesh_->eprops_, &rebuilt->eprops_, edgeSlots);
-        RemapProperties(mesh_->hprops_, &rebuilt->hprops_, halfedgeSlots);
-        RemapProperties(mesh_->fprops_, &rebuilt->fprops_, faceSlots);
+
+        if (!rebuilt->FacesCount()) {
+            return {};
+        }
+        Surface::Detail::RemapProperties(mesh_->vprops_, &rebuilt->vprops_, vertexSources);
+        Surface::Detail::RemapProperties(mesh_->eprops_, &rebuilt->eprops_, edgeSlots);
+        Surface::Detail::RemapProperties(mesh_->hprops_, &rebuilt->hprops_, halfedgeSlots);
+        Surface::Detail::RemapProperties(mesh_->fprops_, &rebuilt->fprops_, faceSlots);
         *replacements = std::move(mapped);
         mesh_         = std::move(rebuilt);
         return mesh_;

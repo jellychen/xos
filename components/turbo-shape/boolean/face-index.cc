@@ -7,30 +7,12 @@
 
 #include "tessellation/ear-clipper.h"
 
+#include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 namespace XOS::TS::Detail {
 using Vec = glm::dvec3;
-
-/**
- * @brief Computes the projection axis result for boundary representation booleans.
- * @param normal Normal direction in model space.
- * @return Projection axis.
- */
-int ProjectionAxis(const Vec& normal) {
-    const auto n = glm::abs(normal);
-    return n.x >= n.y && n.x >= n.z ? 0 : (n.y >= n.z ? 1 : 2);
-}
-
-/**
- * @brief Projects a position into the selected two-dimensional basis.
- * @param point Point in model coordinates.
- * @param axis Axis used for the operation.
- * @return Project2D.
- */
-Projected Project2D(const Vec& point, int axis) {
-    return {point[(axis + 1) % 3], point[(axis + 2) % 3]};
-}
 
 /**
  * @brief Initializes the face index from the supplied parameters.
@@ -44,6 +26,7 @@ FaceIndex::FaceIndex(const Boundary& source, double tolerance)
     indices_.reserve(source.corners_.size());
     faces_.reserve(source.Count());
     boxes_.reserve(source.Count());
+    std::vector<Projected> ring;
     for (size_t f = 0; f < source.Count(); ++f) {
         const auto  ids = source.Loop(f);
         Vec         normal(0);
@@ -70,19 +53,20 @@ FaceIndex::FaceIndex(const Boundary& source, double tolerance)
             }
         }
         if (convex) {
-            Append(ids, normal);
+            Append(ids, normal, f);
             continue;
         }
-        const int                             axis = ProjectionAxis(normal);
-        std::array<std::vector<Projected>, 1> ring;
+        const int axis = ProjectionAxis(normal);
+        ring.clear();
+        ring.reserve(ids.size());
         for (auto id : ids) {
-            ring[0].push_back(Project2D(Point(id), axis));
+            ring.push_back(Project2D(Point(id), axis));
         }
         const auto parent = static_cast<unsigned>(faces_.size());
         if (planar) {
             outlines_.emplace(parent, ids);
         }
-        const auto triangles = clipper.Clip(ring[0]);
+        const auto triangles = clipper.Clip(ring);
         if (triangles.empty()) {
             throw std::domain_error("Unusable CSG contour");
         }
@@ -95,22 +79,23 @@ FaceIndex::FaceIndex(const Boundary& source, double tolerance)
                 n = -n;
             }
             if (glm::length(n) > tolerance * tolerance) {
-                Append(tri, planar ? normal : glm::normalize(n));
+                Append(tri, planar ? normal : glm::normalize(n), f);
                 if (planar) {
                     faces_.back().parent_ = parent;
                 }
             }
         }
     }
-    tree_.Build(boxes_);
+    tree_.BuildForOverlap(boxes_);
 }
 
 /**
  * @brief Adds the supplied elements after the existing data.
  * @param loop Boundary indices in cyclic order.
  * @param normal Normal direction in model space.
+ * @param source Original input polygon index.
  */
-void FaceIndex::Append(std::span<const int> loop, const Vec& normal) {
+void FaceIndex::Append(std::span<const int> loop, const Vec& normal, size_t source) {
     Bounds box;
     for (auto id : loop) {
         box.Extend(Point(id));
@@ -120,7 +105,8 @@ void FaceIndex::Append(std::span<const int> loop, const Vec& normal) {
         {normal,
          static_cast<unsigned>(indices_.size()),
          static_cast<unsigned>(loop.size()),
-         static_cast<unsigned>(faces_.size())});
+         static_cast<unsigned>(faces_.size()),
+         static_cast<unsigned>(source)});
     indices_.insert(indices_.end(), loop.begin(), loop.end());
 }
 
@@ -151,16 +137,70 @@ int FaceIndex::Locate(size_t face, const Vec& sample) const {
     return result;
 }
 
+namespace {
+
+/**
+ * @brief Resolves repeated ray ties by integrating the signed solid angle of a closed shell.
+ * @param surface Oriented convex primitives including the triangles of decomposed faces.
+ * @param sample Query away from the boundary.
+ * @return One for nonzero integer winding, zero for the exterior or a cavity.
+ * @throws std::domain_error When the query cannot be separated from the boundary.
+ */
+int SolidWinding(const FaceIndex& surface, const Vec& sample) {
+    const auto direction = [&](int id) {
+        const auto delta  = surface.Point(id) - sample;
+        const auto length = glm::length(delta);
+        if (!(length > surface.Tolerance())) {
+            throw std::domain_error("Winding sample coincides with a vertex");
+        }
+        return delta / length;
+    };
+    double sum = 0, correction = 0;
+    for (size_t face = 0; face < surface.Count(); ++face) {
+        if (std::abs(surface.Distance(face, sample)) <= surface.Tolerance() &&
+            surface.Locate(face, sample) >= 0) {
+            throw std::domain_error("Unresolved winding on the boundary");
+        }
+        const auto ids = surface.Loop(face);
+        const auto a   = direction(ids[0]);
+        auto       b   = direction(ids[1]);
+        for (size_t i = 2; i < ids.size(); ++i) {
+            const auto   c           = direction(ids[i]);
+            const auto   numerator   = glm::dot(a, glm::cross(b, c));
+            const auto   denominator = 1 + glm::dot(a, b) + glm::dot(b, c) + glm::dot(c, a);
+            const double angle       = std::atan2(numerator, denominator) - correction;
+            const double next        = sum + angle;
+            correction               = (next - sum) - angle;
+            sum                      = next;
+            b                        = c;
+        }
+    }
+
+    /*
+     * Each term is half a solid angle. Accept only a value close to an
+     * integer winding, never a half vote from an unresolved boundary.
+     */
+    const double winding = sum / (2 * std::numbers::pi);
+    const double nearest = std::round(winding);
+    if (!(std::abs(winding - nearest) <= 1e-7)) {
+        throw std::domain_error("Uncertain solid angle in Boolean classification");
+    }
+    return nearest != 0;
+}
+
+}
+
 /**
  * @brief Evaluates the other solid at an interior sample of a divided face.
  * @param sample A point strictly inside the current fragment.
  * @param normal Outward normal of the fragment.
  * @return Zero outside, one inside, two for aligned contact and minus two for opposed contact.
- * @throws std::domain_error Ray lies on repeated CSG boundaries.
+ * @throws std::domain_error Neither the rays nor solid angle can certify this sample.
  */
 int FaceIndex::Classify(const Vec& sample, const Vec& normal) const {
     /*
-     * Rays.
+     * Retry edge and vertex hits along independent directions. The solid
+     * angle fallback is linear in the input and only needed after four ties.
      */
     constexpr std::array<Vec, 4> kRays{
         Vec(1, 0.3198231, 0.178936),
@@ -214,6 +254,6 @@ int FaceIndex::Classify(const Vec& sample, const Vec& normal) const {
         }
     }
 
-    throw std::domain_error("Ray lies on repeated CSG boundaries");
+    return SolidWinding(*this, sample);
 }
 }

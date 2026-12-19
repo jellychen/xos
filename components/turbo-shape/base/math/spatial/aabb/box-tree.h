@@ -8,6 +8,7 @@
 
 #include "bounds.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -77,7 +78,7 @@ public:
             const auto& node = nodes_[index];
             if (node.count_) {
                 for (auto i = node.first_; i < node.first_ + node.count_; ++i) {
-                    visit(order_[i]);
+                    visit(order_.empty() ? i : order_[i]);
                 }
                 continue;
             }
@@ -122,11 +123,83 @@ public:
             }
             if (node.count_) {
                 for (auto i = node.first_; i < node.first_ + node.count_; ++i) {
-                    visit(order_[i]);
+                    visit(order_.empty() ? i : order_[i]);
                 }
             } else {
                 pending[used++] = node.first_ + 1;
                 pending[used++] = node.first_;
+            }
+        }
+    }
+
+    /**
+     * @brief Counts independent queries needed to enumerate all unordered overlapping pairs.
+     * @return One query per ordered leaf or per primitive in a partitioned tree.
+     */
+    [[nodiscard]] size_t PairQueryCount() const noexcept {
+        return order_.empty() ? (nodes_.size() + 1) / 2 : order_.size();
+    }
+
+    /**
+     * @brief Enumerates a disjoint portion of the overlapping primitive pairs.
+     * @param boxes Original primitive bounds used for construction.
+     * @param query Index below PairQueryCount, each to be processed once.
+     * @param visit Receives two distinct original indices in increasing order.
+     */
+    template <class Visit>
+    void OverlapPairs(std::span<const Bounds> boxes, size_t query, Visit&& visit) const {
+        if (!order_.empty()) {
+            Overlap(boxes[query], 0, [&](uint32_t other) {
+                if (query < other && boxes[query].Overlaps(boxes[other])) {
+                    visit(static_cast<uint32_t>(query), other);
+                }
+            });
+            return;
+        }
+
+        /*
+         * Each pair of leaves has one lowest common ancestor. Only the leaf
+         * in its left subtree visits the right subtree. The final level can
+         * wrap in physical storage, so restore input order before the callback.
+         */
+        const auto  index = static_cast<uint32_t>(nodes_.size() / 2 + query);
+        const auto& leaf  = nodes_[index];
+        const auto  end   = leaf.first_ + leaf.count_;
+        for (auto i = leaf.first_; i < end; ++i) {
+            for (auto j = i + 1; j < end; ++j) {
+                if (boxes[i].Overlaps(boxes[j])) {
+                    visit(i, j);
+                }
+            }
+        }
+
+        /*
+         * At most 29 sibling roots and 29 descendants can be pending for
+         * the current four-primitive leaves and 31-bit primitive count.
+         */
+        std::array<uint32_t, 64> pending;
+        size_t                   used = 0;
+        for (auto i = index; i; i = (i - 1) / 2) {
+            if (i & 1u) {
+                pending[used++] = i + 1;
+            }
+        }
+        while (used) {
+            const auto& node = nodes_[pending[--used]];
+            if (!leaf.bounds_.Overlaps(node.bounds_)) {
+                continue;
+            }
+            if (!node.count_) {
+                pending[used++] = node.first_ + 1;
+                pending[used++] = node.first_;
+                continue;
+            }
+            for (auto j = node.first_; j < node.first_ + node.count_; ++j) {
+                for (auto i = leaf.first_; i < end; ++i) {
+                    if (boxes[i].Overlaps(boxes[j])) {
+                        visit(std::min(i, j), std::max(i, j));
+                    }
+                }
             }
         }
     }
@@ -154,7 +227,7 @@ private:
     std::vector<Node> nodes_;
 
     /**
-     * @brief Order in storage order.
+     * @brief Primitive permutation, empty for consecutive leaves.
      */
     std::vector<std::uint32_t> order_;
 };

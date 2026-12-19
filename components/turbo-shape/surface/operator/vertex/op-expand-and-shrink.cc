@@ -20,15 +20,29 @@ bool OP::ExpandAndShrink(
     const glm::vec3&                          pivot,
     std::shared_ptr<OPExpandAndShrinkContext> context,
     bool                                      uniform) {
-    assert(mesh_);
-
-    for (auto v : mesh_->Vertices()) {
-        /*
-         * Expand and shrink the vertex.
-         */
-        ExpandAndShrink(v, pivot, context, uniform);
+    if (!mesh_ || !context || context->related_mesh_ != mesh_ ||
+        !std::isfinite(glm::length(pivot))) {
+        return false;
     }
 
+    /*
+     * Prepare all directions before replacing an active drag. A point at
+     * the pivot remains stationary because it has no radial direction.
+     */
+    auto next = std::make_shared<OPExpandAndShrinkContext>(mesh_);
+    next->vs_.reserve(mesh_->VerticesCount());
+    for (auto v : mesh_->Vertices()) {
+        if (!ExpandAndShrink(v, pivot, next, uniform) &&
+            !Math::Equals(ToGLM(mesh_->GetPosition(v)), pivot)) {
+            return false;
+        }
+    }
+    if (next->vs_.empty()) {
+        return false;
+    }
+    context->vs_ = std::move(next->vs_);
+
+    context->offset_ = 0;
     return true;
 }
 
@@ -45,18 +59,11 @@ bool OP::ExpandAndShrink(
     const glm::vec3&                          pivot,
     std::shared_ptr<OPExpandAndShrinkContext> context,
     bool                                      uniform) {
-    assert(mesh_);
-
-    /*
-     * Check if the vertex is valid.
-     */
-    if (!mesh_ || !mesh_->IsValid(vertex) || mesh_->IsDeleted(vertex)) {
+    if (!mesh_ || !context || context->related_mesh_ != mesh_ || !mesh_->Available(vertex) ||
+        !std::isfinite(glm::length(pivot))) {
         return false;
     }
 
-    /*
-     * Create a vertex.
-     */
     OPExpandAndShrinkContext::V v;
     v.vertex_ = vertex;
 
@@ -84,6 +91,10 @@ bool OP::ExpandAndShrink(
     /*
      * Add the vertex to the context.
      */
+    if (context->offset_ != 0) {
+        context->vs_.clear();
+        context->offset_ = 0;
+    }
     context->vs_.emplace_back(v);
 
     return true;
@@ -100,59 +111,36 @@ bool OP::ExpandAndShrink(
     const Vertex*                             vertices,
     size_t                                    count,
     std::shared_ptr<OPExpandAndShrinkContext> context) {
-    assert(mesh_);
-
-    if (!mesh_ || !context || nullptr == vertices || count == 0) {
+    if (!mesh_ || !context || context->related_mesh_ != mesh_ || !vertices || count < 2) {
         return false;
     }
 
     /*
-     * Compute the target position.
+     * Retain the input order for the centroid and keep the old drag alive
+     * until every new handle and coordinate has been validated.
      */
-    glm::vec3 target = {0, 0, 0};
-    size_t    size   = 0;
+    std::vector<OPExpandAndShrinkContext::V> entries;
+    entries.reserve(count);
+    glm::vec3 target(0);
     for (size_t i = 0; i < count; ++i) {
-        const auto& vertex = vertices[i];
-
-        /*
-         * Skip invalid vertices.
-         */
-        if (!mesh_->IsValid(vertex) || mesh_->IsDeleted(vertex)) {
-            continue;
+        if (!mesh_->Available(vertices[i])) {
+            return false;
         }
-        target += ToGLM(mesh_->GetPosition(vertex));
-        size++;
+        auto& entry   = entries.emplace_back();
+        entry.vertex_ = vertices[i];
+        entry.start_  = ToGLM(mesh_->GetPosition(vertices[i]));
+        target += entry.start_;
     }
-
-    if (size < 2) {
+    target /= static_cast<float>(count);
+    if (!std::isfinite(glm::length(target))) {
         return false;
     }
-
-    /*
-     * Compute the average position.
-     */
-    target = target / (float)size;
-
-    /*
-     * Compute the direction from the average position to each vertex.
-     */
-    for (size_t i = 0; i < count; ++i) {
-        const auto& vertex = vertices[i];
-
-        /*
-         * Skip invalid vertices.
-         */
-        if (!mesh_->IsValid(vertex) || mesh_->IsDeleted(vertex)) {
-            continue;
-        }
-
-        context->vs_.emplace_back();
-        auto& ref   = context->vs_.back();
-        ref.vertex_ = vertex;
-        ref.start_  = ToGLM(mesh_->GetPosition(vertex));
-        ref.dir_    = target - ref.start_;
+    for (auto& entry : entries) {
+        entry.dir_ = target - entry.start_;
     }
 
+    context->vs_     = std::move(entries);
+    context->offset_ = 0;
     return true;
 }
 

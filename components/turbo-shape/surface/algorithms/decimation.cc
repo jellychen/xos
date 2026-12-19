@@ -5,6 +5,7 @@
 
 #include "decimation.h"
 
+#include "collapse-guard.h"
 #include "misc.h"
 #include "normals.h"
 #include "heap.h"
@@ -59,8 +60,9 @@ public:
     /**
      * @brief Collapses admissible edges in order of increasing quadric error.
      * @param nVertices Number of vertices.
+     * @param guard Optional live contact check for an endpoint-only simplification.
      */
-    void Decimate(unsigned int nVertices);
+    void Decimate(unsigned int nVertices, Detail::CollapseGuard* guard = nullptr);
 
 private:
 
@@ -197,6 +199,11 @@ private:
      * @brief Flag controlling initialized.
      */
     bool initialized_{false};
+
+    /**
+     * @brief Penalize long collapses when preparing the coarse grid of a scan.
+     */
+    double edge_weight_{0.};
 
     /**
      * @brief Vpriority.
@@ -509,8 +516,9 @@ void Decimation::Initialize(
 /**
  * @brief Collapses admissible edges in order of increasing quadric error.
  * @param nVertices Number of vertices.
+ * @param guard Optional triangle index kept in sync with every successful collapse.
  */
-void Decimation::Decimate(unsigned int nVertices) {
+void Decimation::Decimate(unsigned int nVertices, Detail::CollapseGuard* guard) {
     /*
      * Make sure the decimator is initialized.
      */
@@ -518,6 +526,12 @@ void Decimation::Decimate(unsigned int nVertices) {
         Initialize();
     }
 
+    /*
+     * Guarded reduction trades endpoint travel against plane error.
+     * The tighter aspect-ratio pass also favors shorter collapses.
+     * Ordinary decimation retains the original plane metric.
+     */
+    edge_weight_ = guard ? (aspect_ratio_ <= 4 ? 16. : 12.) : 0.;
     std::vector<Vertex> oneRing;
 
     /*
@@ -570,6 +584,9 @@ void Decimation::Decimate(unsigned int nVertices) {
         /*
          * Preprocessing -> adjust texcoords.
          */
+        if (guard && !guard->Accept(mesh_, h)) {
+            continue;
+        }
         PreprocessCollapse(cd);
 
         /*
@@ -980,10 +997,16 @@ bool Decimation::TexcoordCheck(Halfedge h) {
  */
 float Decimation::Priority(const CollapseData& cd) {
     /*
-     * Computer quadric error metric.
+     * Flat regions have nearly zero plane error even across long spans.
+     * A squared length term keeps coarse samples distributed over the scan.
      */
     Quadric quadric = vquadric_[cd.v0_];
     quadric += vquadric_[cd.v1_];
+    if (edge_weight_ > 0.) {
+        const auto delta = vpoint_[cd.v1_] - vpoint_[cd.v0_];
+        return static_cast<float>(
+            std::max(0., double(quadric(vpoint_[cd.v1_]))) + edge_weight_ * Dot(delta, delta));
+    }
     return quadric(vpoint_[cd.v1_]);
 }
 
@@ -1287,6 +1310,20 @@ void Decimate(
         seamThreshold,
         seamAngleDeviation);
     decimator.Decimate(nVertices);
+}
+
+/**
+ * @brief Makes geometric contact a rejection condition before committing an edge collapse.
+ * @param mesh Triangulated input whose indices stay stable until compaction.
+ * @param vertices Requested number of retained vertices.
+ * @param aspect Aspect limit on prospective triangles.
+ * @param valence Maximum permitted vertex degree.
+ */
+void Detail::DecimateEmbedded(Mesh& mesh, unsigned vertices, Scalar aspect, unsigned valence) {
+    Decimation decimator(mesh);
+    decimator.Initialize(aspect, 0, valence);
+    CollapseGuard guard(mesh);
+    decimator.Decimate(vertices, &guard);
 }
 
 }

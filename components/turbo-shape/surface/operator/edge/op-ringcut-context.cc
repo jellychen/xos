@@ -5,6 +5,12 @@
 
 #include "op-ringcut-context.h"
 
+#include "surface/algorithms/edge-parameter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
@@ -32,19 +38,83 @@ float OPRingcutContext::PercentOffset() const {
  * @param percentOffset Relative offset as a fraction of the reference length.
  */
 void OPRingcutContext::SetPercentOffset(float percentOffset) {
-    assert(related_mesh_);
-
-    if (XOS::TS::Base::Equal(percent_offset_, percentOffset)) {
+    if (vs_.empty() || percentOffset == percent_offset_ ||
+        !(percentOffset > 0 && percentOffset < 1) ||
+        vertex_slots_ != related_mesh_->VerticesSize()) {
         return;
     }
-
-    percent_offset_ = percentOffset;
-
-    for (const auto& v : vs_) {
-        auto p = v.start_ * (1 - percent_offset_) + v.end_ * percent_offset_;
-
-        related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
+    auto&      mesh = *related_mesh_;
+    const auto move = [&](size_t i) {
+        const auto& rail = vs_[i];
+        const float t    = i && i < reverse_end_ ? 1 - percentOffset : percentOffset;
+        Point       p;
+        for (int axis = 0; axis < 3; ++axis) {
+            const auto a = rail.start_[axis];
+            const auto b = rail.end_[axis];
+            p[axis]      = t == .5f ? std::midpoint(a, b) : std::lerp(a, b, t);
+        }
+        mesh.SetPosition(rail.vertex_, p);
+        return p;
+    };
+    if (attributes_.empty()) {
+        for (size_t i = 0; i < vs_.size(); ++i) {
+            move(i);
+        }
+    } else {
+        /*
+         * Use the same projection as InsertVertex, including rounding on short
+         * edges. The two incident faces never borrow each other's UV coordinates.
+         */
+        auto uv     = mesh.GetVertexProperty<glm::vec2>("v:topo:uv");
+        auto color  = mesh.GetVertexProperty<glm::vec3>("v:topo:color");
+        auto corner = mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv");
+        for (size_t i = 0; i < vs_.size(); ++i) {
+            const auto  p    = move(i);
+            const auto& rail = vs_[i];
+            auto&       attr = attributes_[i];
+            const auto  t    = Surface::Detail::EdgeParameter(rail.start_, rail.end_, ToGLM(p));
+            const bool  far  = t > .5;
+            if (far != attr.far_) {
+                mesh.CopyVertexCustomProperties(far ? attr.to_ : attr.from_, rail.vertex_);
+            }
+            if (uv) {
+                uv.Set(
+                    rail.vertex_,
+                    glm::vec2(glm::mix(glm::dvec2(uv[attr.from_]), glm::dvec2(uv[attr.to_]), t)));
+            }
+            if (color) {
+                color.Set(
+                    rail.vertex_,
+                    glm::vec3(
+                        glm::mix(glm::dvec3(color[attr.from_]), glm::dvec3(color[attr.to_]), t)));
+            }
+            const auto update = [&](const Side& side) {
+                if (mesh.IsBoundary(side.middle_)) {
+                    return;
+                }
+                if (far != attr.far_) {
+                    const auto source = far ? side.to_ : side.from_;
+                    mesh.CopyHalfedgeCustomProperties(source, side.middle_);
+                    if (side.copy_.IsValid()) {
+                        mesh.CopyHalfedgeCustomProperties(source, side.copy_);
+                    }
+                }
+                if (corner) {
+                    const glm::vec2 value(
+                        glm::mix(glm::dvec2(corner[side.from_]), glm::dvec2(corner[side.to_]), t));
+                    corner.Set(side.middle_, value);
+                    if (side.copy_.IsValid()) {
+                        corner.Set(side.copy_, value);
+                    }
+                }
+            };
+            update(attr.left_);
+            update(attr.right_);
+            attr.far_ = far;
+        }
     }
+    normals_.Refresh(mesh);
+    percent_offset_ = percentOffset;
 }
 
 }

@@ -1,5 +1,7 @@
 # 三角网格流形与精确保形
 
+三角面转四边面可直接调用 `TrisQuad::Convert()` 自动估算面数。指定上限、硬边、允许误差和异步用法见[水密四边面重建](quadrangulation.md)。
+
 ```cpp
 #include <tris/manifold.h>
 

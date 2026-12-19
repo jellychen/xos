@@ -25,11 +25,11 @@ using Times = std::array<std::chrono::nanoseconds, 5>;
 bool MeasurePair(unsigned id, Times& totals) {
     auto [a, b] = StressPair(id);
     for (unsigned i = 0; i < totals.size(); ++i) {
-        const auto k = (i + id) % totals.size();
-        CsgPolygon result;
-        const auto start = Clock::now();
-        const bool valid = Compute(a.get(), b.get(), &result, static_cast<Boolean>(k));
-        const auto end   = Clock::now();
+        const auto              k = (i + id) % totals.size();
+        std::vector<CsgPolygon> parts;
+        const auto              start = Clock::now();
+        const bool              valid = ComputeParts(*a, *b, parts, static_cast<Boolean>(k));
+        const auto              end   = Clock::now();
         if (!valid) {
             std::fprintf(stderr, "Failed pair %u operation %zu\n", id, k);
             return false;

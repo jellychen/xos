@@ -5,8 +5,6 @@
 
 #include "op-vertex-normal-offset-context.h"
 
-#include "position-edit.h"
-
 namespace XOS::TS::Surface::DeformationOps {
 
 /**
@@ -31,14 +29,13 @@ float OPVertexNormalOffsetContext::Offset() const {
 }
 
 /**
- * @brief Replays the normal displacement only on the latest accepted version.
+ * @brief Replays the normal displacement from the captured input.
  * @param offset Signed displacement along the captured vertex normal.
  */
 void OPVertexNormalOffsetContext::SetOffset(float offset) {
-    Detail::UpdateDrag(
-        *related_mesh_, version_, vs_, offset, offset_, [](const V& entry, float value) {
-            return entry.start_ + entry.dir_ * value;
-        });
+    drag_.Update(*related_mesh_, vs_, offset, offset_, [](const V& entry, float value) {
+        return entry.start_ + entry.dir_ * value;
+    });
 }
 
 }

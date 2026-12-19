@@ -41,6 +41,15 @@ public:
     Binding(std::string_view name, const Object& object);
 
     /**
+     * @brief Prepare a JS ArrayBuffer sharing the supplied storage.
+     * @param name Property name copied into the binding.
+     * @param buffer Shared storage retained until publication.
+     */
+    Binding(std::string_view name, ArrayBuffer buffer)
+        : name_(name), item_(Detail::MakeNativeValue(std::move(buffer))) {
+    }
+
+    /**
      * @brief Prepare a property referencing an instance of a registered C++ class.
      * @param name Property name copied into the binding.
      * @param object Smart pointer supplying the instance. Move unique pointers.

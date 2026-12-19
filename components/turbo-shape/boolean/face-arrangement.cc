@@ -5,10 +5,12 @@
 
 #include "face-arrangement.h"
 
-#include "face-bridges.h"
+#include "tessellation/face-bridges.h"
 
-#include <unordered_set>
+#include <algorithm>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace XOS::TS::Detail {
 namespace {
@@ -16,36 +18,46 @@ using Vec  = glm::dvec3;
 using Ring = std::vector<unsigned>;
 
 /**
+ * @brief End of an angular fan in the contiguous arc array.
+ */
+constexpr auto kEnd = std::numeric_limits<unsigned>::max();
+
+/**
  * @brief A directed segment and its clockwise successor at the destination.
  */
 struct Arc {
     /**
-     * @brief From.
+     * @brief Starting vertex in the arrangement.
      */
     unsigned from_;
 
     /**
-     * @brief Component TO.
+     * @brief Ending vertex in the arrangement.
      */
     unsigned to_;
 
     /**
-     * @brief Next entry in traversal order.
+     * @brief Next directed side on the same face cycle.
      */
     unsigned next_ = 0;
 
     /**
-     * @brief Angular extent in radians.
+     * @brief Next outgoing arc in increasing angle at the same point.
+     */
+    unsigned sibling_ = kEnd;
+
+    /**
+     * @brief Projected direction in radians.
      */
     double angle_ = 0;
 
     /**
-     * @brief Side.
+     * @brief Material on the left, or -1 when classification is pending.
      */
     int side_ = -1;
 
     /**
-     * @brief Flag controlling visited.
+     * @brief Marks sides already assigned to a cycle.
      */
     bool visited_ = false;
 };
@@ -60,24 +72,30 @@ double Squared(const Vec& value) {
 }
 
 /**
- * @brief Arrangement for boundary representation booleans.
+ * @brief Directed segments and local faces of one input polygon.
  */
 class Arrangement {
 public:
 
     /**
-     * @brief Initializes the arrangement from the supplied parameters.
+     * @brief Reserves the common small case without assuming every cut adds distinct vertices.
      * @param normal Normal direction in model space.
      * @param tolerance Maximum accepted geometric error.
+     * @param corners Number of input polygon corners.
+     * @param cuts Number of candidate cut segments before merging.
      */
-    Arrangement(const Vec& normal, double tolerance)
+    Arrangement(const Vec& normal, double tolerance, size_t corners, size_t cuts)
         : normal_(normal), axis_(ProjectionAxis(normal)), eps_(tolerance) {
+        const auto expected = corners + std::min<size_t>(cuts, 32);
+        points_.reserve(expected);
+        heads_.reserve(expected);
+        arcs_.reserve(2 * (expected + std::min<size_t>(cuts, 32)));
     }
 
     /**
-     * @brief Adds the new entry at the specified position.
+     * @brief Welds a candidate against existing endpoints in world units.
      * @param p Sample or position in model space.
-     * @return Insert.
+     * @return Existing or newly allocated vertex slot.
      */
     unsigned Insert(const Vec& p) {
         for (unsigned i = 0; i < points_.size(); ++i) {
@@ -86,7 +104,7 @@ public:
             }
         }
         points_.push_back(p);
-        outgoing_.emplace_back();
+        heads_.push_back(kEnd);
         return static_cast<unsigned>(points_.size() - 1);
     }
 
@@ -142,18 +160,30 @@ public:
     }
 
     /**
-     * @brief Collects the geometry selected by the provided indices.
-     * @param other Instance to copy or compare.
-     * @param emit Emit.
+     * @brief Extracts cycles, assigns contained holes and emits simple polygons.
+     * @param other Opposite operand for classifying ambiguous fragments.
+     * @param emit Receives a polygon and its occupancy.
      */
     void Extract(const FaceIndex& other, const EmitLoop& emit) {
-        for (auto& fan : outgoing_) {
-            std::sort(fan.begin(), fan.end(), [&](auto a, auto b) {
-                return arcs_[a].angle_ < arcs_[b].angle_;
-            });
-            for (size_t i = 0; i < fan.size(); ++i) {
-                arcs_[fan[i] ^ 1].next_ = fan[(i + fan.size() - 1) % fan.size()];
+        /*
+         * Each incoming side turns onto the previous direction in the
+         * angular fan. Isolated contact points do not own an outgoing arc.
+         */
+        std::vector<unsigned> contacts;
+        for (unsigned point = 0; point < heads_.size(); ++point) {
+            const auto first = heads_[point];
+            if (first == kEnd || arcs_[first].sibling_ == kEnd) {
+                contacts.push_back(point);
             }
+            if (first == kEnd) {
+                continue;
+            }
+            auto previous = first;
+            for (auto arc = arcs_[first].sibling_; arc != kEnd; arc = arcs_[arc].sibling_) {
+                arcs_[arc ^ 1].next_ = previous;
+                previous             = arc;
+            }
+            arcs_[first ^ 1].next_ = previous;
         }
         std::vector<Ring>   loops;
         std::vector<double> areas;
@@ -204,7 +234,14 @@ public:
                 holes[parent].push_back(h);
             }
         }
+        /*
+         * The directed cycles are complete. Reuse the fan directory to
+         * detect repeated vertices without a hash allocation per fragment.
+         */
+        auto marks = std::move(heads_);
+        std::fill(marks.begin(), marks.end(), kEnd);
         std::vector<Vec> polygon;
+        std::vector<Vec> interior;
         for (size_t r = 0; r < loops.size(); ++r) {
             if (areas[r] <= 0) {
                 continue;
@@ -216,11 +253,24 @@ public:
                 for (auto id : contour) {
                     polygon.push_back(points_[id]);
                 }
-                emit(polygon, side);
+                /*
+                 * An isolated point or the tip of a dangling segment has
+                 * no polygon side to weld. Reserve its location only in
+                 * the retained region, excluding any cut-out holes.
+                 */
+                interior.clear();
+                for (auto id : contacts) {
+                    if (Contains(contour, points_[id]) &&
+                        std::find(contour.begin(), contour.end(), id) == contour.end()) {
+                        interior.push_back(points_[id]);
+                    }
+                }
+                emit(polygon, side, interior);
             };
-            if (holes[r].empty() &&
-                (loop.size() <= 3 ||
-                 std::unordered_set<unsigned>(loop.begin(), loop.end()).size() == loop.size())) {
+            const auto repeated = [&](unsigned id) {
+                return std::exchange(marks[id], static_cast<unsigned>(r)) == r;
+            };
+            if (holes[r].empty() && std::none_of(loop.begin(), loop.end(), repeated)) {
                 publish(loop);
                 continue;
             }
@@ -252,7 +302,7 @@ private:
     }
 
     /**
-     * @brief Performs the link step for boundary representation booleans.
+     * @brief Links an undirected segment once and records occupancy on both sides.
      * @param a First operand.
      * @param b Second operand.
      * @param side Side.
@@ -262,20 +312,35 @@ private:
             return;
         }
 
-        for (auto edge : outgoing_[a]) {
+        for (auto edge = heads_[a]; edge != kEnd; edge = arcs_[edge].sibling_) {
             if (arcs_[edge].to_ == b) {
                 return;
             }
         }
         const auto delta = Project(points_[b] - points_[a]);
-        outgoing_[a].push_back(static_cast<unsigned>(arcs_.size()));
-        arcs_.push_back({a, b, 0, std::atan2(delta[1], delta[0]), side});
-        outgoing_[b].push_back(static_cast<unsigned>(arcs_.size()));
-        arcs_.push_back({b, a, 0, std::atan2(-delta[1], -delta[0]), side < 0 ? -1 : 1 - side});
+        Attach(a, b, std::atan2(delta[1], delta[0]), side);
+        Attach(b, a, std::atan2(-delta[1], -delta[0]), side < 0 ? -1 : 1 - side);
     }
 
     /**
-     * @brief Tests membership in the current set or spatial domain.
+     * @brief Inserts one outgoing side into the local angular ordering.
+     * @param a Starting vertex.
+     * @param b End vertex.
+     * @param angle Direction in the face projection.
+     * @param side Occupancy on the left of this directed segment, or unknown.
+     */
+    void Attach(unsigned a, unsigned b, double angle, int side) {
+        const auto index = static_cast<unsigned>(arcs_.size());
+        arcs_.push_back({a, b, 0, kEnd, angle, side});
+        auto* slot = &heads_[a];
+        while (*slot != kEnd && arcs_[*slot].angle_ <= angle) {
+            slot = &arcs_[*slot].sibling_;
+        }
+        arcs_[index].sibling_ = std::exchange(*slot, index);
+    }
+
+    /**
+     * @brief Tests enclosure in the projection plane by crossing parity.
      * @param loop Boundary indices in cyclic order.
      * @param point Point in model coordinates.
      * @return True if the specified element is present.
@@ -297,7 +362,7 @@ private:
     }
 
     /**
-     * @brief Computes the interior result for boundary representation booleans.
+     * @brief Steps inside the longest edge while respecting the nearest cut.
      * @param loop Boundary indices in cyclic order.
      * @return Interior.
      */
@@ -331,12 +396,12 @@ private:
     Vec normal_;
 
     /**
-     * @brief Axis.
+     * @brief Coordinate dropped for planar angular ordering.
      */
     int axis_;
 
     /**
-     * @brief Eps.
+     * @brief Endpoint weld tolerance in model units.
      */
     double eps_;
 
@@ -351,24 +416,24 @@ private:
     std::vector<Arc> arcs_;
 
     /**
-     * @brief Outgoing in storage order.
+     * @brief First arc of each angular fan or kEnd for an isolated vertex.
      */
-    std::vector<Ring> outgoing_;
+    Ring heads_;
 
     /**
-     * @brief Ordered in storage order.
+     * @brief Intermediate vertices sorted by distance along the current segment.
      */
     std::vector<std::pair<double, unsigned>> ordered_;
 };
 }
 
 /**
- * @brief Splits a polygon along the proposed internal edge.
+ * @brief Splits one source loop at all crossing and coplanar segments.
  * @param mesh Read-only surface mesh.
  * @param face Face to process.
- * @param other Instance to copy or compare.
- * @param cuts Cuts.
- * @param emit Emit.
+ * @param other Opposite operand for classifying ambiguous fragments.
+ * @param cuts Contact segments for this polygon.
+ * @param emit Receives a polygon and its occupancy.
  */
 void DivideFace(
     const FaceIndex&         mesh,
@@ -376,9 +441,11 @@ void DivideFace(
     const FaceIndex&         other,
     std::span<const FaceCut> cuts,
     const EmitLoop&          emit) {
-    Arrangement arrangement(mesh.Normal(face), mesh.Tolerance());
+    const auto  ring = mesh.Outline(face);
+    Arrangement arrangement(mesh.Normal(face), mesh.Tolerance(), ring.size(), cuts.size());
     Ring        outline;
-    for (auto id : mesh.Outline(face)) {
+    outline.reserve(ring.size());
+    for (auto id : ring) {
         outline.push_back(arrangement.Insert(mesh.Point(id)));
     }
     std::vector<std::pair<unsigned, unsigned>> endpoints;

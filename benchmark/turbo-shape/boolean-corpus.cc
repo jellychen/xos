@@ -55,6 +55,73 @@ std::pair<Solid, Solid> MakePair(unsigned index) {
     }
 }
 
+/**
+ * @brief Places a tip or an edge strictly inside a box face, with no matching box vertex.
+ * @param edge True for a tangent ridge and false for a single tip.
+ * @param outer True for an external contact and false for an internal tangent cavity.
+ * @return True when only representable boundaries are emitted, in either operand order.
+ */
+bool CheckInteriorContact(bool edge, bool outer) {
+    auto              box   = Box(glm::vec3(0), glm::vec3(1));
+    const float       depth = outer ? 2.f : .5f;
+    CsgPolygonBuilder builder;
+    builder.AddVertex(.5f, .5f, 1);
+    builder.AddVertex(.25f, .25f, edge ? 1 : depth);
+    builder.AddVertex(.75f, .25f, depth);
+    builder.AddVertex(.5f, .75f, depth);
+    const auto face = [&](int i, int j, int k) {
+        if (outer) {
+            builder.AddFace(i, j, k);
+        } else {
+            builder.AddFace(k, j, i);
+        }
+    };
+    face(1, 2, 3);
+    face(0, 2, 1);
+    face(0, 3, 2);
+    face(0, 1, 3);
+    auto         tip    = builder.Build();
+    const double volume = (edge ? 1. / 32 : 1. / 24) * std::abs(depth - 1);
+    for (bool swap : {false, true}) {
+        const auto& a = swap ? tip : box;
+        const auto& b = swap ? box : tip;
+        for (auto op :
+             {Boolean::UNION,
+              Boolean::INTERSECTION,
+              Boolean::A_NOT_B,
+              Boolean::B_NOT_A,
+              Boolean::XOR}) {
+            const bool              difference = op == (swap ? Boolean::B_NOT_A : Boolean::A_NOT_B);
+            const bool              pinched = outer ? (op == Boolean::UNION || op == Boolean::XOR)
+                                                    : (difference || op == Boolean::XOR);
+            CsgPolygon              single;
+            std::vector<CsgPolygon> parts;
+            if (Compute(a.get(), b.get(), &single, op) == pinched ||
+                ComputeParts(*a, *b, parts, op) == (pinched && !outer)) {
+                return false;
+            }
+            if (pinched && !outer) {
+                continue;
+            }
+            const double common   = outer ? 0 : volume;
+            const auto   expected = op == Boolean::UNION ? 1 + volume - common
+                                    : op == Boolean::XOR ? 1 + volume - 2 * common
+                                    : op == Boolean::INTERSECTION
+                                        ? common
+                                        : (difference ? 1 : volume) - common;
+            Measure      sum;
+            sum.Accumulate(parts);
+            if (parts.size() != (pinched        ? 2u
+                                 : expected > 0 ? 1u
+                                                : 0u) ||
+                !CheckParts(parts) || std::abs(sum.volume_ - expected) > 1e-10) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }
 
 /**
@@ -66,6 +133,14 @@ std::pair<Solid, Solid> MakePair(unsigned index) {
 int main(int argc, char** argv) {
     using namespace XOS::TS;
     using namespace XOS::TS::Test;
+    for (bool edge : {false, true}) {
+        for (bool outer : {false, true}) {
+            if (!CheckInteriorContact(edge, outer)) {
+                std::fprintf(stderr, "Face tangency failed, edge=%d, outer=%d\n", edge, outer);
+                return EXIT_FAILURE;
+            }
+        }
+    }
     const auto start    = argc > 1 ? std::stoul(argv[1]) : 0;
     const auto count    = argc > 2 ? std::stoul(argv[2]) : 1000;
     unsigned   failures = 0;
@@ -78,11 +153,11 @@ int main(int argc, char** argv) {
               Boolean::A_NOT_B,
               Boolean::B_NOT_A,
               Boolean::XOR}) {
-            CsgPolygon output;
-            Measure    result;
-            const bool ok = Compute(a.get(), b.get(), &output, op);
+            std::vector<CsgPolygon> parts;
+            Measure                 result;
+            const bool              ok = Solve(a, b, op, parts);
             if (ok) {
-                output.LoopAsMeshSoup(&result);
+                result.Accumulate(parts);
             }
             const auto edges = result.Unpaired(), fans = result.BrokenFans();
             std::printf(
@@ -96,7 +171,7 @@ int main(int argc, char** argv) {
                 edges,
                 fans,
                 result.repeated_);
-            if (ok && !CheckSurface(output, result)) {
+            if (ok && !CheckParts(parts)) {
                 std::fprintf(stderr, "Surface conversion failed at %zu op %d\n", i, int(op));
                 ++failures;
             }

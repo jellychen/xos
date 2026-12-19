@@ -11,6 +11,8 @@
 #include "soup/misc/utilities.h"
 #include "op-percent-offset-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 namespace {
@@ -56,18 +58,14 @@ bool Intersect(
  * @return True if the requested operation succeeds.
  */
 bool SoupOP::Cubization(float percent, SoupPercentOffsetContext* context) {
+    if (!std::isfinite(percent) || !soup_ || (context && context->soup_.get() != soup_) ||
+        soup_->Empty() || !soup_->Check()) {
+        return false;
+    }
+
     percent = std::clamp(percent, 0.0f, 1.0f);
     if (XOS::TS::Base::IsZero(percent) && nullptr == context) {
         return false;
-    }
-
-    if (!soup_ || soup_->vertices_.Empty()) {
-        return false;
-    }
-
-    if (context) {
-        context->vs_.clear();
-        context->percent_ = percent;
     }
 
     auto box = SoupUtilities::Bounds(soup_);
@@ -76,13 +74,13 @@ bool SoupOP::Cubization(float percent, SoupPercentOffsetContext* context) {
     }
     auto center = box.GetCenter();
 
-    auto&      vertices      = soup_->vertices_;
+    auto                                     vertices = soup_->vertices_;
+    std::vector<SoupPercentOffsetContext::V> changes;
+    if (context) {
+        changes.reserve(vertices.Count());
+    }
     const auto verticesCount = vertices.Count();
     assert(verticesCount > 0);
-
-    if (context) {
-        context->vs_.reserve(verticesCount);
-    }
 
     for (size_t i = 0; i < verticesCount; ++i) {
         auto& position = vertices[i];
@@ -102,7 +100,7 @@ bool SoupOP::Cubization(float percent, SoupPercentOffsetContext* context) {
             change.vertex_ = i;
             change.start_  = position;
             change.target_ = intersectPosition;
-            context->vs_.emplace_back(change);
+            changes.emplace_back(change);
         }
 
         if (!XOS::TS::Base::IsZero(percent)) {
@@ -110,9 +108,13 @@ bool SoupOP::Cubization(float percent, SoupPercentOffsetContext* context) {
         }
     }
 
-    if (!XOS::TS::Base::IsZero(percent)) {
-        soup_->vertices_normal_.Clear();
-        soup_->faces_normal_.Clear();
+    if (!XOS::TS::Base::IsZero(percent) && !soup_->TryCommitPositions(vertices)) {
+        return false;
+    }
+    if (context) {
+        context->vertex_count_ = verticesCount;
+        context->vs_           = std::move(changes);
+        context->percent_      = percent;
     }
 
     return true;

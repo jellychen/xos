@@ -182,16 +182,16 @@ public:
     std::shared_ptr<Mesh> ConvexHull();
 
     /**
-     * @brief Applies the substantialize operation to the current selection.
+     * @brief Thickens an open surface and commits only a verified closed shell.
      * @param context Shared operation substantialize context handle.
-     * @param forwad Forwad.
-     * @param back Back.
+     * @param front Outward displacement, clamped to zero.
+     * @param back Inward displacement, clamped to zero.
      * @return True if the requested operation succeeds.
      */
     bool Substantialize(
         std::shared_ptr<OPSubstantializeContext> context,
-        float                                    forwad = 0.1,
-        float                                    back   = 0.1);
+        float                                    front = 0.1,
+        float                                    back  = 0.1);
 
     /**
      * @brief Applies the taper operation to the current selection.
@@ -218,6 +218,13 @@ public:
         float                             angle = 0);
 
 private:
+
+    /**
+     * @brief Reverses all oriented rings after a negative determinant transformation.
+     * @param candidate Private position edit sharing the original topology.
+     * @return True if the reoriented result was published.
+     */
+    [[nodiscard]] bool CommitReflection(Mesh& candidate);
 
     /**
      * @brief Optional target retained for successive nearest-surface edits.

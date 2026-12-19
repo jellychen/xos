@@ -906,6 +906,7 @@ typedef struct JSArrayBuffer {
     uint8_t detached;
     uint8_t immutable;
     uint8_t shared; /* if shared, the array buffer cannot be detached */
+    uint8_t pinned; /* engine allocation shared with a native owner */
     uint8_t *data; /* NULL if detached */
     struct list_head array_list;
     void *opaque;
@@ -1706,14 +1707,10 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
     return ptr;
 }
 
-void js_free_rt(JSRuntime *rt, void *ptr)
+/* A pinned allocation can outlive its runtime, but is charged until JS releases it. */
+static inline void js_untrack_allocation(JSRuntime *rt, void *ptr)
 {
-    JSMallocState *s;
-
-    if (!ptr)
-        return;
-
-    s = &rt->malloc_state;
+    JSMallocState *s = &rt->malloc_state;
     size_t free_size = rt->mf.js_malloc_usable_size(ptr) + MALLOC_OVERHEAD;
     if (unlikely(free_size > s->malloc_size)) {
         printf("js_free_rt: malloc_size underflow: freeing %zu but only %zu tracked\n", free_size, s->malloc_size);
@@ -1721,7 +1718,14 @@ void js_free_rt(JSRuntime *rt, void *ptr)
     }
     s->malloc_count--;
     s->malloc_size -= free_size;
-    rt->mf.js_free(s->opaque, ptr);
+}
+
+void js_free_rt(JSRuntime *rt, void *ptr)
+{
+    if (!ptr)
+        return;
+    js_untrack_allocation(rt, ptr);
+    rt->mf.js_free(rt->malloc_state.opaque, ptr);
 }
 
 void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
@@ -58336,6 +58340,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     abuf->detached = false;
     abuf->immutable = false;
     abuf->shared = (class_id == JS_CLASS_SHARED_ARRAY_BUFFER);
+    abuf->pinned = false;
     abuf->opaque = opaque;
     abuf->free_func = free_func;
     if (alloc_flag && buf)
@@ -58445,6 +58450,44 @@ static JSValue js_shared_array_buffer_constructor(JSContext *ctx,
                                         JS_CLASS_SHARED_ARRAY_BUFFER);
 }
 
+/*
+ * Pin fixed storage on first use. Only the default allocator can hand its data
+ * to an owner independent of JSRuntime. Failure leaves the original owner intact.
+ */
+void *PetPinArrayBuffer(JSContext *ctx, JSValueConst obj, size_t *size,
+                        void *(*adopt)(void *), JSFreeArrayBufferDataFunc *release)
+{
+    JSArrayBuffer *abuf = JS_GetOpaque(obj, JS_CLASS_ARRAY_BUFFER);
+    void *owner;
+
+    if (!abuf || abuf->detached || abuf->immutable || array_buffer_is_resizable(abuf))
+        return NULL;
+    if (abuf->free_func != release) {
+        if (abuf->free_func != js_array_buffer_free || ctx->rt->mf.js_free != js_def_free)
+            return NULL;
+        owner = adopt(abuf->data);
+        if (!owner)
+            return NULL;
+        abuf->pinned = true;
+        abuf->opaque = owner;
+        abuf->free_func = release;
+    }
+    *size = abuf->byte_length;
+    return abuf->opaque;
+}
+
+/* Detachment and GC must release the same owner exactly once. */
+static void js_release_array_buffer_data(JSRuntime *rt, JSArrayBuffer *abuf)
+{
+    if (!abuf->free_func)
+        return;
+    if (abuf->pinned)
+        js_untrack_allocation(rt, abuf->data);
+    abuf->free_func(rt, abuf->opaque, abuf->data);
+    abuf->free_func = NULL;
+    abuf->opaque = NULL;
+}
+
 /* also used for SharedArrayBuffer */
 static void js_array_buffer_finalizer(JSRuntime *rt, JSValueConst val)
 {
@@ -58473,8 +58516,7 @@ static void js_array_buffer_finalizer(JSRuntime *rt, JSValueConst val)
         if (abuf->shared && rt->sab_funcs.sab_free) {
             rt->sab_funcs.sab_free(rt->sab_funcs.sab_opaque, abuf->data);
         } else {
-            if (abuf->free_func)
-                abuf->free_func(rt, abuf->opaque, abuf->data);
+            js_release_array_buffer_data(rt, abuf);
         }
         js_free_rt(rt, abuf);
     }
@@ -58575,8 +58617,7 @@ void JS_DetachArrayBuffer(JSContext *ctx, JSValueConst obj)
 
     if (!abuf || abuf->detached)
         return;
-    if (abuf->free_func)
-        abuf->free_func(ctx->rt, abuf->opaque, abuf->data);
+    js_release_array_buffer_data(ctx->rt, abuf);
     abuf->data = NULL;
     abuf->byte_length = 0;
     abuf->detached = true;
@@ -58734,6 +58775,41 @@ static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
         JS_DetachArrayBuffer(ctx, this_val);
         ret = js_array_buffer_constructor2(ctx, JS_UNDEFINED, 0, pmax_len,
                                            JS_CLASS_ARRAY_BUFFER);
+        goto fini;
+    }
+    /*
+     * Move a shared owner directly when the destination has the same writable
+     * extent. On failure the original buffer and all of its views stay attached.
+     */
+    if (abuf->free_func != js_array_buffer_free && new_len == abuf->byte_length &&
+        magic != JS_ARRAY_BUFFER_TRANSFER_TO_IMMUTABLE) {
+        JSArrayBuffer *dest;
+        ret = js_array_buffer_constructor3(ctx, JS_UNDEFINED, new_len, NULL,
+                                           JS_CLASS_ARRAY_BUFFER, abuf->data,
+                                           abuf->free_func, abuf->opaque, false);
+        if (JS_IsException(ret))
+            return ret;
+        dest = JS_GetOpaque(ret, JS_CLASS_ARRAY_BUFFER);
+        dest->pinned = abuf->pinned;
+        abuf->free_func = NULL;
+        abuf->opaque = NULL;
+        JS_DetachArrayBuffer(ctx, this_val);
+        return ret;
+    }
+    /*
+     * External memory belongs to its host allocator. Transfer a private copy
+     * and detach only after allocation succeeds, preserving the owner on error.
+     */
+    if (abuf->free_func != js_array_buffer_free) {
+        JSArrayBuffer *dest;
+        ret = js_array_buffer_constructor2(ctx, JS_UNDEFINED, new_len, pmax_len,
+                                           JS_CLASS_ARRAY_BUFFER);
+        if (JS_IsException(ret))
+            return ret;
+        dest = JS_GetOpaque(ret, JS_CLASS_ARRAY_BUFFER);
+        memcpy(dest->data, abuf->data,
+               new_len < abuf->byte_length ? new_len : abuf->byte_length);
+        JS_DetachArrayBuffer(ctx, this_val);
         goto fini;
     }
     bs = abuf->data;

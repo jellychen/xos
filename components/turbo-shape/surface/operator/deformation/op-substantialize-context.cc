@@ -5,6 +5,13 @@
 
 #include "op-substantialize-context.h"
 
+#include "position-drag.h"
+#include "surface/algorithms/normals.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
 namespace XOS::TS::Surface::DeformationOps {
 
 /**
@@ -18,6 +25,7 @@ OPSubstantializeContext::OPSubstantializeContext(std::shared_ptr<Mesh> mesh) {
         throw std::invalid_argument("mesh is required");
     }
     related_mesh_ = std::move(mesh);
+    positions_    = related_mesh_->ObservePositions();
 }
 
 /**
@@ -30,11 +38,8 @@ void OPSubstantializeContext::AddFrontVertex(
     const Vertex&    v,
     const glm::vec3& start,
     const glm::vec3& normal) {
-    front_vertices_.emplace_back();
-    auto& ref   = front_vertices_.back();
-    ref.vertex_ = v;
-    ref.start_  = start;
-    ref.normal_ = normal;
+    front_vertices_.push_back({v, start, normal});
+    packed_ = false;
 }
 
 /**
@@ -47,11 +52,8 @@ void OPSubstantializeContext::AddBackVertex(
     const Vertex&    v,
     const glm::vec3& start,
     const glm::vec3& normal) {
-    back_vertices_.emplace_back();
-    auto& ref   = back_vertices_.back();
-    ref.vertex_ = v;
-    ref.start_  = start;
-    ref.normal_ = normal;
+    back_vertices_.push_back({v, start, normal});
+    packed_ = false;
 }
 
 /**
@@ -67,18 +69,7 @@ bool OPSubstantializeContext::Empty() const {
  * @param offset Displacement or starting offset.
  */
 void OPSubstantializeContext::SetFrontVerticesOffset(float offset) {
-    assert(related_mesh_);
-    offset = std::max(0.0f, offset);
-    if (XOS::TS::Base::Equal(front_offset_, offset)) {
-        return;
-    } else {
-        front_offset_ = offset;
-    }
-
-    for (auto& v : front_vertices_) {
-        const auto p = v.start_ + front_offset_ * v.normal_;
-        related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
-    }
+    static_cast<void>(TrySetOffsets(offset, back_offset_));
 }
 
 /**
@@ -86,21 +77,86 @@ void OPSubstantializeContext::SetFrontVerticesOffset(float offset) {
  * @param offset Displacement or starting offset.
  */
 void OPSubstantializeContext::SetBackVerticesOffset(float offset) {
-    assert(related_mesh_);
-    offset = std::max(0.0f, offset);
-    if (XOS::TS::Base::Equal(back_offset_, offset)) {
-        return;
-    } else {
-        back_offset_ = offset;
+    static_cast<void>(TrySetOffsets(front_offset_, offset));
+}
+
+/**
+ * @brief Moves only the layer whose absolute displacement changed.
+ * @param front New distance along the original positive normal.
+ * @param back New distance along the original negative normal.
+ * @return True when both offsets are current and the shell remains valid.
+ */
+bool OPSubstantializeContext::TrySetOffsets(float front, float back) {
+    if (Empty() || !std::isfinite(front) || !std::isfinite(back)) {
+        return false;
+    }
+    front = std::max(0.f, front);
+    back  = std::max(0.f, back);
+    if (front == 0 && back == 0) {
+        return false;
+    }
+    auto& mesh = *related_mesh_;
+    if (!mesh.OwnsPositions(positions_)) {
+        return false;
+    }
+    const bool moveFront = front != front_offset_;
+    const bool moveBack  = back != back_offset_;
+    const bool vertices  = mesh.HasVertexProperty("v:normal");
+    const bool faces     = mesh.HasFaceProperty("f:normal");
+    if ((vertices && !mesh.GetVertexProperty<Normal>("v:normal")) ||
+        (faces && !mesh.GetFaceProperty<Normal>("f:normal"))) {
+        return false;
+    }
+    if (!moveFront && !moveBack) {
+        return true;
     }
 
     /*
-     * Set the offset for all back vertices.
+     * Only automatically generated, contiguous layers can stream directly.
+     * Check both manual ranges before writing either layer.
      */
-    for (auto& v : back_vertices_) {
-        const auto p = v.start_ + back_offset_ * v.normal_;
-        related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
+    const auto evaluate = [](const V& sample, float offset) {
+        return sample.start_ + Scalar(offset) * sample.normal_;
+    };
+    const bool stream = packed_ && mesh.VerticesSize() == mesh.VerticesCount() &&
+                        mesh.VerticesSize() == front_vertices_.size() + back_vertices_.size() &&
+                        std::max(front, back) <= Detail::PositionDrag::limit_;
+    const auto valid = [&](const std::vector<V>& samples, float offset) {
+        for (const auto& sample : samples) {
+            const auto p = evaluate(sample, offset);
+            if (!mesh.Available(sample.vertex_) || !std::isfinite(p.x) || !std::isfinite(p.y) ||
+                !std::isfinite(p.z)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!stream && ((moveFront && !valid(front_vertices_, front)) ||
+                    (moveBack && !valid(back_vertices_, back)))) {
+        return false;
     }
+    const auto move = [&](const std::vector<V>& samples, float offset) {
+        if (stream) {
+            Detail::PositionDrag::Write(mesh, samples, offset, evaluate);
+            return;
+        }
+        for (const auto& sample : samples) {
+            const auto p = evaluate(sample, offset);
+            mesh.SetPosition(sample.vertex_, Point(p.x, p.y, p.z));
+        }
+    };
+    if (moveFront) {
+        move(front_vertices_, front);
+    }
+    if (moveBack) {
+        move(back_vertices_, back);
+    }
+    if (!mesh.OwnsPositions(positions_)) {
+        positions_ = mesh.ObservePositions();
+    }
+    front_offset_ = front;
+    back_offset_  = back;
+    return (!faces && !vertices) || RefreshEditNormals(mesh);
 }
 
 }

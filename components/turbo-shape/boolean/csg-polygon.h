@@ -23,6 +23,11 @@ class CsgPolygonMeshAdapter;
  */
 class CsgPolygon final : public XOS::TS::Base::Noncopyable {
     friend class CsgPolygonBuilder;
+    friend bool ComputeParts(
+        const CsgPolygon&        a,
+        const CsgPolygon&        b,
+        std::vector<CsgPolygon>& parts,
+        Boolean                  op);
 
     /**
      * @brief Evaluates the requested operation using the current inputs.

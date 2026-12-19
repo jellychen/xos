@@ -5,7 +5,10 @@
 
 #include "op.h"
 
+#include "surface/scoped-recycler.h"
 #include "op-merge-context.h"
+
+#include <unordered_set>
 
 namespace XOS::TS::Surface::FaceOps {
 
@@ -17,32 +20,53 @@ namespace XOS::TS::Surface::FaceOps {
  * @return True if the requested operation succeeds.
  */
 bool OP::Merge(const Face* faces, size_t count, std::shared_ptr<OPMergeContext> context) {
-    assert(mesh_);
-    if (nullptr == faces || 0 == count) {
+    if (!mesh_ || !faces || !count || (context && context->related_mesh_ != mesh_)) {
         return false;
     }
 
-    std::vector<bool> facesBitFlag;
-    facesBitFlag.resize(mesh_->FacesSize(), false);
-    std::vector<bool> edgesBitFlag;
-    edgesBitFlag.resize(mesh_->EdgesSize(), false);
-
-    for (size_t i = 0; i < count; ++i) {
-        auto f = faces[i];
-        if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
-            continue;
+    /*
+     * Two adjacent faces need just one splice. RemoveEdge checks the shared
+     * link before writing, including contacts elsewhere on either ring.
+     */
+    if (count == 2) {
+        const auto a = faces[0];
+        const auto b = faces[1];
+        if (a == b || !mesh_->Available(a) || !mesh_->Available(b)) {
+            return false;
         }
-        facesBitFlag[f.Index()] = true;
+        for (const auto side : mesh_->Halfedges(a)) {
+            if (mesh_->GetFace(mesh_->OppositeHalfedge(side)) != b) {
+                continue;
+            }
+            const auto                            edge = mesh_->GetEdge(side);
+            const auto                            kept = mesh_->GetFace(edge, 1);
+            const Surface::Detail::ScopedRecycler scope;
+            if (!mesh_->RemoveEdge(edge)) {
+                return false;
+            }
+            if (context) {
+                context->faces_.assign(1, kept);
+            }
+            return true;
+        }
+        return false;
     }
 
-    std::vector<Edge> willRemoveEdges;
+    std::unordered_set<IndexType> selected;
+    selected.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        auto f = faces[i];
+        if (!mesh_->Available(f)) {
+            return false;
+        }
+        selected.insert(f.Index());
+    }
+
+    std::vector<Edge>             willRemoveEdges;
+    std::unordered_set<IndexType> seenEdges;
 
     for (size_t i = 0; i < count; ++i) {
         auto f = faces[i];
-        if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
-            continue;
-        }
-
         for (auto h : mesh_->Halfedges(f)) {
             assert(mesh_->IsValid(f) && !mesh_->IsDeleted(f));
 
@@ -54,36 +78,41 @@ bool OP::Merge(const Face* faces, size_t count, std::shared_ptr<OPMergeContext> 
 
             auto oppositeFace = mesh_->GetFace(opposite);
             assert(mesh_->IsValid(oppositeFace) && !mesh_->IsDeleted(oppositeFace));
-            if (!facesBitFlag[oppositeFace.Index()]) {
-                continue;
-            }
-
-            auto e = mesh_->GetEdge(h);
-            assert(mesh_->IsValid(e) && !mesh_->IsDeleted(e));
-
-            if (!edgesBitFlag[e.Index()]) {
-                willRemoveEdges.emplace_back(e);
-
-                edgesBitFlag[e.Index()] = true;
+            const auto edge = mesh_->GetEdge(h);
+            if (selected.contains(oppositeFace.Index()) && seenEdges.insert(edge.Index()).second) {
+                willRemoveEdges.push_back(edge);
             }
         }
     }
 
-    for (auto e : willRemoveEdges) {
-        assert(mesh_->IsValid(e) && !mesh_->IsDeleted(e));
-        mesh_->RemoveEdge(e);
+    if (willRemoveEdges.empty()) {
+        return false;
     }
 
+    /*
+     * An early removal can invalidate a later edge. Publish only after the
+     * local link condition has succeeded at every removal.
+     */
+    const Surface::Detail::ScopedRecycler scope;
+    auto                                  candidate = mesh_->MakeSnapshot();
+    for (auto e : willRemoveEdges) {
+        if (!candidate->Available(e) || !candidate->RemoveEdge(e)) {
+            return false;
+        }
+    }
+    std::vector<Face> remaining;
     if (context) {
         for (size_t i = 0; i < count; ++i) {
             auto f = faces[i];
-            if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
-                continue;
+            if (candidate->Available(f) && selected.erase(f.Index())) {
+                remaining.push_back(f);
             }
-            context->faces_.emplace_back(f);
         }
     }
-
+    mesh_->SwapState(*candidate);
+    if (context) {
+        context->faces_ = std::move(remaining);
+    }
     return true;
 }
 

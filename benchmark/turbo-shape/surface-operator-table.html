@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surface 算子性能对照 · Layer3D 与 Turbo Shape</title>
+<style>
+* {box-sizing:border-box}
+:root {color-scheme:light;--ink:#122432;--muted:#506479;--line:#d8e0e8;--brand:#00635f}
+body {margin:0;padding:22px 3vw 14px;font:14px/1.55 system-ui,sans-serif;color:var(--ink);background:#f5f8fa}
+header {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+h1 {margin:0;font-size:clamp(19px,2.2vw,29px);letter-spacing:-.02em;font-weight:680}
+p {margin:6px 0;color:var(--muted);font-size:13px}
+a {color:var(--brand);text-decoration-thickness:1px;text-underline-offset:3px}
+nav,form {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+form {margin:18px 0 10px}
+select,input {font:inherit;color:inherit;border:1px solid #b6c6d4;border-radius:6px;padding:6px 10px;background:white}
+input {width:min(265px,100%)}
+output {font-variant-numeric:tabular-nums;margin-left:auto;font-weight:650;color:var(--brand)}
+main {height:calc(100vh - 248px);min-height:310px;overflow:auto;background:white;border:1px solid var(--line);border-radius:8px}
+table {border-spacing:0;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
+th,td {padding:8px 11px;text-align:right;border-bottom:1px solid #e8edf2}
+td {background:white}
+th {position:sticky;top:0;background:#193449;color:white;z-index:2}
+th button {appearance:none;border:0;background:none;color:inherit;padding:0;font:inherit;cursor:pointer}
+th button::after {content:" ↕";opacity:.48}
+th[aria-sort=ascending] button::after {content:" ↑";opacity:1}
+th[aria-sort=descending] button::after {content:" ↓";opacity:1}
+:is(th,td):nth-child(2) {position:sticky;left:0;text-align:left;border-right:1px solid var(--line)}
+th:nth-child(2) {z-index:3}
+td:nth-child(2) {font-family:ui-monospace,monospace;font-size:12px;font-weight:560}
+td:nth-child(1),td:nth-child(11) {text-align:left;color:var(--muted)}
+td:nth-child(6),td:nth-child(8) {background:#edf7f6;font-weight:600}
+tr:hover td {background:#fff4d8}
+.slow {color:#ad351f;font-weight:680}
+.fast {color:var(--brand);font-weight:680}
+@media(max-width:700px) {body{padding:12px}main{height:60vh}td:nth-child(2){max-width:170px;white-space:normal;overflow-wrap:anywhere}}
+</style>
+<header>
+<h1>Surface 算子性能对照</h1>
+<nav><a href="regressions.md">全部耗时增加项</a><a href="ring.md">环切专题</a><a href="cost.md">内存与镜像</a><a href="history.md">回滚</a><a href="repeat.md">大网格复测</a><a href="context.md">环切与滑边</a><a href="offsets.md">挤出和内插拖动</a><a href="all.csv" download>下载全部 CSV</a><a href="README.md">方法与限制</a></nav>
+</header>
+<p>Layer3D 与 Turbo Shape · 每次调用耗时，单位为微秒。默认列为中位数，右侧另列 P95。负百分比表示耗时减少。</p>
+<form id="filters">
+<input type="search" aria-label="按名称查找" id="query" placeholder="查找算子，例如 RingCut">
+<select id="scope" aria-label="模型"><option value="">全部模型</option><option>小模型</option><option>102,400 面</option></select>
+<select id="kind" aria-label="入口类型"><option value="">全部入口</option><option>公开</option><option>补充</option></select>
+<select id="result" aria-label="串行判断"><option value="">全部串行结果</option><option>较慢</option><option>较快</option><option>相近</option><option>波动</option><option>结果有差异</option><option>无基线</option><option>计时过短</option></select>
+<output id="total">223 项</output>
+</form>
+<main tabindex="0" aria-label="各入口用时，点击列名排序">
+<table>
+<thead><tr>
+<th>模型</th><th>入口</th><th>Layer3D</th><th>修复前</th><th>去整网检查后</th><th>当前串行</th><th>较旧版</th><th>当前并行</th><th>较旧版</th><th>串行判断</th><th>结果核对</th><th>旧版 P95</th><th>串行 P95</th><th>并行 P95</th>
+</tr></thead>
+<tbody>
+<!-- measurements -->
+</tbody>
+</table>
+</main>
+<p>小模型共 135 个公开重载、69 个补充入口。大模型单列 19 项。小模型的初始化和首次位移分开计时，大模型的挤出和内插包含首次位移。</p>
+<p>串行判断要求中位数差异超过 5% 且至少 80% 的轮次方向一致。旧版缺实现或结果不同的入口省略百分比。历史两列均来自独立串行测量。</p>
+<script>
+const pick = id => document.getElementById(id);
+const body = document.querySelector("tbody");
+const rows = Array.from(body.rows);
+function filterRows() {
+    const text = pick("query").value.trim().toLowerCase();
+    let count = 0;
+    for (const row of rows) {
+        const test = (id, value) => !pick(id).value || pick(id).value === value;
+        row.hidden = !test("scope", row.dataset.scope) || !test("kind", row.dataset.type) ||
+            !test("result", row.dataset.result) || !row.cells[1].textContent.toLowerCase().includes(text);
+        if (!row.hidden) count++;
+    }
+    pick("total").textContent = count + " / " + rows.length + " 项";
+}
+pick("filters").addEventListener("submit", event => event.preventDefault());
+pick("filters").addEventListener("input", filterRows);
+const headings = document.querySelectorAll("th");
+headings.forEach((heading, index) => {
+    const button = document.createElement("button");
+    button.textContent = heading.textContent;
+    heading.replaceChildren(button);
+    button.onclick = () => {
+        const desc = heading.getAttribute("aria-sort") !== "descending";
+        headings.forEach(item => item.removeAttribute("aria-sort"));
+        heading.setAttribute("aria-sort", desc ? "descending" : "ascending");
+        rows.sort((left, right) => {
+            const a = left.cells[index], b = right.cells[index];
+            if (a.textContent === "—" || b.textContent === "—") {
+                return Number(a.textContent === "—") - Number(b.textContent === "—");
+            }
+            const diff = a.dataset.value === undefined
+                ? a.textContent.localeCompare(b.textContent, "zh-CN")
+                : Number(a.dataset.value) - Number(b.dataset.value);
+            return desc ? -diff : diff;
+        });
+        body.append(...rows);
+    };
+});
+filterRows();
+</script>
+</html>

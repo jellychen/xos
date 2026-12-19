@@ -79,6 +79,22 @@ public:
     }
 
     /**
+     * @brief Check support for reading and writing a JS buffer in place.
+     * @return True when GetBuffer can pin a writable fixed-length ArrayBuffer.
+     */
+    [[nodiscard]] static bool SupportsBufferAccess() noexcept {
+        return XOS::Interpreter::SupportsBufferAccess();
+    }
+
+    /**
+     * @brief Check support for sharing host-owned ArrayBuffer memory without copying.
+     * @return True when ShareBuffer can use fixed host memory in this build.
+     */
+    [[nodiscard]] static bool SupportsSharedBuffer() noexcept {
+        return XOS::Interpreter::SupportsSharedBuffer();
+    }
+
+    /**
      * @brief Start a new global environment in this interpreter's runtime.
      * @details Siblings use the same thread and heap with independent globals, bindings and
      * handles.
@@ -146,7 +162,7 @@ public:
 
     /**
      * @brief Run a script and select how its completion value is returned.
-     * @tparam T Data type, Object, a shared pointer to a registered class, or void.
+     * @tparam T Data type, Object, ArrayBuffer, a shared pointer to a registered class, or void.
      * @param script Borrowed JavaScript source.
      * @param sourceName Borrowed name used in errors.
      * @return Converted script result.
@@ -158,7 +174,8 @@ public:
                 return EvaluateValue(script, sourceName, copyResult, Detail::SelectFields<T>());
             },
             [&] { return EvaluateObject(script, sourceName); },
-            [&](const void* nativeType) { return EvaluateNative(script, sourceName, nativeType); });
+            [&](const void* nativeType) { return EvaluateNative(script, sourceName, nativeType); },
+            [&] { return EvaluateBuffer(script, sourceName); });
     }
 
     /**
@@ -295,7 +312,7 @@ public:
 
     /**
      * @brief Read a property from globalThis.
-     * @tparam T Data type, Object, or a shared pointer to a registered class.
+     * @tparam T Data type, Object, ArrayBuffer or a shared pointer to a registered class.
      * @param name Global property name.
      * @return Converted value or an object handle.
      */
@@ -303,6 +320,8 @@ public:
     [[nodiscard]] T Get(std::string_view name) {
         if constexpr (std::same_as<T, Object>) {
             return GetGlobalObject(name);
+        } else if constexpr (std::same_as<T, ArrayBuffer>) {
+            return GetBuffer(name);
         } else if constexpr (Detail::NativeInstanceResult<T>) {
             using Native = typename T::element_type;
             return std::static_pointer_cast<Native>(
@@ -313,8 +332,37 @@ public:
     }
 
     /**
+     * @brief Pin the bytes of a writable fixed-length ArrayBuffer without copying them.
+     * @param name Global property holding the buffer.
+     * @return Shared memory that remains valid after collection or context shutdown.
+     * @throws std::runtime_error If the buffer is detached, resizable or unsupported.
+     */
+    [[nodiscard]] ArrayBuffer GetBuffer(std::string_view name);
+
+    /**
+     * @brief Resolve a global function once and call it like a C++ callable without a receiver.
+     * @tparam R Result type or void to skip result conversion.
+     * @param name Global function name.
+     * @return Callable retaining the original function until released or its context closes.
+     * @throws std::exception If the global is missing or is not callable.
+     */
+    template <class R = Value>
+    [[nodiscard]] auto GetFunction(std::string_view name) {
+        /**
+         * @brief Persistent function handle moved into the typed adapter.
+         */
+        auto function = GetGlobalObject(name);
+        if (!function.IsCallable()) {
+            throw std::invalid_argument("JavaScript value is not callable");
+        }
+        return [function = std::move(function)](const auto&... arguments) -> R {
+            return function.Call<R>(arguments...);
+        };
+    }
+
+    /**
      * @brief Call a named property with globalThis as the receiver.
-     * @tparam R Data type, Object, a shared pointer to a registered class, or void.
+     * @tparam R Data type, Object, ArrayBuffer, a shared pointer to a registered class, or void.
      * @param name Global property name.
      * @param arguments Arguments transferred in the specified order.
      * @return Converted, retained or discarded result as specified by R.
@@ -325,13 +373,14 @@ public:
          * @brief Arguments prepared before entering JavaScript.
          */
         const std::array<Detail::NativeValue, sizeof...(Args)> values{
-            Detail::MakeNativeValue(arguments)...};
+            Detail::MakeBindingValue(arguments)...};
         return Detail::ReadScriptResult<R>(
             [&](bool copyResult) {
                 return InvokeValue(name, values, copyResult, Detail::SelectFields<R>());
             },
             [&] { return InvokeObject(name, values); },
-            [&](const void* nativeType) { return InvokeNative(name, values, nativeType); });
+            [&](const void* nativeType) { return InvokeNative(name, values, nativeType); },
+            [&] { return InvokeBuffer(name, values); });
     }
 
     /**
@@ -343,7 +392,7 @@ public:
     template <class... Args>
     [[nodiscard]] Object New(std::string_view name, const Args&... arguments) {
         const std::array<Detail::NativeValue, sizeof...(Args)> values{
-            Detail::MakeNativeValue(arguments)...};
+            Detail::MakeBindingValue(arguments)...};
         return InvokeObject(name, values, true);
     }
 
@@ -407,6 +456,22 @@ public:
     }
 
     /**
+     * @brief Share a fixed writable allocation with JavaScript as an ArrayBuffer.
+     * @details Register each allocation once and reuse the returned Object. The storage must
+     *          remain valid until its last owner releases it. Use it on the interpreter thread.
+     * @param data Shared byte array with a thread-safe deleter that never calls the interpreter.
+     * @param size Number of accessible bytes starting at data.get().
+     * @return Retained JavaScript buffer sharing the original memory.
+     * @throws std::invalid_argument For missing ownership or a null nonempty array.
+     * @throws std::runtime_error If the engine cannot safely share this allocation.
+     */
+    template <class Byte>
+        requires(std::same_as<Byte, std::byte> || std::same_as<Byte, std::uint8_t>)
+    [[nodiscard]] Object ShareBuffer(std::shared_ptr<Byte[]> data, std::size_t size) {
+        return ShareStorage(std::move(data), size);
+    }
+
+    /**
      * @brief Create an independent JavaScript object, array or buffer from native data.
      * @param data Transfer value borrowed during conversion.
      * @return Handle to the newly created object.
@@ -415,17 +480,23 @@ public:
     [[nodiscard]] Object ToObject(const Value& data);
 
     /**
-     * @brief Create a JavaScript object from a native record or container.
-     * @tparam T Type supported by ToValue that produces an object, array or buffer.
+     * @brief Convert data to a new JS object, sharing storage only for an explicit ArrayBuffer.
+     * @tparam T ArrayBuffer or a record or container supported by ToValue.
      * @param data C++ data borrowed during conversion.
      * @return Handle to the newly created object.
      */
     template <class T>
         requires(
             !std::same_as<std::remove_cvref_t<T>, Value> &&
-            Detail::StructuredValue<std::remove_cvref_t<T>>)
+            (Detail::StructuredValue<std::remove_cvref_t<T>> ||
+             std::same_as<std::remove_cvref_t<T>, ArrayBuffer>))
     [[nodiscard]] Object ToObject(T&& data) {
-        return ToObject(ToValue(std::forward<T>(data)));
+        using Data = std::remove_cvref_t<T>;
+        if constexpr (Detail::DirectBuffer<Data> || std::same_as<Data, ArrayBuffer>) {
+            return CreateBuffer(Detail::MakeBindingValue(std::forward<T>(data)));
+        } else {
+            return ToObject(ToValue(std::forward<T>(data)));
+        }
     }
 
     /**
@@ -435,9 +506,7 @@ public:
      * @return This interpreter for chaining.
      */
     template <class T>
-        requires(
-            !Detail::NativeCallable<T> && (std::same_as<T, Object> || Detail::StructuredValue<T> ||
-                                           std::constructible_from<Value, const T&>))
+        requires(!Detail::NativeCallable<T> && Detail::PropertyValue<T>)
     Interpreter& Bind(std::string_view name, const T& value) {
         return BindValue(name, Detail::MakeBindingValue(value));
     }
@@ -488,10 +557,10 @@ public:
     }
 
     /**
-     * @brief Bind an existing shared C++ object and a list of its methods.
+     * @brief Bind an existing shared C++ object with live fields and methods.
      * @param name Nonempty unused global name.
      * @param object Non-null shared instance retained by the interpreter.
-     * @param methods List of JavaScript method names and member function pointers.
+     * @param methods JavaScript names paired with data members or member functions.
      * @return This interpreter for chaining.
      */
     template <class T>
@@ -504,11 +573,11 @@ public:
     }
 
     /**
-     * @brief Install a JavaScript class with a constructor and a list of methods.
+     * @brief Install a JavaScript class with a constructor, live properties and methods.
      * @tparam T Native class to construct.
      * @tparam Args Constructor argument types. Omit for a default constructor.
      * @param name Nonempty unused global name.
-     * @param methods List of JavaScript method names and member function pointers.
+     * @param methods JavaScript names paired with data members or member functions.
      * @return This interpreter for chaining.
      */
     template <class T, class... Args>
@@ -520,19 +589,25 @@ public:
     }
 
     /**
-     * @brief Install a class using an application-provided factory for JavaScript new.
-     * @tparam T Native receiver type.
+     * @brief Install a class using a factory, inferring its native type when omitted.
+     * @tparam T Optional explicit receiver type, for example a base of the factory result.
      * @param name Nonempty unused global name.
-     * @param factory Typed callable returning a shared or unique pointer to a compatible instance.
-     * @param methods List of JavaScript method names and member function pointers.
+     * @param factory Typed callable returning a class instance, shared pointer or unique pointer.
+     * @param methods JavaScript names paired with data members or member functions.
      * @return This interpreter for chaining.
+     * @throws std::invalid_argument If the factory or a member descriptor is invalid.
      */
-    template <class T, Detail::NativeCallable F>
+    template <class T = void, Detail::NativeCallable F>
     Interpreter& BindClass(
-        std::string_view                        name,
-        F&&                                     factory,
-        std::initializer_list<MethodBinding<T>> methods = {}) {
-        ExposeClass(name, Class<T>(methods).UseFactory(std::function(std::forward<F>(factory))));
+        std::string_view                                                 name,
+        F&&                                                              factory,
+        std::initializer_list<MethodBinding<Detail::FactoryClass<T, F>>> methods = {}) {
+        using Receiver  = Detail::FactoryClass<T, F>;
+        using Signature = decltype(std::function(std::forward<F>(factory)));
+        ExposeClass(
+            name,
+            Class<Receiver>(methods).UseFactory(
+                std::forward<F>(factory), std::type_identity<Signature>{}));
         return *this;
     }
 
@@ -616,6 +691,29 @@ private:
     [[nodiscard]] Object WrapInstance(Detail::NativeObject&& object);
 
     /**
+     * @brief Execute and pin the result before leaving the active script context.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Script name for diagnostics.
+     * @return Original fixed ArrayBuffer storage.
+     */
+    [[nodiscard]] ArrayBuffer EvaluateBuffer(std::string_view script, std::string_view sourceName);
+
+    /**
+     * @brief Create a buffer directly from a byte range or a shared allocation.
+     * @param value Borrowed bytes or an owning ArrayBuffer.
+     * @return Retained JS wrapper.
+     */
+    [[nodiscard]] Object CreateBuffer(const Detail::NativeValue& value);
+
+    /**
+     * @brief Check the ownership contract before handing memory to the selected backend.
+     * @param data Shared writable host memory.
+     * @param size Accessible length in bytes.
+     * @return Retained ArrayBuffer with the supplied backing memory.
+     */
+    [[nodiscard]] Object ShareStorage(std::shared_ptr<void> data, std::size_t size);
+
+    /**
      * @brief Read the source and prepare its name for diagnostics.
      * @param path Native filesystem path of a regular file.
      * @return Owned script bytes and UTF-8 source name.
@@ -690,6 +788,16 @@ private:
         std::span<const Detail::NativeValue> arguments,
         bool                                 copyResult,
         Detail::FieldSelection               fields);
+
+    /**
+     * @brief Invoke a function and acquire its buffer without a temporary persistent handle.
+     * @param name Global function name.
+     * @param arguments Prepared arguments for the synchronous call.
+     * @return Original fixed ArrayBuffer storage.
+     */
+    [[nodiscard]] ArrayBuffer InvokeBuffer(
+        std::string_view                     name,
+        std::span<const Detail::NativeValue> arguments);
 
     /**
      * @brief Call a global property and keep the original object result.

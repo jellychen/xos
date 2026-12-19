@@ -7,6 +7,7 @@
 #include "surface-topology.h"
 
 #include <surface/inspector-troubleshoot.h>
+#include <surface/doctor/doctor.h>
 #include <surface/modifier/modifier-stack.h>
 
 #include <algorithm>
@@ -316,8 +317,13 @@ void CheckRejection() {
                 work->SetPosition(Vertex(0), work->GetPosition(Vertex(1)));
                 return true;
             }) &&
-            !stack.Preview(*mesh),
-        "Collapsed edge survived validation");
+            stack.Preview(*mesh) != nullptr,
+        "Coordinate-only stage changed connectivity");
+    const auto collapsed = stack.Preview(*mesh);
+    RequireSurface(
+        collapsed->IsManifoldTopology(true) &&
+            !Doctor::Inspect(*collapsed).degenerate_edges_.empty() && mesh->SharesStateWith(*saved),
+        "Standalone diagnosis missed the collapsed edge");
 
     const auto cancel = [](auto& work) -> bool {
         work->DeleteFace(Face(0));

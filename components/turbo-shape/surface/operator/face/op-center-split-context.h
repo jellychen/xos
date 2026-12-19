@@ -8,7 +8,7 @@
 
 #include "base/require.h"
 #include "base/containers/noncopyable.h"
-#include "surface/mesh.h"
+#include "surface/operator/drag-normals.h"
 
 namespace XOS::TS::Surface::FaceOps {
 
@@ -60,9 +60,9 @@ public:
     float Offset() const;
 
     /**
-     * @brief Updates the offset.
-     * @param offset Displacement or starting offset.
-     * @return True on success, false if the input or operation is invalid.
+     * @brief Moves the split centers relative to their original positions.
+     * @param offset Signed distance along each initial face normal.
+     * @return False for a stale selection, unchanged parameter or nonfinite target.
      */
     bool SetOffset(float offset);
 
@@ -74,6 +74,11 @@ private:
     std::vector<V> vs_;
 
     /**
+     * @brief Normal slots affected by the captured centers.
+     */
+    Surface::Detail::DragNormals normals_;
+
+    /**
      * @brief Offset from the reference position.
      */
     float offset_ = 0;
@@ -82,6 +87,12 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
+
+    /**
+     * @brief Verifies that the stored handles still reference this selection.
+     * @return False when another operation has removed or replaced a split center.
+     */
+    [[nodiscard]] bool HasCenters() const;
 };
 
 }

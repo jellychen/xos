@@ -28,18 +28,18 @@ void Check(const Solid& a, const Solid& b, double first, double second, double o
         first - overlap,
         second - overlap,
         first + second - 2 * overlap};
-    CsgPolygon result;
+    std::vector<CsgPolygon> parts;
     for (const auto op :
          {Boolean::UNION,
           Boolean::INTERSECTION,
           Boolean::A_NOT_B,
           Boolean::B_NOT_A,
           Boolean::XOR}) {
-        if (!Compute(a.get(), b.get(), &result, op)) {
+        if (!Solve(a, b, op, parts)) {
             throw std::runtime_error("Boolean computation failed");
         }
         Measure measure;
-        result.LoopAsMeshSoup(&measure);
+        measure.Accumulate(parts);
         const auto expected = volumes[static_cast<int>(op)];
         if (std::abs(measure.volume_ - expected) > 1e-5 * std::max({first, second, 1e-8}) ||
             measure.Unpaired() || measure.BrokenFans() || measure.repeated_ ||

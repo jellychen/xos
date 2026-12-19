@@ -106,14 +106,16 @@ void CheckShells(const Mesh& mesh, Report& report) {
         }
 
         /*
-         * A disjoint shell can only contain another if all three box intervals
-         * enclose it. Integrate winding only for those few candidates.
+         * A compact shell contained in the open interior of another must be
+         * strictly inside all three bounds. Equal extrema occur on coplanar
+         * caps of disjoint islands. A signed fan of a concave cap can cover
+         * an exterior query there and make atan2 choose the wrong branch.
          */
         size_t depth = 0;
         tree.Overlap(bounds, 0, [&](uint32_t j) {
             const auto& other = shells.bounds_[j];
-            if (i == j || glm::any(glm::lessThan(bounds.low_, other.low_)) ||
-                glm::any(glm::greaterThan(bounds.high_, other.high_))) {
+            if (i == j || glm::any(glm::lessThanEqual(bounds.low_, other.low_)) ||
+                glm::any(glm::greaterThanEqual(bounds.high_, other.high_))) {
                 return;
             }
             const auto query = Position(mesh, mesh.ToVertex(mesh.GetHalfedge(component.front())));

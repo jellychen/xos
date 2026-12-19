@@ -70,10 +70,15 @@ struct SubdivisionOptions {
     std::string_view uv_layer_{};
 
     /**
-     * @brief Allow a failed patch to retreat toward linear subdivision. Disable to require
-     * the original stencil positions or reject the entire operation.
+     * @brief Explicitly ask Doctor to find folds and retreat affected stencils.
      */
-    bool prevent_folds_ = true;
+    bool prevent_folds_ = false;
+
+    /**
+     * @brief Explicitly diagnose and reject invalid geometry without changing the stencils.
+     * @details Fold prevention takes priority if both options are enabled.
+     */
+    bool inspect_geometry_ = false;
 };
 
 /**

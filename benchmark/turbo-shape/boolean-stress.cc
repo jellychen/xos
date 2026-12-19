@@ -98,18 +98,18 @@ bool CheckPair(unsigned id) {
           Boolean::A_NOT_B,
           Boolean::B_NOT_A,
           Boolean::XOR}) {
-        const auto k = static_cast<unsigned>(op);
-        CsgPolygon output;
-        Measure    result;
-        unsigned   status = 0;
+        const auto              k = static_cast<unsigned>(op);
+        std::vector<CsgPolygon> parts;
+        Measure                 result;
+        unsigned                status = 0;
         try {
-            if (!Compute(a.get(), b.get(), &output, op)) {
+            if (!Solve(a, b, op, parts)) {
                 status = 32;
             } else {
-                output.LoopAsMeshSoup(&result);
+                result.Accumulate(parts);
                 status = Defects(result);
                 empty += result.faces_ == 0;
-                if (!CheckSurface(output, result)) {
+                if (!CheckParts(parts)) {
                     status |= 64;
                 }
             }

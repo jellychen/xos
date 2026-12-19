@@ -6,6 +6,7 @@
 #include "op.h"
 
 #include "op-sphericize-context.h"
+#include "position-edit.h"
 
 namespace XOS::TS::Surface::DeformationOps {
 
@@ -45,64 +46,32 @@ bool OP::Sphericize(
         return false;
     }
 
-    /*
-     * Capture both the edit and its drag parameters privately. A failed
-     * candidate must not replace the previous slider state or mesh version.
-     */
-    percent                                       = std::clamp(percent, 0.0f, 1.0f);
-    auto                                candidate = mesh_->MakeSnapshot();
+    percent = std::clamp(percent, 0.0f, 1.0f);
     std::vector<OPSphericizeContext::V> changes;
     if (context) {
-        changes.reserve(mesh_->VerticesCount());
+        changes.resize(mesh_->VerticesSize());
     }
-
-    for (auto v : mesh_->Vertices()) {
-        const auto& position = mesh_->GetPosition(v);
-
-        glm::vec3 p = {position[0], position[1], position[2]};
-
-        if (XOS::TS::Math::Equals(p, center)) {
-            continue;
+    const bool applied = mesh_->MapPositions([&](Vertex v, const glm::vec3& p) {
+        if (Math::Equals(p, center)) {
+            return p;
         }
-
-        glm::vec3 intersectPosition;
-        glm::vec3 intersectNormal;
-
+        glm::vec3 target, normal;
         if (!glm::intersectRaySphere(
-                center,
-                glm::normalize(p - center),
-                center,
-                r,
-                intersectPosition,
-                intersectNormal)) {
-            continue;
+                center, glm::normalize(p - center), center, r, target, normal)) {
+            return p;
         }
-
         if (context) {
-            OPSphericizeContext::V change;
-            change.vertex_ = v;
-
-            change.start_ = p;
-
-            change.target_ = intersectPosition;
-
-            changes.emplace_back(change);
+            changes[v.Index()] = {v, p, target};
         }
-
-        if (!XOS::TS::Base::IsZero(percent)) {
-            p = (1 - percent) * p + percent * intersectPosition;
-
-            candidate->SetPosition(v, Point(p.x, p.y, p.z));
-        }
-    }
-
-    if (!mesh_->TryCommitPositions(*candidate)) {
+        return Base::IsZero(percent) ? p : (1 - percent) * p + percent * target;
+    });
+    if (!applied) {
         return false;
     }
     if (context) {
         context->percent_offset_ = percent;
         context->vs_             = std::move(changes);
-        context->version_        = std::move(candidate);
+        context->drag_.Bind(*mesh_, context->vs_);
     }
     return true;
 }

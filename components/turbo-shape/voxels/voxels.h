@@ -118,6 +118,12 @@ public:
     bool SignedFloodFill();
 
     /**
+     * @brief Separates diagonally touching zero-level regions on a private grid.
+     * @return True when samples changed. The extracted surface still needs validation.
+     */
+    [[nodiscard]] bool ResolveAmbiguities();
+
+    /**
      * @brief Retrieves the deep clone of the voxels.
      * @return Deep clone.
      */

@@ -10,6 +10,7 @@
 #include "surface/mesh.h"
 
 #include <array>
+#include <span>
 #include <vector>
 
 namespace XOS::TS::Surface::EdgeOps::Detail {
@@ -49,6 +50,22 @@ bool SliceFace(
     Face                  face,
     const Math3D::Plane&  plane,
     std::vector<Section>& sections);
+
+/**
+ * @brief Collects ordered chords using a preclassified surface.
+ * @param mesh Validated source surface.
+ * @param face Original face to intersect.
+ * @param distances Signed distances for all vertex slots, including deleted slots.
+ * @param points Reusable crossing buffer.
+ * @param sections Interior intervals excluding existing edges.
+ * @return True when the face needs an interior split.
+ */
+[[nodiscard]] bool SliceFace(
+    const Mesh&             mesh,
+    Face                    face,
+    std::span<const double> distances,
+    std::vector<CutPoint>&  points,
+    std::vector<Section>&   sections);
 
 }
 

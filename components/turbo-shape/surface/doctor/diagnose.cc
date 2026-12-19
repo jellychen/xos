@@ -6,8 +6,11 @@
 #include "doctor.h"
 
 #include "geometry.h"
+#include "inspect-index.h"
 #include "sets.h"
 #include "surface/algorithms/contact-query.h"
+#include "base/math/spatial/triangle-contact.h"
+#include "base/parallel/parallel.h"
 
 #include <algorithm>
 #include <limits>
@@ -18,6 +21,85 @@ namespace XOS::TS::Surface::Doctor {
 namespace {
 
 using Surface::Detail::FacePair;
+
+/**
+ * @brief Measures live edges and faces in independent physical slot ranges.
+ * @param mesh Inspected input, possibly with invalid face cycles.
+ * @param report Global topology result and tolerances, updated in slot order after joining.
+ */
+void MeasureElements(const Mesh& mesh, Report& report) {
+    const double squared = report.length_ * report.length_;
+    const auto   scan    = [&](size_t first, size_t end, Report& output) {
+        const auto edgeEnd = std::min(end, mesh.EdgesSize());
+        for (size_t i = first; i < edgeEnd; ++i) {
+            const Edge edge(i);
+            if (mesh.IsDeleted(edge)) {
+                continue;
+            }
+            const auto a = mesh.GetHalfedge(edge, 0), b = mesh.GetHalfedge(edge, 1);
+            if (mesh.IsBoundary(a)) {
+                output.open_halfedges_.push_back(a);
+            }
+            if (mesh.IsBoundary(b)) {
+                output.open_halfedges_.push_back(b);
+            }
+            const auto u = mesh.ToVertex(a), v = mesh.ToVertex(b);
+            if (!report.manifold_ && (!mesh.Available(u) || !mesh.Available(v))) {
+                output.degenerate_edges_.push_back(edge);
+                continue;
+            }
+            const auto delta = Detail::Position(mesh, u) - Detail::Position(mesh, v);
+            if (!(glm::dot(delta, delta) > squared)) {
+                output.degenerate_edges_.push_back(edge);
+            }
+        }
+
+        /*
+         * Only verified face cycles may use the ordinary circulator. The
+         * bounded path keeps malformed or two-sided faces visible in reports.
+         */
+        const auto            faceEnd = std::min(end, mesh.FacesSize());
+        std::vector<Vertex>   ring;
+        std::vector<Halfedge> sides;
+        for (size_t i = first; i < faceEnd; ++i) {
+            const Face face(i);
+            if (mesh.IsDeleted(face)) {
+                continue;
+            }
+            ring.clear();
+            if (report.manifold_) {
+                for (auto side : mesh.Halfedges(face)) {
+                    ring.push_back(mesh.ToVertex(side));
+                }
+            } else if (Surface::Detail::ReadRing(mesh, face, sides)) {
+                for (auto side : sides) {
+                    ring.push_back(mesh.ToVertex(side));
+                }
+            }
+            if (Detail::Degenerate(mesh, ring, report)) {
+                output.degenerate_faces_.push_back(face);
+            }
+        }
+    };
+
+    constexpr size_t kBatch = 4096;
+    const auto       slots  = std::max(mesh.EdgesSize(), mesh.FacesSize());
+    if (slots < 2 * kBatch || Base::Concurrency() < 2) {
+        scan(0, slots, report);
+        return;
+    }
+    std::vector<Report> parts((slots + kBatch - 1) / kBatch);
+    Base::ParallelFor(
+        parts.size(), 1, [&](size_t i) { scan(i * kBatch, (i + 1) * kBatch, parts[i]); });
+    const auto append = [](auto& target, const auto& values) {
+        target.insert(target.end(), values.begin(), values.end());
+    };
+    for (const auto& part : parts) {
+        append(report.open_halfedges_, part.open_halfedges_);
+        append(report.degenerate_edges_, part.degenerate_edges_);
+        append(report.degenerate_faces_, part.degenerate_faces_);
+    }
+}
 
 /**
  * @brief Checks proper crossings of nonadjacent edges when a polygon cannot be triangulated.
@@ -117,17 +199,21 @@ void GroupPairs(
  * @param verified Whether all rings passed a topology inspection.
  * @param groups Destination for connected contact pairs.
  * @param unresolved Destination for excluded faces.
+ * @param index Optional contact hierarchy for this input version.
+ * @param previous Optional index of a verified source, without pending mutations.
  * @return Completion and intersection status.
  */
 IntersectionStatus Collect(
-    const Mesh&                     mesh,
-    bool                            verified,
-    std::vector<IntersectionGroup>& groups,
-    std::vector<Face>&              unresolved) {
+    const Mesh&                          mesh,
+    bool                                 verified,
+    std::vector<IntersectionGroup>&      groups,
+    std::vector<Face>&                   unresolved,
+    Surface::Detail::ContactIndex*       index    = nullptr,
+    const Surface::Detail::ContactIndex* previous = nullptr) {
     groups.clear();
     unresolved.clear();
     std::vector<FacePair> pairs;
-    if (Surface::Detail::ScanContacts(mesh, verified, &pairs, &unresolved)) {
+    if (Surface::Detail::ScanContacts(mesh, verified, &pairs, &unresolved, index, previous)) {
         return IntersectionStatus::CLEAR;
     }
     for (auto face : unresolved) {
@@ -207,6 +293,26 @@ IntersectionStatus FindSelfIntersections(
  * @throws std::invalid_argument If any tolerance is negative or nonfinite.
  */
 Report Inspect(const Mesh& mesh, const Options& options) {
+    return Detail::InspectWithIndex(mesh, options, nullptr);
+}
+
+/**
+ * @brief Audits the input without repeating tessellation for a subsequent read-only query.
+ * @param mesh Immutable surface.
+ * @param options Model-space thresholds.
+ * @param index Optional destination for the validated triangle index.
+ * @param previous Optional source for reusing already checked triangle pairs.
+ * @return Diagnostics for this version only.
+ * @throws std::invalid_argument For negative or nonfinite thresholds.
+ */
+Report Detail::InspectWithIndex(
+    const Mesh&                          mesh,
+    const Options&                       options,
+    Surface::Detail::ContactIndex*       index,
+    const Surface::Detail::ContactIndex* previous) {
+    if (index) {
+        index->source_.reset();
+    }
     for (double value :
          {options.relative_tolerance_,
           options.minimum_length_,
@@ -236,50 +342,86 @@ Report Inspect(const Mesh& mesh, const Options& options) {
     const double squared = report.length_ * report.length_;
     report.area_         = std::max(options.minimum_area_, 0.5 * squared);
 
-    for (auto edge : mesh.Edges()) {
-        const auto a = mesh.GetHalfedge(edge, 0), b = mesh.GetHalfedge(edge, 1);
-        if (mesh.IsBoundary(a)) {
-            report.open_halfedges_.push_back(a);
-        }
-        if (mesh.IsBoundary(b)) {
-            report.open_halfedges_.push_back(b);
-        }
-        const auto u = mesh.ToVertex(a), v = mesh.ToVertex(b);
-        if (!mesh.Available(u) || !mesh.Available(v)) {
-            report.degenerate_edges_.push_back(edge);
-            continue;
-        }
-        const auto delta = Detail::Position(mesh, u) - Detail::Position(mesh, v);
-        if (!(glm::dot(delta, delta) > squared)) {
-            report.degenerate_edges_.push_back(edge);
-        }
-    }
+    MeasureElements(mesh, report);
     report.watertight_ = mesh.FacesCount() && report.manifold_ && report.open_halfedges_.empty();
-
-    /*
-     * Damaged input cannot safely use an ordinary circulator. A malformed
-     * two-sided face must stay visible even if all other rings are valid.
-     */
-    std::vector<Vertex>   ring;
-    std::vector<Halfedge> sides;
-    for (auto face : mesh.Faces()) {
-        ring.clear();
-        if (Surface::Detail::ReadRing(mesh, face, sides)) {
-            for (auto side : sides) {
-                ring.push_back(mesh.ToVertex(side));
-            }
-        }
-        if (Detail::Degenerate(mesh, ring, report)) {
-            report.degenerate_faces_.push_back(face);
-        }
-    }
-    report.complete_ =
-        Collect(mesh, report.manifold_, report.intersections_, report.unresolved_faces_) !=
-        IntersectionStatus::INCOMPLETE;
+    report.complete_   = Collect(
+                           mesh,
+                           report.manifold_,
+                           report.intersections_,
+                           report.unresolved_faces_,
+                           index,
+                           previous) != IntersectionStatus::INCOMPLETE;
     if (report.watertight_ && report.complete_ && report.intersections_.empty()) {
         Detail::CheckShells(mesh, report);
     }
+    if (index && report.IsCleanSurface()) {
+        index->source_         = mesh.MakeSnapshot();
+        index->closed_         = report.IsClean();
+        index->minimum_length_ = report.length_;
+    }
     return report;
+}
+
+/**
+ * @brief Tests changed-to-retained and changed-to-changed triangle pairs only.
+ * @param mesh Version whose links still match the prepared surface.
+ * @param index Hierarchy of the unedited faces, with retired patch entries skipped.
+ * @param faces Sorted unique incident faces of all vertices updated by the caller.
+ * @return True if the patch is fully tessellated and has no invalid contacts.
+ */
+bool Detail::CheckMovedFaces(
+    const Mesh&                          mesh,
+    const Surface::Detail::ContactIndex& index,
+    std::span<const Face>                faces) {
+    using namespace XOS::TS::Detail;
+    std::vector<Surface::Detail::ContactTriangle> triangles;
+    std::vector<Bounds>                           boxes;
+    triangles.reserve(2 * faces.size());
+    boxes.reserve(2 * faces.size());
+    if (!Surface::Detail::ContactPatch(mesh, faces, {}, {}, triangles, boxes)) {
+        return false;
+    }
+    const auto read = [&](Vertex v) { return Position(mesh, v); };
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        bool valid = true;
+        index.tree_.Overlap(boxes[i], 0, [&](size_t other) {
+            const auto& original = index.triangles_[other];
+            if (valid && !std::binary_search(faces.begin(), faces.end(), original.owner_)) {
+                valid = !TriangleContact::InvalidContact(triangles[i], original, read);
+            }
+        });
+        if (!valid) {
+            return false;
+        }
+    }
+
+    /*
+     * A vertex fan typically has fewer triangles than a single BVH leaf.
+     * Avoid constructing a second hierarchy for those small edits.
+     */
+    const auto hit = [&](size_t a, size_t b) {
+        return TriangleContact::InvalidContact(triangles[a], triangles[b], read);
+    };
+    if (triangles.size() <= 24) {
+        for (size_t i = 1; i < triangles.size(); ++i) {
+            for (size_t j = 0; j < i; ++j) {
+                if (boxes[i].Overlaps(boxes[j]) && hit(i, j)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    BoxTree patch;
+    patch.BuildForOverlap(boxes);
+    for (size_t i = 0; i < patch.PairQueryCount(); ++i) {
+        bool valid = true;
+        patch.OverlapPairs(boxes, i, [&](size_t a, size_t b) { valid = valid && !hit(a, b); });
+        if (!valid) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }

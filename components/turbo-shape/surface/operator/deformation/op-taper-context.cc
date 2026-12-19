@@ -5,8 +5,6 @@
 
 #include "op-taper-context.h"
 
-#include "position-edit.h"
-
 namespace XOS::TS::Surface::DeformationOps {
 
 /**
@@ -34,22 +32,17 @@ float OPTaperContext::PercentOffset() const {
  * @param offset Fraction of the precomputed displacement.
  */
 void OPTaperContext::SetPercentOffset(float offset) {
-    if (!std::isfinite(offset) || !version_ || !related_mesh_->SharesStateWith(*version_)) {
+    if (!std::isfinite(offset)) {
         return;
     }
-    offset = std::clamp(offset, 0.0f, 1.0f);
-    if (Base::Equal(percent_offset_, offset)) {
-        return;
-    }
-    const auto candidate =
-        Detail::MapPositions(*related_mesh_, [&](Vertex vertex, const glm::vec3&) {
-            const auto& entry = vs_[vertex.Index()];
-            return entry.start_ + offset * entry.dir_;
+    drag_.Update(
+        *related_mesh_,
+        vs_,
+        std::clamp(offset, 0.0f, 1.0f),
+        percent_offset_,
+        [](const V& entry, float value) {
+            return Base::IsZero(value) ? entry.start_ : entry.start_ + value * entry.dir_;
         });
-    if (candidate && related_mesh_->TryCommitPositions(*candidate)) {
-        version_        = candidate;
-        percent_offset_ = offset;
-    }
 }
 
 }

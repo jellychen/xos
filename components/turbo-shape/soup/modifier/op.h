@@ -109,7 +109,7 @@ public:
 
     /**
      * @brief Applies the contort operation to the current selection.
-     * @param angle Rotation or opening angle in radians.
+     * @param angle Absolute twist angle in degrees.
      * @param dir Direction vector.
      * @param context Edit state retained between preview and application.
      * @return True if the requested operation succeeds.

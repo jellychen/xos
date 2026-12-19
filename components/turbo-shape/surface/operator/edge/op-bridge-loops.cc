@@ -5,8 +5,8 @@
 
 #include "op.h"
 
-#include "surface/algorithms/intersections.h"
 #include "surface/algorithms/normals.h"
+#include "surface/algorithms/subdivision-charts.h"
 #include "surface/scoped-recycler.h"
 #include "surface/topology-exception.h"
 
@@ -21,17 +21,6 @@ namespace XOS::TS::Surface::EdgeOps {
 namespace {
 
 /**
- * @brief Loads a vertex in double precision for local geometry checks.
- * @param mesh Valid source surface.
- * @param vertex Live vertex of the source or working mesh.
- * @return Vertex position without narrowing the configured scalar type.
- */
-glm::dvec3 Position(const Mesh& mesh, Vertex vertex) {
-    const auto& p = mesh.GetPosition(vertex);
-    return {p[0], p[1], p[2]};
-}
-
-/**
  * @brief Follows one simple boundary cycle of an already inspected mesh.
  * @param mesh Source whose boundary representatives are valid.
  * @param start First outgoing boundary halfedge.
@@ -42,27 +31,19 @@ std::vector<Halfedge> CollectLoop(const Mesh& mesh, Halfedge start, bool reverse
     std::vector<Halfedge> result;
     auto                  side = start;
     do {
+        if (!mesh.Available(side) || !mesh.IsBoundary(side) ||
+            !mesh.Available(mesh.OppositeHalfedge(side)) ||
+            mesh.IsBoundary(mesh.OppositeHalfedge(side)) ||
+            !mesh.Available(mesh.NextHalfedge(side)) || !mesh.Available(mesh.PrevHalfedge(side)) ||
+            mesh.PrevHalfedge(mesh.NextHalfedge(side)) != side ||
+            mesh.FromVertex(mesh.NextHalfedge(side)) != mesh.ToVertex(side) ||
+            result.size() >= mesh.HalfedgesCount()) {
+            return {};
+        }
         result.push_back(side);
         side = reverse ? mesh.PrevHalfedge(side) : mesh.NextHalfedge(side);
     } while (side != start);
     return result;
-}
-
-/**
- * @brief Compares rim orientations independently of anchor choice or world translation.
- * @param mesh Valid source surface.
- * @param sides Boundary sides in the direction of correspondence.
- * @return Twice the oriented projected area along each coordinate axis.
- */
-glm::dvec3 AreaVector(const Mesh& mesh, const std::vector<Halfedge>& sides) {
-    const auto origin = Position(mesh, mesh.FromVertex(sides.front()));
-    glm::dvec3 previous(0), area(0);
-    for (auto side : sides) {
-        const auto delta = Position(mesh, mesh.FromVertex(side)) - origin;
-        area += glm::cross(previous, delta);
-        previous = delta;
-    }
-    return area;
 }
 
 /**
@@ -92,61 +73,26 @@ std::vector<Halfedge> MatchLoop(const std::vector<Halfedge>& sides, size_t width
 }
 
 /**
- * @brief Rejects collapsed triangles and quads that fold across a diagonal.
- * @param mesh Working version holding the current pair of rows.
- * @param loop Three or four vertices ordered along the new face.
- * @return True for a finite cell whose corners agree on the local orientation.
- */
-bool ValidCell(const Mesh& mesh, const std::vector<Vertex>& loop) {
-    const auto a = Position(mesh, loop[0]), b = Position(mesh, loop[1]);
-    const auto c      = Position(mesh, loop[2]);
-    const auto normal = glm::cross(b - a, c - a);
-    if (loop.size() == 3) {
-        const double squared = glm::dot(normal, normal);
-        return squared > 0 && std::isfinite(squared);
-    }
-
-    /*
-     * Both diagonals must avoid a collapsed or inverted triangle. This also
-     * excludes a bow tie whose asymmetric lobes leave a nonzero area vector.
-     */
-    const auto d      = Position(mesh, loop[3]);
-    const auto first  = glm::dot(normal, glm::cross(c - a, d - a));
-    const auto second = glm::dot(glm::cross(c - b, d - b), glm::cross(d - b, a - b));
-    return first > 0 && second > 0 && std::isfinite(first) && std::isfinite(second);
-}
-
-/**
  * @brief Caches optional attribute columns on one unpublished version for the entire strip.
  */
 struct BridgeAttributes {
     /**
      * @brief Vertex parameterization, model UV coordinates, color, mask and rest positions.
      */
-    VertexProperty<TexCoord>  texture_;
-    VertexProperty<glm::vec2> uv_;
+    Detail::SubdivisionCharts charts_;
     VertexProperty<glm::vec3> color_;
     VertexProperty<float>     mask_;
     VertexProperty<Point>     base_;
-
-    /**
-     * @brief Per-corner coordinates from the original faces on either side of a seam.
-     */
-    HalfedgeProperty<TexCoord>  corner_texture_;
-    HalfedgeProperty<glm::vec2> corner_uv_;
 
     /**
      * @brief Borrows existing columns without attaching new ones to the input mesh.
      * @param mesh Candidate owning the columns until publication.
      */
     explicit BridgeAttributes(Mesh& mesh)
-        : texture_(mesh.GetVertexProperty<TexCoord>("v:tex")),
-          uv_(mesh.GetVertexProperty<glm::vec2>("v:topo:uv")),
+        : charts_(mesh),
           color_(mesh.GetVertexProperty<glm::vec3>("v:topo:color")),
           mask_(mesh.GetVertexProperty<float>("v:sculpt:mask")),
-          base_(mesh.GetVertexProperty<Point>("v:sculpt:base")),
-          corner_texture_(mesh.GetHalfedgeProperty<TexCoord>("h:tex")),
-          corner_uv_(mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv")) {
+          base_(mesh.GetVertexProperty<Point>("v:sculpt:base")) {
     }
 
     /**
@@ -167,12 +113,7 @@ struct BridgeAttributes {
         const Vertex sample = mesh.AddVertex(position);
         const float  weight = static_cast<float>(t);
         mesh.CopyVertexCustomProperties(t <= 0.5 ? a : b, sample);
-        if (texture_) {
-            texture_.Set(sample, Mix(texture_[a], texture_[b], weight));
-        }
-        if (uv_) {
-            uv_.Set(sample, glm::mix(uv_[a], uv_[b], weight));
-        }
+        charts_.Interpolate(a, b, sample, weight);
         if (color_) {
             color_.Set(sample, glm::mix(color_[a], color_[b], weight));
         }
@@ -195,12 +136,7 @@ struct BridgeAttributes {
      */
     void SetCorner(Mesh& mesh, Halfedge side, Halfedge a, Halfedge b, float weight) {
         mesh.CopyHalfedgeCustomProperties(weight <= 0.5f ? a : b, side);
-        if (corner_texture_) {
-            corner_texture_.Set(side, Mix(corner_texture_[a], corner_texture_[b], weight));
-        }
-        if (corner_uv_) {
-            corner_uv_.Set(side, glm::mix(corner_uv_[a], corner_uv_[b], weight));
-        }
+        charts_.Interpolate(a, b, side, weight);
     }
 };
 
@@ -211,7 +147,7 @@ struct BridgeAttributes {
  * @param upper Oppositely walked second boundary with the starting offset applied.
  * @param segments Number of strips including the last strip touching the second rim.
  * @param created Optional private accumulator for the newly added face handles.
- * @return False when a cell folds, or a column reuses an existing connection.
+ * @return False for invalid attribute channels or a column reusing an existing connection.
  * @throws TopologyException If the halfedge builder cannot link a patch.
  */
 bool BuildStrip(
@@ -220,13 +156,16 @@ bool BuildStrip(
     const std::vector<Halfedge>& upper,
     size_t                       segments,
     std::vector<Face>*           created) {
-    const size_t        width = lower.size();
-    BridgeAttributes    attributes(mesh);
+    const size_t     width = lower.size();
+    BridgeAttributes attributes(mesh);
+    if (!attributes.charts_.Valid(mesh)) {
+        return false;
+    }
     std::vector<Vertex> previous(width), current(width), loop;
     loop.reserve(4);
     for (size_t i = 0; i < width; ++i) {
         const auto a = mesh.FromVertex(lower[i]), b = mesh.FromVertex(upper[i]);
-        if (mesh.FindHalfedge(a, b).IsValid() || Position(mesh, a) == Position(mesh, b)) {
+        if (mesh.FindHalfedge(a, b).IsValid() || a == b) {
             return false;
         }
         previous[i] = a;
@@ -255,9 +194,6 @@ bool BuildStrip(
             loop.push_back(current[j]);
             if (current[i] != current[j]) {
                 loop.push_back(current[i]);
-            }
-            if (!ValidCell(mesh, loop)) {
-                return false;
             }
 
             /*
@@ -308,7 +244,7 @@ bool OP::BridgeLoops(
     const BridgeOptions& options,
     std::vector<Face>*   created) {
     if (!mesh_->Available(first) || !mesh_->Available(second) || !mesh_->IsBoundary(first) ||
-        !mesh_->IsBoundary(second) || first == second || !mesh_->IsManifoldSurface()) {
+        !mesh_->IsBoundary(second) || first == second) {
         return false;
     }
     const auto lower = CollectLoop(*mesh_, first, false);
@@ -316,7 +252,7 @@ bool OP::BridgeLoops(
         return false;
     }
     auto upper = CollectLoop(*mesh_, second, true);
-    if (!(glm::dot(AreaVector(*mesh_, lower), AreaVector(*mesh_, upper)) > 0)) {
+    if (lower.size() < 3 || upper.size() < 3) {
         return false;
     }
 
@@ -370,9 +306,19 @@ bool OP::BridgeLoops(
      * boundary edge. Only traverse normal fans after checking connectivity.
      */
     if (candidate->VerticesSize() != vertices || candidate->EdgesSize() != edges ||
-        candidate->FacesSize() != faces ||
-        !IsManifoldWithoutIntersections(*candidate, options.require_closed_)) {
+        candidate->FacesSize() != faces) {
         return false;
+    }
+    /*
+     * A bridge consumes both complete rims. Only an explicit request for
+     * closure of all components needs to account for other boundary loops.
+     */
+    if (options.require_closed_) {
+        for (auto v : candidate->Vertices()) {
+            if (candidate->IsBoundary(v)) {
+                return false;
+            }
+        }
     }
     if (candidate->GetVertexProperty<Normal>("v:normal")) {
         VertexNormals(*candidate);

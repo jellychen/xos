@@ -9,7 +9,9 @@
 #include "native-arguments.h"
 
 #include <functional>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -28,7 +30,8 @@ namespace Detail {
  */
 template <class T>
 concept PropertyValue =
-    std::same_as<std::remove_cvref_t<T>, Object> || StructuredValue<std::remove_cvref_t<T>> ||
+    std::same_as<std::remove_cvref_t<T>, Object> ||
+    std::same_as<std::remove_cvref_t<T>, ArrayBuffer> || StructuredValue<std::remove_cvref_t<T>> ||
     std::constructible_from<Value, const std::remove_reference_t<T>&>;
 
 /**
@@ -56,7 +59,7 @@ concept NativeCallable = requires(F&& function) { std::function(std::forward<F>(
 /**
  * @brief Native callback result before it is converted in the entered JavaScript isolate.
  */
-using NativeResult = std::variant<Value, std::shared_ptr<ObjectHandle>, NativeObject>;
+using NativeResult = std::variant<Value, std::shared_ptr<ObjectHandle>, NativeObject, ArrayBuffer>;
 
 /**
  * @brief Invokes an exposed function with arguments borrowed for the call.
@@ -69,7 +72,7 @@ using NativeFunction = std::function<NativeResult(const NativeArguments&)>;
 using NativeConstructor = std::function<NativeObject(const NativeArguments&)>;
 
 /**
- * @brief Names a method that receives the native instance of its registered class.
+ * @brief Describes a method or a pair of accessors installed once during registration.
  */
 struct NativeMethod {
     /**
@@ -80,7 +83,17 @@ struct NativeMethod {
     /**
      * @brief Invoker with a native receiver borrowed for the call.
      */
-    std::function<NativeResult(void*, const NativeArguments&)> invoke_;
+    using Invoker = std::function<NativeResult(void*, const NativeArguments&)>;
+
+    /**
+     * @brief Method body or property getter.
+     */
+    Invoker invoke_;
+
+    /**
+     * @brief Absent for methods, empty for read-only fields, otherwise a property setter.
+     */
+    std::optional<Invoker> setter_;
 };
 
 /**
@@ -101,6 +114,8 @@ auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
         requires(const Value& value) { ValueConverter<Argument>::FromValue(value); };
     if constexpr (std::same_as<Argument, Object>) {
         return Argument(arguments.ReadHandle(index));
+    } else if constexpr (std::same_as<Argument, ArrayBuffer>) {
+        return arguments.ReadBuffer(index);
     } else if constexpr (NativeInstanceResult<Argument>) {
         using Native = typename Argument::element_type;
         return std::static_pointer_cast<Native>(
@@ -130,12 +145,33 @@ auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
         throw std::invalid_argument("native argument has an incompatible type");
     } else if constexpr (std::same_as<Argument, Value> && !hasCustomConverter) {
         return arguments.ReadValue(index);
-    } else {
-        if constexpr (std::same_as<Argument, std::int32_t> && !hasCustomConverter) {
+    } else if constexpr (std::is_arithmetic_v<Argument> && !hasCustomConverter) {
+        if constexpr (std::same_as<Argument, std::int32_t>) {
             if (const auto number = arguments.ReadInt32(index)) {
                 return *number;
             }
+        } else if constexpr (std::same_as<Argument, bool>) {
+            if (const auto flag = arguments.ReadBool(index)) {
+                return *flag;
+            }
+        } else if constexpr (std::same_as<Argument, double> || std::same_as<Argument, float>) {
+            if (const auto number = arguments.ReadDouble(index)) {
+                if constexpr (std::same_as<Argument, double>) {
+                    return *number;
+                } else if (
+                    *number >= std::numeric_limits<float>::lowest() &&
+                    *number <= std::numeric_limits<float>::max()) {
+                    return static_cast<float>(*number);
+                }
+            }
         }
+
+        /*
+         * Preserve range checks, BigInt support and conversion errors. Scalar results own
+         * their storage, so the temporary value can be released immediately.
+         */
+        return FromValue<Argument>(arguments.ReadValue(index));
+    } else {
         return FromValue<Argument>(arguments.BorrowValue(index, SelectFields<Argument>()));
     }
 }
@@ -150,6 +186,8 @@ template <class Transfer = NativeValue, class T>
 Transfer MakeNativeValue(T&& value) {
     if constexpr (std::same_as<std::remove_cvref_t<T>, Object>) {
         return std::forward<T>(value).handle_;
+    } else if constexpr (std::same_as<std::remove_cvref_t<T>, ArrayBuffer>) {
+        return std::forward<T>(value);
     } else if constexpr (NativePointer<T>) {
         return OwnNativeObject(std::forward<T>(value));
     } else {
@@ -158,14 +196,19 @@ Transfer MakeNativeValue(T&& value) {
 }
 
 /**
- * @brief Prepare a binding whose data is used during the current call only.
- * @param value Native data or object handle that remains valid until publication returns.
- * @return A byte view for binary data, or an owned value or object handle.
+ * @brief Prepare a value consumed synchronously by a binding, assignment or call.
+ * @param value Native data or object handle that stays valid until the operation returns.
+ * @return A borrowed text or byte view, or an owned value or object handle.
  */
 template <class T>
 NativeValue MakeBindingValue(T&& value) {
-    if constexpr (DirectBuffer<std::remove_cvref_t<T>>) {
+    using Data = std::remove_cvref_t<T>;
+    if constexpr (DirectBuffer<Data>) {
         return std::as_bytes(std::span(value));
+    } else if constexpr (
+        (std::same_as<Data, std::string> || std::same_as<Data, std::string_view>) &&
+        !requires(const Data& text) { ValueConverter<Data>::ToValue(text); }) {
+        return std::string_view(value);
     } else {
         return MakeNativeValue(std::forward<T>(value));
     }
@@ -177,12 +220,15 @@ NativeValue MakeBindingValue(T&& value) {
  * @param read Callable that executes the script with a flag controlling result conversion.
  * @param retain Callable that executes the script and retains its result by identity.
  * @param unwrap Callable that reads native ownership from the result for a given type.
+ * @param pin Callable pinning ArrayBuffer storage before leaving the engine scope.
  * @return Result in the requested representation.
  */
-template <class R, class Read, class Retain, class Unwrap>
-R ReadScriptResult(Read read, Retain retain, Unwrap unwrap) {
+template <class R, class Read, class Retain, class Unwrap, class Pin>
+R ReadScriptResult(Read read, Retain retain, Unwrap unwrap, Pin pin) {
     if constexpr (std::same_as<R, Object>) {
         return retain();
+    } else if constexpr (std::same_as<R, ArrayBuffer>) {
+        return pin();
     } else if constexpr (NativeInstanceResult<R>) {
         using T = typename R::element_type;
         return std::static_pointer_cast<T>(unwrap(&kNativeType<T>));
@@ -235,12 +281,7 @@ NativeResult InvokeResult(F&& invoke) {
     } else if constexpr (requires { OwnNativeObject(std::declval<R>()); }) {
         return OwnNativeObject(std::forward<F>(invoke)());
     } else if constexpr (std::is_class_v<Result> && !std::is_reference_v<R>) {
-        /**
-         * @brief Allocate the result and its ownership record together and construct it in place.
-         */
-        auto  storage = std::make_shared<NativeValueStorage<Result>>(std::forward<F>(invoke));
-        auto* object  = std::addressof(storage->value_);
-        return OwnNewNativeObject(std::shared_ptr<Result>(std::move(storage), object));
+        return OwnNativeValue<Result>(std::forward<F>(invoke));
     } else {
         return MakeNativeValue<NativeResult>(std::forward<F>(invoke)());
     }

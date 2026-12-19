@@ -3,22 +3,30 @@
  * @brief Verifies bevel winding, closed fans, version isolation and original patch geometry.
  */
 
+#include "doctor-fixtures.h"
 #include "surface-state.h"
 #include "surface-topology.h"
 
+#include <surface/doctor/doctor.h>
 #include <surface/embedded/shapes.h>
 #include <surface/operator/chamfer/e/isolate.h>
 #include <surface/operator/chamfer/e/op.h>
+#include <surface/operator/chamfer/e/mesh-geometry.h>
+#include <surface/operator/chamfer/e/topology-snapshot.h>
 #include <surface/operator/chamfer/round-shapes/include-all.h>
 #include <surface/operator/chamfer/v/op.h>
+#include <surface/operator/chamfer/v/non-manifold.h>
 #include <surface/operator/chamfer/v/op-bevel-context.h>
+#include <surface/operator/edge/op.h>
 #include <surface/operator/vertex/op.h>
 #include <surface/operator/vertex/op-chamfer-context.h>
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 using namespace XOS::TS::Surface;
@@ -31,6 +39,7 @@ using namespace XOS::TS::Test;
  */
 double MeasureSolid(const Mesh& mesh) {
     CheckTopology(mesh, 0, 2);
+    RequireSurface(Doctor::Inspect(mesh).IsClean(), "Bevel geometry or shell orientation failed");
     glm::dvec3 interior(0);
     for (const auto vertex : mesh.Vertices()) {
         const auto& p = mesh.GetPosition(vertex);
@@ -81,6 +90,167 @@ uint64_t VerifyPatch(
     RequireSurface(
         SurfaceState(*result) == changed && SurfaceState(*source) == saved, "Bevel redo failed");
     return SurfaceDigest(changed);
+}
+
+/**
+ * @brief Exercises all nonempty subsets of each four- and five-edge fan.
+ * @param exhaustive Include all vertices and wider profiles.
+ * @return Number of verified patches beyond the original cube catalog.
+ */
+size_t CheckJunctions(bool exhaustive) {
+    size_t count = 0;
+    for (auto root : {Shapes::Octahedron(), Shapes::Icosahedron()}) {
+        LabelSurface(*root, 139);
+        const auto saved  = SurfaceState(*root);
+        const auto volume = MeasureSolid(*root);
+        for (auto v : root->Vertices()) {
+            std::vector<Edge> incident;
+            for (auto edge : root->Edges(v)) {
+                incident.push_back(edge);
+            }
+            RequireSurface(incident.size() == 4 || incident.size() == 5, "Wrong fan valence");
+            for (unsigned mask = 1; mask < (1u << incident.size()); ++mask) {
+                std::vector<Edge> selected;
+                for (size_t i = 0; i < incident.size(); ++i) {
+                    if (mask & (1u << i)) {
+                        selected.push_back(incident[i]);
+                    }
+                }
+                for (unsigned segments : {1u, 2u, 4u}) {
+                    Chamfer::E::BevelOptions options;
+                    options.width_          = exhaustive ? .15f : .032f;
+                    options.segments_count_ = segments;
+                    auto patch = Chamfer::E::BevelEdges(root.get(), selected, &options);
+                    VerifyPatch(root, saved, patch, volume);
+                    ++count;
+                }
+            }
+            if (!exhaustive) {
+                break;
+            }
+        }
+    }
+    return count;
+}
+
+/**
+ * @brief Measures one stopped profile family without treating an auxiliary diagonal as a rail.
+ * @param source Original split box identifying the two selectable edge halves.
+ * @param mesh Box with an optional coplanar diagonal on either side.
+ * @param handle Shared midpoint of the selectable halves.
+ * @param tip Opposite endpoint of the optional diagonal.
+ * @param exhaustive Include profiles up to 128 segments.
+ * @return Number of solid, volume-correct and reversible edits.
+ */
+size_t CheckProfilePair(
+    const Mesh&                  source,
+    const std::shared_ptr<Mesh>& mesh,
+    Vertex                       handle,
+    Vertex                       tip,
+    bool                         exhaustive) {
+    size_t       count    = 0;
+    const auto   saved    = SurfaceState(*mesh);
+    const auto   midpoint = mesh->GetPosition(handle);
+    const double volume   = Solids::Volume(*mesh);
+    for (auto edge : source.Edges(handle)) {
+        const auto length = glm::distance(
+            ToGLM(mesh->GetPosition(mesh->GetVertex(edge, 0))),
+            ToGLM(mesh->GetPosition(mesh->GetVertex(edge, 1))));
+        for (float width : {.032f, .15f, .9f}) {
+            for (unsigned segments : {1u, 2u, 3u, 4u, 8u, 16u, 32u, 64u, 128u}) {
+                if (!exhaustive && segments > 8) {
+                    break;
+                }
+                Chamfer::E::BevelOptions options;
+                options.width_          = width;
+                options.segments_count_ = segments;
+                auto result             = Chamfer::E::BevelEdges(mesh.get(), {&edge, 1}, &options);
+                RequireSurface(
+                    result && Doctor::Inspect(*result).IsClean(),
+                    "Stopped profile was lost or intersected");
+                CheckTopology(*result, 0, 2);
+
+                /*
+                 * The sampled quadratic has legs w(1-t)^2 and wt^2.
+                 * Its shoelace area is w^2 (1/6 + 1/(3 n^2)).
+                 */
+                const double area =
+                    double(width) * width * (1. / 6 + 1. / (3 * segments * segments));
+                RequireSurface(
+                    result->FacesCount() == mesh->FacesCount() + 1 + segments &&
+                        std::abs(Solids::Volume(*result) - volume + length * area) < 2.e-6,
+                    "Stopped profile removed the wrong amount of material");
+                unsigned retained = 0;
+                for (auto v : result->Vertices()) {
+                    retained += result->GetPosition(v) == midpoint;
+                }
+                if (tip.IsValid()) {
+                    const auto neighbor = mesh->GetVertex(edge, 0) == handle
+                                              ? mesh->GetVertex(edge, 1)
+                                              : mesh->GetVertex(edge, 0);
+                    const bool preserve = glm::dot(
+                                              ToGLM(mesh->GetPosition(neighbor) - midpoint),
+                                              ToGLM(mesh->GetPosition(tip) - midpoint)) < 0.f;
+                    bool originalDiagonal = false;
+                    for (auto v : result->Vertices()) {
+                        if (result->GetPosition(v) == midpoint) {
+                            originalDiagonal = result->FindEdge(v, tip).IsValid();
+                        }
+                    }
+                    RequireSurface(
+                        originalDiagonal == preserve, "Wrong end of the coplanar diagonal moved");
+                }
+                const auto changed = SurfaceState(*result);
+                auto       version = result->MakeSnapshot();
+                *result            = *mesh;
+                RequireSurface(
+                    retained == 1 && changed != saved && SurfaceState(*result) == saved,
+                    "Unselected continuation or undo changed");
+                *result = *version;
+                RequireSurface(
+                    SurfaceState(*result) == changed && SurfaceState(*mesh) == saved,
+                    "Stopped profile corrupted its parent or redo state");
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+/**
+ * @brief Repeats the same cuts with every diagonal between the midpoint and either opposite wall.
+ * @param exhaustive Include all twelve edges and high-resolution fillets.
+ * @return Number of checked half-edge profiles with and without a diagonal.
+ */
+size_t CheckStoppedProfiles(bool exhaustive) {
+    size_t count = 0;
+    for (unsigned i = 0; i < (exhaustive ? 12u : 1u); ++i) {
+        auto       mesh   = Shapes::Hexahedron();
+        const auto handle = EdgeOps::OP(mesh).CenterSplit(Edge(i));
+        RequireSurface(handle.IsValid(), "Could not create a straight continuation");
+        LabelSurface(*mesh, 91 + i);
+        count += CheckProfilePair(*mesh, mesh, handle, Vertex{}, exhaustive);
+
+        /*
+         * Subdividing an adjacent planar face must not change the amount of
+         * material removed. Test both directions, including a diagonal
+         * whose original endpoint falls inside the material being cut.
+         */
+        for (auto face : mesh->Faces(handle)) {
+            for (auto tip : mesh->Vertices(face)) {
+                if (tip == handle || mesh->FindEdge(handle, tip).IsValid()) {
+                    continue;
+                }
+                auto branch = mesh->MakeSnapshot();
+                RequireSurface(
+                    VertexOps::OP(branch).Connect(handle, tip).IsValid() &&
+                        Doctor::Inspect(*branch).IsClean(),
+                    "Invalid profile partition");
+                count += CheckProfilePair(*mesh, branch, handle, tip, exhaustive);
+            }
+        }
+    }
+    return count;
 }
 
 /**
@@ -158,7 +328,10 @@ size_t CheckVertices(bool exhaustive) {
         }
         RequireSurface(edit.Bevel(0.03125f), "Vertex bevel rejected");
         CheckTopology(*mesh, 0, 2);
-        RequireSurface(edit.GetContext()->SetOffset(0.0625f), "Interactive bevel update rejected");
+        RequireSurface(Doctor::Inspect(*mesh).IsClean(), "Initial bevel is not a clean solid");
+        RequireSurface(
+            edit.GetContext()->SetOffset(0.0625f) && edit.GetContext()->Offset() == .0625f,
+            "Interactive bevel update rejected");
         const auto digest = VerifyPatch(root, saved, mesh, volume);
         if (exhaustive) {
             std::printf("vertex,%u,1,%016llx\n", mask, static_cast<unsigned long long>(digest));
@@ -172,6 +345,7 @@ size_t CheckVertices(bool exhaustive) {
         RequireSurface(
             VertexOps::OP(mesh).Chamfer(Vertex(i), context, 0.1f), "Vertex chamfer rejected");
         context->SetPercentOffset(0.15f);
+        RequireSurface(context->PercentOffset() == .15f, "Chamfer parameter mismatch");
         const auto digest = VerifyPatch(root, saved, mesh, volume);
         if (exhaustive) {
             std::printf("percent,%u,1,%016llx\n", i, static_cast<unsigned long long>(digest));
@@ -202,12 +376,19 @@ size_t CheckRoundedShapes(bool exhaustive) {
 
     size_t count = 0;
     for (size_t i = 0; i < shapes.size(); ++i) {
-        auto&      shape = shapes[i];
-        const auto root  = shape->GetMesh();
+        auto&                shape = shapes[i];
+        constexpr std::array tags{"box", "pyramid", "dodecahedron", "icosahedron", "cylinder"};
+        RequireSurface(
+            std::string(shape->GetTag()) == tags[std::min(i, tags.size() - 1)],
+            "Rounded shape identity changed");
+        auto root = shape->GetMesh();
         LabelSurface(*root, 78 + i);
         const auto saved  = SurfaceState(*root);
         const auto volume = MeasureSolid(*root);
-        RequireSurface(!shape->FilletRoundCorner(2), "Fillet without a bevel succeeded");
+        RequireSurface(
+            !Chamfer::V::NonManifold::Exec(root) && !shape->Bevel(0) &&
+                !shape->FilletRoundCorner(2) && SurfaceState(*root) == saved,
+            "Unexpected edit of an unselected solid");
         for (const auto width : {0.025f, 0.075f}) {
             RequireSurface(shape->Bevel(width), "Rounded solid bevel failed");
             const auto bevel = shape->GetMesh();
@@ -250,6 +431,44 @@ size_t CheckRoundedShapes(bool exhaustive) {
 }
 
 /**
+ * @brief Audits the corner winding and the inward normal of both faces incident on a cube edge.
+ */
+void CheckPatchInputs() {
+    namespace EdgeBevel   = Chamfer::E;
+    const auto       mesh = Shapes::Hexahedron();
+    const std::array edges{Edge(0), Edge(0), Edge()};
+    const auto       loops = EdgeBevel::CaptureAffectedFaceLoops(mesh.get(), edges);
+    RequireSurface(loops.size() == 2 && loops[0].face_ != loops[1].face_, "Wrong affected faces");
+    const auto a   = mesh->GetVertex(Edge(0), 0);
+    const auto b   = mesh->GetVertex(Edge(0), 1);
+    const auto mid = (ToGLM(mesh->GetPosition(a)) + ToGLM(mesh->GetPosition(b))) * .5f;
+    for (const auto& loop : loops) {
+        size_t index = 0;
+        RequireSurface(loop.vertices_.size() == 4, "Affected face lost a corner");
+        for (auto v : mesh->Vertices(loop.face_)) {
+            RequireSurface(loop.vertices_.at(index++) == v, "Captured winding changed");
+        }
+        const auto normal    = EdgeBevel::FaceNormal(mesh.get(), &loop.face_);
+        const auto center    = EdgeBevel::FaceCentroid(mesh.get(), &loop.face_);
+        const auto direction = EdgeBevel::FaceInwardDirection(mesh.get(), &loop.face_, &a, &b);
+        RequireSurface(
+            glm::dot(normal, center) > .5f && glm::dot(direction, center - mid) > .5f &&
+                std::abs(glm::dot(direction, normal)) < 1e-6f &&
+                direction == EdgeBevel::FaceInwardDirection(mesh.get(), &loop.face_, &b, &a),
+            "Bevel frame does not point into its face");
+    }
+    const Vertex missing;
+    RequireSurface(
+        EdgeBevel::CaptureFaceLoop(mesh.get(), nullptr).vertices_.empty() &&
+            EdgeBevel::CaptureAffectedFaceLoops(mesh.get(), {}).empty() &&
+            EdgeBevel::FaceNormal(mesh.get(), nullptr) == glm::vec3(0) &&
+            EdgeBevel::FaceCentroid(nullptr, nullptr) == glm::vec3(0) &&
+            EdgeBevel::FaceInwardDirection(mesh.get(), &loops[0].face_, &a, &missing) ==
+                glm::vec3(0),
+        "Invalid patch accepted");
+}
+
+/**
  * @brief Ensures rejected bevel previews never destroy an earlier successful edit.
  */
 void CheckRejectedPreviews() {
@@ -262,6 +481,10 @@ void CheckRejectedPreviews() {
     RequireSurface(
         preview.Bevel(0.05f) && preview.FilletRoundCorner(4), "Could not create preview");
     const auto accepted = preview.GetMesh();
+    RequireSurface(
+        accepted == preview.GetBevelAndFilletRoundCorner() && accepted != preview.GetBevel() &&
+            Doctor::Inspect(*preview.GetBevel()).IsClean(),
+        "Flat preview lost after rounding");
     const auto previous = SurfaceState(*accepted);
     RequireSurface(
         !preview.Bevel(std::numeric_limits<float>::quiet_NaN()) &&
@@ -314,6 +537,10 @@ size_t CheckProfiles(bool exhaustive) {
         RequireSurface(!build(), "Invalid bevel width accepted");
     }
     options.width_ = 0.0625f;
+    const std::array mixed{Edge(0), Edge{}};
+    RequireSurface(
+        !Chamfer::E::BevelEdges(root.get(), mixed, &options) && SurfaceState(*root) == saved,
+        "Partial stale selection committed");
     for (const auto segments : {0u, 129u}) {
         options.segments_count_ = segments;
         RequireSurface(!build(), "Invalid segment count accepted");
@@ -369,9 +596,14 @@ size_t CheckProfiles(bool exhaustive) {
  * @return Nonzero on the first bad patch or broken snapshot.
  */
 int main(int argc, char** argv) {
+    CheckPatchInputs();
     try {
         const bool exhaustive = argc > 1 && std::string_view(argv[1]) == "full";
         CheckRejectedPreviews();
+        const auto junctions = CheckJunctions(exhaustive);
+        const auto stopped   = CheckStoppedProfiles(exhaustive);
+        std::fprintf(
+            stderr, "Verified %zu junctions and %zu stopped profiles\n", junctions, stopped);
         const auto rounded  = CheckRoundedShapes(exhaustive);
         const auto profiles = CheckProfiles(exhaustive);
         const auto edges    = CheckCube(exhaustive) + rounded + profiles;

@@ -37,7 +37,7 @@ public:
 
     /**
      * @brief Read a JavaScript property into a specified C++ type.
-     * @tparam T Data type, Object, or a shared pointer to a registered class.
+     * @tparam T Data type, Object, ArrayBuffer or a shared pointer to a registered class.
      * @param name Property name.
      * @return Converted result.
      */
@@ -45,6 +45,8 @@ public:
     [[nodiscard]] T Get(std::string_view name) const {
         if constexpr (std::same_as<T, Object>) {
             return GetPropertyObject(name);
+        } else if constexpr (std::same_as<T, ArrayBuffer>) {
+            return GetBuffer(name);
         } else if constexpr (Detail::NativeInstanceResult<T>) {
             using Native = typename T::element_type;
             return std::static_pointer_cast<Native>(ReadNative(name, &Detail::kNativeType<Native>));
@@ -54,13 +56,23 @@ public:
     }
 
     /**
+     * @brief Pin the bytes of a writable fixed-length ArrayBuffer without copying them.
+     * @param name Property name, or omit it to use this object itself.
+     * @return Shared memory that remains valid after collection or context shutdown.
+     * @throws std::runtime_error If the buffer is detached, resizable or unsupported.
+     */
+    [[nodiscard]] ArrayBuffer GetBuffer(std::optional<std::string_view> name = std::nullopt) const;
+
+    /**
      * @brief Read this object's data or the shared native instance it wraps.
-     * @tparam T Data type or a shared pointer to a registered class.
+     * @tparam T Data type, ArrayBuffer or a shared pointer to a registered class.
      * @return Copied data or shared ownership of the original native instance.
      */
     template <class T = Value>
     [[nodiscard]] T GetValue() const {
-        if constexpr (Detail::NativeInstanceResult<T>) {
+        if constexpr (std::same_as<T, ArrayBuffer>) {
+            return GetBuffer();
+        } else if constexpr (Detail::NativeInstanceResult<T>) {
             using Native = typename T::element_type;
             return std::static_pointer_cast<Native>(
                 ReadNative(std::nullopt, &Detail::kNativeType<Native>));
@@ -103,7 +115,7 @@ public:
     template <class... Args>
     [[nodiscard]] Object New(const Args&... arguments) const {
         const std::array<Detail::NativeValue, sizeof...(Args)> values{
-            Detail::MakeNativeValue(arguments)...};
+            Detail::MakeBindingValue(arguments)...};
         return InvokeObject(std::nullopt, values, true);
     }
 
@@ -150,13 +162,11 @@ public:
     /**
      * @brief Add a read-only own property containing transferable C++ data.
      * @param name Nonempty unused property name.
-     * @param value C++ data copied into the JavaScript heap.
+     * @param value C++ data, shared buffer or retained object for the new property.
      * @return This object for chaining.
      */
     template <class T>
-        requires(
-            !Detail::NativeCallable<T> && (std::same_as<T, Object> || Detail::StructuredValue<T> ||
-                                           std::constructible_from<Value, const T&>))
+        requires(!Detail::NativeCallable<T> && Detail::PropertyValue<T>)
     Object& Bind(std::string_view name, const T& value) {
         return BindValue(name, Detail::MakeBindingValue(value));
     }
@@ -249,13 +259,14 @@ private:
          * @brief Call arguments owned until the synchronous invocation returns.
          */
         const std::array<Detail::NativeValue, sizeof...(Args)> values{
-            Detail::MakeNativeValue(arguments)...};
+            Detail::MakeBindingValue(arguments)...};
         return Detail::ReadScriptResult<R>(
             [&](bool copyResult) {
                 return InvokeValue(method, values, copyResult, Detail::SelectFields<R>());
             },
             [&] { return InvokeObject(method, values); },
-            [&](const void* nativeType) { return InvokeNative(method, values, nativeType); });
+            [&](const void* nativeType) { return InvokeNative(method, values, nativeType); },
+            [&] { return InvokeBuffer(method, values); });
     }
 
     /**
@@ -308,6 +319,16 @@ private:
         std::span<const Detail::NativeValue> arguments,
         bool                                 copyResult,
         Detail::FieldSelection               fields) const;
+
+    /**
+     * @brief Invoke a function and acquire its buffer without a temporary persistent handle.
+     * @param method Optional method name on this receiver.
+     * @param arguments Prepared arguments for the synchronous call.
+     * @return Original fixed ArrayBuffer storage.
+     */
+    [[nodiscard]] ArrayBuffer InvokeBuffer(
+        std::optional<std::string_view>      method,
+        std::span<const Detail::NativeValue> arguments) const;
 
     /**
      * @brief Execute a JavaScript call and retain the result by identity.

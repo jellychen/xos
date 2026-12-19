@@ -29,13 +29,13 @@ int main(int argc, char** argv) {
           Boolean::A_NOT_B,
           Boolean::B_NOT_A,
           Boolean::XOR}) {
-        CsgPolygon result;
-        if (!Compute(a.get(), b.get(), &result, op)) {
+        std::vector<CsgPolygon> parts;
+        if (!ComputeParts(*a, *b, parts, op)) {
             return 1;
         }
         const auto start = std::chrono::steady_clock::now();
         for (int i = 0; i < repetitions; ++i) {
-            if (!Compute(a.get(), b.get(), &result, op)) {
+            if (!ComputeParts(*a, *b, parts, op)) {
                 return 2;
             }
         }
@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
             std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
                 .count();
         Measure measure;
-        result.LoopAsMeshSoup(&measure);
+        measure.Accumulate(parts);
         std::printf(
             "%d %d %.3f %.9f %zu %zu\n",
             size,

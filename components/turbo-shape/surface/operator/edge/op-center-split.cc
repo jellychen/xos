@@ -1,6 +1,6 @@
 /**
  * @file op-center-split.cc
- * @brief Splits edges at distinct representable midpoints without overflowing coordinates.
+ * @brief Splits edges at midpoints without overflowing coordinates.
  */
 
 #include "op.h"
@@ -25,11 +25,12 @@ bool OP::CenterSplit() {
             return false;
         }
     }
-    return mesh_->TryCommit(*candidate);
+    mesh_->SwapState(*candidate);
+    return true;
 }
 
 /**
- * @brief Inserts an edge midpoint only when rounding leaves two nonzero segments.
+ * @brief Inserts an edge midpoint using the two original endpoint positions.
  * @param h Directed edge whose endpoints determine the midpoint.
  * @return New incoming side or an invalid handle without modifying the mesh.
  */
@@ -40,17 +41,11 @@ Halfedge OP::CenterSplit(const Halfedge h) {
     const auto& from = mesh_->GetPosition(mesh_->FromVertex(h));
     const auto& to   = mesh_->GetPosition(mesh_->ToVertex(h));
     Point       center;
-    bool        differsFrom = false, differsTo = false;
     for (int axis = 0; axis < 3; ++axis) {
         center[axis] = std::midpoint(from[axis], to[axis]);
         if (!std::isfinite(center[axis])) {
             return {};
         }
-        differsFrom |= center[axis] != from[axis];
-        differsTo |= center[axis] != to[axis];
-    }
-    if (!differsFrom || !differsTo) {
-        return {};
     }
     return mesh_->InsertVertex(h, mesh_->AddVertex(center));
 }
@@ -68,7 +63,7 @@ Halfedge OP::CenterSplitSlant(const Halfedge h) {
 /**
  * @brief Bisects the first directed side of an undirected edge.
  * @param e Live edge to split.
- * @return New midpoint or an invalid handle when no distinct midpoint exists.
+ * @return New midpoint or an invalid handle when the edge is unavailable.
  */
 Vertex OP::CenterSplit(const Edge e) {
     if (!mesh_ || !mesh_->Available(e)) {

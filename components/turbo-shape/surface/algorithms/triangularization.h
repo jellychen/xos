@@ -12,6 +12,17 @@
 
 namespace XOS::TS::Surface {
 
+namespace Detail {
+
+/**
+ * @brief Splits the source polygons in order, stopping at the first unsplittable ring.
+ * @param mesh Private candidate to discard on failure.
+ * @return True if every polygon has been triangulated.
+ */
+[[nodiscard]] bool SplitPolygons(Mesh& mesh);
+
+}
+
 /**
  * @brief Triangulate all faces in mesh by applying Triangulate().
  * @param mesh Surface mesh whose connectivity and properties participate in the operation.
@@ -19,14 +30,11 @@ namespace XOS::TS::Surface {
 void Triangulate(Mesh& mesh);
 
 /**
- * @brief Triangulate the Face f .
- * @details Triangulate n-gons into n-2 triangles. Finds the triangulation that minimizes the sum
- * of squared triangle areas. See liepa_2003_filling for details.
- * @pre The input face is manifold
- * @param mesh Surface mesh whose connectivity and properties participate in the operation.
+ * @brief Minimizes the sum of squared triangle areas over legal splits of one face.
+ * @param mesh Surface mesh with valid halfedge connectivity.
  * @param f Face handle in the active mesh.
- * @note This algorithm works on general polygon meshes. \throw InvalidInputException in case the
- * input precondition is violated.
+ * @details Leaves the face unchanged when the required diagonals are occupied.
+ * Use FaceOps::OP::Triangulate for a checked, transactional whole-mesh edit.
  */
 void Triangulate(Mesh& mesh, Face f);
 

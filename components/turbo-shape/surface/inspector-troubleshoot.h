@@ -28,9 +28,10 @@ public:
     /**
      * @brief Validates connected fans, edge uniqueness, face cycles and boundary loops.
      * @param requireClosed Reject an empty mesh and all open rims for a solid result.
+     * @param geometry Also check finite positions, edge lengths and polygon area.
      * @throws std::runtime_error On a malformed surface, including isolated or wire geometry.
      */
-    void Check(bool requireClosed = false) const;
+    void Check(bool requireClosed = false, bool geometry = true) const;
 
     /**
      * @brief Verifies a candidate against an immutable, already checked input.

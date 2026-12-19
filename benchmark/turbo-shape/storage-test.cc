@@ -12,7 +12,9 @@
 
 #include <array>
 #include <atomic>
+#include <random>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 using namespace XOS::TS;
@@ -102,6 +104,58 @@ void Pages() {
 }
 
 /**
+ * @brief Compares eight forked columns with flat arrays through single-page promotion and shrink.
+ */
+void ForkedPages() {
+    using Column = Surface::CowSegmentsContainer<int, 4>;
+    std::array<Column, 8>           pages;
+    std::array<std::vector<int>, 8> flat;
+    std::mt19937                    random(671);
+    for (unsigned step = 0; step < 100000; ++step) {
+        const auto slot   = random() % pages.size();
+        auto&      column = pages[slot];
+        auto&      values = flat[slot];
+        const auto length = random() % 2 ? random() % 7 : random() % 137;
+        const int  value  = int(step + 1);
+        switch (random() % 7) {
+        case 0: {
+            const auto source = random() % pages.size();
+            column            = pages[source];
+            values            = flat[source];
+            Verify(column.SharesStorageWith(pages[source]));
+            break;
+        }
+        case 1:
+            column.resize(length, value);
+            values.resize(length, value);
+            break;
+        case 2: column.reserve(length); break;
+        case 3: column.shrink_to_fit(); break;
+        case 4:
+            column.push_back(value);
+            values.push_back(value);
+            break;
+        case 5: column.MakeIndependent(); break;
+        default:
+            if (!values.empty()) {
+                const auto before   = column;
+                const auto identity = column.ObserveStorage();
+                const auto pos      = random() % values.size();
+                auto       table    = column.BuildAccessAccelerator();
+                column.Set(pos, value);
+                Verify(
+                    !column.OwnsStorage(identity) && before.OwnsStorage(identity) &&
+                    before.Ref(pos) == values[pos] && table[pos / 4][pos % 4] == value);
+                values[pos] = value;
+            }
+        }
+        std::vector<int> actual;
+        column.CloneTo(actual);
+        Verify(actual == values);
+    }
+}
+
+/**
  * @brief Exercises attributes in the storage test.
  */
 void Attributes() {
@@ -185,6 +239,7 @@ void Flow() {
 int main() {
     Contiguous();
     Pages();
+    ForkedPages();
     Attributes();
     Tasks();
     Flow();

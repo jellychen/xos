@@ -3,8 +3,8 @@
  * @brief Tests operator isolation, exact rollback and branching on open and closed surfaces.
  */
 
-#include "surface-state.h"
-#include "surface-topology.h"
+#include "surface-history-effects.h"
+#include "surface-operator-rollback.h"
 
 #include <surface/algorithms/subdivision.h>
 #include <surface/operator/edge/op.h>
@@ -29,24 +29,37 @@ using namespace XOS::TS::Test;
  * @param mesh Test branch used for the legacy ordered state stream.
  * @param edit Checked operator, which may refuse a pinched result.
  * @param erase Low-level operation retaining the original split-fan semantics.
- * @return True after both the public contract and the compatibility path are verified.
+ * @param replay Optional output used only when reproducing Layer3D reference rows.
+ * @return Public decision, or true for an explicitly requested reference reproduction.
  */
 template <class Edit, class Erase>
-bool CheckDeletion(std::shared_ptr<Mesh>& mesh, const Edit& edit, const Erase& erase) {
+bool CheckDeletion(
+    std::shared_ptr<Mesh>& mesh,
+    const Edit&            edit,
+    const Erase&           erase,
+    std::shared_ptr<Mesh>* replay) {
+    if (!replay) {
+        const bool accepted = edit();
+        CheckManifold(*mesh);
+        return accepted;
+    }
+
     auto       raw      = mesh->MakeSnapshot();
     const auto original = SurfaceState(*mesh);
     const auto vertices = mesh->VerticesSize();
     erase(*raw);
     const bool accepted = edit();
+    CheckManifold(*mesh);
     if (raw->VerticesSize() != vertices) {
         RequireSurface(
             !accepted && SurfaceState(*mesh) == original,
             "Pinched deletion changed the live version");
+
         /*
-         * Only the private reproduction of the old result goes into the
-         * compatibility digest. No split vertex is published by the operator.
+         * Only the Layer3D compatibility stream needs a copy of the split fan.
+         * No split vertex is published by the operator.
          */
-        mesh = raw;
+        *replay = raw;
     } else {
         RequireSurface(
             accepted && SurfaceState(*raw) == SurfaceState(*mesh),
@@ -61,13 +74,15 @@ bool CheckDeletion(std::shared_ptr<Mesh>& mesh, const Edit& edit, const Erase& e
  * @param name Deterministic operation name.
  * @param seed Chooses the affected element and edit parameters.
  * @param target Records the chosen edge or halfedge for deterministic replay.
+ * @param replay Optional output for compatibility comparisons on temporary copies.
  * @return False when the topology has no eligible element for the requested edit.
  */
 bool ApplyEdit(
     std::shared_ptr<Mesh>& mesh,
     std::string_view       name,
     unsigned               seed,
-    uint32_t&              target) {
+    uint32_t&              target,
+    std::shared_ptr<Mesh>* replay) {
     const Vertex   v(seed % mesh->VerticesSize());
     const Edge     e(seed % mesh->EdgesSize());
     const Halfedge h(seed % mesh->HalfedgesSize());
@@ -87,24 +102,34 @@ bool ApplyEdit(
         return CheckDeletion(
             mesh,
             [&] { return VertexOps::OP(mesh).Delete(v); },
-            [&](Mesh& raw) { raw.DeleteVertex(v); });
+            [&](Mesh& raw) { raw.DeleteVertex(v); },
+            replay);
     }
     if (name == "edge-delete") {
         return CheckDeletion(
             mesh,
             [&] { return EdgeOps::OP(mesh).Delete(e); },
-            [&](Mesh& raw) { raw.DeleteEdge(e); });
+            [&](Mesh& raw) { raw.DeleteEdge(e); },
+            replay);
     }
     if (name == "slant-split") {
         return EdgeOps::OP(mesh).CenterSplitSlant(h).IsValid();
     }
     if (name == "center-offset") {
         auto context = std::make_shared<FaceOps::OPCenterSplitContext>(mesh);
-        return FaceOps::OP(mesh).CenterSplit(f, context) && context->SetOffset(0.03125f);
+        if (!FaceOps::OP(mesh).CenterSplit(f, context)) {
+            return false;
+        }
+        CheckManifold(*mesh);
+        return context->SetOffset(0.03125f);
     }
     if (name == "inset") {
         auto context = std::make_shared<FaceOps::OPHauloutContext>(mesh);
-        return FaceOps::OP(mesh).Inset(&f, 1, false, context) && context->SetOffset(0.005f);
+        if (!FaceOps::OP(mesh).Inset(&f, 1, false, context)) {
+            return false;
+        }
+        CheckManifold(*mesh);
+        return context->SetOffset(0.005f);
     }
     if (name == "connect") {
         if (mesh->Valence(f) < 4) {
@@ -155,17 +180,22 @@ bool ApplyEdit(
     }
     if (name == "extrude") {
         auto context = std::make_shared<FaceOps::OPExtrudeContext>(mesh);
-        return FaceOps::OP(mesh).Extrude(&f, 1, context) && context->SetOffset(0.0625f);
+        if (!FaceOps::OP(mesh).Extrude(&f, 1, context)) {
+            return false;
+        }
+        CheckManifold(*mesh);
+        return context->SetOffset(0.0625f);
     }
     if (name == "delete" || name == "compact") {
-        CheckDeletion(
+        const bool accepted = CheckDeletion(
             mesh,
             [&] { return FaceOps::OP(mesh).Delete(f); },
-            [&](Mesh& raw) { raw.DeleteFace(f); });
-        if (name == "compact") {
-            mesh->GarbageCollection();
+            [&](Mesh& raw) { raw.DeleteFace(f); },
+            replay);
+        if (accepted && name == "compact") {
+            (replay && *replay ? *replay : mesh)->GarbageCollection();
         }
-        return true;
+        return accepted;
     }
     if (name == "catmull") {
         CatmullClarkSubdivision(*mesh);
@@ -230,58 +260,82 @@ bool ApplyEdit(
  */
 size_t Trial(
     const std::shared_ptr<Mesh>& root,
-    const std::vector<uint32_t>& saved,
+    const HistoryEvidence&       saved,
     std::string_view             name,
     unsigned                     seed,
     bool                         output) {
-    auto     current = root->MakeSnapshot();
-    uint32_t target  = 0;
-    if (!ApplyEdit(current, name, seed, target)) {
-        RequireSurface(
-            SurfaceState(*current) == saved, "Skipped operation changed the active mesh");
+    const bool extended = !saved.attributes_.empty();
+    auto       current  = root->MakeSnapshot();
+    saved.Verify(*current);
+    uint32_t              target = 0;
+    std::shared_ptr<Mesh> replay;
+    if (!ApplyEdit(current, name, seed, target, extended ? nullptr : &replay)) {
+        saved.Verify(*current);
+        saved.Verify(*root);
         return 0;
     }
-    current->InspectorTroubleshoot();
-    CheckTopology(*current);
-    const auto changed = SurfaceState(*current);
-    RequireSurface(changed != saved, "Successful operation had no effect");
-    RequireSurface(SurfaceState(*root) == saved, "Edit leaked into the parent version");
+    if (replay) {
+        saved.Verify(*current);
+        saved.Verify(*root);
+        current = replay;
+    }
+    CheckManifold(*current);
+    if (extended) {
+        Effects::Verify(*root, *current, name, seed, target);
+    }
+    const HistoryEvidence changed(*current, extended);
+    RequireSurface(changed.state_ != saved.state_, "Successful operation had no effect");
+    saved.Verify(*root);
 
     /*
      * Restore through assignment so all built-in handles must rebind. Mutate the restored
      * version before redo to catch delayed writes through stale page pointers.
      */
     auto redo = current->MakeSnapshot();
-    *current  = *root;
-    RequireSurface(SurfaceState(*current) == saved, "Undo changed storage or property bits");
-    current->InspectorTroubleshoot();
-    CheckTopology(*current);
+    changed.Verify(*redo);
+    *current = *root;
+    saved.Verify(*current);
     const Vertex first(0);
     current->SetPosition(first, current->GetPosition(first) + Point(0, 0, 0.0005f));
     current->GetVertexProperty<uint32_t>("v:sample").Set(first, 0);
-    const auto sibling = current->MakeSnapshot();
-    const auto branch  = SurfaceState(*sibling);
-    RequireSurface(branch != saved && SurfaceState(*root) == saved, "Branch leaked into parent");
+    if (extended) {
+        current->GetVertexProperty<glm::vec3>("v:topo:color").Set(first, {1, -1, -0.0f});
+        const auto h = current->GetHalfedge(first);
+        current->GetHalfedgeProperty<glm::vec2>("h:topo:uv").Set(h, {-1, -2});
+    }
+    CheckManifold(*current);
+    const HistoryEvidence branch(*current, extended);
+    const auto            sibling = current->MakeSnapshot();
+    branch.Verify(*sibling);
+    RequireSurface(branch.state_ != saved.state_, "Missing sibling change");
+    saved.Verify(*root);
 
     *current = *redo;
-    RequireSurface(SurfaceState(*current) == changed, "Redo changed storage or property bits");
+    changed.Verify(*current);
     current->MakeIndependent();
-    RequireSurface(SurfaceState(*current) == changed, "Page detachment changed values");
+    changed.Verify(*current);
     *current = *root;
-    RequireSurface(
-        SurfaceState(*current) == saved && SurfaceState(*sibling) == branch &&
-            SurfaceState(*redo) == changed,
-        "Restoring a sibling corrupted another version");
+    saved.Verify(*current);
+    branch.Verify(*sibling);
+    changed.Verify(*redo);
     if (output) {
         std::printf(
-            "%u,%.*s,%u,%016llx,%016llx,%016llx\n",
+            "%u,%.*s,%u,%016llx,%016llx,%016llx",
             seed,
             int(name.size()),
             name.data(),
             target,
-            static_cast<unsigned long long>(SurfaceDigest(saved)),
-            static_cast<unsigned long long>(SurfaceDigest(changed)),
-            static_cast<unsigned long long>(SurfaceDigest(branch)));
+            static_cast<unsigned long long>(SurfaceDigest(saved.state_)),
+            static_cast<unsigned long long>(SurfaceDigest(changed.state_)),
+            static_cast<unsigned long long>(SurfaceDigest(branch.state_)));
+        if (extended) {
+            std::printf(
+                ",%016llx,%016llx,%016llx",
+                static_cast<unsigned long long>(SurfaceDigest(saved.attributes_)),
+                static_cast<unsigned long long>(SurfaceDigest(changed.attributes_)),
+                static_cast<unsigned long long>(SurfaceDigest(branch.attributes_)));
+        }
+        std::putchar('\n');
     }
     return 1;
 }
@@ -290,12 +344,13 @@ size_t Trial(
 /**
  * @brief Exercises every applicable edit on a deterministic range of surface fixtures.
  * @param argc Number of command-line arguments including the program name.
- * @param argv Optional sample count, initial seed and operation filter.
+ * @param argv Optional sample count, initial seed and operation filter or --attributes.
  * @return Nonzero on the first snapshot or topology mismatch.
  */
 int main(int argc, char** argv) {
-    const unsigned       count = argc > 1 ? std::stoul(argv[1]) : 32;
-    const unsigned       start = argc > 2 ? std::stoul(argv[2]) : 0;
+    const unsigned count = argc > 1 ? std::stoul(argv[1]) : 32;
+    const unsigned start = argc > 2 ? std::stoul(argv[2]) : 0;
+    const bool extended  = argc == 1 || (argc > 3 && std::string_view(argv[3]) == "--attributes");
     constexpr std::array kOperations{
         "attributes",     "move",          "transform",   "edge-split",  "face-split",
         "extrude",        "delete",        "compact",     "catmull",     "linear",
@@ -312,11 +367,14 @@ int main(int argc, char** argv) {
         const bool     triangles = (seed / 4) % 2;
         auto           root      = MakeSample(kind, columns, rows, triangles, seed);
         LabelSurface(*root, seed);
-        CheckTopology(*root, kBoundaries[seed % 4], kEuler[seed % 4]);
-        const auto saved = SurfaceState(*root);
+        if (extended) {
+            AddHistoryAttributes(*root);
+        }
+        CheckManifold(*root, kBoundaries[seed % 4], kEuler[seed % 4]);
+        const HistoryEvidence saved(*root, extended);
 
         for (std::string_view name : kOperations) {
-            if (argc > 3 && name != argv[3]) {
+            if (!extended && argc > 3 && name != argv[3]) {
                 continue;
             }
             try {

@@ -69,8 +69,12 @@ constexpr double kDirectionEpsilon = 1.0e-12;
  * @param positions Positions.
  * @return Choose layout.
  */
-[[nodiscard]] std::array<std::size_t, 3U> ChooseLayout(
-    std::span<const glm::dvec3> positions) noexcept {
+[[nodiscard]] std::array<std::size_t, 3U> ChooseLayout(std::span<const glm::dvec3> positions) {
+    std::vector<double> scores;
+    scores.reserve(positions.size());
+    for (size_t i = 0; i < positions.size(); ++i) {
+        scores.push_back(CornerScore(positions, i));
+    }
     const std::size_t           half = positions.size() / 2U;
     std::array<std::size_t, 3U> best{0U, half / 2U, half - half / 2U};
     double                      bestScore     = -std::numeric_limits<double>::infinity();
@@ -88,7 +92,7 @@ constexpr double kDirectionEpsilon = 1.0e-12;
             };
             double score = 0.0;
             for (const std::size_t corner : corners) {
-                score += CornerScore(positions, corner);
+                score += scores[corner];
             }
             if (score > bestScore + kDirectionEpsilon ||
                 (std::abs(score - bestScore) <= kDirectionEpsilon && imbalance < bestImbalance)) {
@@ -203,50 +207,19 @@ bool GridFillFace(Mesh* mesh, Face face) {
         }
     }
 
-    glm::dvec3 normal(0.0);
-    double     maximumEdgeLength = 0.0;
-    for (std::size_t index = 0U; index < positions.size(); ++index) {
-        const glm::dvec3& current = positions[index];
-        const glm::dvec3& next    = positions[(index + 1U) % positions.size()];
-        normal.x += (current.y - next.y) * (current.z + next.z);
-        normal.y += (current.z - next.z) * (current.x + next.x);
-        normal.z += (current.x - next.x) * (current.y + next.y);
-        maximumEdgeLength = std::max(maximumEdgeLength, glm::length(next - current));
-    }
-    const double normalLength = glm::length(normal);
-    if (!std::isfinite(normalLength) || normalLength <= kDirectionEpsilon ||
-        !std::isfinite(maximumEdgeLength) || maximumEdgeLength <= kDirectionEpsilon) {
-        return false;
-    }
-    normal /= normalLength;
-    const double areaEpsilon = maximumEdgeLength * maximumEdgeLength * 1.0e-10;
-    for (std::size_t row = 0U; row < rows; ++row) {
-        for (std::size_t column = 0U; column < columns; ++column) {
-            const glm::dvec3& bottomLeftPoint  = gridPositions[GridIndex(column, row, width)];
-            const glm::dvec3& bottomRightPoint = gridPositions[GridIndex(column + 1U, row, width)];
-            const glm::dvec3& topRightPoint =
-                gridPositions[GridIndex(column + 1U, row + 1U, width)];
-            const glm::dvec3& topLeftPoint = gridPositions[GridIndex(column, row + 1U, width)];
-            const double      firstArea    = glm::dot(
-                glm::cross(bottomRightPoint - bottomLeftPoint, topRightPoint - bottomLeftPoint),
-                normal);
-            const double secondArea = glm::dot(
-                glm::cross(topRightPoint - bottomLeftPoint, topLeftPoint - bottomLeftPoint),
-                normal);
-            if (!std::isfinite(firstArea) || !std::isfinite(secondArea) ||
-                firstArea <= areaEpsilon || secondArea <= areaEpsilon) {
-                return false;
-            }
-        }
-    }
-
+    /*
+     * Keep interpolated vertices private until the edge network is assembled.
+     */
+    auto* original  = mesh;
+    auto  candidate = original->MakeSnapshot();
+    mesh            = candidate.get();
     for (std::size_t row = 1U; row < rows; ++row) {
         for (std::size_t column = 1U; column < columns; ++column) {
             const glm::dvec3& point             = gridPositions[GridIndex(column, row, width)];
             grid[GridIndex(column, row, width)] = mesh->AddVertex(Point(
-                static_cast<float>(point.x),
-                static_cast<float>(point.y),
-                static_cast<float>(point.z)));
+                static_cast<Scalar>(point.x),
+                static_cast<Scalar>(point.y),
+                static_cast<Scalar>(point.z)));
         }
     }
 
@@ -270,7 +243,11 @@ bool GridFillFace(Mesh* mesh, Face face) {
         }
     }
 
-    return SplitFaceEdgeNet(mesh, face, edges);
+    if (!SplitFaceEdgeNet(mesh, face, edges)) {
+        return false;
+    }
+    *original = *candidate;
+    return true;
 }
 
 }

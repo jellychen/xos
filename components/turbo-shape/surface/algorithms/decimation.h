@@ -12,6 +12,19 @@
 
 namespace XOS::TS::Surface {
 
+namespace Detail {
+
+/**
+ * @brief Simplifies a validated triangle mesh with a dynamic contact check at each collapse.
+ * @param mesh Oriented mesh with fixed endpoint positions.
+ * @param vertices Desired remaining vertex count.
+ * @param aspect Upper aspect ratio requested by the quad builder.
+ * @param valence Maximum permitted vertex degree.
+ */
+void DecimateEmbedded(Mesh& mesh, unsigned vertices, Scalar aspect, unsigned valence);
+
+}
+
 /**
  * @brief Collapses admissible edges in order of increasing quadric error.
  * @param mesh Surface mesh whose connectivity and properties participate in the operation.

@@ -5,6 +5,7 @@
 
 #include "op.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -94,12 +95,19 @@ bool OP::Bevel(float offset) {
      * An edge shared by two selected corners consumes the offset twice. Test
      * the entire selection before allocating any topology or changing positions.
      */
-    float limit = std::numeric_limits<float>::infinity();
+    float  limit = std::numeric_limits<float>::infinity();
+    size_t total = 0, largest = 0;
     for (const auto vertex : selected_vertices_) {
-        if (!mesh_->Available(vertex) || !mesh_->IsManifold(vertex) || mesh_->Valence(vertex) < 2) {
+        if (!mesh_->Available(vertex)) {
             return false;
         }
+        size_t degree   = 0;
+        bool   boundary = false;
         for (const auto side : mesh_->Halfedges(vertex)) {
+            if (++degree > mesh_->HalfedgesSize() || (boundary && mesh_->IsBoundary(side))) {
+                return false;
+            }
+            boundary |= mesh_->IsBoundary(side);
             const auto  other  = mesh_->ToVertex(side);
             const float length = glm::length(ToGLM(mesh_->HalfedgeDir(side)));
             const float travel = IsSelected(other) ? length * 0.5f : length;
@@ -108,30 +116,34 @@ bool OP::Bevel(float offset) {
             }
             limit = std::min(limit, travel);
         }
+        if (degree < 2) {
+            return false;
+        }
+        largest = std::max(largest, degree);
+        total += degree;
     }
 
     /*
-     * Rebuild the whole selected patch on a private version. Individual corner edits
-     * may temporarily leave an open fan that must never appear in the active mesh.
+     * The selected corners and their travel limits are fixed. Splitting a
+     * corner preserves the handles and valences of all its neighbours.
      */
-    auto candidate = mesh_->MakeSnapshot();
-    OP   patch(candidate);
-    patch.context_          = std::make_shared<OPBevelContext>(mesh_);
-    patch.context_->offset_ = offset;
-    patch.context_->limit_  = limit;
+    cache_inserted_vertices_.reserve(largest);
+    cache_inserted_edges_.reserve(largest);
+    new_insert_edges_.reserve(total);
+    new_insert_faces_.reserve(selected_vertices_.size());
+    context_ = std::make_shared<OPBevelContext>(mesh_);
+    context_->vs_.reserve(total);
+    context_->offset_ = offset;
+    context_->limit_  = limit;
     for (const auto vertex : selected_vertices_) {
-        patch.cache_inserted_vertices_.clear();
-        patch.cache_inserted_edges_.clear();
-        if (!patch.BevelVertex(vertex, offset)) {
+        cache_inserted_vertices_.clear();
+        cache_inserted_edges_.clear();
+        if (!BevelVertex(vertex, offset)) {
             return false;
         }
     }
-    if (!mesh_->TryCommit(*candidate)) {
-        return false;
-    }
-    context_          = std::move(patch.context_);
-    new_insert_faces_ = std::move(patch.new_insert_faces_);
-    new_insert_edges_ = std::move(patch.new_insert_edges_);
+    cache_inserted_vertices_.clear();
+    cache_inserted_edges_.clear();
     return true;
 }
 

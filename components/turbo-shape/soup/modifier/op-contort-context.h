@@ -65,8 +65,8 @@ public:
     float GetRotateAngle() const;
 
     /**
-     * @brief Rotates the to.
-     * @param angle Rotation or opening angle in radians.
+     * @brief Recomputes the twist from its original positions.
+     * @param angle Absolute twist angle in degrees.
      */
     void RotateTo(float angle);
 
@@ -89,6 +89,13 @@ public:
      * @brief Polygon soup associated with the current operation.
      */
     std::shared_ptr<Soup> soup_;
+
+private:
+
+    /**
+     * @brief Source vertex count recorded before constructing the preview.
+     */
+    size_t vertex_count_ = 0;
 };
 
 }

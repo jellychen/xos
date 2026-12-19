@@ -1,6 +1,6 @@
 /**
  * @file op-delete.cc
- * @brief Validates and removes one selected edge patch on a private mesh version.
+ * @brief Removes the faces occupied by a boundary or interior edge selection.
  */
 
 #include "op.h"
@@ -31,7 +31,20 @@ bool OP::Delete(const Edge* edges, size_t count) {
      * Include only occupied sides. A boundary edge contributes one face,
      * and neighboring edges may contribute the same face more than once.
      */
+    if (count == 1) {
+        const auto edge = edges[0];
+        if (!mesh_->Available(edge)) {
+            return false;
+        }
+        const Face pair[] = {mesh_->GetFace(edge, 0), mesh_->GetFace(edge, 1)};
+        if (!pair[0].IsValid()) {
+            return mesh_->TryDeleteFaces({pair + 1, 1});
+        }
+        return mesh_->TryDeleteFaces({pair, pair[1].IsValid() ? 2u : 1u});
+    }
+
     std::vector<Face> patch;
+    patch.reserve(count * 2);
     for (size_t i = 0; i < count; ++i) {
         if (!mesh_->Available(edges[i])) {
             return false;

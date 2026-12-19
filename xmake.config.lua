@@ -26,6 +26,7 @@ XOS_COMPONENTS = {
     interpreter               = true,
     ["interpreter-binding"]   = true,
     ["interpreter-inspector"] = true,
+    ["interpreter-py"]        = true,
     io                        = true,
     ["io-bluetooth"]          = true,
     ipc                       = true,

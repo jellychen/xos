@@ -9,17 +9,20 @@
 #include "soup/misc/utilities.h"
 #include "op-contort-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
  * @brief Applies the contort operation to the current selection.
- * @param angle Rotation or opening angle in radians.
+ * @param angle Absolute twist angle in degrees.
  * @param dir Direction vector.
  * @param context Edit state retained between preview and application.
  * @return True if the requested operation succeeds.
  */
 bool SoupOP::Contort(float angle, XOS::TS::Math3D::CoordinateDir dir, SoupContortContext* context) {
-    if (!soup_ || soup_->Empty()) {
+    if (!std::isfinite(angle) || !soup_ || (context && context->soup_.get() != soup_) ||
+        soup_->Empty() || !soup_->Check()) {
         return false;
     }
 
@@ -82,16 +85,11 @@ bool SoupOP::Contort(float angle, XOS::TS::Math3D::CoordinateDir dir, SoupContor
     } break;
     }
 
-    /*
-     * S0 -> s1.
-     */
+    auto                               vertices = soup_->vertices_;
+    std::vector<SoupContortContext::V> changes;
     if (context) {
-        context->vs_.clear();
-        context->axis_of_rotation_ = rotationAxis;
-        context->rotate_angle_     = angle;
+        changes.reserve(vertices.Count());
     }
-
-    auto&      vertices      = soup_->vertices_;
     const auto verticesCount = vertices.Count();
     assert(verticesCount > 0);
 
@@ -107,8 +105,8 @@ bool SoupOP::Contort(float angle, XOS::TS::Math3D::CoordinateDir dir, SoupContor
         auto  w1       = 1.0 - 2 * w0;
 
         if (context) {
-            context->vs_.emplace_back();
-            auto& ref   = context->vs_.back();
+            changes.emplace_back();
+            auto& ref   = changes.back();
             ref.start_  = position;
             ref.vertex_ = i;
             ref.weight_ = w1;
@@ -120,9 +118,14 @@ bool SoupOP::Contort(float angle, XOS::TS::Math3D::CoordinateDir dir, SoupContor
         }
     }
 
-    if (!XOS::TS::Base::IsZero(angle)) {
-        soup_->vertices_normal_.Clear();
-        soup_->faces_normal_.Clear();
+    if (!XOS::TS::Base::IsZero(angle) && !soup_->TryCommitPositions(vertices)) {
+        return false;
+    }
+    if (context) {
+        context->vertex_count_     = verticesCount;
+        context->vs_               = std::move(changes);
+        context->rotate_angle_     = angle;
+        context->axis_of_rotation_ = rotationAxis;
     }
 
     return true;

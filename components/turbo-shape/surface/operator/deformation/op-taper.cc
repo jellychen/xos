@@ -46,7 +46,7 @@ bool OP::Taper(std::shared_ptr<OPTaperContext> context, Math3D::CoordinateDir di
     if (context) {
         changes.resize(mesh_->VerticesSize());
     }
-    const auto candidate = Detail::MapPositions(*mesh_, [&](Vertex v, const glm::vec3& p) {
+    const bool applied = mesh_->MapPositions([&](Vertex v, const glm::vec3& p) {
         const auto  delta    = p - start;
         const float distance = glm::dot(delta, direction);
         const auto  displacement =
@@ -58,13 +58,13 @@ bool OP::Taper(std::shared_ptr<OPTaperContext> context, Math3D::CoordinateDir di
         }
         return Base::IsZero(percent) ? p : p + displacement * percent;
     });
-    if (!candidate || !mesh_->TryCommitPositions(*candidate)) {
+    if (!applied) {
         return false;
     }
     if (context) {
         context->percent_offset_ = percent;
         context->vs_             = std::move(changes);
-        context->version_        = candidate;
+        context->drag_.Bind(*mesh_, context->vs_);
     }
     return true;
 }

@@ -1,6 +1,6 @@
 /**
  * @file face-offset-test.cc
- * @brief Verifies unpublished face walls, rejected drags and complete branch restoration.
+ * @brief Verifies immediate face walls, rejected drags and complete branch restoration.
  */
 
 #include "surface-state.h"
@@ -66,22 +66,28 @@ void CheckEdit(bool separately, bool useCluster) {
         RequireSurface(stage(selection, 3, session), "Unable to stage adjacent faces");
     }
     RequireSurface(
-        !session->Empty() && mesh->SharesStateWith(*root) && SurfaceState(*mesh) == saved,
-        "Zero-width face walls became visible before the first drag");
+        !session->Empty() && mesh->IsManifoldTopology(true) &&
+            mesh->FacesCount() == root->FacesCount() + (useCluster   ? 4
+                                                        : separately ? 8
+                                                                     : 6) &&
+            SurfaceState(*root) == saved,
+        "Initial walls must form a closed manifold without changing the source");
+    const auto walls = SurfaceState(*mesh);
 
     /*
-     * Invalid values must not consume the pending geometry or change Offset.
+     * Invalid offsets must preserve the new walls and the current offset.
      */
     RequireSurface(
         !session->SetOffset(0) && !session->SetOffset(std::numeric_limits<float>::infinity()) &&
             !session->SetOffset(std::numeric_limits<float>::quiet_NaN()) &&
-            session->Offset() == 0 && SurfaceState(*mesh) == saved,
+            session->Offset() == 0 && SurfaceState(*mesh) == walls,
         "Invalid displacement changed the original state");
     RequireSurface(
         session->SetOffset(0.03125f) && mesh->IsManifoldSurface(true),
         "First displacement did not produce a closed manifold");
     CheckTopology(*mesh, 0, 2);
-    const auto first = SurfaceState(*mesh);
+    const auto retained = mesh->MakeSnapshot();
+    const auto first    = SurfaceState(*mesh);
     RequireSurface(
         first != saved && !session->SetOffset(0) && session->Offset() == 0.03125f &&
             SurfaceState(*mesh) == first,
@@ -91,7 +97,8 @@ void CheckEdit(bool separately, bool useCluster) {
     auto       redo   = mesh->MakeSnapshot();
     const auto second = SurfaceState(*redo);
     RequireSurface(
-        first != second && SurfaceState(*root) == saved, "Preview changed a retained version");
+        first != second && SurfaceState(*root) == saved && SurfaceState(*retained) == first,
+        "Preview changed a retained version");
     *mesh = *root;
     RequireSurface(
         !session->SetOffset(0.125f) && SurfaceState(*mesh) == saved,
@@ -117,7 +124,7 @@ int main() {
     CheckEdit<FaceOps::OPHauloutContext>(false, true);
 
     /*
-     * A user property edit also invalidates any pending version.
+     * Position-only drags must leave independent user property edits intact.
      */
     auto mesh = Shapes::Hexahedron();
     LabelSurface(*mesh, 7);
@@ -127,7 +134,9 @@ int main() {
     mesh->GetFaceProperty<uint32_t>("f:sample").Set(face, 31);
     const auto changed = SurfaceState(*mesh);
     RequireSurface(
-        !context->SetOffset(0.1f, true) && SurfaceState(*mesh) == changed,
-        "A pending preview overwrote a newer property edit");
+        context->SetOffset(0.1f, true) && SurfaceState(*mesh) != changed &&
+            mesh->GetFaceProperty<uint32_t>("f:sample")[face] == 31 &&
+            mesh->IsManifoldTopology(true),
+        "Extrusion lost an independent property edit");
     return 0;
 }

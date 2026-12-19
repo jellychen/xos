@@ -10,6 +10,8 @@
 #include "value-conversion.h"
 #endif
 
+#include <cmath>
+
 namespace XOS::Interpreter::Detail {
 
 /**
@@ -18,9 +20,6 @@ namespace XOS::Interpreter::Detail {
  * @return Integer if available without coercion.
  */
 std::optional<std::int32_t> NativeArguments::ReadInt32(std::size_t index) const {
-    /**
-     * @brief Borrowed callback and its argument, checked without JavaScript coercion.
-     */
 #if XOS_INTERPRETER_HAS_QUICKJS
     /**
      * @brief Borrow the tagged argument for a conversion-free integer check.
@@ -30,12 +29,101 @@ std::optional<std::int32_t> NativeArguments::ReadInt32(std::size_t index) const 
                ? std::optional<std::int32_t>(JS_VALUE_GET_INT(value))
                : std::nullopt;
 #else
+    /**
+     * @brief Borrowed callback and its argument, checked without JavaScript coercion.
+     */
     const auto& info  = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
     const auto  value = info[static_cast<int>(index)];
     if (value->IsInt32()) {
         return value.As<v8::Int32>()->Value();
     }
     return std::nullopt;
+#endif
+}
+
+/**
+ * @brief Decode a Number directly and defer BigInt and error handling to the full converter.
+ * @param index Validated argument index.
+ * @return Finite double, or nullopt when a normal conversion is required.
+ */
+std::optional<double> NativeArguments::ReadDouble(std::size_t index) const {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    /**
+     * @brief QuickJS can store integral Number values in a separate tagged representation.
+     */
+    const auto value = static_cast<const JSValue*>(info_)[index];
+    const auto tag   = JS_VALUE_GET_TAG(value);
+    if (tag == JS_TAG_INT) {
+        return JS_VALUE_GET_INT(value);
+    }
+    if (!JS_TAG_IS_FLOAT64(tag)) {
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Floating-point payload after checking its tag.
+     */
+    const double number = JS_VALUE_GET_FLOAT64(value);
+#else
+    /**
+     * @brief Borrowed V8 value checked before accessing its numeric payload.
+     */
+    const auto& info  = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    const auto  value = info[static_cast<int>(index)];
+    if (!value->IsNumber()) {
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Unboxed Number, including negative zero.
+     */
+    const double number = value.As<v8::Number>()->Value();
+#endif
+    return std::isfinite(number) ? std::optional<double>(number) : std::nullopt;
+}
+
+/**
+ * @brief Read only primitive booleans so objects and numbers retain strict conversion rules.
+ * @param index Validated argument index.
+ * @return Boolean, or nullopt for another JavaScript type.
+ */
+std::optional<bool> NativeArguments::ReadBool(std::size_t index) const {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    /**
+     * @brief Tagged value borrowed until the callback returns.
+     */
+    const auto value = static_cast<const JSValue*>(info_)[index];
+    if (JS_IsBool(value)) {
+        return JS_VALUE_GET_BOOL(value) != 0;
+    }
+#else
+    /**
+     * @brief V8 callback and argument in the current handle scope.
+     */
+    const auto& info  = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    const auto  value = info[static_cast<int>(index)];
+    if (value->IsBoolean()) {
+        return value.As<v8::Boolean>()->Value();
+    }
+#endif
+    return std::nullopt;
+}
+
+/**
+ * @brief Pin an argument while the engine still roots the original ArrayBuffer.
+ * @param index Validated callback argument position.
+ * @return Shared access to the original allocation.
+ * @throws std::exception If the argument cannot be pinned safely.
+ */
+ArrayBuffer NativeArguments::ReadBuffer(std::size_t index) const {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return runtime_.PinBuffer(static_cast<const JSValue*>(info_)[index]);
+#else
+    /**
+     * @brief Local handle from the current V8 call frame.
+     */
+    const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    return runtime_.PinBuffer(info[static_cast<int>(index)]);
 #endif
 }
 

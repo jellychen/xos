@@ -86,14 +86,9 @@ public:
 private:
 
     /**
-     * @brief Unpublished zero-width walls retained until the first valid displacement.
+     * @brief Vertex range after wall insertion. Undo can retire the appended handles.
      */
-    std::shared_ptr<Mesh> pending_;
-
-    /**
-     * @brief Last accepted state, used to reject edits after external rollback or mutation.
-     */
-    std::shared_ptr<const Mesh> expected_;
+    size_t vertex_slots_ = 0;
 
     /**
      * @brief Start positions and directions for absolute displacement.

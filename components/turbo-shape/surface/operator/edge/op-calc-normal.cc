@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-normal.h"
+
 #include "surface/operator/face/op.h"
 
 namespace XOS::TS::Surface::EdgeOps {
@@ -12,7 +14,7 @@ namespace XOS::TS::Surface::EdgeOps {
 /**
  * @brief Computes normals from the incident geometry.
  * @param edge Edge to process.
- * @return Normal.
+ * @return Unit normal, or zero for a selection with no net direction.
  */
 glm::vec3 OP::CalcNormal(const Edge edge) const {
     assert(mesh_);
@@ -40,14 +42,14 @@ glm::vec3 OP::CalcNormal(const Edge edge) const {
         normal += fop.CalcNormal(f);
     }
 
-    return glm::normalize(normal);
+    return Surface::Detail::SelectionNormal(normal);
 }
 
 /**
  * @brief Computes normals from the incident geometry.
  * @param edges Edges participating in the operation.
  * @param count Number of entries to process.
- * @return Normal.
+ * @return Unit normal, or zero for a selection with no net direction.
  */
 glm::vec3 OP::CalcNormal(const Edge* edges, size_t count) const {
     assert(mesh_);
@@ -86,14 +88,14 @@ glm::vec3 OP::CalcNormal(const Edge* edges, size_t count) const {
         }
 
         ++num;
-        normal += glm::normalize(n);
+        normal += Surface::Detail::SelectionNormal(n);
     }
 
     if (0 == num) {
         return {0, 0, 0};
     }
 
-    return glm::normalize(normal);
+    return Surface::Detail::SelectionNormal(normal);
 }
 
 }

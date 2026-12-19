@@ -33,7 +33,11 @@ void EditPropertyPages(
      * A single mutable lookup detaches the complete fixed-size page. Finish
      * every lookup before starting workers, including the final partial page.
      */
-    const size_t    count = (slots + kSegmentCellSize - 1) / kSegmentCellSize;
+    const size_t count = (slots + kSegmentCellSize - 1) / kSegmentCellSize;
+    if (count == 1) {
+        edit(0, std::span<T>(&property(Element(0)), slots));
+        return;
+    }
     std::vector<T*> data(count);
     for (size_t page = 0; page < count; ++page) {
         data[page] = &property(Element(page * kSegmentCellSize));

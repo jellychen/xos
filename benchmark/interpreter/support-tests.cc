@@ -56,6 +56,20 @@ int main() {
         std::fputs("unexpected bytecode capability\n", stderr);
         return 1;
     }
+    if (XOS::Interpreter::Interpreter::SupportsBufferAccess() !=
+            XOS::Interpreter::SupportsBufferAccess() ||
+        (kExpected == Backend::V8 && !XOS::Interpreter::SupportsBufferAccess()) ||
+        (kExpected == Backend::UNSUPPORTED && XOS::Interpreter::SupportsBufferAccess()) ||
+        (XOS::Interpreter::SupportsSharedBuffer() && !XOS::Interpreter::SupportsBufferAccess())) {
+        std::fputs("unexpected buffer access capability\n", stderr);
+        return 1;
+    }
+    if (XOS::Interpreter::Interpreter::SupportsSharedBuffer() !=
+            XOS::Interpreter::SupportsSharedBuffer() ||
+        (kExpected == Backend::UNSUPPORTED && XOS::Interpreter::SupportsSharedBuffer())) {
+        std::fputs("unexpected shared storage capability\n", stderr);
+        return 1;
+    }
     const bool engine = CheckSupport(
         "interpreter",
         XOS::Interpreter::IsCurrentSystemSupported(),

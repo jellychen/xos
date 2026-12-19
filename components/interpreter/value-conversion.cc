@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace XOS::Interpreter::Detail {
@@ -26,6 +27,20 @@ constexpr std::size_t kMaxBatchArraySize = 256;
 constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
 
 /**
+ * @brief Materialize a string, binary payload or container inside the current V8 context.
+ * @param isolate Entered isolate.
+ * @param context Entered context.
+ * @param value Non-scalar input borrowed during conversion.
+ * @param depth Number of enclosing containers.
+ * @return Converted handle.
+ */
+v8::Local<v8::Value> CopyPayload(
+    v8::Isolate*           isolate,
+    v8::Local<v8::Context> context,
+    const Value&           value,
+    std::size_t            depth);
+
+/**
  * @brief Copy a native value into V8, bounding traversal depth.
  * @param isolate Entered isolate.
  * @param context Entered context.
@@ -33,7 +48,7 @@ constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
  * @param depth Number of enclosing containers.
  * @return Converted handle.
  */
-v8::Local<v8::Value> CopyToJavaScript(
+inline v8::Local<v8::Value> CopyToJavaScript(
     v8::Isolate*           isolate,
     v8::Local<v8::Context> context,
     const Value&           value,
@@ -42,22 +57,50 @@ v8::Local<v8::Value> CopyToJavaScript(
     case Val::Type::NULL_VALUE: return v8::Null(isolate);
     case Val::Type::BOOL:       return v8::Boolean::New(isolate, *value.As<bool>());
     case Val::Type::INT64:      {
-        /** @brief Signed integer retained exactly as a BigInt when necessary. */
+        /**
+         * @brief Use the integer API for small values and preserve exact large results as BigInt.
+         */
         const auto number = *value.As<std::int64_t>();
+        if (std::in_range<std::int32_t>(number)) {
+            return v8::Integer::New(isolate, static_cast<std::int32_t>(number));
+        }
         if (number < -kMaxSafeInteger || number > kMaxSafeInteger) {
             return v8::BigInt::New(isolate, number);
         }
         return v8::Number::New(isolate, static_cast<double>(number));
     }
     case Val::Type::UINT64: {
-        /** @brief Unsigned integer retained exactly as a BigInt when necessary. */
+        /**
+         * @brief Preserve unsigned values through the full 32-bit and BigInt ranges.
+         */
         const auto number = *value.As<std::uint64_t>();
+        if (std::in_range<std::uint32_t>(number)) {
+            return v8::Integer::NewFromUnsigned(isolate, static_cast<std::uint32_t>(number));
+        }
         if (number > static_cast<std::uint64_t>(kMaxSafeInteger)) {
             return v8::BigInt::NewFromUnsigned(isolate, number);
         }
         return v8::Number::New(isolate, static_cast<double>(number));
     }
     case Val::Type::DOUBLE: return v8::Number::New(isolate, *value.As<double>());
+    default:                return CopyPayload(isolate, context, value, depth);
+    }
+}
+
+/**
+ * @brief Materialize a string, binary payload or container inside the current V8 context.
+ * @param isolate Entered isolate.
+ * @param context Entered context.
+ * @param value Non-scalar input borrowed during conversion.
+ * @param depth Number of enclosing containers.
+ * @return Converted handle.
+ */
+v8::Local<v8::Value> CopyPayload(
+    v8::Isolate*           isolate,
+    v8::Local<v8::Context> context,
+    const Value&           value,
+    std::size_t            depth) {
+    switch (value.GetType()) {
     case Val::Type::STRING: return MakeString(isolate, *value.GetString());
     case Val::Type::BUFFER: return MakeArrayBuffer(isolate, std::as_bytes(*value.GetBuffer()));
     case Val::Type::ARRAY:  {
@@ -133,8 +176,8 @@ v8::Local<v8::Value> CopyToJavaScript(
         }
         return object;
     }
+    default: throw std::runtime_error("unsupported native value");
     }
-    throw std::runtime_error("unsupported native value");
 }
 
 /**

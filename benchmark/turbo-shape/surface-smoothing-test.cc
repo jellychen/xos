@@ -7,6 +7,7 @@
 #include "surface-topology.h"
 
 #include <surface/algorithms/smoothing.h>
+#include <surface/doctor/doctor.h>
 #include <surface/operator/deformation/op.h>
 
 #include <algorithm>
@@ -20,7 +21,7 @@ using namespace XOS::TS::Surface;
 using namespace XOS::TS::Test;
 
 /**
- * @brief Verifies rollback when finite iterations collapse a tetrahedron after narrowing.
+ * @brief Checks that narrowing affects geometry alone and leaves caller-owned undo intact.
  */
 void CheckCollapsedResult() {
     auto       mesh = std::make_shared<Mesh>();
@@ -34,13 +35,16 @@ void CheckCollapsedResult() {
     CheckTopology(*mesh, 0, 2);
     const auto parent = mesh->MakeSnapshot();
     const auto before = SurfaceState(*mesh);
-    const auto points = mesh->GetVertexProperty<Point>("v:point");
     RequireSurface(
-        !DeformationOps::OP(mesh).Smoothing(256, true) && mesh->SharesStateWith(*parent) &&
-            SurfaceState(*mesh) == before,
-        "Collapsed tetrahedron replaced the control surface");
+        DeformationOps::OP(mesh).Smoothing(256, true) && mesh->IsManifoldTopology(true) &&
+            !Doctor::Inspect(*mesh).IsClean() && SurfaceState(*parent) == before,
+        "Smoothing changed the tetrahedron links or lost the original");
+    const auto collapsed = SurfaceState(*mesh);
+    *mesh                = *parent;
     ExplicitSmoothing(*mesh, 256, true);
-    RequireSurface(mesh->SharesStateWith(*parent), "In-place smoothing published a collapsed face");
+    RequireSurface(SurfaceState(*mesh) == collapsed, "Smoothing entry points disagreed");
+    *mesh             = *parent;
+    const auto points = mesh->GetVertexProperty<Point>("v:point");
     RequireSurface(
         TryExplicitSmoothing(*mesh, 1, true) && points[a][0] == Scalar(1.0 / 3.0) &&
             SurfaceState(*parent) == before,
@@ -48,7 +52,8 @@ void CheckCollapsedResult() {
     mesh->SetNextHalfedge(Halfedge(0), Halfedge(0));
     const auto invalid = mesh->MakeSnapshot();
     RequireSurface(
-        !TryExplicitSmoothing(*mesh, 1, false) && mesh->SharesStateWith(*invalid),
+        !TryExplicitSmoothing(*mesh, 1, false) && !TryExplicitSmoothing(*mesh, 1, true) &&
+            mesh->SharesStateWith(*invalid),
         "Invalid input reached an unbounded traversal");
 }
 

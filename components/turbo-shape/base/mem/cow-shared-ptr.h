@@ -168,6 +168,13 @@ public:
 
 private:
 
+    /*
+     * The segmented column compares control blocks without handing a mutable page
+     * or an additional strong owner to a drag session.
+     */
+    template <class, std::size_t>
+    friend class CowSegmentsContainer;
+
     /**
      * @brief Stored value shared until writable access is requested.
      */

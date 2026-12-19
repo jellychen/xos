@@ -10,7 +10,31 @@
 #include "surface/mat-vec.h"
 #include "surface/mesh.h"
 
+#include <span>
+
 namespace XOS::TS::Surface {
+
+/**
+ * @brief Computes an area vector about a local origin to avoid translation cancellation.
+ * @param mesh Inspected mesh with simple rings.
+ * @param face Live polygon.
+ * @return Unit normal or zero for a singular area vector.
+ */
+Normal LocalFaceNormal(const Mesh& mesh, Face face);
+
+/**
+ * @brief Updates authored normal caches using translation-stable polygon areas.
+ * @param mesh Fully inspected working version with validated property types.
+ * @return False for an unusable area vector.
+ */
+[[nodiscard]] bool RefreshNormalCaches(Mesh& mesh);
+
+/**
+ * @brief Recomputes existing normal columns without filtering geometric defects.
+ * @param mesh Editable mesh with complete face rings and vertex fans.
+ * @return False for incompatible property types. Zero-area faces receive a zero vector.
+ */
+[[nodiscard]] bool RefreshEditNormals(Mesh& mesh);
 
 /**
  * @brief Updates all vertex normals using the incident face geometry.
@@ -37,6 +61,15 @@ void FaceNormals(Mesh& mesh);
  * @return Unit normal in model space.
  */
 Normal VertexNormal(const Mesh& mesh, Vertex v);
+
+/**
+ * @brief Reuses polygon normals while preserving local triangle cross products.
+ * @param mesh Read-only surface mesh.
+ * @param v Vertex handle in the active mesh.
+ * @param polygons Optional face-slot normals for all live nontriangles.
+ * @return Angle-weighted unit normal, or zero on an isolated vertex.
+ */
+Normal VertexNormalWithCache(const Mesh& mesh, Vertex v, std::span<const Normal> polygons);
 
 /**
  * @brief Computes a vertex normal using the stored face normals.

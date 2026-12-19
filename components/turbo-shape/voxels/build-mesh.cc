@@ -132,16 +132,16 @@ bool VoxelsBuildMesh::Build(Voxels* voxels, VoxelsMeshAdapter* adapter, double i
     }
     const auto& grid = *voxels->grid_;
     SurfaceNet  net;
-    grid.Visit([&](const Lattice& p, float value) {
+    grid.VisitNeighbors([&](const Lattice& p, float value, const auto& neighbors) {
         const bool inside = value < isovalue;
         for (size_t i = 0; i < 3; ++i) {
             const auto   axis = kAxes[i];
-            const double high = grid.At(p + axis);
+            const double high = neighbors[2 * i].first;
             if ((high < isovalue) != inside) {
                 net.Cross(p, i, (isovalue - value) / (high - value), !inside);
             }
-            const double low = grid.At(p - axis);
-            if ((low < isovalue) != inside && !grid.Active(p - axis)) {
+            const double low = neighbors[2 * i + 1].first;
+            if ((low < isovalue) != inside && !neighbors[2 * i + 1].second) {
                 net.Cross(p - axis, i, (isovalue - low) / (value - low), inside);
             }
         }

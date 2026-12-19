@@ -5,6 +5,12 @@
 
 #include "face-cuts.h"
 
+#include "base/parallel/parallel.h"
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
 namespace XOS::TS::Detail {
 namespace {
 using Vec = glm::dvec3;
@@ -76,18 +82,25 @@ void ProjectBoundary(const FaceIndex& a, unsigned f, const FaceIndex& b, unsigne
         previous = id;
     }
 }
-}
 
 /**
- * @brief Finds intersections between the supplied geometric elements.
+ * @brief Computes cuts in the original polygon order for a contiguous range.
  * @param a First operand.
  * @param b Second operand.
- * @param left Left.
- * @param right Right.
+ * @param begin First face of the left operand to examine.
+ * @param end One past the final face of this range.
+ * @param left Left cut segments.
+ * @param right Right cut segments.
  */
-void Intersections(const FaceIndex& a, const FaceIndex& b, Cuts& left, Cuts& right) {
+void CutRange(
+    const FaceIndex& a,
+    const FaceIndex& b,
+    unsigned         begin,
+    unsigned         end,
+    Cuts&            left,
+    Cuts&            right) {
     const double eps = a.Tolerance();
-    for (unsigned f = 0; f < a.Count(); ++f) {
+    for (unsigned f = begin; f < end; ++f) {
         b.Tree().Overlap(a.Box(f), eps, [&](unsigned g) {
             if (!a.Box(f).Overlaps(b.Box(g), eps)) {
                 return;
@@ -123,6 +136,49 @@ void Intersections(const FaceIndex& a, const FaceIndex& b, Cuts& left, Cuts& rig
             left[a.Parent(f)].push_back({start, finish, b.Locate(g, mid) > 0 ? m : Vec(0)});
             right[b.Parent(g)].push_back({start, finish, a.Locate(f, mid) > 0 ? n : Vec(0)});
         });
+    }
+}
+
+/**
+ * @brief Appends a range in encounter order, transferring unshared buckets directly.
+ * @param target Previously collected cuts.
+ * @param part Cuts owned by a completed range.
+ */
+void AppendCuts(Cuts& target, Cuts& part) {
+    target.merge(part);
+    for (auto& [face, cuts] : part) {
+        auto& list = target.at(face);
+        list.insert(
+            list.end(), std::make_move_iterator(cuts.begin()), std::make_move_iterator(cuts.end()));
+    }
+}
+}
+
+/**
+ * @brief Partitions large broad-phase queries without concurrently mutating either output map.
+ * @param a Source faces queried in increasing order.
+ * @param b Indexed operand.
+ * @param left Cuts on the source.
+ * @param right Cuts on the indexed operand.
+ */
+void Intersections(const FaceIndex& a, const FaceIndex& b, Cuts& left, Cuts& right) {
+    constexpr size_t kGrain  = 1024;
+    const auto       count   = static_cast<unsigned>(a.Count());
+    const size_t     workers = std::min<size_t>(Base::Concurrency(), count / kGrain);
+    if (workers < 2) {
+        CutRange(a, b, 0, count, left, right);
+        return;
+    }
+
+    std::vector<std::pair<Cuts, Cuts>> parts(workers);
+    Base::ParallelFor(workers, 1, [&](size_t i) {
+        const auto begin = static_cast<unsigned>(uint64_t(count) * i / workers);
+        const auto end   = static_cast<unsigned>(uint64_t(count) * (i + 1) / workers);
+        CutRange(a, b, begin, end, parts[i].first, parts[i].second);
+    });
+    for (auto& [first, second] : parts) {
+        AppendCuts(left, first);
+        AppendCuts(right, second);
     }
 }
 }

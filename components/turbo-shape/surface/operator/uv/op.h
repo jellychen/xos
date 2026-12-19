@@ -40,14 +40,14 @@ public:
     bool HasBoundary() const;
 
     /**
-     * @brief Marks the stitched edge.
+     * @brief Marks the requested UV seam only if every edge is live.
      * @param e Edge handle in the active mesh.
      * @return True if the requested operation succeeds.
      */
     bool MarkStitchedEdge(const Edge& e);
 
     /**
-     * @brief Marks the stitched edge.
+     * @brief Marks the requested UV seam only if every edge is live.
      * @param e Edge handle in the active mesh.
      * @param count Number of entries to process.
      * @return True if the requested operation succeeds.
@@ -55,13 +55,13 @@ public:
     bool MarkStitchedEdge(const Edge* e, size_t count);
 
     /**
-     * @brief Determines whether the selected elements connect across the mesh.
+     * @brief Opens the marked seams by splitting incident vertex fans.
      * @return True if the requested operation succeeds.
      */
     bool BreakThrough();
 
     /**
-     * @brief Determines whether the selected elements connect across the mesh.
+     * @brief Opens the marked seams by splitting incident vertex fans.
      * @param v Vertex handle in the active mesh.
      * @return True if the requested operation succeeds.
      */

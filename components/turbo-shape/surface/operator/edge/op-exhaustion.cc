@@ -78,7 +78,11 @@ bool OP::Exhaustion(const Halfedge h0, const Halfedge h1) {
     candidate->SetHalfedge(moved, opposite);
     candidate->AdjustOutgoingHalfedge(vertex);
     candidate->AdjustOutgoingHalfedge(moved);
-    return mesh_->TryCommit(*candidate);
+    if (!candidate->IsManifold(vertex) || !candidate->IsManifold(moved)) {
+        return false;
+    }
+    *mesh_ = *candidate;
+    return true;
 }
 
 }

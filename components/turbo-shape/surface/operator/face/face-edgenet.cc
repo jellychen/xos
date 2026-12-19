@@ -5,6 +5,10 @@
 
 #include "face-edgenet.h"
 
+#include "knife-plan.h"
+
+#include "surface/algorithms/normals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -186,7 +190,22 @@ bool SplitFaceEdgeNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> ed
     if (mesh == nullptr || !mesh->Available(face) || edges.empty()) {
         return false;
     }
+    auto candidate = mesh->MakeSnapshot();
+    if (!Detail::StageNet(candidate.get(), face, edges) || !RefreshEditNormals(*candidate)) {
+        return false;
+    }
+    *mesh = *candidate;
+    return true;
+}
 
+/**
+ * @brief Builds directed cycles in the caller's private edit version.
+ * @param mesh Private mesh with the required vertices.
+ * @param face Existing polygon to split.
+ * @param edges Candidate network.
+ * @return True when the polygon was split into consistent cycles.
+ */
+bool Detail::StageNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> edges) {
     std::vector<Vertex>                              nodes;
     std::vector<Halfedge>                            boundary;
     std::unordered_map<std::uint32_t, std::uint32_t> nodeByVertex;
@@ -683,6 +702,15 @@ bool SplitFaceEdgeNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> ed
         }
     }
 
+    /*
+     * A cut ending at an existing corner inherits that face's side of a seam.
+     * Interior nodes have no source corner and retain the property's default.
+     */
+    std::vector<Halfedge> incoming(nodes.size());
+    for (const auto side : boundary) {
+        incoming[nodeByVertex.at(mesh->ToVertex(side).Index())] = side;
+    }
+
     std::vector<std::pair<Halfedge, Halfedge>> cutHalfedges(cuts.size());
     for (std::size_t index = 0U; index < cuts.size(); ++index) {
         if (active[index] == 0U) {
@@ -692,6 +720,12 @@ bool SplitFaceEdgeNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> ed
         const Halfedge forward     = mesh->NewEdge(nodes[first], nodes[second]);
         const Halfedge reverse     = mesh->OppositeHalfedge(forward);
         cutHalfedges[index]        = {forward, reverse};
+        if (incoming[second].IsValid()) {
+            mesh->CopyHalfedgeCustomProperties(incoming[second], forward);
+        }
+        if (incoming[first].IsValid()) {
+            mesh->CopyHalfedgeCustomProperties(incoming[first], reverse);
+        }
         if (mesh->IsIsolated(nodes[first])) {
             mesh->SetHalfedge(nodes[first], forward);
         }
@@ -701,7 +735,10 @@ bool SplitFaceEdgeNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> ed
     }
 
     for (std::size_t cycleIndex = 0U; cycleIndex < cycles.size(); ++cycleIndex) {
-        const Face            target = cycleIndex == 0U ? face : mesh->NewFace();
+        const Face target = cycleIndex == 0U ? face : mesh->NewFace();
+        if (target != face) {
+            mesh->CopyFaceCustomProperties(face, target);
+        }
         std::vector<Halfedge> halfedges;
         halfedges.reserve(cycles[cycleIndex].size());
         for (const std::uint32_t arcIndex : cycles[cycleIndex]) {

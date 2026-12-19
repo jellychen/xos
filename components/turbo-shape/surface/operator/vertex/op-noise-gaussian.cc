@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/vertex-motion.h"
+
 #include "base/containers/random.h"
 
 namespace XOS::TS::Surface::VertexOps {
@@ -16,7 +18,8 @@ namespace XOS::TS::Surface::VertexOps {
  * @return True if the requested operation succeeds.
  */
 bool OP::NoiseGaussian(float sigma, float amplitude) {
-    if (!mesh_ || sigma <= 0 || XOS::TS::Base::IsZero(sigma)) {
+    if (!mesh_ || !std::isfinite(sigma) || !std::isfinite(amplitude) || sigma <= 0 ||
+        XOS::TS::Base::IsZero(sigma)) {
         return false;
     }
 
@@ -31,7 +34,8 @@ bool OP::NoiseGaussian(float sigma, float amplitude) {
     unsigned int seed = (unsigned int)std::chrono::system_clock::now().time_since_epoch().count();
     std::default_random_engine       generator(seed);
     std::normal_distribution<double> distribution(mean, sigma);
-    auto                             points = mesh_->GetVertexProperty<Point>("v:point");
+    Surface::Detail::VertexMotion    motion(*mesh_);
+    const auto                       points = mesh_->GetVertexProperty<Point>("v:point");
 
     for (auto v : mesh_->Vertices()) {
         /*
@@ -58,10 +62,10 @@ bool OP::NoiseGaussian(float sigma, float amplitude) {
         newPoint[1] += dirOffset.y;
         newPoint[2] += dirOffset.z;
 
-        points(v, true) = newPoint;
+        motion.Set(v, newPoint);
     }
 
-    return true;
+    return static_cast<bool>(motion.Apply());
 }
 
 /**
@@ -73,7 +77,8 @@ bool OP::NoiseGaussian(float sigma, float amplitude) {
  * @return True if the requested operation succeeds.
  */
 bool OP::NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float amplitude) {
-    if (!mesh_ || !vertices || count == 0 || sigma <= 0 || XOS::TS::Base::IsZero(sigma)) {
+    if (!mesh_ || !vertices || count == 0 || !std::isfinite(sigma) || !std::isfinite(amplitude) ||
+        sigma <= 0 || XOS::TS::Base::IsZero(sigma)) {
         return false;
     }
 
@@ -88,7 +93,8 @@ bool OP::NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float 
     unsigned int seed = (unsigned int)std::chrono::system_clock::now().time_since_epoch().count();
     std::default_random_engine       generator(seed);
     std::normal_distribution<double> distribution(mean, sigma);
-    auto                             points = mesh_->GetVertexProperty<Point>("v:point");
+    Surface::Detail::VertexMotion    motion(*mesh_);
+    const auto                       points = mesh_->GetVertexProperty<Point>("v:point");
 
     for (size_t i = 0; i < count; ++i) {
         const auto& v = vertices[i];
@@ -97,7 +103,7 @@ bool OP::NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float 
          * Skip vertices that are not valid or are deleted.
          */
         if (!mesh_->IsValid(v) || mesh_->IsDeleted(v)) {
-            continue;
+            return false;
         }
 
         /*
@@ -124,10 +130,10 @@ bool OP::NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float 
         newPoint[1] += dirOffset.y;
         newPoint[2] += dirOffset.z;
 
-        points(v, true) = newPoint;
+        motion.Set(v, newPoint);
     }
 
-    return true;
+    return static_cast<bool>(motion.Apply());
 }
 
 }

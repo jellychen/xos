@@ -1,60 +1,49 @@
 /**
  * @file op-transform.cc
- * @brief Op transform for halfedge mesh.
+ * @brief Reuses the transactional vertex transform for edge selections.
  */
 
 #include "op.h"
 
+#include "surface/operator/vertex/op.h"
+
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
- * @brief Applies a transformation to the specified geometry.
- * @param edges Edges participating in the operation.
- * @param count Number of entries to process.
- * @param matrix Transformation matrix.
- * @return True if the requested operation succeeds.
+ * @brief Applies the matrix once per unique endpoint.
+ * @param edges Selected edges, borrowed for the duration of the edit.
+ * @param count Number of supplied edges.
+ * @param matrix Projective transformation in model coordinates.
+ * @return False without publication if any handle or resulting point is invalid.
  */
 bool OP::Transform(const Edge* edges, size_t count, const glm::mat4& matrix) {
-    assert(mesh_);
-    if (nullptr == edges || 0 == count) {
+    if (!mesh_ || !edges || !count) {
         return false;
     }
 
-    std::set<Vertex> sets;
-
+    /*
+     * The vertex transform reads the original position even for a repeated
+     * handle. There is no need to allocate a set or sort endpoint handles.
+     */
+    if (count == 1) {
+        if (!mesh_->Available(*edges)) {
+            return false;
+        }
+        const auto   side = mesh_->GetHalfedge(*edges, 0);
+        const Vertex pair[]{mesh_->FromVertex(side), mesh_->ToVertex(side)};
+        return VertexOps::OP(mesh_).Transform(pair, 2, matrix);
+    }
+    std::vector<Vertex> endpoints;
+    endpoints.reserve(2 * std::min(count, mesh_->EdgesCount()));
     for (size_t i = 0; i < count; ++i) {
-        auto e = edges[i];
-        if (!mesh_->IsValid(e) || mesh_->IsDeleted(e)) {
-            continue;
+        if (!mesh_->Available(edges[i])) {
+            return false;
         }
-
-        auto h0 = mesh_->GetHalfedge(e, 0);
-        assert(mesh_->IsValid(h0) || !mesh_->IsDeleted(h0));
-        auto h1 = mesh_->OppositeHalfedge(h0);
-        assert(mesh_->IsValid(h1) || !mesh_->IsDeleted(h1));
-
-        auto v0 = mesh_->ToVertex(h0);
-        if (sets.end() == sets.find(v0)) {
-            sets.insert(v0);
-        }
-
-        auto v1 = mesh_->ToVertex(h1);
-        if (sets.end() == sets.find(v1)) {
-            sets.insert(v1);
-        }
+        const auto side = mesh_->GetHalfedge(edges[i], 0);
+        endpoints.push_back(mesh_->FromVertex(side));
+        endpoints.push_back(mesh_->ToVertex(side));
     }
-
-    for (auto& v : sets) {
-        auto p0 = ToGLM(mesh_->GetPosition(v));
-        auto p4 = matrix * glm::vec4(p0, 1.0);
-        p0.x    = p4.x / p4.w;
-        p0.y    = p4.y / p4.w;
-        p0.z    = p4.z / p4.w;
-
-        mesh_->SetPosition(v, Point(p0.x, p0.y, p0.z));
-    }
-
-    return true;
+    return VertexOps::OP(mesh_).Transform(endpoints.data(), endpoints.size(), matrix);
 }
 
 }

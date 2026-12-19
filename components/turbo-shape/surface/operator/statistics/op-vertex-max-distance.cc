@@ -20,7 +20,7 @@ Vertex OP::VertexMaxDistance(const glm::vec3& queryPoint, float* distance) const
     assert(mesh_);
     Vertex vertex;
 
-    float maxDistance = std::numeric_limits<float>::min();
+    float maxDistance = 0;
 
     for (auto v : mesh_->Vertices()) {
         const auto& point = mesh_->GetPosition(v);
@@ -33,7 +33,7 @@ Vertex OP::VertexMaxDistance(const glm::vec3& queryPoint, float* distance) const
          * Set the vertex to the current vertex and set the maximum distance to the current
          * distance.
          */
-        if (d > maxDistance) {
+        if (!vertex.IsValid() || d > maxDistance) {
             vertex      = v;
             maxDistance = d;
         }

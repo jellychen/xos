@@ -8,6 +8,8 @@
 #include "soup/soup.h"
 #include "op-normal-offset-context.h"
 
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
@@ -17,29 +19,48 @@ namespace XOS::TS {
  * @return True if the requested operation succeeds.
  */
 bool SoupOP::NormalOffset(float offset, SoupNormalOffsetContext* context) {
+    if (!std::isfinite(offset) || !soup_ || (context && context->soup_.get() != soup_) ||
+        soup_->Empty() || !soup_->Check()) {
+        return false;
+    }
+
     if (XOS::TS::Base::IsZero(offset) && nullptr == context) {
         return false;
     }
 
+    /*
+     * Move only newly computed normals into private storage. The input's
+     * cached columns must survive a rejected displacement unchanged.
+     */
+    Span::XContainer<Span::Vec3F32> calculated;
+    if (soup_->vertices_normal_.Empty()) {
+        const bool cached = !soup_->faces_normal_.Empty();
+        try {
+            soup_->CalcVerticesNormal();
+            calculated = std::move(soup_->vertices_normal_);
+        } catch (...) {
+            soup_->vertices_normal_.Clear();
+            if (!cached) {
+                soup_->faces_normal_.Clear();
+            }
+            throw;
+        }
+        if (!cached) {
+            soup_->faces_normal_.Clear();
+        }
+    }
+
+    auto                                    vertices = soup_->vertices_;
+    std::vector<SoupNormalOffsetContext::V> changes;
     if (context) {
-        context->vs_.clear();
-        context->offset_ = offset;
+        changes.reserve(vertices.Count());
     }
-
-    if (!soup_ || soup_->vertices_.Empty()) {
-        return false;
-    }
-
-    soup_->CalcVerticesNormalIfNeed();
-
-    auto&      vertices       = soup_->vertices_;
-    auto&      verticesNormal = soup_->vertices_normal_;
-    const auto verticesCount  = vertices.Count();
+    const auto& verticesNormal =
+        soup_->vertices_normal_.Empty() ? calculated : soup_->vertices_normal_;
+    const auto verticesCount = vertices.Count();
     assert(verticesCount > 0);
-    assert(verticesCount == verticesNormal.Count());
-
-    if (context) {
-        context->vs_.reserve(verticesCount);
+    if (verticesCount != verticesNormal.Count()) {
+        return false;
     }
 
     for (size_t i = 0; i < verticesCount; ++i) {
@@ -48,24 +69,25 @@ bool SoupOP::NormalOffset(float offset, SoupNormalOffsetContext* context) {
         auto& normal = verticesNormal[i];
 
         if (context) {
-            context->vs_.emplace_back();
-            auto& ref   = context->vs_.back();
+            changes.emplace_back();
+            auto& ref   = changes.back();
             ref.vertex_ = i;
             ref.start_  = position;
             ref.dir_    = normal;
         }
 
         if (!XOS::TS::Base::IsZero(offset)) {
-            auto p     = normal * offset + position;
-            position.x = p.x;
-            position.y = p.y;
-            position.z = p.z;
+            position += normal * offset;
         }
     }
 
-    if (!XOS::TS::Base::IsZero(offset)) {
-        soup_->vertices_normal_.Clear();
-        soup_->faces_normal_.Clear();
+    if (!XOS::TS::Base::IsZero(offset) && !soup_->TryCommitPositions(vertices)) {
+        return false;
+    }
+    if (context) {
+        context->vertex_count_ = verticesCount;
+        context->vs_           = std::move(changes);
+        context->offset_       = offset;
     }
 
     return true;

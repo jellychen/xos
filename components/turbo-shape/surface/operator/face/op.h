@@ -112,22 +112,22 @@ public:
     bool StatisticsAllEdges(const Face* faces, size_t count, std::vector<Edge>& edges) const;
 
     /**
-     * @brief Applies the catmull clark operation to the current selection.
-     * @param level Refinement or hierarchy level.
-     * @return True if the requested operation succeeds.
+     * @brief Refines a nonempty mesh using Catmull-Clark stencils.
+     * @param level Positive number of refinements.
+     * @return True only when all requested steps ran on a mesh with faces.
      */
     bool CatmullClark(int level = 1);
 
     /**
-     * @brief Retrieves the coplanar subdivision of the face editing operation.
-     * @return True if the requested operation succeeds.
+     * @brief Splits each polygon around its center without moving its original corners.
+     * @return True only when all requested steps ran on a mesh with faces.
      */
     bool CoplanarSubdivision();
 
     /**
-     * @brief Applies the coplanar subdivision operation to the current selection.
-     * @param level Refinement or hierarchy level.
-     * @return True if the requested operation succeeds.
+     * @brief Applies the requested number of coplanar refinement steps.
+     * @param level Positive number of refinements.
+     * @return True only when all requested steps ran on a mesh with faces.
      */
     bool CoplanarSubdivision(int level);
 
@@ -183,11 +183,11 @@ public:
     bool Collapse(const Face face, Vertex* result);
 
     /**
-     * @brief Collects the geometry selected by the provided indices.
+     * @brief Appends a disconnected copy of the selected patch.
      * @param faces Faces participating in the operation.
      * @param count Number of entries to process.
-     * @param context Shared operation extract context handle.
-     * @return True if the requested operation succeeds.
+     * @param context Required session bound to this mesh.
+     * @return True after appending the patch. Use the context for absolute translations.
      */
     bool Extract(const Face* faces, size_t count, std::shared_ptr<OPExtractContext> context);
 
@@ -201,7 +201,7 @@ public:
     bool Merge(const Face* faces, size_t count, std::shared_ptr<OPMergeContext> context);
 
     /**
-     * @brief Stages a haulout. SetOffset publishes the first valid result.
+     * @brief Builds side walls immediately. SetOffset moves the captured vertices.
      * @param faces Faces participating in the operation.
      * @param count Number of entries to process.
      * @param separately Flag controlling separately.
@@ -215,7 +215,7 @@ public:
         std::shared_ptr<OPHauloutContext> context);
 
     /**
-     * @brief Stages a haulout. SetOffset publishes the first valid result.
+     * @brief Builds side walls immediately. SetOffset moves the captured vertices.
      * @param cluster Cluster.
      * @param context Shared operation haulout context handle.
      * @return True if the requested operation succeeds.
@@ -225,7 +225,7 @@ public:
         std::shared_ptr<OPHauloutContext> context);
 
     /**
-     * @brief Stages an inset. SetOffset publishes the first valid result.
+     * @brief Creates inset walls immediately. SetOffset moves the inset rim.
      * @param faces Faces participating in the operation.
      * @param count Number of entries to process.
      * @param separately Flag controlling separately.
@@ -239,7 +239,7 @@ public:
         std::shared_ptr<OPHauloutContext> context);
 
     /**
-     * @brief Stages independent face extrusions. SetOffset publishes the first valid result.
+     * @brief Extrudes individual faces in place and records the displacement directions.
      * @param faces Faces participating in the operation.
      * @param count Number of entries to process.
      * @param context Shared operation extrude context handle.
@@ -249,7 +249,7 @@ public:
     ExtrudeSeparately(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context);
 
     /**
-     * @brief Stages an extrusion. SetOffset publishes the first valid result.
+     * @brief Creates extrusion walls in place and records the displacement directions.
      * @param faces Faces participating in the operation.
      * @param count Number of entries to process.
      * @param context Shared operation extrude context handle.
@@ -258,7 +258,7 @@ public:
     bool Extrude(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context);
 
     /**
-     * @brief Stages an extrusion. SetOffset publishes the first valid result.
+     * @brief Creates extrusion walls in place and records the displacement directions.
      * @param cluster Cluster.
      * @param context Shared operation extrude context handle.
      * @return True if the requested operation succeeds.
@@ -270,13 +270,21 @@ public:
 private:
 
     /**
-     * @brief Prepares all selected face regions on one private mesh version.
+     * @brief Builds all requested triangle fans and verifies them in one transaction.
+     * @param face Single source face or null for the original face range.
+     * @param context Optional displacement session owned by this mesh.
+     * @return True when the complete edit was published.
+     */
+    bool SplitCenters(const Face* face, OPCenterSplitContext* context);
+
+    /**
+     * @brief Connects the selected regions to their side walls before the first displacement.
      * @param faces Face handles in the active mesh.
      * @param count Number of input handles.
      * @param separately Treat adjacent selected faces as independent regions.
      * @param context Session bound to the active mesh.
      * @param region Optional precomputed cluster with selected oriented border edges.
-     * @return True if every region was staged without modifying the active mesh.
+     * @return True if the side walls and their displacement records were created.
      */
     template <class Context>
     bool StageOffset(
@@ -287,7 +295,7 @@ private:
         const MeshConnectedFacesCluster* region = nullptr);
 
     /**
-     * @brief Builds extrusion side walls on a private version at zero displacement.
+     * @brief Builds extrusion side walls at their original positions.
      * @param cluster Validated selected region.
      * @param context Destination for absolute displacement records.
      * @return False for a region without a usable rim.
@@ -295,7 +303,7 @@ private:
     bool BuildOffset(const MeshConnectedFacesCluster& cluster, OPExtrudeContext& context);
 
     /**
-     * @brief Builds inset side walls on a private version at zero displacement.
+     * @brief Builds inset side walls at their original positions.
      * @param cluster Validated selected region.
      * @param context Destination for absolute displacement records.
      * @return False for a region without a usable rim.

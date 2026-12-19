@@ -49,6 +49,16 @@ Value Object::Get(std::string_view name) const {
 }
 
 /**
+ * @brief Acquire shared access to the original buffer storage.
+ * @param name Property name, or no name for this object itself.
+ * @return Shared native access independent of the JS handle lifetime.
+ * @throws std::runtime_error If the value cannot be pinned safely.
+ */
+ArrayBuffer Object::GetBuffer(std::optional<std::string_view> name) const {
+    return GetRuntime()->ReadBuffer(handle_.get(), name);
+}
+
+/**
  * @brief Read data from a property, optionally selecting its declared record fields.
  * @param name JavaScript property name.
  * @param fields Top-level properties read from the result when specified.
@@ -124,6 +134,18 @@ Value Object::InvokeValue(
     bool                                 copyResult,
     Detail::FieldSelection               fields) const {
     return GetRuntime()->CallValue(handle_.get(), method, arguments, copyResult, fields);
+}
+
+/**
+ * @brief Invoke a function and acquire its buffer without a temporary persistent handle.
+ * @param method Optional method name on this receiver.
+ * @param arguments Prepared arguments for the synchronous call.
+ * @return Original fixed ArrayBuffer storage.
+ */
+ArrayBuffer Object::InvokeBuffer(
+    std::optional<std::string_view>      method,
+    std::span<const Detail::NativeValue> arguments) const {
+    return GetRuntime()->CallBuffer(handle_.get(), method, arguments);
 }
 
 /**

@@ -5,7 +5,7 @@
 
 #include "weighted-subdivision.h"
 
-#include "subdivision-folds.h"
+#include "surface/doctor/subdivision-folds.h"
 #include "subdivision-stencils.h"
 #include "surface/algorithms/normals.h"
 #include "surface/algorithms/subdivision-charts.h"
@@ -160,7 +160,7 @@ bool WeightedSubdivision::SetRimSharpness(
     Mesh&                 mesh,
     std::span<const Face> faces,
     Scalar                sharpness) {
-    if (!ValidSelection(mesh, faces, sharpness) || !mesh.IsManifoldSurface()) {
+    if (!ValidSelection(mesh, faces, sharpness)) {
         return false;
     }
     std::vector<uint8_t> selected(mesh.FacesSize());
@@ -188,7 +188,7 @@ bool WeightedSubdivision::SetRimSharpness(
 }
 
 /**
- * @brief Checks topology, geometry, interpolation and allocation bounds before publication.
+ * @brief Refines a control cage with optional geometry diagnostics at each level.
  * @param mesh Cage retained by the caller.
  * @param options Requested level count and acceptance policy.
  * @param report Optional rejection diagnostics.
@@ -214,12 +214,18 @@ std::shared_ptr<Mesh> WeightedSubdivision::Preview(
         return reject(SubdivisionError::ATTRIBUTE);
     }
 
-    if (mesh.FacesCount() == 0 || !Detail::InspectSubdivision(mesh, audit) ||
-        (options.require_closed_ && !audit.watertight_)) {
+    const bool diagnose = options.prevent_folds_ || options.inspect_geometry_;
+    if (!mesh.FacesCount() || (diagnose && !Doctor::InspectSubdivision(mesh, audit))) {
         return reject(SubdivisionError::GEOMETRY);
     }
-    size_t openings = audit.open_halfedges_.size();
-    size_t corners  = 2 * mesh.EdgesCount() - openings;
+    size_t openings = 0;
+    for (auto side : mesh.Halfedges()) {
+        openings += mesh.IsBoundary(side);
+    }
+    if (options.require_closed_ && openings) {
+        return reject(SubdivisionError::GEOMETRY);
+    }
+    size_t corners = 2 * mesh.EdgesCount() - openings;
     if (!Fits(mesh, options, corners)) {
         return reject(SubdivisionError::CAPACITY);
     }
@@ -245,11 +251,16 @@ std::shared_ptr<Mesh> WeightedSubdivision::Preview(
         const auto& parent = result ? *result : mesh;
         auto        child  = Detail::RefineCage(parent, options.boundary_, corners);
         openings *= 2;
-        const bool clean = Detail::InspectSubdivision(*child, audit);
-        if (child->FacesCount() != corners || audit.open_halfedges_.size() != openings ||
-            (!clean &&
-             (!options.prevent_folds_ || !Detail::PreventFolds(parent, *child, audit, summary)))) {
+        if (child->FacesCount() != corners) {
             return reject(SubdivisionError::GEOMETRY, level + 1);
+        }
+        if (diagnose) {
+            const bool clean = Doctor::InspectSubdivision(*child, audit);
+            if (audit.open_halfedges_.size() != openings ||
+                (!clean && (!options.prevent_folds_ ||
+                            !Doctor::PreventFolds(parent, *child, audit, summary)))) {
+                return reject(SubdivisionError::GEOMETRY, level + 1);
+            }
         }
         result = std::move(child);
         corners *= 4;

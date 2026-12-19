@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -276,6 +277,117 @@ int main() {
     });
     Measure("Bind 1 MiB directly", kTransfers, kTransfers * bytes.size(), [&] {
         return transfer([&](Object& object) { object.Bind("payload", bytes); });
+    });
+
+    /**
+     * @brief Fractional inputs and alternating flags exercise strict scalar conversions.
+     */
+    interpreter.Bind("offset", [](double value, double delta, bool positive) {
+        return positive ? value + delta : value - delta;
+    });
+    const auto offset = interpreter.EvaluateObject(R"JS(
+        () => {
+            let sum = 0;
+            for (let i = 0; i < 1_000_000; ++i) {
+                sum += offset((i & 255) + 0.5, 0.25, (i & 1) === 0);
+            }
+            return sum;
+        }
+    )JS");
+    Measure("JS -> C++ double/bool", 1'000'000, 127'993'856, [&] {
+        return offset.Call<std::int64_t>();
+    });
+
+    /**
+     * @brief Read the size and last element of each argument to verify payload transfer.
+     */
+    const auto binary =
+        interpreter.EvaluateObject("b => b.byteLength + new Uint8Array(b)[b.byteLength - 1]");
+    const auto text = interpreter.EvaluateObject("s => s.length + s.charCodeAt(s.length - 1)");
+    const std::string message(65'536, 'x');
+    Measure("Call 1 MiB buffer", kTransfers, kTransfers * (bytes.size() + 0x5a), [&] {
+        /**
+         * @brief Accumulated results from independent JavaScript ArrayBuffers.
+         */
+        int sum = 0;
+        for (int i = 0; i < kTransfers; ++i) {
+            sum += binary.Call<int>(bytes);
+        }
+        return sum;
+    });
+    /*
+     * Reuse a single backing store across calls. Touch the last byte on both sides so
+     * the checksum would fail if JavaScript read an independent snapshot.
+     */
+    if (Interpreter::SupportsSharedBuffer()) {
+        /**
+         * @brief One host allocation and its persistent JavaScript handle.
+         */
+        const auto    memory = std::make_shared<std::byte[]>(bytes.size());
+        const auto    buffer = interpreter.ShareBuffer(memory, bytes.size());
+        constexpr int kCalls = 32'768;
+        Measure("Call 1 MiB shared", kCalls, kCalls * (bytes.size() + 127) + kCalls / 2, [&] {
+            /**
+             * @brief Total of the lengths and changing byte values read by JavaScript.
+             */
+            std::int64_t sum = 0;
+            for (int i = 0; i < kCalls; ++i) {
+                memory[bytes.size() - 1] = static_cast<std::byte>(i & 255);
+                sum += binary.Call<int>(buffer);
+            }
+            return sum;
+        });
+    }
+    /*
+     * Read the same JS-created buffer via an owned snapshot and a pinned view.
+     * Both measurements verify the original size and last byte.
+     */
+    if (Interpreter::SupportsBufferAccess()) {
+        /**
+         * @brief Persistent JS allocation reused for all native reads.
+         */
+        const auto source = interpreter.EvaluateObject(
+            "(() => { const b = new Uint8Array(1048576); b[1048575] = 90; return b.buffer; })()");
+        constexpr int kReads = 32768;
+        Measure("Read 1 MiB snapshot", kTransfers, kTransfers * (bytes.size() + 90), [&] {
+            /**
+             * @brief Checksum across owned data snapshots.
+             */
+            std::int64_t sum = 0;
+            for (int i = 0; i < kTransfers; ++i) {
+                /**
+                 * @brief Hold the copied value for the entire borrow.
+                 */
+                const auto value = source.GetValue();
+                const auto data  = *value.GetBuffer();
+                sum += data.size() + data.back();
+            }
+            return sum;
+        });
+        Measure("Read 1 MiB pinned", kReads, kReads * (bytes.size() + 90), [&] {
+            /**
+             * @brief Checksum across pins of the same live JS storage.
+             */
+            std::int64_t sum = 0;
+            for (int i = 0; i < kReads; ++i) {
+                /**
+                 * @brief Shared owner valid through the last byte read.
+                 */
+                const auto buffer = source.GetBuffer();
+                sum += buffer.Size() + buffer.Bytes().back();
+            }
+            return sum;
+        });
+    }
+    Measure("Call 64 KiB text", 256, 256 * (message.size() + 'x'), [&] {
+        /**
+         * @brief Accumulated results from strings passed by the caller.
+         */
+        int sum = 0;
+        for (int i = 0; i < 256; ++i) {
+            sum += text.Call<int>(message);
+        }
+        return sum;
     });
 
     /**

@@ -24,7 +24,7 @@ target("interpreter")
     if build.native then
         set_exceptions("cxx")
         add_deps("val", {public = true})
-        add_headerfiles("(interpreter.h)", "(binding.h)", "(class.h)", "(data-conversion.h)",
+        add_headerfiles("(interpreter.h)", "(array-buffer.h)", "(binding.h)", "(class.h)", "(data-conversion.h)",
                         "(json.h)", "(memory-stats.h)", "(method-binding.h)", "(native-arguments.h)", "(native-call.h)",
                         "(object.h)", "(native-object.h)", "(script-exception.h)",
                         {prefixdir = "components/interpreter"})

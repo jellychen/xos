@@ -100,6 +100,18 @@ public:
      * @param count Number of entries to process.
      */
     void NewFace(const int* indices, unsigned count) override {
+        /*
+         * Separate solids have independent index spaces. Preserve the actual
+         * coincident coordinates while measuring their disjoint link graphs.
+         */
+        std::vector<int> shifted;
+        if (base_) {
+            shifted.reserve(count);
+            for (unsigned i = 0; i < count; ++i) {
+                shifted.push_back(indices[i] + base_);
+            }
+            indices = shifted.data();
+        }
         ++faces_;
         glm::dvec3 normal(0);
         for (unsigned i = 1; i + 1 < count; ++i) {
@@ -181,6 +193,22 @@ public:
     size_t degenerate_ = 0;
 
     /**
+     * @brief Index offset of the current solid in the accumulated point array.
+     */
+    int base_ = 0;
+
+    /**
+     * @brief Appends independent boundaries without welding contact vertices.
+     * @param parts Closed solids in source order, possibly empty.
+     */
+    void Accumulate(const std::vector<CsgPolygon>& parts) {
+        for (const auto& part : parts) {
+            base_ = static_cast<int>(points_.size());
+            part.LoopAsMeshSoup(this);
+        }
+    }
+
+    /**
      * @brief Repeated.
      */
     size_t repeated_ = 0;
@@ -210,6 +238,45 @@ public:
      */
     double volume_ = 0;
 };
+
+/**
+ * @brief Exercises the single-solid API first and requires a contact witness for a partition.
+ * @param a First operand.
+ * @param b Second operand.
+ * @param op Requested operation.
+ * @param parts Measured independent solids.
+ * @return False if an ordinary result was rejected or the pieces do not actually touch.
+ */
+inline bool Solve(const Solid& a, const Solid& b, Boolean op, std::vector<CsgPolygon>& parts) {
+    CsgPolygon single;
+    if (Compute(a.get(), b.get(), &single, op)) {
+        parts.clear();
+        if (!single.Empty()) {
+            parts.push_back(std::move(single));
+        }
+        return true;
+    }
+    if ((op != Boolean::UNION && op != Boolean::XOR) || !ComputeParts(*a, *b, parts, op) ||
+        parts.size() != 2) {
+        return false;
+    }
+
+    /*
+     * Require a shared position across the two distinct boundaries. A
+     * solver that simply refuses ordinary unions cannot pass this test.
+     */
+    Measure first, second;
+    parts[0].LoopAsMeshSoup(&first);
+    parts[1].LoopAsMeshSoup(&second);
+    std::set<std::array<double, 3>> points;
+    for (auto p : first.points_) {
+        points.insert({p.x, p.y, p.z});
+    }
+    return std::any_of(second.points_.begin(), second.points_.end(), [&](auto p) {
+        return points.contains({p.x, p.y, p.z});
+    });
+}
+
 }
 
 #endif

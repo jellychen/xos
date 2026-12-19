@@ -70,24 +70,126 @@ bool Field::Prepare(int target, bool sharp, bool boundary, bool adaptive) {
             area += length * 0.5;
         }
     }
+    constraints_.clear();
     fixed_.resize(corners_.size());
     spacing_.assign(count, std::sqrt(area / target));
     for (Index i = 0; i < corners_.size(); ++i) {
         const auto j      = twin_[i];
         const auto cosine = glm::dot(normals_[i / 3], normals_[j / 3]);
-        fixed_[i]         = i == j ? boundary : (sharp && cosine < 0.5);
+        fixed_[i]         = i == j ? boundary : (sharp && cosine < sharp_cosine_);
+        if (fixed_[i] && i <= j) {
+            constraints_.insert(Key(corners_[i], corners_[Next(i)]));
+        }
         if (adaptive && j != i) {
             spacing_[i / 3] /= std::sqrt(1 + 0.23 * std::clamp(1. - cosine, 0., 1.));
         }
+    }
+
+    for (const auto& [a, b] : guides_) {
+        const auto it = lookup.find(Key(a, b));
+        if (it == lookup.end()) {
+            return false;
+        }
+        fixed_[it->second] = fixed_[twin_[it->second]] = 1;
+        constraints_.insert(it->first);
     }
 
     return true;
 }
 
 /**
- * @brief Smooths compatible tangent axes, then alternates integer offset and origin updates.
+ * @brief Estimates the cost of resolving folds without counting coplanar diagonals.
+ * @param tolerance User-specified distance tolerance, or zero for the default.
+ * @return A scale-invariant cell estimate when no absolute tolerance is provided.
  */
-void Field::Optimize() {
+size_t Field::Estimate(double tolerance) const {
+    /*
+     * Normalize curvature and feature pitch on each connected shell.
+     * A small detailed insert must not control the entire assembly.
+     */
+    size_t                     total = 0;
+    std::vector<unsigned char> visited(normals_.size()), marked(points_.size());
+    std::vector<Index>         faces;
+    std::vector<double>        featureLengths;
+    for (Index seed = 0; seed < normals_.size(); ++seed) {
+        if (visited[seed]) {
+            continue;
+        }
+        double area = 0, bending = 0, creases = 0;
+        size_t vertices = 0;
+        faces.assign(1, seed);
+        visited[seed] = 1;
+        featureLengths.clear();
+        for (size_t i = 0; i < faces.size(); ++i) {
+            const auto f = faces[i];
+            for (Index e = 3 * f; e < 3 * f + 3; ++e) {
+                const auto v = corners_[e];
+                if (!marked[v]) {
+                    marked[v] = 1;
+                    ++vertices;
+                }
+                const Vec start = points_[v];
+                const Vec d     = points_[corners_[Next(e)]] - start;
+                if (e % 3 == 0) {
+                    area += .5 * glm::length(glm::cross(d, points_[corners_[e + 2]] - start));
+                }
+                const auto t = twin_[e], g = t / 3;
+                if (!visited[g]) {
+                    visited[g] = 1;
+                    faces.push_back(g);
+                }
+                if (t < e) {
+                    continue;
+                }
+                const auto length = glm::length(d);
+                if (fixed_[e]) {
+                    creases += length;
+                    featureLengths.push_back(length);
+                } else {
+                    bending += length * glm::length(normals_[f] - normals_[g]);
+                }
+            }
+        }
+        /*
+         * Integrated normal change has units of length. Dividing its square
+         * by surface area gives a sampling count independent of model units.
+         * The sagitta estimate boosts density for a tighter absolute tolerance.
+         */
+        const auto   complexity = 2. * bending + .5 * creases;
+        const double shape      = complexity * complexity / area;
+        const double precision  = tolerance > 0 ? bending / (8. * tolerance) : 0;
+        const double handles    = std::max(0., .5 * faces.size() - vertices);
+        /*
+         * Bending alone gives a thin rectangular wall the same resolution
+         * as a solid block. Resolve short protected spans without letting a
+         * single sliver dictate the density of a large model.
+         */
+        double detail = 0;
+        if (!featureLengths.empty()) {
+            auto shortEdge = featureLengths.begin() + featureLengths.size() / 32;
+            std::nth_element(featureLengths.begin(), shortEdge, featureLengths.end());
+            const double pitch = 1.25 * (*shortEdge);
+            detail             = area / (pitch * pitch);
+        }
+        /*
+         * Dense smooth surfaces are often sampled far beyond their
+         * geometric complexity. Halve the estimated step on those
+         * shells to limit chordal shrinkage during reduction.
+         */
+        const double curved =
+            featureLengths.empty() && shape < faces.size() / 8. ? 4. * shape : shape;
+        const double target = std::max({6., curved, precision, detail, 6. + 8. * handles});
+        total += size_t(std::ceil(std::min(target, 3. * faces.size())));
+    }
+    return std::min<size_t>(total, UINT32_MAX / 4 - 1);
+}
+
+/**
+ * @brief Smooths compatible tangent axes, then alternates integer offset and origin updates.
+ * @param simplify Attempt short path cancellation before the lattice position solve.
+ * @return Number of direction defects eliminated on closed, unconstrained input.
+ */
+size_t Field::Optimize(bool simplify) {
     const auto count = normals_.size();
     directions_.resize(count);
     origins_.resize(count);
@@ -133,7 +235,8 @@ void Field::Optimize() {
             directions_[f] = glm::normalize(sum);
         }
     }
-    const auto centers = origins_;
+    const size_t removed = simplify ? SimplifyDirections() : 0;
+    const auto   centers = origins_;
     for (int pass = 0; pass < 8; ++pass) {
         for (Index f = 0; f < count; ++f) {
             const Vec    u = directions_[f], v = glm::cross(normals_[f], u);
@@ -158,6 +261,7 @@ void Field::Optimize() {
                           v * std::remainder(glm::dot(offset, v), h);
         }
     }
+    return removed;
 }
 
 /**
@@ -181,7 +285,8 @@ std::vector<Quad> Field::Rectangles() const {
             const auto face = queue[i];
             for (Index j = 3 * face; j < 3 * face + 3; ++j) {
                 const auto next = twin_[j] / 3;
-                if (next != face && glm::dot(normals_[f], normals_[next]) > 1. - 1e-12) {
+                if (next != face && !fixed_[j] &&
+                    glm::dot(normals_[f], normals_[next]) > 1. - 1e-8) {
                     if (!seen[next]) {
                         queue.push_back(next);
                         seen[next] = 1;
@@ -214,8 +319,8 @@ std::vector<Quad> Field::Rectangles() const {
             }
             const Vec u = glm::normalize(points_[b] - points_[a]),
                       v = glm::normalize(points_[next->second] - points_[b]);
-            if (glm::dot(u, v) < 1. - 1e-10) {
-                if (corners >= 4 || glm::dot(glm::cross(u, v), normals_[f]) < 1. - 1e-10) {
+            if (glm::dot(u, v) < 1. - 2e-12) {
+                if (corners >= 4 || glm::dot(glm::cross(u, v), normals_[f]) < 0.45) {
                     return {};
                 }
                 quad[corners++] = b;

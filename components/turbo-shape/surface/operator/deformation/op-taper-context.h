@@ -10,6 +10,7 @@
 #include "base/containers/noncopyable.h"
 #include "base/math/vector.h"
 #include "surface/mesh.h"
+#include "position-drag.h"
 
 namespace XOS::TS::Surface::DeformationOps {
 
@@ -63,6 +64,11 @@ public:
 private:
 
     /**
+     * @brief Non-owning position identity and layout captured at initialization.
+     */
+    Detail::PositionDrag drag_;
+
+    /**
      * @brief Offset of the percent.
      */
     float percent_offset_ = 0;
@@ -76,11 +82,6 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
-
-    /**
-     * @brief Last published version, used to reject drags after an external edit or undo.
-     */
-    std::shared_ptr<const Mesh> version_;
 };
 
 }

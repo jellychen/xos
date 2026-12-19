@@ -47,7 +47,7 @@ bool OP::Contort(
     if (context) {
         changes.resize(mesh_->VerticesSize());
     }
-    const auto candidate = Detail::MapPositions(*mesh_, [&](Vertex v, const glm::vec3& p) {
+    const bool applied = mesh_->MapPositions([&](Vertex v, const glm::vec3& p) {
         const float weight = static_cast<float>(1.0 - 2 * (glm::dot(axis, end - p) / length));
         if (context) {
             changes[v.Index()] = {v, p, weight};
@@ -58,14 +58,14 @@ bool OP::Contort(
         const auto rotation = glm::rotate(glm::mat4(1), glm::radians(angle) * weight, axis);
         return Math::Transform(rotation, p, true);
     });
-    if (!candidate || !mesh_->TryCommitPositions(*candidate)) {
+    if (!applied) {
         return false;
     }
     if (context) {
         context->axis_of_rotation_ = axis;
         context->rotate_angle_     = angle;
         context->vs_               = std::move(changes);
-        context->version_          = candidate;
+        context->drag_.Bind(*mesh_, context->vs_);
     }
     return true;
 }

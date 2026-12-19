@@ -6,6 +6,8 @@
 #include "patch-builder.h"
 
 #include "mesh-geometry.h"
+#include "oriented-patch.h"
+#include "profile.h"
 #include "vertex-inset.h"
 #include "pair-key.h"
 #include "pair-key-hash.h"
@@ -18,6 +20,8 @@
 #include "corner-inset-patch.h"
 #include "build-state.h"
 #include "insert-loop-result.h"
+#include "surface/algorithms/normals.h"
+#include "surface/scoped-recycler.h"
 
 #include <array>
 #include <cstdint>
@@ -347,153 +351,24 @@ bool IsFinite(const glm::mat4& matrix) {
 }
 
 /**
- * @brief Checks for valid selected neighborhood.
- * @param mesh Surface mesh borrowed for the operation.
- * @param selectedEdges Edges selected for the edit.
- * @param world World.
- * @return True if valid selected neighborhood is available.
+ * @brief Requires an interior twin on every replacement side and a single fan at each corner.
+ * @param state Rebuilt patch including the surviving source faces along its border.
+ * @return True when the replacement joins the untouched surface along every seam.
  */
-bool HasValidSelectedNeighborhood(
-    const Mesh*           mesh,
-    std::span<const Edge> selectedEdges,
-    const glm::mat4&      world) {
-    /*
-     * Relative epsilon squared.
-     */
-    constexpr float kRelativeEpsilonSquared = kGeometryRelativeEpsilon * kGeometryRelativeEpsilon;
-    std::unordered_set<IndexType> vertexIds;
-    vertexIds.reserve(selectedEdges.size() * 2);
-    for (const auto edge : selectedEdges) {
-        const auto halfedge = mesh->GetHalfedge(edge, 0);
-        vertexIds.insert(mesh->Source(halfedge).Index());
-        vertexIds.insert(mesh->Target(halfedge).Index());
-    }
-
-    for (const auto vertexId : vertexIds) {
-        const Vertex vertex(vertexId);
-        const auto   point = TransformPoint(world, ToVec3(&mesh->GetPosition(vertex)));
-        if (!IsFinite(point)) {
+bool JoinedPatch(const BuildState& state) {
+    const auto& mesh = *state.out_;
+    for (auto face : state.patch_faces_) {
+        if (!mesh.Available(face)) {
             return false;
         }
-
-        for (const auto edge : mesh->Edges(vertex)) {
-            const auto halfedge = mesh->GetHalfedge(edge, 0);
-            const auto a =
-                TransformPoint(world, ToVec3(&mesh->GetPosition(mesh->Source(halfedge))));
-            const auto b =
-                TransformPoint(world, ToVec3(&mesh->GetPosition(mesh->Target(halfedge))));
-            const auto direction     = b - a;
-            const auto lengthSquared = glm::dot(direction, direction);
-            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(direction) || lengthSquared <= 0.0f) {
-                return false;
-            }
-        }
-
-        for (const auto face : mesh->Faces(vertex)) {
-            float maximumEdgeSquared = 0.0f;
-            for (const auto halfedge : mesh->Halfedges(face)) {
-                const auto a =
-                    TransformPoint(world, ToVec3(&mesh->GetPosition(mesh->Source(halfedge))));
-                const auto b =
-                    TransformPoint(world, ToVec3(&mesh->GetPosition(mesh->Target(halfedge))));
-                const auto  direction     = b - a;
-                const float lengthSquared = glm::dot(direction, direction);
-                if (!IsFinite(a) || !IsFinite(b) || !IsFinite(direction) ||
-                    !std::isfinite(lengthSquared)) {
-                    return false;
-                }
-                maximumEdgeSquared = std::max(maximumEdgeSquared, lengthSquared);
-            }
-            const auto normal = WorldFaceAreaVector(mesh, face, world);
-            if (maximumEdgeSquared <= 0.0f || !IsFinite(normal) ||
-                glm::dot(normal, normal) <=
-                    maximumEdgeSquared * maximumEdgeSquared * kRelativeEpsilonSquared) {
+        for (auto side : mesh.Halfedges(face)) {
+            const auto other = mesh.OppositeHalfedge(side);
+            if (!mesh.Available(mesh.GetFace(other)) || !mesh.IsManifold(mesh.ToVertex(side))) {
                 return false;
             }
         }
     }
-
-    return true;
-}
-
-/**
- * @brief Checks for valid patch geometry.
- * @param state State shared by the current operation.
- * @param validateOverlap Flag controlling validate overlap.
- * @return True if valid patch geometry is available.
- */
-bool HasValidPatchGeometry(const BuildState* state, bool validateOverlap) {
-    /*
-     * Legacy epsilon squared.
-     */
-    constexpr float kLegacyEpsilonSquared = 1e-16f;
-
-    /*
-     * Relative epsilon squared.
-     */
-    constexpr float kRelativeEpsilonSquared = kGeometryRelativeEpsilon * kGeometryRelativeEpsilon;
-    for (const auto face : state->patch_faces_) {
-        if (!state->out_->Available(face)) {
-            return false;
-        }
-        float maximumEdgeSquared = 0.0f;
-        for (const auto halfedge : state->out_->Halfedges(face)) {
-            const auto opposite = state->out_->OppositeHalfedge(halfedge);
-            if (!state->out_->Available(state->out_->GetFace(opposite))) {
-                return false;
-            }
-            const auto a = TransformPoint(
-                state->world_, ToVec3(&state->out_->GetPosition(state->out_->Source(halfedge))));
-            const auto b = TransformPoint(
-                state->world_, ToVec3(&state->out_->GetPosition(state->out_->Target(halfedge))));
-            const auto  direction     = b - a;
-            const float lengthSquared = glm::dot(direction, direction);
-            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(direction) ||
-                !std::isfinite(lengthSquared)) {
-                return false;
-            }
-            maximumEdgeSquared = std::max(maximumEdgeSquared, lengthSquared);
-        }
-        if (maximumEdgeSquared <= 0.0f) {
-            return false;
-        }
-
-        const auto  normal = WorldFaceAreaVector(state->out_, face, state->world_);
-        const float minimumNormalSquared =
-            validateOverlap ? maximumEdgeSquared * maximumEdgeSquared * kRelativeEpsilonSquared
-                            : kLegacyEpsilonSquared;
-        if (!IsFinite(normal) || glm::dot(normal, normal) <= minimumNormalSquared) {
-            return false;
-        }
-
-        for (const auto halfedge : state->out_->Halfedges(face)) {
-            const auto a = TransformPoint(
-                state->world_, ToVec3(&state->out_->GetPosition(state->out_->Source(halfedge))));
-            const auto b = TransformPoint(
-                state->world_, ToVec3(&state->out_->GetPosition(state->out_->Target(halfedge))));
-            const auto  direction          = b - a;
-            const float minimumEdgeSquared = validateOverlap
-                                                 ? maximumEdgeSquared * kRelativeEpsilonSquared
-                                                 : kLegacyEpsilonSquared;
-            if (glm::dot(direction, direction) <= minimumEdgeSquared) {
-                return false;
-            }
-        }
-    }
-    if (!validateOverlap) {
-        return !state->patch_faces_.empty();
-    }
-
-    for (const auto& [source_face, output_face] : state->rebuilt_source_faces_) {
-        const auto sourceNormal = WorldFaceAreaVector(state->source_, source_face, state->world_);
-        const auto outputNormal = WorldFaceAreaVector(state->out_, output_face, state->world_);
-        if (!IsFinite(sourceNormal) || !IsFinite(outputNormal) ||
-            glm::dot(sourceNormal, outputNormal) <= 0.0f) {
-            return false;
-        }
-    }
-
-    return !state->patch_faces_.empty();
+    return !state.patch_faces_.empty();
 }
 
 /**
@@ -517,78 +392,6 @@ glm::vec3 ProjectOnPlane(const glm::vec3& vector, const glm::vec3& normal) {
 glm::vec3 QuadraticBezier(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, float t) {
     const float inv = 1.0f - t;
     return inv * inv * a + 2.0f * inv * t * b + t * t * c;
-}
-
-/**
- * @brief Appends a polygon with the supplied corner order.
- * @param mesh Surface mesh borrowed for the operation.
- * @param vertices Vertex data in traversal order.
- * @return Handle of the requested face.
- */
-Face AddFace(Mesh* mesh, const std::vector<Vertex>& vertices) {
-    if (nullptr == mesh || vertices.size() < 3) {
-        return {};
-    }
-
-    bool   needsClean = false;
-    Vertex previous;
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const auto vertex = vertices[i];
-        if (!mesh->Available(vertex)) {
-            needsClean = true;
-            break;
-        }
-        if (i > 0 && previous == vertex) {
-            needsClean = true;
-            break;
-        }
-        previous = vertex;
-    }
-    if (!needsClean && vertices.front() == vertices.back()) {
-        needsClean = true;
-    }
-
-    if (!needsClean) {
-        try {
-            return mesh->AddFace(vertices);
-        } catch (const std::exception&) {
-            auto reversed = vertices;
-            std::reverse(reversed.begin(), reversed.end());
-            try {
-                return mesh->AddFace(reversed);
-            } catch (const std::exception&) {
-                return {};
-            }
-        }
-    }
-
-    std::vector<Vertex> cleaned;
-    cleaned.reserve(vertices.size());
-    for (const auto vertex : vertices) {
-        if (!mesh->Available(vertex)) {
-            continue;
-        }
-        if (cleaned.empty() || cleaned.back() != vertex) {
-            cleaned.push_back(vertex);
-        }
-    }
-    if (cleaned.size() > 1 && cleaned.front() == cleaned.back()) {
-        cleaned.pop_back();
-    }
-    if (cleaned.size() < 3) {
-        return {};
-    }
-
-    try {
-        return mesh->AddFace(cleaned);
-    } catch (const std::exception&) {
-        std::reverse(cleaned.begin(), cleaned.end());
-        try {
-            return mesh->AddFace(cleaned);
-        } catch (const std::exception&) {
-            return {};
-        }
-    }
 }
 
 /**
@@ -627,11 +430,10 @@ std::vector<Edge> FilterValidEdges(const Mesh* mesh, std::span<const Edge> edges
     std::unordered_set<IndexType> used;
     used.reserve(edges.size());
     for (const auto edge : edges) {
-        if (!mesh->IsValid(edge) || used.contains(edge.Index())) {
-            continue;
+        if (!IsValidBevelEdge(mesh, &edge)) {
+            return {};
         }
-        if (IsValidBevelEdge(mesh, &edge)) {
-            used.insert(edge.Index());
+        if (used.insert(edge.Index()).second) {
             out.push_back(edge);
         }
     }
@@ -1263,6 +1065,122 @@ std::vector<Edge> FindConnectedEdgesWithGroupEdges(
 }
 
 /**
+ * @brief Tests which end of an oriented profile belongs to the outgoing segment.
+ * @param mesh Original surface.
+ * @param edge Profile edge with two incident faces.
+ * @param face One of the incident faces.
+ * @param vertex Profile endpoint.
+ * @return True when the face traverses the selected edge from this endpoint.
+ */
+bool IsOutgoing(const Mesh& mesh, Edge edge, Face face, Vertex vertex) {
+    const auto h = mesh.GetHalfedge(edge, 0);
+    return (mesh.GetFace(h) == face) == (mesh.Source(h) == vertex);
+}
+
+/**
+ * @brief Stops a bevel where a collinear continuation leaves the selected region.
+ * @param state Private patch under construction.
+ * @param selected Selected edge with a face on each side.
+ * @param edgeDirection Unit vector toward the selected half, in world space.
+ * @param connectedEdges Unselected edges incident to this endpoint.
+ * @param result Endpoint record receiving both rails and the stationary stop.
+ * @return True after installing substitutions for the complete endpoint fan.
+ */
+bool TryStopProfile(
+    BuildState*           state,
+    const EdgeRecord&     selected,
+    const glm::vec3&      edgeDirection,
+    std::span<const Edge> connectedEdges,
+    BevelVertexResult&    result) {
+    if (selected.faces_.size() != 2 || connectedEdges.size() > 2) {
+        return false;
+    }
+    const auto vertex       = result.original_vertex_;
+    const auto selectedEdge = selected.edge_;
+    for (const auto edge : connectedEdges) {
+        const auto* record = FindEdgeRecord(state, edge);
+        if (!record || record->faces_.size() != 2) {
+            continue;
+        }
+        const auto other        = record->v1_ == vertex ? record->v2_ : record->v1_;
+        const auto continuation = WorldDirectionBetween(state, vertex, other);
+        if (glm::dot(continuation, edgeDirection) > -1.f + 1.e-6f) {
+            continue;
+        }
+        const auto shared = SharedFaces(state, edge, selectedEdge);
+        Face       sliced, adjacent;
+        bool       retainDiagonal = false;
+        if (connectedEdges.size() == 2 && shared.size_ == 1) {
+            const auto opposite = [&](const EdgeRecord& pair) {
+                return pair.faces_[pair.faces_[0] == shared.front() ? 1 : 0];
+            };
+            sliced   = opposite(selected);
+            adjacent = opposite(*record);
+            const auto difference =
+                WorldFaceNormal(state, sliced) - WorldFaceNormal(state, adjacent);
+            if (glm::dot(difference, difference) >
+                kGeometryRelativeEpsilon * kGeometryRelativeEpsilon) {
+                continue;
+            }
+
+            /*
+             * A diagonal heading away from the cut can keep its original endpoint.
+             * A diagonal heading into removed material must start on the new rail.
+             */
+            const auto  diagonal = connectedEdges[connectedEdges.front() == edge ? 1 : 0];
+            const auto* link     = FindEdgeRecord(state, diagonal);
+            if (!link) {
+                continue;
+            }
+            const auto tip = link->v1_ == vertex ? link->v2_ : link->v1_;
+            retainDiagonal = glm::dot(WorldDirectionBetween(state, vertex, tip), edgeDirection) <
+                             -kGeometryRelativeEpsilon;
+        } else if (connectedEdges.size() != 1 || shared.size_ != 2) {
+            continue;
+        }
+
+        result.stop_ = state->out_->AddVertex(vertex);
+        state->out_->CopyVertexCustomProperties(vertex, result.stop_);
+        SetVertexOrigin(state, result.stop_, vertex);
+        for (const auto face : selected.faces_) {
+            const bool forward = IsOutgoing(*state->source_, selectedEdge, face, vertex);
+            const auto tangent = forward ? edgeDirection : -edgeDirection;
+            auto       inward  = glm::cross(WorldFaceNormal(state, face), tangent);
+            inward             = NormalizeOrZero(&inward);
+            const auto rail    = AddBevelVertex(
+                state,
+                vertex,
+                WorldPoint(state, vertex),
+                inward,
+                1,
+                {&selectedEdge, 1},
+                {&edgeDirection, 1});
+            result.new_vertices_.push_back(rail);
+            EnsureVertexList(&result.face_vertex_map_, face.Index()).push_back(rail);
+
+            /*
+             * Whichever polygon contains the cap segment must traverse
+             * its two vertices in the original orientation.
+             */
+            Face closing = face;
+            if (face == sliced) {
+                if (retainDiagonal) {
+                    FaceSubstitution(state, adjacent.Index(), vertex.Index()) = {result.stop_};
+                } else {
+                    FaceSubstitution(state, face.Index(), vertex.Index()) = {rail};
+                    closing                                               = adjacent;
+                }
+            }
+            auto& corner = FaceSubstitution(state, closing.Index(), vertex.Index());
+            corner       = {rail};
+            corner.insert(forward ? corner.begin() : corner.end(), result.stop_);
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief Applies the bevel end vertex operation to the current selection.
  * @param state State shared by the current operation.
  * @param info Info.
@@ -1292,7 +1210,14 @@ std::optional<BevelVertexResult> BevelEndVertex(BuildState* state, const VertexI
     BevelVertexResult result;
     result.valence_         = 1;
     result.original_vertex_ = info.vertex_;
-    result.selected_edge_   = selectedEdge;
+
+    /*
+     * Check the whole fan before allocating ordinary corner vertices.
+     * This keeps the result independent of incident edge iteration order.
+     */
+    if (TryStopProfile(state, *selectedRecord, edgeDirection, connectedEdges, result)) {
+        return result;
+    }
 
     for (const auto connectedEdge : connectedEdges) {
         const auto* connectedRecord = FindEdgeRecord(state, connectedEdge);
@@ -1633,6 +1558,9 @@ void ApplyBevelFaceSubstitutions(
     BuildState*                                   state,
     const std::map<IndexType, BevelVertexResult>& results) {
     for (const auto& [sourceVertexId, result] : results) {
+        if (result.stop_.IsValid()) {
+            continue;
+        }
         const Vertex sourceVertex(sourceVertexId);
         for (const auto& [faceId, new_vertices] : result.face_vertex_map_) {
             if (new_vertices.size() >= 2) {
@@ -1643,7 +1571,8 @@ void ApplyBevelFaceSubstitutions(
                     MarkSplitFace(state, faceId);
                 }
             } else if (new_vertices.size() == 1) {
-                FaceSubstitution(state, faceId, sourceVertexId) = {new_vertices.front()};
+                auto& replacement = FaceSubstitution(state, faceId, sourceVertexId);
+                replacement       = {new_vertices.front()};
             }
         }
     }
@@ -1804,6 +1733,21 @@ void CreateBridgeFaces(
                 state->bridge_faces_.push_back({c1[i], c2[i], c2[i + 1], c1[i + 1]});
             }
         }
+        /*
+         * Retain one end face per stopped profile. Its rim must traverse
+         * every shared segment in the opposite direction to the strip.
+         */
+        const auto cap = [&](Vertex stop, const std::vector<Vertex>& chain, bool reverse) {
+            if (stop.IsValid()) {
+                auto& rim = state->bridge_faces_.emplace_back(chain);
+                if (reverse) {
+                    std::reverse(rim.begin(), rim.end());
+                }
+                rim.push_back(stop);
+            }
+        };
+        cap(result1->second.stop_, c1, isForward);
+        cap(result2->second.stop_, c2, !isForward);
         LinkVertexNeighbors(state, g1a->front(), g2a->front());
         LinkVertexNeighbors(state, g1b->front(), g2b->front());
     }
@@ -2061,7 +2005,8 @@ bool TriangulateEdgesCorner(BuildState* state, const std::vector<std::vector<Ver
         rotated.end(), loop.begin(), loop.begin() + static_cast<std::ptrdiff_t>(originIndex));
     const auto origin = rotated.front();
     for (size_t i = 1; i + 1 < rotated.size(); ++i) {
-        const auto face = AddFace(state->out_, {origin, rotated[i], rotated[i + 1]});
+        const auto face =
+            Detail::AttachPatchFace(state->out_, {origin, rotated[i], rotated[i + 1]});
         if (!face.IsValid()) {
             return false;
         }
@@ -2102,7 +2047,7 @@ bool AddSourceAndBridgeFaces(BuildState* state) {
         const auto found = state->output_face_loops_.find(faceId);
         if (found != state->output_face_loops_.end() && !found->second.empty()) {
             const auto& loop = found->second;
-            const auto  face = AddFace(state->out_, loop);
+            const auto  face = Detail::AttachPatchFace(state->out_, loop);
             if (!face.IsValid()) {
                 return false;
             }
@@ -2113,7 +2058,7 @@ bool AddSourceAndBridgeFaces(BuildState* state) {
     }
 
     for (const auto& loop : state->bridge_faces_) {
-        const auto face = AddFace(state->out_, loop);
+        const auto face = Detail::AttachPatchFace(state->out_, loop);
         if (!face.IsValid()) {
             return false;
         }
@@ -2193,7 +2138,7 @@ bool FillBevelCornerFaces(BuildState* state) {
 
         const auto inserted = InsertSegmentsIntoLoop(state, ordered);
         if (result.valence_ == 1) {
-            const auto face = AddFace(state->out_, inserted.new_loop_);
+            const auto face = Detail::AttachPatchFace(state->out_, inserted.new_loop_);
             if (!face.IsValid()) {
                 return false;
             }
@@ -2363,11 +2308,120 @@ float LimitMiterWidth(const BuildState* state, float requestedWidth) {
 }
 
 /**
+ * @brief Converts the chosen width convention to per-rail travel before collision limiting.
+ * @param state Captured source faces and incident edges in world space.
+ * @param mode Measurement associated with a unit user amount.
+ * @return False if the local dihedral does not define a finite offset.
+ */
+bool RailTravel(BuildState& state, BevelMeasure mode) {
+    if (mode == BevelMeasure::OFFSET) {
+        return true;
+    }
+    for (auto& entry : state.move_data_) {
+        auto& data = entry.second;
+        if (mode == BevelMeasure::ABSOLUTE) {
+            data.scale_factor_ = 1;
+            continue;
+        }
+        if (mode == BevelMeasure::PERCENT) {
+            /*
+             * Follow the incident edge that most closely agrees with the
+             * outgoing rail direction. Each end has its own reference length.
+             */
+            float      best = -2, length = 0;
+            const auto origin = data.original_vertex_;
+            for (auto edge : state.vertex_edges_.at(origin.Index())) {
+                const auto& record    = state.edges_.at(edge.Index());
+                const auto  other     = record.v1_ == origin ? record.v2_ : record.v1_;
+                const auto  direction = WorldPoint(&state, other) - data.base_position_;
+                const float size      = glm::length(direction);
+                if (size > 0 && glm::dot(direction / size, data.direction_) > best) {
+                    best   = glm::dot(direction / size, data.direction_);
+                    length = size;
+                }
+            }
+            if (!(length > 0)) {
+                return false;
+            }
+            data.scale_factor_ = length * .01f;
+            continue;
+        }
+
+        /*
+         * Adjacent outward normals subtend the supplement of the
+         * interior wedge. Solve the right triangle on its bisector.
+         */
+        float sum = 0;
+        for (auto edge : data.constraint_edge_order_) {
+            const auto& faces = state.edges_.at(edge.Index()).faces_;
+            if (faces.size() != 2) {
+                return false;
+            }
+            const auto a = WorldFaceNormal(&state, faces[0]), b = WorldFaceNormal(&state, faces[1]);
+            const auto divisor =
+                mode == BevelMeasure::WIDTH ? glm::length(a + b) : .5f * glm::length(a - b);
+            if (!(divisor > 1e-7f)) {
+                return false;
+            }
+            sum += 1 / divisor;
+        }
+        if (!data.constraint_edge_order_.empty()) {
+            data.scale_factor_ *= sum / data.constraint_edge_order_.size();
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Assigns strip face materials and marks rails on the retained source polygons.
+ * @param state Generated patch with face provenance.
+ * @param style Optional seam, sharp and face material settings.
+ * @return False if a named property already has an incompatible type.
+ */
+bool StylePatch(BuildState& state, const BevelOptions& style) {
+    auto& mesh = *state.out_;
+    if (style.material_) {
+        auto material = mesh.EnsureFaceProperty<unsigned>("f:material", 0u);
+        if (!material) {
+            return false;
+        }
+        for (size_t i = state.rebuilt_source_faces_.size(); i < state.patch_faces_.size(); ++i) {
+            material.Set(state.patch_faces_[i], *style.material_);
+        }
+    }
+    if (!style.mark_seam_ && !style.mark_sharp_) {
+        return true;
+    }
+    const auto mark = [&](const char* name) {
+        auto property = mesh.EnsureEdgeProperty<bool>(name, false);
+        if (!property) {
+            return false;
+        }
+        std::vector<bool> strip(mesh.FacesSize());
+        for (size_t i = state.rebuilt_source_faces_.size(); i < state.patch_faces_.size(); ++i) {
+            strip[state.patch_faces_[i].Index()] = true;
+        }
+        for (auto [oldFace, face] : state.rebuilt_source_faces_) {
+            for (auto h : mesh.Halfedges(face)) {
+                const auto opposite = mesh.GetFace(mesh.OppositeHalfedge(h));
+                if (opposite.IsValid() && strip[opposite.Index()] &&
+                    VertexOrigin(&state, mesh.Source(h)) != VertexOrigin(&state, mesh.Target(h))) {
+                    property.Set(mesh.GetEdge(h), true);
+                }
+            }
+        }
+        return true;
+    };
+    return (!style.mark_seam_ || mark("e:seam")) && (!style.mark_sharp_ || mark("e:feature"));
+}
+
+/**
  * @brief Applies the width.
  * @param state State shared by the current operation.
  * @param width Width in model units.
+ * @param samples Shared rail weights. Empty requests the original quadratic.
  */
-void ApplyWidth(BuildState* state, float width) {
+void ApplyWidth(BuildState* state, float width, std::span<const glm::vec2> samples) {
     for (auto& [vertexId, data] : state->move_data_) {
         (void)vertexId;
         const auto worldPosition =
@@ -2400,8 +2454,15 @@ void ApplyWidth(BuildState* state, float width) {
 
         const float t =
             static_cast<float>(data.segment_index_) / static_cast<float>(state->segments_count_);
-        const auto worldPosition = QuadraticBezier(startWorld, controlPoint, endWorld, t);
-        const auto local         = TransformPoint(state->inverse_world_, worldPosition);
+        glm::vec3 worldPosition;
+        if (samples.empty()) {
+            worldPosition = QuadraticBezier(startWorld, controlPoint, endWorld, t);
+        } else {
+            const auto weight = samples[data.segment_index_];
+            worldPosition     = controlPoint + (startWorld - controlPoint) * (1 - weight.x) +
+                            (endWorld - controlPoint) * (1 - weight.y);
+        }
+        const auto local = TransformPoint(state->inverse_world_, worldPosition);
         state->out_->SetPosition(data.vertex_, ToPoint(&local));
     }
 
@@ -2434,13 +2495,13 @@ void ProcessEdgeGroup(BuildState* state, std::span<const Edge> edgeGroup) {
             result = BevelJunctionVertex(state, info);
         }
         if (result) {
-            groupResults[vertexId]          = *result;
-            state->bevel_results_[vertexId] = std::move(*result);
+            groupResults.emplace(vertexId, std::move(*result));
         }
     }
 
     ApplyBevelFaceSubstitutions(state, groupResults);
     CreateBridgeFaces(state, edgeGroup, groupResults);
+    state->bevel_results_.merge(groupResults);
 }
 
 }
@@ -2453,6 +2514,7 @@ void ProcessEdgeGroup(BuildState* state, std::span<const Edge> edgeGroup) {
  * @param segmentsCount Number of segments along the generated profile.
  * @param clampOverlap Flag controlling clamp overlap.
  * @param objectWorld Object world.
+ * @param style Optional shared profile and layer settings.
  * @return Shared result, or null when the input cannot be converted.
  */
 std::shared_ptr<Mesh> PatchBuilder::Build(
@@ -2461,7 +2523,8 @@ std::shared_ptr<Mesh> PatchBuilder::Build(
     float                 width,
     size_t                segmentsCount,
     bool                  clampOverlap,
-    const glm::mat4*      objectWorld) {
+    const glm::mat4*      objectWorld,
+    const BevelOptions*   style) {
     if (nullptr == mesh || nullptr == objectWorld || width <= 0.0f || !std::isfinite(width) ||
         segmentsCount < 1 || segmentsCount > 128 || selectedEdges.empty()) {
         return nullptr;
@@ -2487,13 +2550,19 @@ std::shared_ptr<Mesh> PatchBuilder::Build(
         return nullptr;
     }
 
+    std::vector<glm::vec2> samples;
+    if (style && (!Detail::SampleProfile(*style, segmentsCount, samples) ||
+                  (style->measure_ == BevelMeasure::PERCENT && width >= 100))) {
+        return nullptr;
+    }
     auto validEdges = FilterValidEdges(mesh, selectedEdges);
-    if (validEdges.empty() || !HasValidSelectedNeighborhood(mesh, validEdges, *objectWorld)) {
+    if (validEdges.empty()) {
         return nullptr;
     }
 
-    auto       out = mesh->MakeSnapshot();
-    BuildState state;
+    const Surface::Detail::ScopedRecycler scope;
+    auto                                  out = mesh->MakeSnapshot();
+    BuildState                            state;
     state.source_         = mesh;
     state.out_            = out.get();
     state.world_          = *objectWorld;
@@ -2507,20 +2576,29 @@ std::shared_ptr<Mesh> PatchBuilder::Build(
     }
     CaptureTopology(&state);
 
-    const auto components = GroupConnectedSelectedEdges(&state, validEdges);
-    for (const auto& component : components) {
-        ProcessEdgeGroup(&state, component);
+    if (validEdges.size() == 1) {
+        ProcessEdgeGroup(&state, validEdges);
+    } else {
+        for (const auto& component : GroupConnectedSelectedEdges(&state, validEdges)) {
+            ProcessEdgeGroup(&state, component);
+        }
     }
 
     InsertFaceSegments(&state);
+
     /*
      * Faces are replaced as a single patch. Intermediate gaps in a vertex fan
-     * disappear during reconstruction and must not allocate new vertex handles.
+     * disappear during reconstruction. Source handles still index the
+     * captured loops and properties, so retire these slots until the
+     * whole patch has been rebuilt.
      */
-    for (const auto faceId : state.affected_face_ids_) {
-        const Face face(faceId);
-        if (out->Available(face)) {
-            out->EraseFace(face, nullptr);
+    {
+        const Surface::Detail::ScopedRecycler retired;
+        for (const auto faceId : state.affected_face_ids_) {
+            const Face face(faceId);
+            if (out->Available(face)) {
+                out->EraseFace(face, nullptr);
+            }
         }
     }
 
@@ -2529,18 +2607,24 @@ std::shared_ptr<Mesh> PatchBuilder::Build(
         return nullptr;
     }
     SolveBevelScales(&state);
+    if (style && !RailTravel(state, style->measure_)) {
+        return nullptr;
+    }
     const float limitedWidth = clampOverlap ? LimitMiterWidth(&state, width) : width;
     if (limitedWidth <= 0.0f) {
         return nullptr;
     }
-    ApplyWidth(&state, limitedWidth);
-    if (!HasValidPatchGeometry(&state, clampOverlap)) {
-        return nullptr;
-    }
-    if (!out->IsManifoldSurface()) {
+    ApplyWidth(&state, limitedWidth, samples);
+    if (!JoinedPatch(state)) {
         return nullptr;
     }
     PropagateGeneratedEdgeProperties(&state);
+    if (style && !StylePatch(state, *style)) {
+        return nullptr;
+    }
+    if (!RefreshEditNormals(*out)) {
+        return nullptr;
+    }
 
     return out;
 }

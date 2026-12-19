@@ -5,7 +5,7 @@
 
 #include "csg-polygon-builder.h"
 
-#include "face-bridges.h"
+#include "tessellation/face-bridges.h"
 
 #include <unordered_set>
 

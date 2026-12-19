@@ -89,9 +89,9 @@ private:
     std::shared_ptr<Mesh> related_mesh_;
 
     /**
-     * @brief Last published state used to detect unrelated edits or history navigation.
+     * @brief Number of vertex slots after building this strip.
      */
-    std::shared_ptr<const Mesh> expected_;
+    size_t vertex_slots_ = 0;
 };
 
 }

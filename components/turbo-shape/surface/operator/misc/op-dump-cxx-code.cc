@@ -1,83 +1,66 @@
 /**
  * @file op-dump-cxx-code.cc
- * @brief Op dump cxx code for halfedge mesh.
+ * @brief Writes dense C++ mesh arrays while preserving the valence of large polygons.
  */
 
 #include "op.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
 namespace XOS::TS::Surface::MiscOps {
 
 /**
- * @brief Dumps the cxx code.
- * @return True if the requested operation succeeds.
- * @throws std::runtime_error Mesh_ is invalidate.
+ * @brief Streams live positions and indices in mesh order, skipping deleted slots.
+ * @return False on an output error.
+ * @throws std::runtime_error If the caller has released the active mesh.
  */
 bool OP::DumpCxxCode() const {
     if (!mesh_) {
-        throw std::runtime_error("mesh_ is invalidate");
+        throw std::runtime_error("Missing mesh for C++ export");
     }
 
-    std::vector<uint32_t> outVertexIndex;
-    std::vector<float>    outVertexBuffer;
-    std::vector<uint32_t> outFaceIndices;
-    std::vector<uint8_t>  outFaceVertexCount;
+    std::vector<size_t> indices(mesh_->VerticesSize());
+    std::vector<size_t> counts;
+    counts.reserve(mesh_->FacesCount());
 
-    outVertexIndex.resize(mesh_->VerticesSize());
-    uint32_t offset = 0;
-    for (const auto& v : mesh_->Vertices()) {
-        if (!mesh_->IsValid(v) || mesh_->IsDeleted(v)) {
-            continue;
-        }
-        outVertexIndex[v.Index()] = offset++;
-
-        const auto& position = mesh_->GetPosition(v);
-        outVertexBuffer.emplace_back(position[0]);
-        outVertexBuffer.emplace_back(position[1]);
-        outVertexBuffer.emplace_back(position[2]);
+    size_t offset = 0;
+    std::printf("const float vb[] = {\n");
+    for (auto v : mesh_->Vertices()) {
+        indices[v.Index()] = offset++;
+        const auto& point  = mesh_->GetPosition(v);
+        std::printf("%.9g, %.9g, %.9g, ", double(point[0]), double(point[1]), double(point[2]));
     }
 
-    for (const auto& f : mesh_->Faces()) {
-        if (!mesh_->IsValid(f) || mesh_->IsDeleted(f)) {
-            continue;
+    const bool wide = offset > std::numeric_limits<uint32_t>::max();
+    std::printf("\n};\n\nconst %s fb[] = {\n", wide ? "uint64_t" : "uint32_t");
+    size_t largest = 0;
+    for (auto face : mesh_->Faces()) {
+        size_t count = 0;
+        for (auto v : mesh_->Vertices(face)) {
+            std::printf("%zu, ", indices[v.Index()]);
+            ++count;
         }
-
-        uint8_t vertexCount = 0;
-        for (const auto& v : mesh_->Vertices(f)) {
-            assert(mesh_->IsValid(v) && !mesh_->IsDeleted(v));
-            vertexCount++;
-            outFaceIndices.emplace_back(outVertexIndex[v.Index()]);
-        }
-        outFaceVertexCount.emplace_back(vertexCount);
+        counts.push_back(count);
+        largest = std::max(largest, count);
     }
 
-    printf("const float vb[] = {\n");
-    {
-        for (int i = 0; i < outVertexBuffer.size(); ++i) {
-            printf("%f, ", outVertexBuffer[i]);
-        }
-        printf("\n");
+    /*
+     * Retain the byte array for ordinary polygons. Choose a wider type before
+     * emitting any counts so a 256-corner face can never wrap back to zero.
+     */
+    const char* type = largest <= std::numeric_limits<uint8_t>::max()    ? "uint8_t"
+                       : largest <= std::numeric_limits<uint32_t>::max() ? "uint32_t"
+                                                                         : "uint64_t";
+    std::printf("\n};\n\nconst %s fv[] = {\n", type);
+    for (const auto count : counts) {
+        std::printf("%zu, ", count);
     }
-    printf("};\n\n");
-
-    printf("const uint32_t fb[] = {\n");
-    {
-        for (int i = 0; i < outFaceIndices.size(); ++i) {
-            printf("%d, ", outFaceIndices[i]);
-        }
-        printf("\n");
-    }
-    printf("};\n\n");
-
-    printf("const uint8_t fv[] = {\n");
-    {
-        for (int i = 0; i < outFaceVertexCount.size(); ++i) {
-            printf("%d, ", outFaceVertexCount[i]);
-        }
-        printf("\n");
-    }
-    printf("};\n\n");
-
-    return true;
+    std::printf("\n};\n\n");
+    return std::ferror(stdout) == 0;
 }
 
 }

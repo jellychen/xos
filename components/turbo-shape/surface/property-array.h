@@ -11,6 +11,8 @@
 #include "constants.h"
 #include "types.h"
 
+#include <algorithm>
+
 namespace XOS::TS::Surface {
 
 /**
@@ -187,6 +189,42 @@ public:
      */
     void FinishAccess() override {
         ReleaseAccessAccelerator();
+    }
+
+    /**
+     * @brief Gathers values from immutable property pages, preserving exact stored bits.
+     * @param source Column in the original mesh.
+     * @param slots Original entry for each destination, or SIZE_MAX for no write.
+     * @return False if the source type, column identity or mapping is invalid.
+     */
+    [[nodiscard]] bool CopyMapped(const BasePropertyArray& source, std::span<const size_t> slots)
+        override {
+        const auto* column = dynamic_cast<const PropertyArray*>(&source);
+        if (!column || column == this || slots.size() != data_.size()) {
+            return false;
+        }
+        /*
+         * Detach each touched destination page only once. Source pages may
+         * initially share its directory, so gather from the immutable column.
+         */
+        for (size_t first = 0; first < slots.size(); first += kSegmentCellSize) {
+            const auto count = std::min(kSegmentCellSize, slots.size() - first);
+            T*         page  = nullptr;
+            for (size_t i = 0; i < count; ++i) {
+                const auto slot = slots[first + i];
+                if (slot == SIZE_MAX) {
+                    continue;
+                }
+                if (slot >= column->data_.size()) {
+                    return false;
+                }
+                if (!page) {
+                    page = &data_(first);
+                }
+                page[i] = column->data_.Ref(slot);
+            }
+        }
+        return true;
     }
 
     /**

@@ -9,7 +9,6 @@
 #include <v8.h>
 
 #include <cstddef>
-#include <memory>
 
 namespace XOS::Interpreter::Inspector {
 class Session;
@@ -41,11 +40,6 @@ private:
     friend class Runtime;
     friend class Inspector::Session;
     friend struct ContextScope;
-
-    /**
-     * @brief Allocator retained until after V8 has disposed of its ArrayBuffers.
-     */
-    std::unique_ptr<v8::ArrayBuffer::Allocator> allocator_;
 
     /**
      * @brief Heap and engine state owned by the active interpreter contexts.

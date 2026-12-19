@@ -7,8 +7,10 @@
 #define TS_TRIS_QUAD_FIELD_H
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -66,9 +68,24 @@ struct Field {
     std::vector<double> spacing_;
 
     /**
+     * @brief Original locked sides and their child segments after conforming splits.
+     */
+    std::unordered_set<uint64_t> constraints_;
+
+    /**
+     * @brief Explicit source edge chains, remapped when interior stars are removed.
+     */
+    std::vector<std::array<Index, 2>> guides_;
+
+    /**
+     * @brief Cosine of the protected dihedral angle.
+     */
+    double sharp_cosine_ = .5;
+
+    /**
      * @brief Builds adjacency and feature flags and estimates local sample density.
      * @param target Requested number of output quads.
-     * @param sharp Whether to preserve dihedral angles above sixty degrees.
+     * @param sharp Whether to preserve dihedral angles above the configured threshold.
      * @param boundary Whether to constrain open contours.
      * @param adaptive Whether to vary lattice spacing with the normal field.
      * @return False for invalid topology, collapsed triangles or undefined surface area.
@@ -76,9 +93,36 @@ struct Field {
     bool Prepare(int target, bool sharp, bool boundary, bool adaptive);
 
     /**
-     * @brief Aligns neighboring frames up to a quarter turn, then solves their grid offsets.
+     * @brief Estimates a baseline grid size from integrated bending and feature length.
+     * @param tolerance Optional distance limit in model units, zero for automatic accuracy.
+     * @return Desired number of cells before accounting for indivisible patches.
      */
-    void Optimize();
+    [[nodiscard]] size_t Estimate(double tolerance) const;
+
+    /**
+     * @brief Removes flat three-triangle stars without moving any retained vertex.
+     * @return True if the adjacency must be rebuilt.
+     */
+    bool RemoveStars();
+
+    /**
+     * @brief Reconstructs a regular lattice from alternate input diagonals and cap fans.
+     * @return A complete tiling, or an empty vector when general matching is needed.
+     */
+    [[nodiscard]] std::vector<Quad> Recover();
+
+    /**
+     * @brief Aligns neighboring frames up to a quarter turn, then solves their grid offsets.
+     * @param simplify Cancel short opposite defects on unprotected closed meshes.
+     * @return Number of angular defects removed before the origin solve.
+     */
+    size_t Optimize(bool simplify = false);
+
+    /**
+     * @brief Rotates tangent axes while keeping all mesh positions and indices.
+     * @return Net decrease in nonzero quarter-turn defects.
+     */
+    size_t SimplifyDirections();
 
     /**
      * @brief Recognizes complete planar grid patches bounded by four straight sides.
@@ -89,9 +133,10 @@ struct Field {
     /**
      * @brief Pairs compatible triangles and resolves singular cells with shared edge splits.
      * @param minimumCost Whether to minimize the lattice alignment cost at maximum flow.
+     * @param budget Optional face budget for fully split, reduced triangle layouts.
      * @return Quad patches in input winding order, referring to the updated point array.
      */
-    [[nodiscard]] std::vector<Quad> Extract(bool minimumCost);
+    [[nodiscard]] std::vector<Quad> Extract(bool minimumCost, size_t budget = 0);
 };
 
 }

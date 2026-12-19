@@ -98,6 +98,22 @@ template <class T>
 }
 
 /**
+ * @brief Construct a returned class directly in its shared allocation, including immovable types.
+ * @tparam T Native result type.
+ * @param factory Invoked exactly once to initialize the native instance.
+ * @return New instance and its class token.
+ */
+template <class T, class F>
+[[nodiscard]] NativeObject OwnNativeValue(F&& factory) {
+    /**
+     * @brief Aliasing pointer exposes the member while the control block owns its storage.
+     */
+    auto  storage = std::make_shared<NativeValueStorage<T>>(std::forward<F>(factory));
+    auto* object  = std::addressof(storage->value_);
+    return OwnNewNativeObject(std::shared_ptr<T>(std::move(storage), object));
+}
+
+/**
  * @brief Transfer a uniquely owned native result and preserve its deleter.
  * @param object Instance returned by the callback.
  * @return Type and instance ownership for the JavaScript wrapper.

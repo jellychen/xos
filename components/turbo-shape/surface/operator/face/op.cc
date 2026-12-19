@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-normal.h"
+
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -27,8 +29,8 @@ OP::OP(std::shared_ptr<Mesh>& mesh, const glm::mat4& matrix) : mesh_(mesh), matr
  */
 glm::vec3 OP::CorrectNormal(const glm::vec3& normal) {
     glm::mat3 normalMatrix = glm::transpose(glm::mat3(matrix_inverse_));
-    glm::vec3 n            = glm::normalize(normalMatrix * normal);
-    return glm::normalize(glm::vec3(matrix_inverse_ * glm::vec4(n, 0.0f)));
+    glm::vec3 n            = Surface::Detail::SelectionNormal(normalMatrix * normal);
+    return Surface::Detail::SelectionNormal(glm::vec3(matrix_inverse_ * glm::vec4(n, 0.0f)));
 }
 
 }

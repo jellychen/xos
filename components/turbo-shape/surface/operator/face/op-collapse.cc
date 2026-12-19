@@ -35,9 +35,7 @@ bool OP::Collapse(const Face face, Vertex* result) {
         }
     }
 
-    if (!mesh_->TryCommit(*candidate)) {
-        return false;
-    }
+    *mesh_ = *candidate;
     if (result) {
         *result = vertex;
     }

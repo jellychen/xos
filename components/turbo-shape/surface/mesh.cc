@@ -5,12 +5,16 @@
 
 #include "mesh.h"
 
+#include "algorithms/edge-parameter.h"
+#include "algorithms/face-ring.h"
 #include "inspector-troubleshoot.h"
 #include "algorithms/intersections.h"
+#include "doctor/doctor.h"
 #include "scoped-recycler.h"
 
+#include <algorithm>
+#include <array>
 #include <limits>
-#include <string_view>
 #include <type_traits>
 
 namespace XOS::TS::Surface {
@@ -18,23 +22,21 @@ namespace XOS::TS::Surface {
 namespace {
 
 /**
- * @brief Copies the custom properties.
- * @param properties Properties.
- * @param from Source element.
- * @param to Destination element.
- * @param builtins Builtins.
+ * @brief Copies user columns without comparing property names on every element.
+ * @param properties Property storage for one element domain.
+ * @param from Existing source slot.
+ * @param to Allocated destination slot.
+ * @param builtins Bound mesh columns whose values the topology builder owns.
  */
 void CopyCustomProperties(
-    PropertyContainer*                      properties,
-    size_t                                  from,
-    size_t                                  to,
-    std::initializer_list<std::string_view> builtins) {
-    assert(properties);
-    assert(from < properties->size());
-    assert(to < properties->size());
-    for (const auto& property : properties->Arrays()) {
-        if (std::find(builtins.begin(), builtins.end(), std::string_view(property->Name())) ==
-            builtins.end()) {
+    PropertyContainer& properties,
+    size_t             from,
+    size_t             to,
+    const auto&... builtins) {
+    assert(from < properties.size());
+    assert(to < properties.size());
+    for (const auto& property : properties.Arrays()) {
+        if (((property.get() != &builtins) && ...)) {
             property->Copy(from, to);
         }
     }
@@ -156,7 +158,7 @@ uintptr_t Mesh::GetPtr() const {
  */
 void Mesh::CopyVertexCustomProperties(Vertex from, Vertex to) {
     CopyCustomProperties(
-        &vprops_, from.Index(), to.Index(), {"v:point", "v:connectivity", "v:deleted"});
+        vprops_, from.Index(), to.Index(), vpoint_.Array(), vconn_.Array(), vdeleted_.Array());
 }
 
 /**
@@ -165,7 +167,7 @@ void Mesh::CopyVertexCustomProperties(Vertex from, Vertex to) {
  * @param to Destination element.
  */
 void Mesh::CopyHalfedgeCustomProperties(Halfedge from, Halfedge to) {
-    CopyCustomProperties(&hprops_, from.Index(), to.Index(), {"h:connectivity"});
+    CopyCustomProperties(hprops_, from.Index(), to.Index(), hconn_.Array());
 }
 
 /**
@@ -174,7 +176,7 @@ void Mesh::CopyHalfedgeCustomProperties(Halfedge from, Halfedge to) {
  * @param to Destination element.
  */
 void Mesh::CopyEdgeCustomProperties(Edge from, Edge to) {
-    CopyCustomProperties(&eprops_, from.Index(), to.Index(), {"e:deleted"});
+    CopyCustomProperties(eprops_, from.Index(), to.Index(), edeleted_.Array());
 }
 
 /**
@@ -183,7 +185,7 @@ void Mesh::CopyEdgeCustomProperties(Edge from, Edge to) {
  * @param to Destination element.
  */
 void Mesh::CopyFaceCustomProperties(Face from, Face to) {
-    CopyCustomProperties(&fprops_, from.Index(), to.Index(), {"f:connectivity", "f:deleted"});
+    CopyCustomProperties(fprops_, from.Index(), to.Index(), fconn_.Array(), fdeleted_.Array());
 }
 
 /**
@@ -1243,43 +1245,40 @@ Halfedge Mesh::Split(Edge e, Vertex v) {
  * @return Insert vertex.
  */
 Halfedge Mesh::InsertVertex(Halfedge h0, Vertex v) {
-    /*
-     * Before:.
-     */
+    SplitChannels channels(*this);
+    const auto    t = Detail::EdgeParameter(
+        ToGLM(FromVertexPosition(h0)), ToGLM(ToVertexPosition(h0)), ToGLM(GetPosition(v)));
+    return SplitSide(h0, v, channels, t);
+}
 
-    /*
-     * V0      h0       v2 o--------------->o o0.
-     */
+/**
+ * @brief Resolves optional attribute handles once while the property schema is stable.
+ * @param mesh Mesh whose existing columns will be updated.
+ */
+Mesh::SplitChannels::SplitChannels(const Mesh& mesh)
+    : uv_(mesh.GetVertexProperty<glm::vec2>("v:topo:uv")),
+      color_(mesh.GetVertexProperty<glm::vec3>("v:topo:color")),
+      corner_(mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv")) {
+}
 
-    /*
-     * After:.
-     */
-
-    /*
-     * V0  h0   v   h1   v2 o------>o------->o ------ <------- o0       o1.
-     */
-    const Vertex   v0       = FromVertex(h0);
-    const Halfedge previous = PrevHalfedge(h0);
-    Halfedge       h2       = NextHalfedge(h0);
-    Halfedge       o0       = OppositeHalfedge(h0);
-    Halfedge       o2       = PrevHalfedge(o0);
-    Vertex         v2       = ToVertex(h0);
-    Face           fh       = GetFace(h0);
-    Face           fo       = GetFace(o0);
-
-    const glm::dvec3 start(ToGLM(GetPosition(v0)));
-    const glm::dvec3 direction     = glm::dvec3(ToGLM(GetPosition(v2))) - start;
-    const double     lengthSquared = glm::dot(direction, direction);
-    const double     t =
-        lengthSquared > 0.0
-                ? std::clamp(
-                  glm::dot(glm::dvec3(ToGLM(GetPosition(v))) - start, direction) / lengthSquared,
-                  0.0,
-                  1.0)
-                : 0.5;
-    auto            vertexUv    = GetVertexProperty<glm::vec2>("v:topo:uv");
-    auto            vertexColor = GetVertexProperty<glm::vec3>("v:topo:color");
-    auto            cornerUv    = GetHalfedgeProperty<glm::vec2>("h:topo:uv");
+/**
+ * @brief Splits one edge and preserves both directed corner sequences.
+ * @param h0 Original directed edge.
+ * @param v Isolated vertex at the split position.
+ * @param channels Attribute descriptors from the same mesh.
+ * @param t Fraction along the old edge.
+ * @return Opposite side of the new edge.
+ */
+Halfedge Mesh::SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t) {
+    const auto v0                           = FromVertex(h0);
+    const auto previous                     = PrevHalfedge(h0);
+    const auto h2                           = NextHalfedge(h0);
+    const auto o0                           = OppositeHalfedge(h0);
+    const auto o2                           = PrevHalfedge(o0);
+    const auto v2                           = ToVertex(h0);
+    const auto fh                           = GetFace(h0);
+    const auto fo                           = GetFace(o0);
+    auto& [vertexUv, vertexColor, cornerUv] = channels;
     const glm::vec2 uvH =
         cornerUv && fh.IsValid()
             ? glm::vec2(glm::mix(glm::dvec2(cornerUv[previous]), glm::dvec2(cornerUv[h0]), t))
@@ -1301,7 +1300,7 @@ Halfedge Mesh::InsertVertex(Halfedge h0, Vertex v) {
         vertexColor.Set(
             v, glm::vec3(glm::mix(glm::dvec3(vertexColor[v0]), glm::dvec3(vertexColor[v2]), t)));
     }
-    Halfedge h1 = NewEdge(v, v2);
+    Halfedge h1 = NewEdge();
     Halfedge o1 = OppositeHalfedge(h1);
     CopyEdgeCustomProperties(GetEdge(h0), GetEdge(h1));
     CopyHalfedgeCustomProperties(h0, h1);
@@ -1317,29 +1316,22 @@ Halfedge Mesh::InsertVertex(Halfedge h0, Vertex v) {
     }
 
     /*
-     * Adjust halfedge connectivity.
+     * Write each new record once. Existing records retain their unchanged fields.
+     * A boundary endpoint keeps its outgoing boundary side unless that side split.
      */
-    SetNextHalfedge(h1, h2);
-    SetNextHalfedge(h0, h1);
-    SetVertex(h0, v);
-    SetVertex(h1, v2);
-    SetFace(h1, fh);
-    SetNextHalfedge(o1, o0);
-    SetNextHalfedge(o2, o1);
-    SetVertex(o1, v);
-    SetFace(o1, fo);
-
-    /*
-     * Adjust vertex connectivity.
-     */
-    SetHalfedge(v2, o1);
-    AdjustOutgoingHalfedge(v2);
-    SetHalfedge(v, h1);
-    AdjustOutgoingHalfedge(v);
-
-    /*
-     * Adjust face connectivity.
-     */
+    const bool keepBoundary = fo.IsValid() && IsBoundary(v2);
+    hconn_.Overwrite(h1, {fh, v2, h2, h0});
+    hconn_.Overwrite(o1, {fo, v, o0, o2});
+    hconn_(h2).prev_halfedge_ = h1;
+    auto& first               = hconn_(h0);
+    first.next_halfedge_      = h1;
+    first.vertex_             = v;
+    hconn_(o0).prev_halfedge_ = o1;
+    hconn_(o2).next_halfedge_ = o1;
+    if (!keepBoundary) {
+        SetHalfedge(v2, o1);
+    }
+    SetHalfedge(v, fh.IsValid() && !fo.IsValid() ? o0 : h1);
     if (fh.IsValid()) {
         SetHalfedge(fh, h0);
     }
@@ -1370,7 +1362,7 @@ Halfedge Mesh::InsertEdge(Halfedge h0, Halfedge h1) {
     Vertex   v1 = ToVertex(h1);
     Halfedge h2 = NextHalfedge(h0);
     Halfedge h3 = NextHalfedge(h1);
-    Halfedge h4 = NewEdge(v0, v1);
+    Halfedge h4 = NewEdge();
     Halfedge h5 = OppositeHalfedge(h4);
 
     Face f0 = GetFace(h0);
@@ -1381,17 +1373,20 @@ Halfedge Mesh::InsertEdge(Halfedge h0, Halfedge h1) {
 
     SetHalfedge(f0, h0);
     SetHalfedge(f1, h1);
-    SetNextHalfedge(h0, h4);
-    SetNextHalfedge(h4, h3);
-    SetFace(h4, f0);
-    SetNextHalfedge(h1, h5);
-    SetNextHalfedge(h5, h2);
-
-    Halfedge h = h2;
-    do {
-        SetFace(h, f1);
-        h = NextHalfedge(h);
-    } while (h != h2);
+    /*
+     * The new chord closes both loops. Walk only the original sides transferred to f1.
+     */
+    hconn_.Overwrite(h4, {f0, v1, h3, h0});
+    hconn_.Overwrite(h5, {f1, v0, h2, h1});
+    hconn_(h0).next_halfedge_ = h4;
+    hconn_(h3).prev_halfedge_ = h4;
+    hconn_(h1).next_halfedge_ = h5;
+    hconn_(h2).prev_halfedge_ = h5;
+    for (auto h = h2; h != h5;) {
+        auto& link = hconn_(h);
+        link.face_ = f1;
+        h          = link.next_halfedge_;
+    }
 
     return h4;
 }
@@ -1473,7 +1468,7 @@ bool PreservesArea(const glm::dvec3& original, const glm::dvec3& result) {
  * @param mesh Unmodified input patch.
  * @param side Outgoing side at the vertex to remove.
  * @param target Vertex to retain.
- * @return False for a repeated corner, a degenerate polygon or a reversed winding.
+ * @return False for a degenerate polygon or a reversed winding.
  */
 bool PreservesCorner(const Mesh& mesh, Halfedge side, Vertex target) {
     const auto next     = mesh.ToVertex(side);
@@ -1492,10 +1487,7 @@ bool PreservesCorner(const Mesh& mesh, Halfedge side, Vertex target) {
         const auto end = mesh.PrevHalfedge(side);
         glm::dvec3 last(0);
         for (auto h = mesh.NextHalfedge(side); h != end; h = mesh.NextHalfedge(h)) {
-            const auto vertex = mesh.ToVertex(h);
-            if (vertex == target && vertex != previous) {
-                return false;
-            }
+            const auto vertex  = mesh.ToVertex(h);
             const auto current = Coordinates(mesh, vertex) - origin;
             rest += glm::cross(last, current);
             last = current;
@@ -1592,6 +1584,27 @@ void Mesh::Flip(Edge e) {
  * @return True if the contraction preserves the local surface and boundary cycles.
  */
 bool Mesh::IsCollapseOk(Halfedge v0v1) const {
+    if (!CanContractLink(v0v1)) {
+        return false;
+    }
+    const auto v1v0   = OppositeHalfedge(v0v1);
+    const auto target = ToVertex(v0v1);
+    for (const auto side : Halfedges(FromVertex(v0v1))) {
+        if (!IsBoundary(side) &&
+            !((side == v0v1 || PrevHalfedge(side) == v1v0) && HasThreeSides(*this, side)) &&
+            !PreservesCorner(*this, side, target)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Excludes duplicate links, pinched rims and repeated corners in surviving faces.
+ * @param v0v1 Directed edge from the removed vertex to the retained vertex.
+ * @return True for an admissible contraction of this local patch.
+ */
+bool Mesh::CanContractLink(Halfedge v0v1) const {
     if (!Available(v0v1)) {
         return false;
     }
@@ -1637,12 +1650,19 @@ bool Mesh::IsCollapseOk(Halfedge v0v1) const {
         if (other != v1 && other != left && other != right && FindHalfedge(other, v1).IsValid()) {
             return false;
         }
-        if (IsBoundary(side) || (side == v0v1 && left.IsValid()) ||
-            (PrevHalfedge(side) == v1v0 && right.IsValid())) {
+        if (IsBoundary(side) || HasThreeSides(*this, side) || side == v0v1 ||
+            PrevHalfedge(side) == v1v0) {
             continue;
         }
-        if (!PreservesCorner(*this, side, v1)) {
-            return false;
+        /*
+         * A surviving polygon can also contain the target at a nonadjacent
+         * corner, even if both endpoint edge links are otherwise disjoint.
+         */
+        const auto end = PrevHalfedge(side);
+        for (auto h = NextHalfedge(side); h != end; h = NextHalfedge(h)) {
+            if (ToVertex(h) == v1) {
+                return false;
+            }
         }
     }
 
@@ -1672,6 +1692,21 @@ bool Mesh::IsRemovalOk(Edge e) const {
 
     if (f0 == f1) {
         return false;
+    }
+
+    /*
+     * For triangles and quads the two paths excluding the shared endpoints
+     * contain at most two corners each. Compare them without visiting any
+     * incident face outside this pair.
+     */
+    const auto a = NextHalfedge(h0);
+    const auto b = NextHalfedge(h1);
+    const auto c = PrevHalfedge(PrevHalfedge(h0));
+    const auto d = PrevHalfedge(PrevHalfedge(h1));
+    if ((a == c || NextHalfedge(a) == c) && (b == d || NextHalfedge(b) == d)) {
+        const auto x = ToVertex(a), y = ToVertex(c);
+        const auto u = ToVertex(b), v = ToVertex(d);
+        return x != u && x != v && y != u && y != v;
     }
 
     for (auto v : Vertices(f0)) {
@@ -1725,9 +1760,12 @@ bool Mesh::RemoveEdge(Edge e) {
     /*
      * Adjust halfedge->face.
      */
-    for (auto h : Halfedges(f0)) {
-        SetFace(h, f1);
-    }
+    auto side = h0;
+    do {
+        auto& link = hconn_(side);
+        link.face_ = f1;
+        side       = link.next_halfedge_;
+    } while (side != h0);
 
     /*
      * Adjust halfedge->halfedge.
@@ -2052,52 +2090,160 @@ void Mesh::DeleteFaces(std::span<const Face> faces) {
     }
 }
 
+namespace {
+
 /**
- * @brief Validates a whole deletion patch before publishing its topology columns.
- * @param faces Live face handles, with duplicates permitted.
- * @return False if the selection, source, remaining fans or geometric contacts are invalid.
+ * @brief Tests the surviving link at the origin of a newly exposed boundary halfedge.
+ * @param mesh Unedited manifold surface.
+ * @param start Selected side whose twin belongs to a surviving face.
+ * @param removed Reports selected faces and the existing exterior sector.
+ * @return True if the retained faces form a single uninterrupted arc.
  */
-bool Mesh::TryDeleteFaces(std::span<const Face> faces) {
-    if (faces.empty() || !IsManifoldSurface()) {
-        return false;
+bool KeepsOneFan(const Mesh& mesh, Halfedge start, const auto& removed) {
+    /*
+     * Clockwise traversal starts in a deleted wedge and immediately enters a
+     * retained one. A second entry would leave two rims meeting at this vertex.
+     */
+    const auto vertex    = mesh.FromVertex(start);
+    auto       side      = start;
+    bool       gap       = false;
+    size_t     remaining = mesh.HalfedgesSize();
+    do {
+        const auto incoming = mesh.OppositeHalfedge(side);
+        side                = mesh.NextHalfedge(incoming);
+        if (!remaining-- || !mesh.Available(side) || mesh.PrevHalfedge(side) != incoming ||
+            mesh.FromVertex(side) != vertex) {
+            return false;
+        }
+        const auto face = mesh.GetFace(side);
+        if (!face.IsValid() && mesh.GetHalfedge(vertex) != side) {
+            return false;
+        }
+        if (removed(face)) {
+            gap = true;
+        } else if (gap) {
+            return false;
+        }
+    } while (side != start);
+    return true;
+}
+
+/**
+ * @brief Predicts the new boundary from the complete selection before any links change.
+ * @param mesh Manifold source with one connected fan per vertex.
+ * @param faces Original selection. Duplicate handles represent the same removal.
+ * @param interior Reports a single face whose vertices all have closed fans.
+ * @return False if a selected ring is invalid or if its remaining neighbors form a pinch.
+ */
+bool CanErasePatch(const Mesh& mesh, std::span<const Face> faces, bool& interior) {
+    interior = faces.size() == 1;
+    /*
+     * Small selections need no scratch allocation. Index larger sets locally,
+     * preserving the caller's erase order and the resulting slot representatives.
+     */
+    constexpr size_t  kLinearLimit = 8;
+    std::vector<Face> index;
+    if (faces.size() > kLinearLimit) {
+        index.assign(faces.begin(), faces.end());
+        std::sort(index.begin(), index.end());
+        index.erase(std::unique(index.begin(), index.end()), index.end());
+        faces = index;
     }
+    const auto removed = [&](Face face) {
+        return !face.IsValid() ||
+               (index.empty() ? std::find(faces.begin(), faces.end(), face) != faces.end()
+                              : std::binary_search(faces.begin(), faces.end(), face));
+    };
+
+    /*
+     * Only a selected side opposite a retained face can add an outgoing rim.
+     * All other sectors shrink, disappear or keep their existing boundary.
+     */
+    const auto admissible = [&](Halfedge side) {
+        /*
+         * Removing one wedge from a closed fan always leaves one arc.
+         */
+        if (faces.size() == 1 && !mesh.IsBoundary(mesh.FromVertex(side))) {
+            return true;
+        }
+        interior = false;
+        return removed(mesh.GetFace(mesh.OppositeHalfedge(side))) ||
+               KeepsOneFan(mesh, side, removed);
+    };
     for (auto face : faces) {
-        if (!Available(face)) {
+        if (!Detail::VisitFaceRing(mesh, face, admissible)) {
             return false;
         }
     }
+    return true;
+}
 
-    /*
-     * Defer the fan check until the final face has been removed. A temporary
-     * pinch inside a patch can disappear when the rest of the selection goes.
-     * A surviving pinch must fail instead of creating two coincident vertices.
-     */
-    const Detail::ScopedRecycler scope;
-    auto                         candidate = MakeSnapshot();
-    for (auto face : faces) {
-        if (!candidate->IsDeleted(face)) {
-            candidate->EraseFace(face, nullptr);
-        }
-    }
-    if (!IsManifoldWithoutIntersections(*candidate)) {
+}
+
+/**
+ * @brief Removes a complete admissible selection in its original traversal order.
+ * @param faces Live face handles, with duplicates permitted.
+ * @return False without writes for a bad handle or a disconnected surviving fan.
+ */
+bool Mesh::TryDeleteFaces(std::span<const Face> faces) {
+    bool interior = false;
+    if (faces.empty() || !CanErasePatch(*this, faces, interior)) {
         return false;
     }
+    if (interior) {
+        /*
+         * The removed loop becomes the complete new boundary. Every vertex
+         * has exactly one newly exposed outgoing side and no other boundary.
+         */
+        const auto face  = faces.front();
+        const auto first = GetHalfedge(face);
+        auto       side  = first;
+        do {
+            SetHalfedge(FromVertex(side), side);
+            auto& link = hconn_(side);
+            link.face_ = Face();
+            side       = link.next_halfedge_;
+        } while (side != first);
+        fdeleted_.Set(face, true);
+        ++deleted_faces_;
+        has_garbage_ = true;
+        return true;
+    }
 
     /*
-     * Erasure never appends slots or changes user data. Rebind just the
-     * nonthrowing topology directories so user property handles remain live.
+     * The whole patch has been admitted. Unlink it synchronously without
+     * splitting temporary boundary sectors between consecutive removals.
      */
-    vconn_.Array().data_    = candidate->vconn_.Array().data_;
-    hconn_.Array().data_    = candidate->hconn_.Array().data_;
-    fconn_.Array().data_    = candidate->fconn_.Array().data_;
-    vdeleted_.Array().data_ = candidate->vdeleted_.Array().data_;
-    edeleted_.Array().data_ = candidate->edeleted_.Array().data_;
-    fdeleted_.Array().data_ = candidate->fdeleted_.Array().data_;
-    deleted_vertices_       = candidate->deleted_vertices_;
-    deleted_edges_          = candidate->deleted_edges_;
-    deleted_faces_          = candidate->deleted_faces_;
-    has_garbage_            = candidate->has_garbage_;
+    const Detail::ScopedRecycler scope(Surface::Detail::ScopedRecycler::Mode::Discard);
+    for (const auto face : faces) {
+        if (!IsDeleted(face)) {
+            EraseFace(face, nullptr);
+        }
+    }
     return true;
+}
+
+/**
+ * @brief Exchanges owning columns together with all their bound handles and slot counts.
+ * @param other Completed local edit. Unrelated snapshots retain their own directories.
+ */
+void Mesh::SwapState(Mesh& other) noexcept {
+    using std::swap;
+    swap(vprops_, other.vprops_);
+    swap(hprops_, other.hprops_);
+    swap(eprops_, other.eprops_);
+    swap(fprops_, other.fprops_);
+    swap(vpoint_, other.vpoint_);
+    swap(vconn_, other.vconn_);
+    swap(hconn_, other.hconn_);
+    swap(fconn_, other.fconn_);
+    swap(vdeleted_, other.vdeleted_);
+    swap(edeleted_, other.edeleted_);
+    swap(fdeleted_, other.fdeleted_);
+    swap(deleted_vertices_, other.deleted_vertices_);
+    swap(deleted_edges_, other.deleted_edges_);
+    swap(deleted_faces_, other.deleted_faces_);
+    swap(has_garbage_, other.has_garbage_);
 }
 
 /**
@@ -2172,16 +2318,17 @@ void Mesh::EraseFace(Face f, std::vector<Vertex>* pinches) {
 #endif
 
     /*
-     * Boundary edges of face f to be deleted.
+     * Keep ordinary polygons on the stack. One overflow array preserves the
+     * original corner order for both edge removal and fan updates.
      */
-    std::vector<Edge> deletedEdges;
-    deletedEdges.reserve(3);
+    struct Corner {
+        Vertex vertex_;
+        Edge   removed_;
+    };
 
-    /*
-     * Vertices of face f for updating their outgoing halfedge.
-     */
-    std::vector<Vertex> vertices;
-    vertices.reserve(3);
+    std::array<Corner, 8> local;
+    std::vector<Corner>   overflow;
+    size_t                count = 0;
 
     /*
      * For all halfedges of face f do: 1) invalidate face handle. 2) collect all boundary
@@ -2198,93 +2345,97 @@ void Mesh::EraseFace(Face f, std::vector<Vertex>* pinches) {
             pinches->push_back(vertex);
         }
         SetFace(hc, Face());
-        if (IsBoundary(OppositeHalfedge(hc))) {
-            deletedEdges.push_back(GetEdge(hc));
+        const Corner corner{ToVertex(hc), IsBoundary(OppositeHalfedge(hc)) ? GetEdge(hc) : Edge()};
+        if (count < local.size()) {
+            local[count] = corner;
+        } else {
+            if (count == local.size()) {
+                overflow.reserve(2 * local.size());
+                overflow.assign(local.begin(), local.end());
+            }
+            overflow.push_back(corner);
         }
-        vertices.push_back(ToVertex(hc));
+        ++count;
     }
 
-    /*
-     * Delete all collected (half)edges delete isolated vertices.
-     */
-    if (!deletedEdges.empty()) {
-        auto delit(deletedEdges.begin()), delend(deletedEdges.end());
-
+    const std::span<const Corner> corners(overflow.empty() ? local.data() : overflow.data(), count);
+    for (const auto& corner : corners) {
+        const auto edge = corner.removed_;
+        if (!edge.IsValid()) {
+            continue;
+        }
         Halfedge h0, h1, next0, next1, prev0, prev1;
         Vertex   v0, v1;
+        h0    = GetHalfedge(edge, 0);
+        v0    = ToVertex(h0);
+        next0 = NextHalfedge(h0);
+        prev0 = PrevHalfedge(h0);
 
-        for (; delit != delend; ++delit) {
-            h0    = GetHalfedge(*delit, 0);
-            v0    = ToVertex(h0);
-            next0 = NextHalfedge(h0);
-            prev0 = PrevHalfedge(h0);
+        h1    = GetHalfedge(edge, 1);
+        v1    = ToVertex(h1);
+        next1 = NextHalfedge(h1);
+        prev1 = PrevHalfedge(h1);
 
-            h1    = GetHalfedge(*delit, 1);
-            v1    = ToVertex(h1);
-            next1 = NextHalfedge(h1);
-            prev1 = PrevHalfedge(h1);
+        /*
+         * Adjust next and prev handles.
+         */
+        SetNextHalfedge(prev0, next1);
+        SetNextHalfedge(prev1, next0);
 
-            /*
-             * Adjust next and prev handles.
-             */
-            SetNextHalfedge(prev0, next1);
-            SetNextHalfedge(prev1, next0);
-
-            /*
-             * Mark edge deleted.
-             */
-            if (!edeleted_[*delit]) {
-                edeleted_.Set(*delit, true);
-                deleted_edges_++;
+        /*
+         * Mark edge deleted.
+         */
+        if (!edeleted_[edge]) {
+            edeleted_.Set(edge, true);
+            deleted_edges_++;
 
 #ifndef __MESH_NO_RECYCLER__
-                {
-                    auto& arena = RecyclerLocalArena::GetInstance();
-                    arena.AddEdge(*delit);
-                }
-#endif
+            {
+                auto& arena = RecyclerLocalArena::GetInstance();
+                arena.AddEdge(edge);
             }
+#endif
+        }
 
-            /*
-             * Update v0.
-             */
-            if (GetHalfedge(v0) == h1) {
-                if (next0 == h1) {
-                    if (!vdeleted_[v0]) {
-                        vdeleted_.Set(v0, true);
-                        deleted_vertices_++;
+        /*
+         * Update v0.
+         */
+        if (GetHalfedge(v0) == h1) {
+            if (next0 == h1) {
+                if (!vdeleted_[v0]) {
+                    vdeleted_.Set(v0, true);
+                    deleted_vertices_++;
 
 #ifndef __MESH_NO_RECYCLER__
-                        {
-                            auto& arena = RecyclerLocalArena::GetInstance();
-                            arena.AddVertex(v0);
-                        }
-#endif
+                    {
+                        auto& arena = RecyclerLocalArena::GetInstance();
+                        arena.AddVertex(v0);
                     }
-                } else {
-                    SetHalfedge(v0, next0);
+#endif
                 }
+            } else {
+                SetHalfedge(v0, next0);
             }
+        }
 
-            /*
-             * Update v1.
-             */
-            if (GetHalfedge(v1) == h0) {
-                if (next1 == h0) {
-                    if (!vdeleted_[v1]) {
-                        vdeleted_.Set(v1, true);
-                        deleted_vertices_++;
+        /*
+         * Update v1.
+         */
+        if (GetHalfedge(v1) == h0) {
+            if (next1 == h0) {
+                if (!vdeleted_[v1]) {
+                    vdeleted_.Set(v1, true);
+                    deleted_vertices_++;
 
 #ifndef __MESH_NO_RECYCLER__
-                        {
-                            auto& arena = RecyclerLocalArena::GetInstance();
-                            arena.AddVertex(v1);
-                        }
-#endif
+                    {
+                        auto& arena = RecyclerLocalArena::GetInstance();
+                        arena.AddVertex(v1);
                     }
-                } else {
-                    SetHalfedge(v1, next1);
+#endif
                 }
+            } else {
+                SetHalfedge(v1, next1);
             }
         }
     }
@@ -2292,7 +2443,8 @@ void Mesh::EraseFace(Face f, std::vector<Vertex>* pinches) {
     /*
      * Update outgoing halfedge handles of remaining vertices.
      */
-    for (const auto vertex : vertices) {
+    for (const auto& corner : corners) {
+        const auto vertex = corner.vertex_;
         if (!IsDeleted(vertex)) {
             AdjustOutgoingHalfedge(vertex);
         }
@@ -2403,13 +2555,27 @@ bool Mesh::IsManifoldSurface(bool requireClosed) const {
 }
 
 /**
- * @brief Checks the candidate before replacing any property descriptors on the live version.
- * @param candidate Private working snapshot.
- * @param requireClosed Require a closed nonempty solid.
- * @return True if the candidate passed inspection and is now active.
+ * @brief Checks the halfedge complex independently of all vertex coordinates.
+ * @param requireClosed Reject boundaries and the empty complex.
+ * @return True if every live ring and every vertex link is valid.
  */
-bool Mesh::TryCommit(const Mesh& candidate, bool requireClosed) {
-    if (!candidate.IsManifoldSurface(requireClosed)) {
+bool Mesh::IsManifoldTopology(bool requireClosed) const {
+    try {
+        TroubleshootInspector(this).Check(requireClosed, false);
+        return true;
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+}
+
+/**
+ * @brief Inherits unchanged links, or requires complete fans after connectivity edits.
+ * @param candidate Completed operator result.
+ * @return False without publishing an empty or malformed candidate.
+ */
+bool Mesh::TryCommitTopology(const Mesh& candidate) {
+    if (!candidate.FacesCount() ||
+        (!SharesTopologyWith(candidate) && !candidate.IsManifoldTopology())) {
         return false;
     }
     *this = candidate;
@@ -2417,7 +2583,22 @@ bool Mesh::TryCommit(const Mesh& candidate, bool requireClosed) {
 }
 
 /**
- * @brief Validates the entire candidate before publishing its position directory.
+ * @brief Performs the caller-requested full inspection before publishing.
+ * @param candidate Private working snapshot.
+ * @param requireClosed Require a closed nonempty solid.
+ * @return True if the candidate passed inspection and is now active.
+ */
+bool Mesh::TryCommit(const Mesh& candidate, bool requireClosed) {
+    const auto report = Doctor::Inspect(candidate);
+    if (requireClosed ? !report.IsClean() : !report.IsCleanSurface()) {
+        return false;
+    }
+    *this = candidate;
+    return true;
+}
+
+/**
+ * @brief Runs the explicit geometry and contact audit before publishing positions.
  * @param candidate Fixed-topology COW branch.
  * @return True when the new positions are valid for the active topology.
  */

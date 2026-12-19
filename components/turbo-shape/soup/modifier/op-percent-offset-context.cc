@@ -6,14 +6,10 @@
 #include "op-percent-offset-context.h"
 
 #include "base/parallel/parallel.h"
-#include "base/containers/mem-barrier.h"
+
+#include <cmath>
 
 namespace XOS::TS {
-
-/**
- * @brief Minimum element count before work is split between worker threads.
- */
-const static size_t kParallelThreshold = 10240;
 
 /**
  * @brief Retains shared ownership of the soup for the lifetime of this soup percent offset
@@ -41,76 +37,28 @@ float SoupPercentOffsetContext::PercentOffset() const {
  * @param percent Relative amount as a fraction of the reference value.
  */
 void SoupPercentOffsetContext::SetPercentOffset(float percent) {
-    if (vs_.empty() || !soup_ || soup_->Empty()) {
+    if (!std::isfinite(percent) || vs_.empty() || !soup_ ||
+        soup_->VerticesCount() != vertex_count_) {
         return;
     }
-
-    /*
-     * Percent.
-     */
     percent = std::clamp(percent, 0.0f, 1.0f);
-    if (XOS::TS::Base::Equal(percent, percent_)) {
+    if (percent_ == percent) {
         return;
     }
 
-    percent_ = percent;
-
-    auto&      vertices      = soup_->vertices_;
-    const auto verticesCount = vertices.Count();
-    assert(verticesCount > 0);
-
-#ifndef TS_SERIAL
-    if (verticesCount < kParallelThreshold) {
-#endif
-
-        for (const auto& v : vs_) {
-            if (v.vertex_ >= verticesCount) {
-                continue;
-            }
-
-            vertices[v.vertex_] = v.start_ * (1.0f - percent) + v.target_ * percent;
-        }
-#ifndef TS_SERIAL
-    } else {
-        int concurrency = XOS::TS::Base::Concurrency();
-        assert(concurrency > 0);
-        XOS::TS::Base::TaskGroup jobs;
-        auto                     step = (unsigned int)std::ceil(verticesCount / (float)concurrency);
-
-        XOS::TS::Base::MemBarrier::Store();
-
-        for (int i = 0; i < concurrency; ++i) {
-            unsigned int s = i * step, c = step;
-            if (s + c > verticesCount) {
-                c = verticesCount - s;
-            }
-
-            jobs.Run([&, i, s, c] {
-                XOS::TS::Base::MemBarrier::Load();
-
-                for (auto j = s; j < s + c; ++j) {
-                    auto& v = vs_[j];
-
-                    if (v.vertex_ >= verticesCount) {
-                        continue;
-                    }
-
-                    vertices[v.vertex_] = v.start_ * (1.0f - percent) + v.target_ * percent;
-                }
-
-                XOS::TS::Base::MemBarrier::Store();
-            });
-        }
-
-        jobs.Wait();
-
-        XOS::TS::Base::MemBarrier::Load();
+    auto positions = soup_->vertices_;
+    /*
+     * The preview can omit stationary vertices. Only the recorded changes
+     * participate in the parallel loop, with one writer per affected vertex.
+     */
+    XOS::TS::Base::ParallelFor(vs_.size(), 5120, [&](size_t index) {
+        const auto& v = vs_[index];
+        positions[v.vertex_] =
+            percent == 0 ? v.start_ : v.start_ * (1.0f - percent) + v.target_ * percent;
+    });
+    if (soup_->TryCommitPositions(positions)) {
+        percent_ = percent;
     }
-
-#endif
-
-    soup_->vertices_normal_.Clear();
-    soup_->faces_normal_.Clear();
 }
 
 }

@@ -101,10 +101,10 @@ public:
     glm::vec3 CalcNormal(const Vertex* vertices, size_t count);
 
     /**
-     * @brief Applies the connect operation to the current selection.
+     * @brief Connects two distinct vertices belonging to a common polygon.
      * @param v0 First vertex.
      * @param v1 Second vertex.
-     * @return Connect.
+     * @return Existing side, newly inserted chord or invalid handle for an invalid pair.
      */
     Halfedge Connect(const Vertex v0, const Vertex v1);
 

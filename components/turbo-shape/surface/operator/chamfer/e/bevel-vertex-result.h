@@ -29,14 +29,14 @@ struct BevelVertexResult {
     Vertex original_vertex_;
 
     /**
+     * @brief Stationary endpoint shared with the unselected part of a split edge.
+     */
+    Vertex stop_;
+
+    /**
      * @brief New vertices in storage order.
      */
     std::vector<Vertex> new_vertices_;
-
-    /**
-     * @brief Selected edge.
-     */
-    std::optional<Edge> selected_edge_;
 
     /**
      * @brief Selected edges in storage order.

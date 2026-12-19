@@ -29,6 +29,11 @@ namespace XOS::Interpreter {
 using Value = Val::Value;
 
 /**
+ * @brief Exact storage type returned by Value::GetType(), independent of the selected engine.
+ */
+using ValueType = Val::Type;
+
+/**
  * @brief Host specialization point for converting a native type to or from owned values.
  * @details Specialize ValueConverter<T> with a static constexpr Fields() returning a tuple built
  * with Field(), or with static Value ToValue(const T&) and/or static T FromValue(const Value&).

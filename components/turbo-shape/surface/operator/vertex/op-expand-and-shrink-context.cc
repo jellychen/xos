@@ -5,6 +5,8 @@
 
 #include "op-expand-and-shrink-context.h"
 
+#include "surface/operator/deformation/position-edit.h"
+
 namespace XOS::TS::Surface::VertexOps {
 
 /**
@@ -21,39 +23,17 @@ OPExpandAndShrinkContext::OPExpandAndShrinkContext(std::shared_ptr<Mesh> mesh) {
 }
 
 /**
- * @brief Returns the current displacement.
- * @return Offset.
- */
-float OPExpandAndShrinkContext::Offset() const {
-    return offset_;
-}
-
-/**
  * @brief Updates the offset.
  * @param offset Displacement or starting offset.
  */
-void OPExpandAndShrinkContext::SetOffset(float offset) {
-    assert(related_mesh_);
-
-    if (XOS::TS::Base::Equal(offset_, offset)) {
-        return;
-    }
-
-    /*
-     * Set the offset.
-     */
-    offset_ = offset;
-
-    for (const auto& v : vs_) {
-        /*
-         * Calculate the new position.
-         */
-        auto p = v.start_ + v.dir_ * offset_;
-
-        /*
-         * Set the new position.
-         */
-        related_mesh_->SetPosition(v.vertex_, Point(p.x, p.y, p.z));
-    }
+void OPExpandAndShrinkContext::SetSelectionOffset(float offset) {
+    DeformationOps::Detail::UpdateDrag(
+        *related_mesh_,
+        vs_,
+        offset,
+        offset_,
+        [](const V& v, float value) { return v.start_ + v.dir_ * value; },
+        &motion_);
 }
+
 }

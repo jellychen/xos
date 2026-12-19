@@ -19,9 +19,14 @@ namespace XOS::TS::Test {
  * @param mesh Mesh under test, which may contain tombstones before garbage collection.
  * @param boundaries Expected number of open contours or a negative value to infer it.
  * @param characteristic Expected Euler characteristic or a negative value to skip this check.
+ * @param geometry Check coordinate validity and geometric degeneracy in geometry fixtures.
  * @throws std::runtime_error On invalid connectivity, non-finite positions or degenerate faces.
  */
-inline void CheckTopology(const Surface::Mesh& mesh, int boundaries = -1, int characteristic = -1) {
+inline void CheckTopology(
+    const Surface::Mesh& mesh,
+    int                  boundaries     = -1,
+    int                  characteristic = -1,
+    bool                 geometry       = true) {
     using namespace Surface;
     const auto vertices = mesh.VerticesSize(), halfedges = mesh.HalfedgesSize(),
                faces = mesh.FacesSize();
@@ -55,12 +60,14 @@ inline void CheckTopology(const Surface::Mesh& mesh, int boundaries = -1, int ch
             mesh.IsValid(from) && !mesh.IsDeleted(from) && mesh.IsValid(to) &&
                 !mesh.IsDeleted(to) && from != to,
             "Invalid edge endpoints");
-        const auto& firstPoint = mesh.GetPosition(from);
-        const auto& lastPoint  = mesh.GetPosition(to);
-        RequireSurface(
-            firstPoint[0] != lastPoint[0] || firstPoint[1] != lastPoint[1] ||
-                firstPoint[2] != lastPoint[2],
-            "Collapsed geometric edge");
+        if (geometry) {
+            const auto& firstPoint = mesh.GetPosition(from);
+            const auto& lastPoint  = mesh.GetPosition(to);
+            RequireSurface(
+                firstPoint[0] != lastPoint[0] || firstPoint[1] != lastPoint[1] ||
+                    firstPoint[2] != lastPoint[2],
+                "Collapsed geometric edge");
+        }
         RequireSurface(mesh.FromVertex(next) == to, "Noncontiguous face boundary");
         RequireSurface(mesh.GetFace(next) == mesh.GetFace(h), "Successor leaves its face loop");
         RequireSurface(mesh.GetFace(twin) != mesh.GetFace(h), "Support edge or loose edge");
@@ -82,10 +89,12 @@ inline void CheckTopology(const Surface::Mesh& mesh, int boundaries = -1, int ch
             continue;
         }
         ++vertexCount;
-        const auto& p = mesh.GetPosition(v);
-        RequireSurface(
-            std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]),
-            "Invalid vertex position");
+        if (geometry) {
+            const auto& p = mesh.GetPosition(v);
+            RequireSurface(
+                std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]),
+                "Invalid vertex position");
+        }
         RequireSurface(degree[i] > 0 && open[i] <= 1, "Isolated vertex or nonmanifold boundary");
         const auto first = mesh.GetHalfedge(v);
         RequireSurface(mesh.IsValid(first) && !mesh.IsDeleted(first), "Invalid outgoing halfedge");
@@ -122,14 +131,18 @@ inline void CheckTopology(const Surface::Mesh& mesh, int boundaries = -1, int ch
             const auto v          = mesh.ToVertex(current);
             RequireSurface(stamp[v.Index()] != cycle, "Repeated vertex in one loop");
             stamp[v.Index()] = cycle;
-            const auto& a    = mesh.GetPosition(mesh.FromVertex(current));
-            const auto& b    = mesh.GetPosition(v);
-            area += glm::cross(glm::dvec3(a[0], a[1], a[2]), glm::dvec3(b[0], b[1], b[2]));
+            if (geometry) {
+                const auto& a = mesh.GetPosition(mesh.FromVertex(current));
+                const auto& b = mesh.GetPosition(v);
+                area += glm::cross(glm::dvec3(a[0], a[1], a[2]), glm::dvec3(b[0], b[1], b[2]));
+            }
             ++length;
             current = mesh.NextHalfedge(current);
         } while (current != first);
-        RequireSurface(
-            length >= 3 && (!face.IsValid() || glm::dot(area, area) > 0), "Collapsed polygon");
+        RequireSurface(length >= 3, "Loop has fewer than three sides");
+        if (geometry && face.IsValid()) {
+            RequireSurface(glm::dot(area, area) > 0, "Collapsed polygon");
+        }
     };
     for (size_t i = 0; i < faces; ++i) {
         const Face f(i);
@@ -153,6 +166,16 @@ inline void CheckTopology(const Surface::Mesh& mesh, int boundaries = -1, int ch
             vertexCount + faceCount == mesh.EdgesCount() + size_t(characteristic),
             "Euler characteristic changed");
     }
+}
+
+/**
+ * @brief Audits only combinatorial manifoldness, including coincident intermediate positions.
+ * @param mesh Active test surface after one history transition.
+ * @param boundaries Expected number of boundary loops, if known.
+ * @param characteristic Expected Euler characteristic, if known.
+ */
+inline void CheckManifold(const Surface::Mesh& mesh, int boundaries = -1, int characteristic = -1) {
+    CheckTopology(mesh, boundaries, characteristic, false);
 }
 
 }

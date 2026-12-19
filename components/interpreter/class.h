@@ -14,6 +14,33 @@
 
 namespace XOS::Interpreter {
 
+namespace Detail {
+
+/**
+ * @brief Infer the native receiver from a value, shared pointer or unique pointer factory.
+ * @tparam F Callable with a concrete signature.
+ * @return Type tag for the instance exposed by the constructor.
+ */
+template <NativeCallable F>
+consteval auto FactoryReceiver() {
+    using Signature = decltype(std::function(std::declval<F>()));
+    using Result    = std::remove_cvref_t<typename Signature::result_type>;
+    if constexpr (requires { OwnNativeObject(std::declval<Result>()); }) {
+        return std::type_identity<typename Result::element_type>{};
+    } else {
+        return std::type_identity<Result>{};
+    }
+}
+
+/**
+ * @brief Use the host's explicit receiver type or deduce it from the factory result.
+ */
+template <class T, class F>
+using FactoryClass =
+    std::conditional_t<std::is_void_v<T>, typename decltype(FactoryReceiver<F>())::type, T>;
+
+}  // namespace Detail
+
 /**
  * @brief Selects the C++ constructor and methods made available to JavaScript.
  * @tparam T C++ type held by shared ownership in the interpreter.
@@ -30,7 +57,7 @@ public:
     Class() = default;
 
     /**
-     * @brief Create a descriptor with the selected member functions.
+     * @brief Create a descriptor with the selected fields and member functions.
      * @param methods Descriptors copied into this class.
      */
     explicit Class(std::initializer_list<MethodBinding<T>> methods) {
@@ -81,6 +108,19 @@ public:
         return AddMethod(MethodBinding<T>(name, method).method_);
     }
 
+    /**
+     * @brief Register a data member as a live JavaScript property.
+     * @param name Property name copied into the descriptor.
+     * @param member Data member to expose. Const members are read-only.
+     * @return This descriptor for chaining.
+     * @throws std::invalid_argument If the name is empty, duplicated or the member is null.
+     */
+    template <class M>
+        requires std::is_member_object_pointer_v<M T::*>
+    Class& Property(std::string_view name, M T::* member) {
+        return AddMethod(MethodBinding<T>(name, member).method_);
+    }
+
 private:
 
     /**
@@ -89,26 +129,47 @@ private:
     friend class Interpreter;
 
     /**
-     * @brief Select a typed host factory for JavaScript construction.
-     * @param factory Callable transferring shared or unique ownership of a compatible instance.
+     * @brief Store the concrete factory inside the constructor adapter.
+     * @param factory Callable returning an instance or transferring ownership.
+     * @param signature Deduced function type used only to select argument conversions.
      * @return This descriptor for chaining.
      * @throws std::invalid_argument If the factory is empty.
      */
-    template <class R, class... Args>
-        requires std::is_convertible_v<R, std::shared_ptr<T>>
-    Class& UseFactory(std::function<R(Args...)>&& factory) {
-        if (!factory) {
-            throw std::invalid_argument("native class factory is empty");
+    template <class F, class R, class... Args>
+        requires(std::same_as<R, T> || std::is_convertible_v<R, std::shared_ptr<T>>)
+    Class& UseFactory(F&& factory, std::type_identity<std::function<R(Args...)>> signature) {
+        static_cast<void>(signature);
+        using Callable = std::decay_t<F>;
+        if constexpr (
+            std::is_pointer_v<Callable> || std::same_as<Callable, std::function<R(Args...)>>) {
+            if (!factory) {
+                throw std::invalid_argument("native class factory is empty");
+            }
         }
-        constructor_ = [factory = std::move(factory)](const Detail::NativeArguments& arguments) {
-            return Detail::Invoke<Args...>(
-                [&factory](auto&&... values) {
-                    return Detail::OwnNativeObject(
-                        std::shared_ptr<T>(factory(std::forward<decltype(values)>(values)...)));
-                },
-                arguments,
-                std::index_sequence_for<Args...>{});
-        };
+
+        /*
+         * Use the original callable directly. Value results initialize the shared storage
+         * in place and pointer results retain their original ownership and deleter.
+         */
+        constructor_ =
+            [factory = std::forward<F>(factory)](const Detail::NativeArguments& arguments) mutable {
+                return Detail::Invoke<Args...>(
+                    [&factory](auto&&... values) {
+                        /**
+                         * @brief Forward the already converted arguments exactly once.
+                         */
+                        const auto create = [&]() -> R {
+                            return std::invoke(factory, std::forward<decltype(values)>(values)...);
+                        };
+                        if constexpr (std::same_as<R, T>) {
+                            return Detail::OwnNativeValue<T>(create);
+                        } else {
+                            return Detail::OwnNativeObject(std::shared_ptr<T>(create()));
+                        }
+                    },
+                    arguments,
+                    std::index_sequence_for<Args...>{});
+            };
         return *this;
     }
 

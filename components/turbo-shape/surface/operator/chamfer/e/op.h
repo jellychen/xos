@@ -10,7 +10,36 @@
 #include "base/containers/sparse-mask.h"
 #include "surface/mesh.h"
 
+#include <optional>
+#include <span>
+
 namespace XOS::TS::Surface::Chamfer::E {
+
+/**
+ * @brief Measurement used to convert the requested bevel amount to rail travel.
+ */
+enum class BevelMeasure {
+    /**
+     * @brief Perpendicular distance from the original edge along each face.
+     */
+    OFFSET,
+    /**
+     * @brief Span between the two parallel rails.
+     */
+    WIDTH,
+    /**
+     * @brief Distance from the original edge to the chord between the two rails.
+     */
+    DEPTH,
+    /**
+     * @brief Percentage of the incident edge length in the range (0, 100).
+     */
+    PERCENT,
+    /**
+     * @brief Distance along the adjacent edge, independent of its angle.
+     */
+    ABSOLUTE
+};
 
 /**
  * @brief Bevel options for chamfer editing.
@@ -35,6 +64,49 @@ struct BevelOptions {
      * @brief Object world.
      */
     glm::mat4 object_world_ = glm::mat4(1.0f);
+
+    /**
+     * @brief Width convention in transformed coordinates.
+     */
+    BevelMeasure measure_ = BevelMeasure::OFFSET;
+
+    /**
+     * @brief Empty preserves the original quadratic construction. The superellipse slider
+     * ranges from zero to one, with a straight chord at .25 and a circular arc at .5.
+     */
+    std::optional<float> profile_;
+
+    /**
+     * @brief Optional sampled profile from (0,1) to (1,0), one sample per section endpoint.
+     * Borrowed through Bevel only. Coordinates must be monotone and inside the unit square.
+     */
+    std::span<const glm::vec2> custom_profile_;
+
+    /**
+     * @brief Optional unsigned material slot for the newly constructed strip and corner caps.
+     */
+    std::optional<unsigned> material_;
+
+    /**
+     * @brief Mark the two outer rails as UV seams or sharp features.
+     */
+    bool mark_seam_  = false;
+    bool mark_sharp_ = false;
+
+    /**
+     * @brief Starts a superellipse bevel without changing the legacy aggregate defaults.
+     * @param amount Desired measure in model units, or percent in percentage mode.
+     * @param segments Number of profile segments in [1,128].
+     * @param profile Shape parameter in [0,1].
+     * @return Options using equal-chord sampling with a circular default.
+     */
+    [[nodiscard]] static BevelOptions Blender(float amount, size_t segments, float profile = .5f) {
+        BevelOptions result;
+        result.width_          = amount;
+        result.segments_count_ = segments;
+        result.profile_        = profile;
+        return result;
+    }
 };
 
 /**

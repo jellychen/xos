@@ -5,6 +5,10 @@
 
 #include "op-taper-context.h"
 
+#include "base/parallel/parallel.h"
+
+#include <cmath>
+
 namespace XOS::TS {
 
 /**
@@ -32,34 +36,27 @@ float SoupTaperContext::PercentOffset() const {
  * @param percent Relative amount as a fraction of the reference value.
  */
 void SoupTaperContext::SetPercentOffset(float percent) {
-    if (vs_.empty() || !soup_ || soup_->Empty()) {
+    if (!std::isfinite(percent) || vs_.empty() || !soup_ ||
+        soup_->VerticesCount() != vertex_count_) {
         return;
     }
-
-    /*
-     * Percent.
-     */
     percent = std::clamp(percent, 0.0f, 1.0f);
-    if (XOS::TS::Base::Equal(percent, percent_)) {
+    if (percent_ == percent) {
         return;
     }
 
-    percent_ = percent;
-
-    auto&      vertices      = soup_->vertices_;
-    const auto verticesCount = vertices.Count();
-    assert(verticesCount > 0);
-
-    for (const auto& v : vs_) {
-        if (v.vertex_ >= verticesCount) {
-            continue;
-        }
-
-        vertices[v.vertex_] = v.start_ + percent * v.dir_;
+    auto positions = soup_->vertices_;
+    /*
+     * The preview can omit stationary vertices. Only the recorded changes
+     * participate in the parallel loop, with one writer per affected vertex.
+     */
+    XOS::TS::Base::ParallelFor(vs_.size(), 5120, [&](size_t index) {
+        const auto& v        = vs_[index];
+        positions[v.vertex_] = percent == 0 ? v.start_ : v.start_ + percent * v.dir_;
+    });
+    if (soup_->TryCommitPositions(positions)) {
+        percent_ = percent;
     }
-
-    soup_->vertices_normal_.Clear();
-    soup_->faces_normal_.Clear();
 }
 
 }

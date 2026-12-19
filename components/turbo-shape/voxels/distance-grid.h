@@ -119,6 +119,12 @@ public:
     void Rasterize(const std::vector<Triangle3>& triangles);
 
     /**
+     * @brief Resolves alternating face signs and isolated body-diagonal pairs.
+     * @return True after one or more bounded local sample corrections.
+     */
+    [[nodiscard]] bool ResolveAmbiguities();
+
+    /**
      * @brief Visits connected samples starting at the seed.
      */
     void FloodFill();
@@ -152,6 +158,68 @@ public:
         for (const auto& [key, line] : lines_) {
             for (const auto& [z, value] : line) {
                 action(Position(key, z), value);
+            }
+        }
+    }
+
+    /**
+     * @brief Scans six-neighbor stencils using monotone depth cursors.
+     * @param action Receives position, value and three pairs of neighbors in axis order.
+     * Each pair contains the positive and negative sample with their active flags.
+     */
+    template <class Action>
+    void VisitNeighbors(Action action) const {
+        using Runs    = std::vector<std::pair<int, int>>;
+        using Reading = std::pair<float, bool>;
+        constexpr std::array<Lattice, 6> directions{
+            Lattice(1, 0, 0),
+            Lattice(-1, 0, 0),
+            Lattice(0, 1, 0),
+            Lattice(0, -1, 0),
+            Lattice(0, 0, 1),
+            Lattice(0, 0, -1)};
+        for (const auto& [key, line] : lines_) {
+            const auto                 origin = Position(key, 0);
+            std::array<const Line*, 6> neighbors{};
+            std::array<const Runs*, 6> spans{};
+            std::array<size_t, 6>      cursor{}, run{};
+            for (size_t i = 0; i < directions.size(); ++i) {
+                const auto q      = origin + directions[i];
+                const auto column = Column(q.x, q.y);
+                if (auto found = lines_.find(column); found != lines_.end()) {
+                    neighbors[i] = &found->second;
+                    if (auto range = interior_.find(column); range != interior_.end()) {
+                        spans[i] = &range->second;
+                    }
+                }
+            }
+            for (const auto& [z, value] : line) {
+                std::array<Reading, 6> samples;
+                for (size_t i = 0; i < directions.size(); ++i) {
+                    samples[i] = {limit_, false};
+                    if (!neighbors[i]) {
+                        continue;
+                    }
+                    const auto& column = *neighbors[i];
+                    const int   depth  = z + directions[i].z;
+                    auto&       index  = cursor[i];
+                    while (index < column.size() && column[index].first < depth) {
+                        ++index;
+                    }
+                    if (index < column.size() && column[index].first == depth) {
+                        samples[i] = {column[index].second, true};
+                    } else if (spans[i]) {
+                        const auto& intervals = *spans[i];
+                        auto&       active    = run[i];
+                        while (active < intervals.size() && intervals[active].second < depth) {
+                            ++active;
+                        }
+                        if (active < intervals.size() && intervals[active].first <= depth) {
+                            samples[i].first = -limit_;
+                        }
+                    }
+                }
+                action(Position(key, z), value, samples);
             }
         }
     }

@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/vertex-motion.h"
+
 #include "base/math/spatial/plane.h"
 
 namespace XOS::TS::Surface::FaceOps {
@@ -44,12 +46,13 @@ bool OP::PlanarizationCircular(const Face face) {
         directions.emplace_back(vertex, delta / distance);
     }
 
-    const float radius = static_cast<float>(sum / directions.size());
+    Surface::Detail::VertexMotion motion(*mesh_);
+    const float                   radius = static_cast<float>(sum / directions.size());
     for (const auto& [vertex, direction] : directions) {
         const auto point = center + direction * radius;
-        mesh_->SetPosition(vertex, Point(point.x, point.y, point.z));
+        motion.Set(vertex, Point(point.x, point.y, point.z));
     }
-    return true;
+    return static_cast<bool>(motion.Apply());
 }
 
 }

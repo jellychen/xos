@@ -8,7 +8,7 @@
 namespace XOS::TS::Surface::UVOps {
 
 /**
- * @brief Marks the stitched edge.
+ * @brief Marks the requested UV seam only if every edge is live.
  * @param e Edge handle in the active mesh.
  * @return True if the requested operation succeeds.
  */
@@ -17,7 +17,7 @@ bool OP::MarkStitchedEdge(const Edge& e) {
 }
 
 /**
- * @brief Marks the stitched edge.
+ * @brief Marks the requested UV seam only if every edge is live.
  * @param e Edge handle in the active mesh.
  * @param count Number of entries to process.
  * @return True if the requested operation succeeds.
@@ -28,14 +28,19 @@ bool OP::MarkStitchedEdge(const Edge* e, size_t count) {
         return false;
     }
 
+    /*
+     * A bad handle must not leave earlier edges marked on the caller's chart.
+     */
     for (size_t i = 0; i < count; ++i) {
-        const auto& edge = e[i];
-        if (!mesh_->IsValid(edge) || mesh_->IsDeleted(edge)) {
-            continue;
+        if (!mesh_->Available(e[i])) {
+            return false;
         }
-        edge_stitched_.Set(edge, true);
-        has_stitched_ = true;
     }
+
+    for (size_t i = 0; i < count; ++i) {
+        edge_stitched_.Set(e[i], true);
+    }
+    has_stitched_ = true;
 
     return true;
 }

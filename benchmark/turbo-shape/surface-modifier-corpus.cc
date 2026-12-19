@@ -6,6 +6,9 @@
 #include "surface-state.h"
 #include "surface-topology.h"
 
+#if !defined(TS_BENCH_LEGACY)
+#include <surface/doctor/doctor.h>
+#endif
 #include <surface/operator/deformation/op.h>
 
 #include <cstdio>
@@ -96,21 +99,30 @@ void Run(unsigned id, bool large) {
     const auto measure = [&](const char* name, const auto& edit) {
         auto               work = source->MakeSnapshot();
         DeformationOps::OP op(work);
-        if (!edit(op)) {
-            /*
-             * Keep refusals visible in the stream. The independent reader
-             * requires the exact input bytes and an explicitly recorded case.
-             */
-            RequireSurface(
-                work->SharesStateWith(*source) && SurfaceState(*work) == initial &&
-                    SurfaceState(*source) == initial,
-                "Rejected modifier changed the work branch or parent");
-            Emit(*work, id, (std::string("rejected-") + name).c_str());
-            return;
-        }
+        RequireSurface(edit(op), "Modifier rejected an input from the reference corpus");
         CheckTopology(*work);
         RequireSurface(SurfaceState(*source) == initial, "Edit leaked into its parent");
-        Emit(*work, id, name);
+
+        /*
+         * Record the independent diagnosis separately from the operator
+         * state. The reader checks the exact model and operation, including
+         * cases that the previous implementation refused to publish.
+         */
+        std::string label(name);
+#if !defined(TS_BENCH_LEGACY)
+        const auto report = Doctor::Inspect(*work);
+        if (!report.IsCleanSurface()) {
+            RequireSurface(
+                work->IsManifoldTopology() && report.manifold_ && report.complete_ &&
+                    report.invalid_vertices_.empty() && report.isolated_vertices_.empty() &&
+                    report.degenerate_edges_.empty() && report.degenerate_faces_.empty() &&
+                    report.unresolved_faces_.empty() && report.reversed_faces_.empty() &&
+                    report.zero_volume_shells_.empty() && !report.intersections_.empty(),
+                "Unexpected geometric defect");
+            label = "contact-" + label;
+        }
+#endif
+        Emit(*work, id, label.c_str());
 
         /*
          * Keep the result alive during restoration. Both versions must retain

@@ -1,0 +1,205 @@
+entry,signature,declaration,batch,samples_per_build,serial_ns,serial_p95_ns,serial_zero_samples,parallel_ns,parallel_p95_ns,parallel_zero_samples
+BevelContext.SetOffset,,,1,155,917.000,1166.000,0,958.000,1125.000,0
+BevelSession.Run,,,1,155,15042.000,18750.000,0,15500.000,19542.000,0
+Box.Bevel,,,1,155,48792.000,58708.000,0,49209.000,61000.000,0
+Box.FilletRoundCorner,,,1,155,93250.000,120416.000,0,93917.000,114291.000,0
+CenterSplitContext.SetOffset,,,1,155,84.000,209.000,1,84.000,250.000,0
+Chamfer::E.AddSelectedEdge,AddSelectedEdge(const Edge* edge),surface/operator/chamfer/e/op.h:141,1,155,84.000,209.000,0,125.000,250.000,0
+Chamfer::E.Bevel,Bevel(const BevelOptions* options) const,surface/operator/chamfer/e/op.h:153,1,155,16084.000,29000.000,0,17666.000,29250.000,0
+Chamfer::E.Clear,Clear(),surface/operator/chamfer/e/op.h:146,1,155,41.000,42.000,59,41.000,42.000,53
+Chamfer::E.HasSelectedEdges,HasSelectedEdges() const,surface/operator/chamfer/e/op.h:135,128,155,0.977,0.977,0,0.977,0.977,0
+Chamfer::E.IsSelected,IsSelected(const Edge* edge) const,surface/operator/chamfer/e/op.h:129,128,155,2.281,2.930,0,2.281,3.258,0
+Chamfer::V.AddSelectedVertex,AddSelectedVertex(const Vertex& vertex),surface/operator/chamfer/v/op.h:47,1,155,83.000,125.000,0,83.000,125.000,0
+Chamfer::V.Bevel,Bevel(float offset),surface/operator/chamfer/v/op.h:59,1,155,4125.000,5417.000,0,4209.000,6000.000,0
+Chamfer::V.Clear,Clear(),surface/operator/chamfer/v/op.h:52,1,155,83.000,125.000,0,84.000,125.000,0
+Chamfer::V.GetContext,GetContext() const,surface/operator/chamfer/v/op.h:65,64,155,4.547,5.203,0,4.562,5.859,0
+Chamfer::V.HasSelectedVertices,HasSelectedVertices() const,surface/operator/chamfer/v/op.h:41,128,155,0.977,0.977,0,0.977,0.977,0
+Chamfer::V.InsertedFaces,InsertedFaces() const,surface/operator/chamfer/v/op.h:71,64,155,1.297,1.953,0,1.297,1.953,0
+Chamfer::V.IsSelected,IsSelected(const Vertex& vertex) const,surface/operator/chamfer/v/op.h:35,128,155,2.281,2.930,0,2.281,2.609,0
+ChamferContext.SetPercentOffset,,,1,155,167.000,333.000,0,208.000,333.000,0
+ContortContext.RotateTo,,,1,155,625.000,958.000,0,667.000,1042.000,0
+CubizationContext.SetPercentOffset,,,1,155,417.000,625.000,0,500.000,792.000,0
+Cylinder.Bevel,,,1,155,86209.000,107917.000,0,86625.000,105083.000,0
+Cylinder.FilletRoundCorner,,,1,155,108041.000,125458.000,0,108292.000,123666.000,0
+DeformationOps.Contort,"Contort( std::shared_ptr<OPContortContext> context, XOS::TS::Math3D::CoordinateDir dir, float angle = 0)",surface/operator/deformation/op.h:215,1,155,667.000,916.000,0,667.000,1084.000,0
+DeformationOps.ConvexHull,ConvexHull(),surface/operator/deformation/op.h:182,1,155,7208.000,9458.000,0,7791.000,11125.000,0
+DeformationOps.Cubization.1,"Cubization(float percent, std::shared_ptr<OPCubizationContext> context)",surface/operator/deformation/op.h:119,1,155,667.000,959.000,0,750.000,1333.000,0
+DeformationOps.Cubization.2,"Cubization( float percent, const XOS::TS::Math3D::AABB::Box& box, std::shared_ptr<OPCubizationContext> context)",surface/operator/deformation/op.h:128,1,155,583.000,750.000,0,583.000,750.000,0
+DeformationOps.FillHole,FillHole(const Halfedge h),surface/operator/deformation/op.h:73,1,155,2791.000,3500.000,0,2792.000,3625.000,0
+DeformationOps.FillHoleAdvanced,FillHoleAdvanced(const Halfedge h),surface/operator/deformation/op.h:80,1,155,12042.000,17292.000,0,12208.000,20375.000,0
+DeformationOps.LaplaceSmoothing,"LaplaceSmoothing(float percent, std::shared_ptr<OPLaplaceSmoothingContext> context)",surface/operator/deformation/op.h:88,1,155,875.000,1292.000,0,917.000,1417.000,0
+DeformationOps.MirrorX,MirrorX(),surface/operator/deformation/op.h:54,1,155,1417.000,2542.000,0,1541.000,3333.000,0
+DeformationOps.MirrorY,MirrorY(),surface/operator/deformation/op.h:60,1,155,1292.000,1583.000,0,1333.000,1667.000,0
+DeformationOps.MirrorZ,MirrorZ(),surface/operator/deformation/op.h:66,1,155,1209.000,1417.000,0,1292.000,1667.000,0
+DeformationOps.SetShrinkTarget,SetShrinkTarget(std::shared_ptr<const Mesh> target) noexcept,surface/operator/deformation/op.h:159,1,155,0.000,42.000,89,0.000,42.000,92
+DeformationOps.ShrinkWrap.1,ShrinkWrap(),surface/operator/deformation/op.h:167,1,155,1917.000,3458.000,0,1958.000,4167.000,0
+DeformationOps.ShrinkWrap.2,"ShrinkWrap(const Mesh& target, const ShrinkWrapOptions& options = {})",surface/operator/deformation/op.h:176,1,155,1792.000,2250.000,0,1792.000,2750.000,0
+DeformationOps.Smoothing,"Smoothing(unsigned int iters = 10, bool useUniformLaplace = false)",surface/operator/deformation/op.h:96,1,155,3459.000,5792.000,0,3459.000,6791.000,0
+DeformationOps.Sphericize.1,"Sphericize(float percent, std::shared_ptr<OPSphericizeContext> context)",surface/operator/deformation/op.h:139,1,155,625.000,875.000,0,625.000,1041.000,0
+DeformationOps.Sphericize.2,"Sphericize( float percent, const glm::vec3& center, float r, std::shared_ptr<OPSphericizeContext> context)",surface/operator/deformation/op.h:149,1,155,542.000,709.000,0,583.000,750.000,0
+DeformationOps.Substantialize,"Substantialize( std::shared_ptr<OPSubstantializeContext> context, float front = 0.1, float back = 0.1)",surface/operator/deformation/op.h:191,1,155,5375.000,8667.000,0,5541.000,8542.000,0
+DeformationOps.Taper,"Taper( std::shared_ptr<OPTaperContext> context, XOS::TS::Math3D::CoordinateDir dir, float percent = 0)",surface/operator/deformation/op.h:203,1,155,666.000,1000.000,0,667.000,1125.000,0
+DeformationOps.Transform,Transform(const glm::mat4& matrix),surface/operator/deformation/op.h:48,1,155,500.000,625.000,0,541.000,833.000,0
+DeformationOps.VertexNormalOffset.1,VertexNormalOffset(float offset),surface/operator/deformation/op.h:103,1,155,2500.000,3167.000,0,2500.000,3584.000,0
+DeformationOps.VertexNormalOffset.2,"VertexNormalOffset(float offset, std::shared_ptr<OPVertexNormalOffsetContext> context)",surface/operator/deformation/op.h:111,1,155,2500.000,2916.000,0,2500.000,3375.000,0
+Dodecahedron.Bevel,,,1,155,112833.000,130459.000,0,113875.000,138958.000,0
+Dodecahedron.FilletRoundCorner,,,1,155,221042.000,250125.000,0,222084.000,260583.000,0
+DriftContext.SetPercentOffset,,,1,155,959.000,1125.000,0,959.000,1208.000,0
+EdgeOps.BridgeLoops,"BridgeLoops( Halfedge first, Halfedge second, const BridgeOptions& options = {}, std::vector<Face>* created = nullptr)",surface/operator/edge/op.h:48,1,155,5958.000,8041.000,0,6166.000,9667.000,0
+EdgeOps.CalcCenter.1,CalcCenter(const Edge edge) const,surface/operator/edge/op.h:59,64,155,5.203,7.172,0,5.203,9.109,0
+EdgeOps.CalcCenter.2,"CalcCenter(const Edge* edges, size_t count) const",surface/operator/edge/op.h:67,64,155,6.516,8.453,0,6.516,8.469,0
+EdgeOps.CalcNormal.1,CalcNormal(const Edge edge) const,surface/operator/edge/op.h:74,32,155,71.594,82.031,0,70.312,91.156,0
+EdgeOps.CalcNormal.2,"CalcNormal(const Edge* edges, size_t count) const",surface/operator/edge/op.h:82,32,155,78.125,88.562,0,78.125,101.562,0
+EdgeOps.CalcRingCutLineSegmentSequence.1,"CalcRingCutLineSegmentSequence( const Halfedge h, XOS::TS::Math3D::LineSegmentPath* path, bool* closed = nullptr) const",surface/operator/edge/op.h:142,1,155,250.000,584.000,0,291.000,833.000,0
+EdgeOps.CalcRingCutLineSegmentSequence.2,"CalcRingCutLineSegmentSequence( const Edge edge, XOS::TS::Math3D::LineSegmentPath* path, bool* closed = nullptr) const",surface/operator/edge/op.h:154,1,155,166.000,292.000,0,167.000,292.000,0
+EdgeOps.CenterSplit.1,CenterSplit(),surface/operator/edge/op.h:171,1,155,4250.000,5125.000,0,4209.000,5625.000,0
+EdgeOps.CenterSplit.2,CenterSplit(const Halfedge h),surface/operator/edge/op.h:178,1,155,667.000,750.000,0,625.000,750.000,0
+EdgeOps.CenterSplit.3,CenterSplit(const Edge e),surface/operator/edge/op.h:192,1,155,666.000,792.000,0,625.000,792.000,0
+EdgeOps.CenterSplitSlant,CenterSplitSlant(const Halfedge h),surface/operator/edge/op.h:185,1,155,666.000,750.000,0,625.000,792.000,0
+EdgeOps.Collapse,"Collapse(const Halfedge h, Vertex* result)",surface/operator/edge/op.h:254,1,155,625.000,1042.000,0,667.000,1333.000,0
+EdgeOps.Cut,Cut(const XOS::TS::Math3D::Plane& plane),surface/operator/edge/op.h:246,1,155,6708.000,8709.000,0,6708.000,10375.000,0
+EdgeOps.Delete.1,Delete(const Edge edge),surface/operator/edge/op.h:99,1,155,1209.000,1375.000,0,1209.000,1625.000,0
+EdgeOps.Delete.2,"Delete(const Edge* edges, size_t count)",surface/operator/edge/op.h:107,1,155,1375.000,1833.000,0,1375.000,2000.000,0
+EdgeOps.Dissolve.1,Dissolve(Halfedge h),surface/operator/edge/op.h:114,1,155,834.000,1166.000,0,834.000,1333.000,0
+EdgeOps.Dissolve.2,Dissolve(Edge e),surface/operator/edge/op.h:121,1,155,833.000,1000.000,0,792.000,1041.000,0
+EdgeOps.DissolveAllNotBorder,DissolveAllNotBorder(),surface/operator/edge/op.h:127,1,155,1417.000,1792.000,0,1416.000,1917.000,0
+EdgeOps.DissolveCoplanar,DissolveCoplanar(),surface/operator/edge/op.h:133,1,155,1875.000,2416.000,0,1875.000,2708.000,0
+EdgeOps.Drift.1,"Drift(const Halfedge h, std::shared_ptr<OPDriftContext> context, float offset)",surface/operator/edge/op.h:263,1,155,1375.000,1625.000,0,1416.000,1875.000,0
+EdgeOps.Drift.2,"Drift(const Halfedge* h, size_t count, std::shared_ptr<OPDriftContext> context, float offset)",surface/operator/edge/op.h:274,1,155,1500.000,1958.000,0,1500.000,2417.000,0
+EdgeOps.Duplicate,Duplicate(const Halfedge h),surface/operator/edge/op.h:199,1,155,3917.000,4458.000,0,3833.000,5125.000,0
+EdgeOps.Exhaustion,"Exhaustion(const Halfedge h0, const Halfedge h1)",surface/operator/edge/op.h:207,1,155,3208.000,4250.000,0,3209.000,4708.000,0
+EdgeOps.Extrusion.1,"Extrusion(const Edge edge, std::shared_ptr<OPExtrusionContext> context, float offset)",surface/operator/edge/op.h:216,1,155,5833.000,7667.000,0,5792.000,9583.000,0
+EdgeOps.Extrusion.2,"Extrusion( const Edge* edges, size_t count, std::shared_ptr<OPExtrusionContext> context, float offset)",surface/operator/edge/op.h:226,1,155,6083.000,7459.000,0,6083.000,7959.000,0
+EdgeOps.PullOut,"PullOut(const Edge* edges, size_t count, std::shared_ptr<OPPulloutContext> context)",surface/operator/edge/op.h:239,1,155,2208.000,2625.000,0,2208.000,2792.000,0
+EdgeOps.RingCut,"RingCut(const Edge edge, std::shared_ptr<OPRingcutContext> context)",surface/operator/edge/op.h:165,1,155,4708.000,5292.000,0,4625.000,6209.000,0
+EdgeOps.StatisticsAllVertices,"StatisticsAllVertices(const Edge* edges, size_t count, std::vector<Vertex>& vertices) const",surface/operator/edge/op.h:91,1,155,208.000,334.000,0,208.000,459.000,0
+EdgeOps.Transform,"Transform(const Edge* edges, size_t count, const glm::mat4& matrix)",surface/operator/edge/op.h:283,1,155,250.000,416.000,0,292.000,500.000,0
+ExpandAndShrinkContext.All,,,1,155,292.000,458.000,0,333.000,541.000,0
+ExpandAndShrinkContext.Selection,,,1,155,166.000,250.000,0,167.000,250.000,0
+ExpandAndShrinkContext.Single,,,1,155,83.000,125.000,0,83.000,167.000,0
+ExtractContext.SetOffset,,,1,155,2000.000,2417.000,0,2000.000,2667.000,0
+ExtrudeContext.SetOffset,,,1,155,2167.000,2917.000,0,2208.000,2792.000,0
+ExtrusionContext.SetOffset,,,1,155,1042.000,1250.000,0,1042.000,1500.000,0
+ExtrusionFaceContext.SetPercentOffset,,,1,155,167.000,292.000,0,208.000,333.000,0
+FaceOps.CalcCenter.1,CalcCenter(const Face face) const,surface/operator/face/op.h:64,64,155,14.328,18.219,0,14.328,16.922,0
+FaceOps.CalcCenter.2,"CalcCenter(const Face* faces, size_t count) const",surface/operator/face/op.h:72,64,155,14.969,16.938,0,14.328,18.875,0
+FaceOps.CalcNormal.1,CalcNormal(),surface/operator/face/op.h:78,1,155,500.000,667.000,0,541.000,833.000,0
+FaceOps.CalcNormal.2,CalcNormal(const Face face),surface/operator/face/op.h:85,32,155,26.062,29.969,0,26.031,32.562,0
+FaceOps.CalcNormal.3,"CalcNormal(const Face* faces, size_t count)",surface/operator/face/op.h:93,32,155,36.438,41.656,0,35.156,45.562,0
+FaceOps.CatmullClark,CatmullClark(int level = 1),surface/operator/face/op.h:119,1,155,7333.000,9500.000,0,7708.000,10833.000,0
+FaceOps.CenterSplit.1,CenterSplit(std::shared_ptr<OPCenterSplitContext> context),surface/operator/face/op.h:139,1,155,4250.000,5416.000,0,4333.000,5625.000,0
+FaceOps.CenterSplit.2,"CenterSplit(const Face face, std::shared_ptr<OPCenterSplitContext>& context)",surface/operator/face/op.h:147,1,155,2000.000,2750.000,0,2000.000,3000.000,0
+FaceOps.Collapse,"Collapse(const Face face, Vertex* result)",surface/operator/face/op.h:183,1,155,2666.000,3417.000,0,2750.000,4000.000,0
+FaceOps.CoplanarSubdivision.1,CoplanarSubdivision(),surface/operator/face/op.h:125,1,155,4750.000,5958.000,0,4667.000,6750.000,0
+FaceOps.CoplanarSubdivision.2,CoplanarSubdivision(int level),surface/operator/face/op.h:132,1,155,18417.000,23541.000,0,18291.000,23334.000,0
+FaceOps.CorrectNormal,CorrectNormal(const glm::vec3& normal),surface/operator/face/op.h:42,64,155,3.906,4.562,0,3.906,5.203,0
+FaceOps.Delete.1,Delete(const Face face),surface/operator/face/op.h:49,1,155,958.000,1167.000,0,958.000,1458.000,0
+FaceOps.Delete.2,"Delete(const Face* faces, size_t count)",surface/operator/face/op.h:57,1,155,875.000,1125.000,0,875.000,1125.000,0
+FaceOps.Extract,"Extract(const Face* faces, size_t count, std::shared_ptr<OPExtractContext> context)",surface/operator/face/op.h:192,1,155,3417.000,4333.000,0,3417.000,4875.000,0
+FaceOps.Extrude.1,"Extrude(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context)",surface/operator/face/op.h:258,1,155,3041.000,4250.000,0,3042.000,3916.000,0
+FaceOps.Extrude.2,"Extrude( const MeshConnectedFacesCluster& cluster, std::shared_ptr<OPExtrudeContext> context)",surface/operator/face/op.h:266,1,155,3000.000,3584.000,0,3041.000,3750.000,0
+FaceOps.ExtrudeSeparately,"ExtrudeSeparately(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context)",surface/operator/face/op.h:249,1,155,4625.000,6750.000,0,4792.000,6916.000,0
+FaceOps.GridFillFace,,,1,155,9209.000,11792.000,0,9584.000,12042.000,0
+FaceOps.Haulout.1,"Haulout( const Face* faces, size_t count, bool separately, std::shared_ptr<OPHauloutContext> context)",surface/operator/face/op.h:211,1,155,2833.000,4042.000,0,2958.000,4958.000,0
+FaceOps.Haulout.2,"Haulout( const MeshConnectedFacesCluster& cluster, std::shared_ptr<OPHauloutContext> context)",surface/operator/face/op.h:223,1,155,2666.000,3417.000,0,2750.000,3583.000,0
+FaceOps.Inset,"Inset( const Face* faces, size_t count, bool separately, std::shared_ptr<OPHauloutContext> context)",surface/operator/face/op.h:235,1,155,2625.000,3375.000,0,2625.000,3417.000,0
+FaceOps.Merge,"Merge(const Face* faces, size_t count, std::shared_ptr<OPMergeContext> context)",surface/operator/face/op.h:201,1,155,2125.000,2750.000,0,2167.000,3041.000,0
+FaceOps.Planarization.1,Planarization(const Face face),surface/operator/face/op.h:160,1,155,334.000,583.000,0,375.000,708.000,0
+FaceOps.Planarization.2,"Planarization(const Face* face, size_t count)",surface/operator/face/op.h:168,1,155,417.000,625.000,0,417.000,750.000,0
+FaceOps.PlanarizationCircular,PlanarizationCircular(const Face face),surface/operator/face/op.h:175,1,155,333.000,500.000,0,333.000,791.000,0
+FaceOps.SplitFaceEdgeNet,,,1,155,5042.000,8000.000,0,5208.000,9625.000,0
+FaceOps.StatisticsAllEdges,"StatisticsAllEdges(const Face* faces, size_t count, std::vector<Edge>& edges) const",surface/operator/face/op.h:112,1,155,125.000,250.000,0,166.000,292.000,0
+FaceOps.StatisticsAllVertices,"StatisticsAllVertices(const Face* faces, size_t count, std::vector<Vertex>& vertices) const",surface/operator/face/op.h:102,1,155,125.000,209.000,0,84.000,292.000,0
+FaceOps.Triangulate,Triangulate(),surface/operator/face/op.h:153,1,155,4125.000,5083.000,0,4125.000,6042.000,0
+HauloutContext.SetOffset,,,1,155,2209.000,2584.000,0,2250.000,2750.000,0
+Icosahedron.Bevel,,,1,155,108125.000,122708.000,0,107959.000,135667.000,0
+Icosahedron.FilletRoundCorner,,,1,155,215416.000,244791.000,0,216375.000,253542.000,0
+Isolate.AddSelectedEdge.1,,,1,155,42.000,84.000,1,42.000,125.000,0
+Isolate.AddSelectedEdge.2,,,1,155,0.000,42.000,80,0.000,42.000,84
+Isolate.Bevel,,,1,155,13333.000,15834.000,0,13584.000,17000.000,0
+Isolate.FilletRoundCorner,,,1,155,14375.000,15833.000,0,14750.000,18292.000,0
+Isolate.GetBevel,,,64,155,4.562,5.219,0,4.562,5.219,0
+Isolate.GetBevelAndFilletRoundCorner,,,64,155,4.547,5.219,0,4.562,5.219,0
+Isolate.GetMesh,,,64,155,4.547,5.203,0,4.562,5.219,0
+Isolate.HasSelectedEdges,,,128,155,0.977,0.977,0,0.977,0.977,0
+Isolate.Reset,,,1,155,0.000,42.000,85,0.000,42.000,83
+Knife.Bisect,,,1,155,10875.000,13834.000,0,10750.000,15625.000,0
+Knife.Cut,,,1,155,5959.000,9167.000,0,5875.000,11000.000,0
+Knife.CutPlane,,,1,155,6917.000,8834.000,0,6875.000,9917.000,0
+Knife.Project,,,1,155,5459.000,7417.000,0,5500.000,7708.000,0
+Knife.ProjectFrom,,,1,155,5875.000,7667.000,0,5833.000,8500.000,0
+KnifePreview.Bisect,,,1,155,8292.000,9750.000,0,8083.000,11125.000,0
+KnifePreview.Cut,,,1,155,2750.000,3208.000,0,2750.000,3375.000,0
+KnifePreview.IsCurrent,,,64,155,80.078,95.062,0,78.781,94.406,0
+KnifePreview.Project,,,1,155,3083.000,3583.000,0,3167.000,3792.000,0
+KnifePreview.ProjectFrom,,,1,155,3500.000,3959.000,0,3458.000,4292.000,0
+LaplaceSmoothingContext.SetPercentOffset,,,1,155,416.000,583.000,0,458.000,709.000,0
+MiscOps.DumpCxxCode,DumpCxxCode() const,surface/operator/misc/op.h:50,1,155,75458.000,85916.000,0,73875.000,90125.000,0
+MiscOps.ForceGarbageCollection,ForceGarbageCollection(),surface/operator/misc/op.h:37,1,155,792.000,1083.000,0,875.000,1167.000,0
+MiscOps.GarbageCollection,GarbageCollection(float usageRate = 0.7),surface/operator/misc/op.h:44,1,155,1125.000,2083.000,0,1083.000,2625.000,0
+MiscOps.MemUsageRate,MemUsageRate() const,surface/operator/misc/op.h:31,128,155,1.305,1.633,0,1.305,1.633,0
+NonManifold.Exec,,,1,155,4708.000,6500.000,0,4709.000,7375.000,0
+NormalOffsetContext.SetOffset,,,1,155,417.000,583.000,0,458.000,708.000,0
+OPCutPerformer.Calc,,,1,155,375.000,667.000,0,334.000,1000.000,0
+ParameterizationOps.Cylindrical,Cylindrical(),surface/operator/parameterization/op.h:40,1,155,417.000,792.000,0,417.000,708.000,0
+ParameterizationOps.Spherical,Spherical(),surface/operator/parameterization/op.h:34,1,155,584.000,1459.000,0,667.000,1625.000,0
+ParameterizationOps.Triplanar,Triplanar(),surface/operator/parameterization/op.h:46,1,155,2083.000,2916.000,0,2125.000,2917.000,0
+PlanarShell.Covers,,,1,155,42.000,167.000,7,42.000,333.000,10
+PlanarShell.Measure,,,1,155,125.000,375.000,0,125.000,584.000,0
+PulloutContext.SetTransform,,,1,155,3958.000,4792.000,0,3917.000,5083.000,0
+PulloutContext.Transform,,,1,155,959.000,1125.000,0,1000.000,1291.000,0
+Pyramid.Bevel,,,1,155,33958.000,40500.000,0,34292.000,43209.000,0
+Pyramid.FilletRoundCorner,,,1,155,62791.000,76875.000,0,63083.000,77125.000,0
+RingcutContext.SetPercentOffset,,,1,155,4334.000,4833.000,0,4375.000,5667.000,0
+Shell.AcceptShell,,,1,155,750.000,958.000,0,750.000,1209.000,0
+Solidify.Apply,,,1,155,4542.000,5833.000,0,4666.000,6167.000,0
+Solidify.Callback,,,1,155,5208.000,6375.000,0,5208.000,7042.000,0
+Solidify.Preview,,,1,155,4500.000,6542.000,0,4667.000,7458.000,0
+SphericizeContext.SetPercentOffset,,,1,155,459.000,667.000,0,500.000,708.000,0
+StatisticsOps.CountOfEdges,CountOfEdges() const,surface/operator/statistics/op.h:39,256,155,0.812,0.977,0,0.812,1.141,0
+StatisticsOps.CountOfFaces,CountOfFaces() const,surface/operator/statistics/op.h:45,256,155,0.812,0.816,0,0.812,1.137,0
+StatisticsOps.CountOfVertices,CountOfVertices() const,surface/operator/statistics/op.h:33,256,155,0.812,0.977,0,0.812,1.141,0
+StatisticsOps.Holes,Holes() const,surface/operator/statistics/op.h:51,32,155,40.344,44.281,0,40.375,54.688,0
+StatisticsOps.PropagateConnected,PropagateConnected(std::vector<std::shared_ptr<Mesh>>* container),surface/operator/statistics/op.h:80,1,155,8750.000,11375.000,0,8584.000,12750.000,0
+StatisticsOps.VertexCenter.1,VertexCenter() const,surface/operator/statistics/op.h:57,64,155,17.578,21.484,0,17.578,27.344,0
+StatisticsOps.VertexCenter.2,"VertexCenter(const Vertex* vertices, size_t count) const",surface/operator/statistics/op.h:73,64,155,5.203,5.859,0,4.562,7.156,0
+StatisticsOps.VertexMaxDistance,"VertexMaxDistance(const glm::vec3& point, float* distance) const",surface/operator/statistics/op.h:65,64,155,17.578,21.484,0,18.219,24.078,0
+SubstantializeContext.SetBackVerticesOffset,,,1,155,667.000,833.000,0,667.000,875.000,0
+SubstantializeContext.SetFrontVerticesOffset,,,1,155,792.000,1166.000,0,792.000,1083.000,0
+SubstantializeContext.TrySetOffsets,,,1,155,666.000,792.000,0,666.000,834.000,0
+TaperContext.SetPercentOffset,,,1,155,458.000,583.000,0,500.000,750.000,0
+UVOps.BreakThrough.1,BreakThrough(),surface/operator/uv/op.h:61,1,155,1458.000,2417.000,0,1666.000,2625.000,0
+UVOps.BreakThrough.2,BreakThrough(const Vertex v),surface/operator/uv/op.h:68,1,155,125.000,208.000,0,125.000,208.000,0
+UVOps.GetMesh,GetMesh() const,surface/operator/uv/op.h:32,128,155,0.328,0.656,2,0.328,0.656,3
+UVOps.HasBoundary,HasBoundary() const,surface/operator/uv/op.h:40,64,155,4.562,6.500,0,4.562,6.500,0
+UVOps.MarkStitchedEdge.1,MarkStitchedEdge(const Edge& e),surface/operator/uv/op.h:47,1,155,41.000,42.000,77,41.000,42.000,75
+UVOps.MarkStitchedEdge.2,"MarkStitchedEdge(const Edge* e, size_t count)",surface/operator/uv/op.h:55,1,155,41.000,42.000,77,0.000,42.000,74
+UVOps.Unfold,Unfold(),surface/operator/uv/op.h:74,1,155,3292.000,6708.000,0,3834.000,7167.000,0
+VertexOps.CalcCenter.1,CalcCenter(std::span<const Vertex> vertices) const,surface/operator/vertex/op.h:72,64,155,6.500,7.812,0,5.859,8.469,0
+VertexOps.CalcCenter.2,"CalcCenter(const Vertex* vertices, size_t count) const",surface/operator/vertex/op.h:80,64,155,6.500,7.812,0,5.859,7.812,0
+VertexOps.CalcNormal.1,CalcNormal(),surface/operator/vertex/op.h:86,1,155,875.000,1084.000,0,875.000,1292.000,0
+VertexOps.CalcNormal.2,CalcNormal(const Vertex vertex),surface/operator/vertex/op.h:93,32,155,138.031,161.469,0,132.812,175.781,0
+VertexOps.CalcNormal.3,"CalcNormal(const Vertex* vertices, size_t count)",surface/operator/vertex/op.h:101,32,155,135.406,149.750,0,130.219,170.562,0
+VertexOps.Chamfer.1,"Chamfer(std::shared_ptr<OPChamferContext> context, float percentOffset = 0.1)",surface/operator/vertex/op.h:137,1,155,17500.000,25542.000,0,17708.000,24000.000,0
+VertexOps.Chamfer.2,"Chamfer( const Vertex vertex, std::shared_ptr<OPChamferContext> context, float percentOffset = 0.1)",surface/operator/vertex/op.h:146,1,155,4750.000,6000.000,0,4709.000,6500.000,0
+VertexOps.Connect,"Connect(const Vertex v0, const Vertex v1)",surface/operator/vertex/op.h:109,1,155,917.000,1375.000,0,917.000,1708.000,0
+VertexOps.Delete.1,Delete(const Vertex vertex),surface/operator/vertex/op.h:57,1,155,1834.000,3042.000,0,1958.000,3375.000,0
+VertexOps.Delete.2,"Delete(const Vertex* vertices, size_t count)",surface/operator/vertex/op.h:65,1,155,1625.000,2000.000,0,1625.000,2125.000,0
+VertexOps.ExpandAndShrink.1,"ExpandAndShrink( const glm::vec3& pivot, std::shared_ptr<OPExpandAndShrinkContext> context, bool uniform = false)",surface/operator/vertex/op.h:189,1,155,208.000,375.000,0,208.000,709.000,0
+VertexOps.ExpandAndShrink.2,"ExpandAndShrink( const Vertex v, const glm::vec3& pivot, std::shared_ptr<OPExpandAndShrinkContext> context, bool uniform = false)",surface/operator/vertex/op.h:202,1,155,42.000,83.000,12,42.000,83.000,15
+VertexOps.ExpandAndShrink.3,"ExpandAndShrink( const Vertex* vertices, size_t count, std::shared_ptr<OPExpandAndShrinkContext> context)",surface/operator/vertex/op.h:215,1,155,42.000,125.000,8,42.000,167.000,7
+VertexOps.ExplodeIfNonManifold.1,ExplodeIfNonManifold(),surface/operator/vertex/op.h:173,1,155,583.000,750.000,0,542.000,750.000,0
+VertexOps.ExplodeIfNonManifold.2,ExplodeIfNonManifold(const Vertex& vertex),surface/operator/vertex/op.h:180,1,155,500.000,667.000,0,500.000,708.000,0
+VertexOps.ExtrusionFace.1,"ExtrusionFace(std::shared_ptr<OPExtrusionFaceContext> context, float percentOffset = 0.2)",surface/operator/vertex/op.h:117,1,155,14500.000,18542.000,0,14042.000,19459.000,0
+VertexOps.ExtrusionFace.2,"ExtrusionFace( const Vertex vertex, std::shared_ptr<OPExtrusionFaceContext> context, float percentOffset = 0.2)",surface/operator/vertex/op.h:126,1,155,4167.000,5041.000,0,4167.000,5917.000,0
+VertexOps.Merge,Merge(const std::span<const Vertex> vertices),surface/operator/vertex/op.h:225,1,155,8083.000,11000.000,0,8375.000,13000.000,0
+VertexOps.NoiseGaussian.1,"NoiseGaussian(float sigma, float amplitude)",surface/operator/vertex/op.h:157,1,155,666.000,1083.000,0,708.000,1334.000,0
+VertexOps.NoiseGaussian.2,"NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float amplitude)",surface/operator/vertex/op.h:167,1,155,250.000,667.000,0,292.000,833.000,0
+VertexOps.Transform.1,Transform(const glm::mat4& matrix),surface/operator/vertex/op.h:41,1,155,541.000,709.000,0,542.000,1125.000,0
+VertexOps.Transform.2,"Transform(const Vertex* vertices, size_t count, const glm::mat4& matrix)",surface/operator/vertex/op.h:50,1,155,166.000,291.000,0,167.000,375.000,0
+VertexOps.Weld,"Weld(std::span<const Vertex> targets, std::vector<Vertex>* replacements)",surface/operator/vertex/op.h:233,1,155,8625.000,11625.000,0,8958.000,14834.000,0
+WeightedSubdivision.Apply,,,1,155,8875.000,10750.000,0,9167.000,11750.000,0
+WeightedSubdivision.Preview,,,1,155,8375.000,12041.000,0,8459.000,14042.000,0
+WeightedSubdivision.SetRimSharpness,,,1,155,2000.000,2583.000,0,2084.000,2916.000,0
+WeightedSubdivision.SetSharpness.1,,,1,155,1125.000,1667.000,0,1166.000,2042.000,0
+WeightedSubdivision.SetSharpness.2,,,1,155,1125.000,1375.000,0,1084.000,1416.000,0

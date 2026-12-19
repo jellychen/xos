@@ -67,7 +67,7 @@ target("interpreter_tests")
     set_default(false)
     set_exceptions("cxx")
     add_deps("interpreter")
-    add_files("interpreter-tests.cc", "conversion-tests.cc", "workflow-tests.cc")
+    add_files("interpreter-tests.cc", "conversion-tests.cc", "workflow-tests.cc", "host-api-tests.cc")
     add_tests("bindings", {timeout = 30})
 target_end()
 

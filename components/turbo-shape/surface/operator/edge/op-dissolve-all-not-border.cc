@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/scoped-recycler.h"
+
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
@@ -26,14 +28,14 @@ bool OP::DissolveAllNotBorder() {
         return false;
     }
 
+    const Surface::Detail::ScopedRecycler scope(Surface::Detail::ScopedRecycler::Mode::Discard);
+    const auto                            count = mesh_->EdgesCount();
     for (auto e : mesh_->Edges()) {
-        if (mesh_->IsBoundary(e)) {
-            continue;
+        if (!mesh_->IsBoundary(e)) {
+            mesh_->RemoveEdge(e);
         }
-        mesh_->RemoveEdge(e);
     }
-
-    return true;
+    return mesh_->EdgesCount() != count;
 }
 
 }

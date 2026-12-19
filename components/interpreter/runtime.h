@@ -103,6 +103,15 @@ public:
         FieldSelection   fields);
 
     /**
+     * @brief Evaluate a script and directly pin the resulting ArrayBuffer.
+     * @param script Borrowed script source.
+     * @param sourceName Name for diagnostics.
+     * @return Shared access to the original allocation.
+     * @throws std::runtime_error If execution or pinning fails.
+     */
+    [[nodiscard]] ArrayBuffer EvaluateBuffer(std::string_view script, std::string_view sourceName);
+
+    /**
      * @brief Execute source and retain the object returned by V8.
      * @param script Borrowed JavaScript source.
      * @param sourceName Resource name used for diagnostics.
@@ -190,6 +199,32 @@ public:
     [[nodiscard]] Object CreateObject(const Value& data);
 
     /**
+     * @brief Create a JavaScript ArrayBuffer backed by a fixed native allocation.
+     * @param data Nonempty shared ownership transferred to the backing store.
+     * @param size Number of writable bytes.
+     * @return Persistent handle to the buffer.
+     */
+    [[nodiscard]] Object ShareBuffer(std::shared_ptr<void> data, std::size_t size);
+
+    /**
+     * @brief Materialize a byte range or shared storage in the active engine.
+     * @param value Borrowed bytes or an owning buffer, consumed synchronously.
+     * @return Retained JS wrapper.
+     */
+    [[nodiscard]] Object CreateBuffer(const NativeValue& value);
+
+    /**
+     * @brief Pin an ArrayBuffer by property name or existing object handle.
+     * @param target Receiver or null for the global object.
+     * @param property Name to resolve, or no name for the receiver itself.
+     * @return Original shared storage without a JavaScript handle.
+     * @throws std::runtime_error If the selected value cannot be pinned safely.
+     */
+    [[nodiscard]] ArrayBuffer ReadBuffer(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> property);
+
+    /**
      * @brief Create an unbound object with writable fields and staged native callbacks.
      * @param fields Named data, existing objects and native functions to install.
      * @return Handle to the new JavaScript object.
@@ -233,6 +268,19 @@ public:
         std::span<const NativeValue>    arguments,
         bool                            copyResult,
         FieldSelection                  fields);
+
+    /**
+     * @brief Call a function and pin the result inside the same context scope.
+     * @param target Retained receiver, or null for a global call.
+     * @param method Method name, or no name for a direct call.
+     * @param arguments Host inputs valid through argument conversion.
+     * @return Shared access to the original allocation.
+     * @throws std::runtime_error If the call or pinning fails.
+     */
+    [[nodiscard]] ArrayBuffer CallBuffer(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> method,
+        std::span<const NativeValue>    arguments);
 
     /**
      * @brief Call a JavaScript function and retain the result's identity.
@@ -440,6 +488,21 @@ private:
      * @return Registered persistent object handle.
      */
     [[nodiscard]] std::shared_ptr<ObjectHandle> RetainHandle(v8::Local<v8::Value> value);
+
+    /**
+     * @brief Pin the storage of a fixed, live, writable ArrayBuffer in the entered context.
+     * @param value Borrowed engine value.
+     * @return Shared access to the original bytes.
+     * @throws std::runtime_error If the value cannot provide stable writable storage.
+     */
+    [[nodiscard]] ArrayBuffer PinBuffer(v8::Local<v8::Value> value);
+
+    /**
+     * @brief Create a new JS wrapper sharing an existing native buffer's storage.
+     * @param buffer Storage borrowed until the wrapper obtains its own reference.
+     * @return ArrayBuffer in the active context.
+     */
+    [[nodiscard]] v8::Local<v8::ArrayBuffer> OpenBuffer(const ArrayBuffer& buffer);
 
     /**
      * @brief Lift copied data or a retained handle into this isolate.

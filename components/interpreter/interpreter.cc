@@ -42,6 +42,16 @@ Interpreter Interpreter::CreateContext() const {
 Interpreter::~Interpreter() = default;
 
 /**
+ * @brief Acquire shared access to the original buffer storage.
+ * @param name Global ArrayBuffer property.
+ * @return Shared native access independent of the JS handle lifetime.
+ * @throws std::runtime_error If the value cannot be pinned safely.
+ */
+ArrayBuffer Interpreter::GetBuffer(std::string_view name) {
+    return runtime_->ReadBuffer(nullptr, name);
+}
+
+/**
  * @brief Request garbage collection in this interpreter.
  */
 void Interpreter::CollectGarbage() {
@@ -215,6 +225,18 @@ Value Interpreter::InvokeValue(
 }
 
 /**
+ * @brief Invoke a function and acquire its buffer without a temporary persistent handle.
+ * @param name Global function name.
+ * @param arguments Prepared arguments for the synchronous call.
+ * @return Original fixed ArrayBuffer storage.
+ */
+ArrayBuffer Interpreter::InvokeBuffer(
+    std::string_view                     name,
+    std::span<const Detail::NativeValue> arguments) {
+    return runtime_->CallBuffer(nullptr, name, arguments);
+}
+
+/**
  * @brief Invoke a global function or constructor and retain the resulting object.
  * @param name Global property name.
  * @param arguments Prepared native arguments.
@@ -235,6 +257,16 @@ Object Interpreter::InvokeObject(
  */
 Object Interpreter::GetGlobalObject(std::string_view name) {
     return runtime_->ResolveObject(name);
+}
+
+/**
+ * @brief Pin the result of a script without retaining the JavaScript wrapper.
+ * @param script Borrowed JavaScript source.
+ * @param sourceName Name for script diagnostics.
+ * @return Original fixed ArrayBuffer storage.
+ */
+ArrayBuffer Interpreter::EvaluateBuffer(std::string_view script, std::string_view sourceName) {
+    return runtime_->EvaluateBuffer(script, sourceName);
 }
 
 /**
@@ -263,6 +295,36 @@ Object Interpreter::NewObject(std::initializer_list<Binding> fields) {
  */
 Object Interpreter::WrapInstance(Detail::NativeObject&& object) {
     return runtime_->RetainNativeObject(std::move(object));
+}
+
+/**
+ * @brief Validate a host allocation and transfer one owner to its ArrayBuffer.
+ * @param data Storage pinned until JavaScript releases its backing store.
+ * @param size Length of the fixed allocation in bytes.
+ * @return A reusable handle to the new buffer.
+ * @throws std::invalid_argument If a nonempty buffer lacks a valid owner.
+ * @throws std::runtime_error If the selected engine cannot share external memory.
+ */
+Object Interpreter::ShareStorage(std::shared_ptr<void> data, std::size_t size) {
+    if (!SupportsSharedBuffer()) {
+        throw std::runtime_error("shared ArrayBuffer storage is unsupported by this build");
+    }
+    if (size && (!data || data.use_count() == 0)) {
+        throw std::invalid_argument("nonempty ArrayBuffer requires shared storage");
+    }
+    if (!size) {
+        return ToObject(Value::Buffer(std::span<const std::byte>{}));
+    }
+    return runtime_->ShareBuffer(std::move(data), size);
+}
+
+/**
+ * @brief Open a binary argument without an intermediate Value snapshot.
+ * @param value Borrowed byte range or pinned backing store.
+ * @return Retained JS ArrayBuffer.
+ */
+Object Interpreter::CreateBuffer(const Detail::NativeValue& value) {
+    return runtime_->CreateBuffer(value);
 }
 
 /**

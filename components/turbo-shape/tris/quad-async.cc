@@ -7,6 +7,7 @@
 
 #include "quad.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -45,26 +46,47 @@ bool TrisQuadAsync::Convert(
     bool preserveBoundary,
     bool adaptiveScale,
     bool minimumCostFlow) {
+    return Schedule(
+        QuadOptions{
+            .max_faces_         = size_t(std::max(0, targetFaces)),
+            .preserve_sharp_    = preserveSharp,
+            .preserve_boundary_ = preserveBoundary,
+            .adaptive_scale_    = adaptiveScale,
+            .minimum_cost_flow_ = minimumCostFlow},
+        false);
+}
+
+/**
+ * @brief Runs the same acceptance checks in serial and parallel builds.
+ * @param options Settings copied into the worker.
+ * @param closed Use the solid-only API.
+ * @return True on successful submission.
+ */
+bool TrisQuadAsync::Schedule(const QuadOptions& options, bool closed) {
     tasks_.Wait();
     error_ = nullptr;
     soup_.reset();
+    report_ = {};
     finished_.store(false, std::memory_order_release);
-    if (tris_->Empty() || targetFaces <= 0) {
+    if (tris_->Empty() || options.max_faces_ == 0) {
+        report_.status_ = QuadStatus::INVALID_INPUT;
+        finished_.store(true, std::memory_order_release);
         return false;
     }
 
-    tasks_.Run([this,
-                targetFaces,
-                preserveSharp,
-                preserveBoundary,
-                adaptiveScale,
-                minimumCostFlow] {
+    tasks_.Run([this, options, closed] {
         try {
             TrisQuad quad(tris_);
-            if (quad.Convert(
-                    targetFaces, preserveSharp, preserveBoundary, adaptiveScale, minimumCostFlow)) {
+            if (closed ? quad.Convert(options)
+                       : quad.Convert(
+                             int(*options.max_faces_),
+                             options.preserve_sharp_,
+                             options.preserve_boundary_,
+                             options.adaptive_scale_,
+                             options.minimum_cost_flow_)) {
                 soup_ = quad.GetSoup();
             }
+            report_ = quad.Report();
         } catch (...) {
             error_ = std::current_exception();
         }
@@ -92,6 +114,15 @@ std::shared_ptr<Soup> TrisQuadAsync::GetSoup() {
     }
 
     return soup_;
+}
+
+/**
+ * @brief Waits before copying the measurements so no field races the worker.
+ * @return Last completed report.
+ */
+QuadReport TrisQuadAsync::Report() {
+    (void)GetSoup();
+    return report_;
 }
 
 }

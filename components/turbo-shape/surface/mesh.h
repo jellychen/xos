@@ -33,6 +33,11 @@ class Builder;
 }
 
 namespace DeformationOps {
+namespace Detail {
+class PositionDrag;
+}
+
+class OPSubstantializeContext;
 class OP;
 };
 
@@ -60,16 +65,27 @@ namespace StatisticsOps {
 class OP;
 };
 
+namespace Detail {
+class VertexMotion;
+class BooleanTransfer;
+}
+
 /**
  * @brief Owns halfedge connectivity and typed property columns shared with snapshots.
  */
 class Mesh {
     friend class AccessAccelerator;
+    friend class MirrorEditor;
+    friend class ModifierStack;
+    friend class Detail::BooleanTransfer;
+    friend class Detail::VertexMotion;
 
     friend class Manifold::Builder;
     friend class Chamfer::E::PatchBuilder;
 
     friend class DeformationOps::OP;
+    friend class DeformationOps::OPSubstantializeContext;
+    friend class DeformationOps::Detail::PositionDrag;
     friend class VertexOps::OP;
     friend class EdgeOps::OP;
     friend class FaceOps::OP;
@@ -1631,7 +1647,8 @@ public:
     /**
      * @brief Removes one selection without splitting a pinched fan into coincident vertices.
      * @param faces Live face handles. Repeated entries identify a single removal.
-     * @return True only for an inspected result. Failure preserves all slots and properties.
+     * @pre The input is a manifold, possibly with open boundary loops.
+     * @return False for stale handles or a selection that would split a surviving vertex fan.
      * @details Preserves property handles. Reacquire raw references to topology after success.
      */
     [[nodiscard]] bool TryDeleteFaces(std::span<const Face> faces);
@@ -1843,6 +1860,60 @@ private:
     [[nodiscard]] bool SharesTopologyWith(const Mesh& snapshot) const noexcept;
 
     /**
+     * @brief Observes the current position column without pinning its COW pages.
+     * @return Non-owning directory identity for edits that can survive a redo.
+     */
+    [[nodiscard]] std::weak_ptr<const void> ObservePositions() const noexcept {
+        return vpoint_.Array().data_.ObserveStorage();
+    }
+
+    /**
+     * @brief Tests whether a drag still refers to the active position column.
+     * @param observed Weak identity last captured by the tool.
+     * @return True unless the directory was replaced or detached.
+     */
+    [[nodiscard]] bool OwnsPositions(const std::weak_ptr<const void>& observed) const noexcept {
+        return vpoint_.Array().data_.OwnsStorage(observed);
+    }
+
+    /**
+     * @brief Exchanges the complete property state of two meshes without cloning descriptors.
+     * @param other Completed working mesh. Each object keeps its own face assembly scratch space.
+     */
+    void SwapState(Mesh& other) noexcept;
+
+    /**
+     * @brief Removes coplanar edges in slot order while preserving a rejected normal cache.
+     * @return True if any two eligible face loops were joined.
+     */
+    [[nodiscard]] bool DissolveCoplanarEdges();
+
+    /**
+     * @brief Edits only the position column while connectivity remains immutable.
+     * @param edit Synchronous callback borrowing the column until it returns.
+     * @return True after publishing the modified pages. False discards all changes.
+     */
+    template <class Edit>
+    [[nodiscard]] bool EditPositions(const Edit& edit) {
+        auto                  storage = vpoint_.Array();
+        VertexProperty<Point> positions{Property<Point>(&storage)};
+        if (!edit(positions)) {
+            return false;
+        }
+        vpoint_.Array().data_ = std::move(storage.data_);
+        return true;
+    }
+
+    /**
+     * @brief Computes finite coordinates on the position column alone.
+     * @tparam Transform Maps an original vertex and position to a new position.
+     * @param transform Callback evaluated once per live slot.
+     * @return False without any position writes if a mapped coordinate is not finite.
+     */
+    template <class Transform>
+    [[nodiscard]] bool MapPositions(const Transform& transform);
+
+    /**
      * @brief Unlinks one face in a batch without prematurely separating neighboring fans.
      * @param f Live face about to be removed.
      * @param pinches Receives vertices to recheck after the batch, or null during patch rebuild.
@@ -1857,14 +1928,49 @@ private:
     bool SplitBoundaryFans(Vertex vertex);
 
     /**
+     * @brief Tests the endpoints and surviving polygon links without reading coordinates.
+     * @param side Directed edge on a manifold mesh.
+     * @return True if the contraction preserves one fan at each affected vertex.
+     */
+    bool CanContractLink(Halfedge side) const;
+
+    /**
      * @brief Contracts a halfedge immediately after a successful admissibility check.
-     * @param h Directed edge validated by IsCollapseOk on this version.
+     * @param h Directed edge validated by CanContractLink on this version.
      */
     void CollapseUnchecked(Halfedge h);
 
     using VertexConnectivity   = Detail::VertexConnectivity;
     using HalfedgeConnectivity = Detail::HalfedgeConnectivity;
     using FaceConnectivity     = Detail::FaceConnectivity;
+
+    /**
+     * @brief Binds continuous attribute columns once per sequence of edge splits.
+     */
+    struct SplitChannels {
+        /**
+         * @brief Borrows property descriptors until their owning mesh changes schema.
+         * @param mesh Writable mesh used for all splits.
+         */
+        explicit SplitChannels(const Mesh& mesh);
+
+        /**
+         * @brief Vertex texture coordinates and colors, and independent UVs at face corners.
+         */
+        VertexProperty<glm::vec2>   uv_;
+        VertexProperty<glm::vec3>   color_;
+        HalfedgeProperty<glm::vec2> corner_;
+    };
+
+    /**
+     * @brief Links an isolated vertex into a directed edge, interpolating its attributes.
+     * @param h0 Original directed edge ending at the old endpoint.
+     * @param v Inserted vertex.
+     * @param channels Columns bound to this mesh for the duration of the split sequence.
+     * @param t Projected position along the directed edge, clamped to the unit interval.
+     * @return New halfedge from the former endpoint toward the inserted vertex.
+     */
+    Halfedge SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t);
 
     /**
      * @brief Adjusts the outgoing halfedge.
@@ -1919,7 +2025,21 @@ public:
     [[nodiscard]] bool IsManifoldSurface(bool requireClosed = false) const;
 
     /**
-     * @brief Publishes an edited snapshot only after checking all of its surface invariants.
+     * @brief Checks only the incidence, ignoring every position and geometric coincidence.
+     * @param requireClosed Require at least one face and no open boundary.
+     * @return True when all live halfedges, polygons and vertex fans form a manifold.
+     */
+    [[nodiscard]] bool IsManifoldTopology(bool requireClosed = false) const;
+
+    /**
+     * @brief Publishes an operator result with nonempty manifold connectivity.
+     * @param candidate Private edit with positions and attributes computed by the operator.
+     * @return False for a broken fan, edge or face cycle.
+     */
+    [[nodiscard]] bool TryCommitTopology(const Mesh& candidate);
+
+    /**
+     * @brief Publishes an explicitly diagnosed edit, including a full Doctor inspection.
      * @param candidate Independently edited version. The caller retains ownership.
      * @param requireClosed Reject an empty result and any boundary loop for a solid operation.
      * @return False without changing this mesh on validation failure. Reacquire property handles

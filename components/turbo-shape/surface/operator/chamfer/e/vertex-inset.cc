@@ -6,6 +6,7 @@
 #include "vertex-inset.h"
 
 #include "mesh-geometry.h"
+#include "oriented-patch.h"
 
 #include <cmath>
 
@@ -170,29 +171,6 @@ glm::vec3 CenterPoint(Mesh* mesh, std::span<const Vertex> vertices, const glm::m
 }
 
 /**
- * @brief Appends a polygon with the supplied corner order.
- * @param mesh Surface mesh borrowed for the operation.
- * @param vertices Vertex data in traversal order.
- * @return Handle of the requested face.
- */
-Face AddFace(Mesh* mesh, const std::vector<Vertex>& vertices) {
-    if (nullptr == mesh || vertices.size() < 3) {
-        return {};
-    }
-    try {
-        return mesh->AddFace(vertices);
-    } catch (const std::exception&) {
-        auto reversed = vertices;
-        std::reverse(reversed.begin(), reversed.end());
-        try {
-            return mesh->AddFace(reversed);
-        } catch (const std::exception&) {
-            return {};
-        }
-    }
-}
-
-/**
  * @brief Connects the inset layers.
  * @param mesh Surface mesh borrowed for the operation.
  * @param layers Layers.
@@ -279,7 +257,7 @@ bool ConnectInsetLayers(
         }
 
         for (const auto& faceVertices : cornerFaces) {
-            const auto face = AddFace(mesh, faceVertices);
+            const auto face = Detail::AttachPatchFace(mesh, faceVertices);
             if (!face.IsValid()) {
                 return false;
             }
@@ -317,7 +295,7 @@ bool ConnectInsetLayers(
         }
 
         for (const auto& faceVertices : edgeFaces) {
-            const auto face = AddFace(mesh, faceVertices);
+            const auto face = Detail::AttachPatchFace(mesh, faceVertices);
             if (!face.IsValid()) {
                 return false;
             }
@@ -336,7 +314,7 @@ bool ConnectInsetLayers(
             }
             cap.push_back(*corner);
         }
-        const auto face = AddFace(mesh, cap);
+        const auto face = Detail::AttachPatchFace(mesh, cap);
         if (!face.IsValid()) {
             return false;
         }

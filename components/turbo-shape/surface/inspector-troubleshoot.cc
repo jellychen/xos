@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -27,19 +28,19 @@ constexpr size_t kLocalDegree = 12;
  * @brief Counts one fan while checking ownership, unique neighbors and reciprocal links.
  * @param mesh Mesh with matching edge and halfedge storage sizes.
  * @param vertex Candidate vertex in an uncompressed slot range.
+ * @param geometry Include finite-coordinate diagnostics.
  * @return Number of distinct outgoing sides, or zero to request full diagnostics.
  */
-size_t CountFan(const Mesh& mesh, Vertex vertex) {
-    const auto& p = mesh.GetPosition(vertex);
-    if (mesh.IsDeleted(vertex) || !std::isfinite(p[0]) || !std::isfinite(p[1]) ||
-        !std::isfinite(p[2])) {
+size_t CountFan(const Mesh& mesh, Vertex vertex, bool geometry) {
+    if (mesh.IsDeleted(vertex)) {
         return 0;
     }
-
-    /*
-     * Each successor of an incoming edge must start at this vertex. Checking
-     * Prev(Next(h)) for every incoming edge proves both links are bijections.
-     */
+    if (geometry) {
+        const auto& p = mesh.GetPosition(vertex);
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+            return 0;
+        }
+    }
     std::array<Vertex, kLocalDegree> neighbors;
     const auto                       first = mesh.GetHalfedge(vertex);
     auto                             side  = first;
@@ -66,12 +67,13 @@ size_t CountFan(const Mesh& mesh, Vertex vertex) {
 }
 
 /**
- * @brief Checks a closed polygon after every directed edge passed the fan traversal.
+ * @brief Checks a polygon after every directed edge passed the fan traversal.
  * @param mesh Mesh with verified endpoints and reciprocal links.
  * @param face Candidate face owner.
+ * @param geometry Include edge length and area diagnostics.
  * @return The number of distinct corners, or zero for a rejected ring.
  */
-size_t CountPolygon(const Mesh& mesh, Face face) {
+size_t CountPolygon(const Mesh& mesh, Face face, bool geometry) {
     const auto first = mesh.GetHalfedge(face);
     if (mesh.IsDeleted(face) || !mesh.IsValid(first)) {
         return 0;
@@ -85,34 +87,36 @@ size_t CountPolygon(const Mesh& mesh, Face face) {
             std::find(corners.begin(), corners.begin() + i, vertex) != corners.begin() + i) {
             return 0;
         }
-        corners[i]         = vertex;
-        const auto&      p = mesh.GetPosition(vertex);
-        const glm::dvec3 point(p[0], p[1], p[2]);
-        if (i == 0) {
-            origin = point;
-        } else if (last == point) {
-            return 0;
-        } else {
-            area += glm::cross(last - origin, point - origin);
+        corners[i] = vertex;
+        if (geometry) {
+            const auto&      p = mesh.GetPosition(vertex);
+            const glm::dvec3 point(p[0], p[1], p[2]);
+            if (i == 0) {
+                origin = point;
+            } else if (last == point) {
+                return 0;
+            } else {
+                area += glm::cross(last - origin, point - origin);
+            }
+            last = point;
         }
-        last = point;
         side = mesh.NextHalfedge(side);
         if (side == first) {
-            return i >= 2 && last != origin && glm::dot(area, area) > 0 ? i + 1 : 0;
+            return i >= 2 && (!geometry || (last != origin && glm::dot(area, area) > 0)) ? i + 1
+                                                                                         : 0;
         }
     }
     return 0;
 }
 
 /**
- * @brief Checks that disjoint owner cycles cover the entire halfedge range.
+ * @brief Counts all sides accounted for by disjoint owner cycles.
  * @param slots Number of expected owners.
- * @param sides Required number of distinct halfedges across all cycles.
  * @param count Bounded ring traversal returning zero for unsupported or invalid rings.
- * @return True if every owner passed and no side was left unreachable.
+ * @return Number of visited sides, or an empty result if any owner failed.
  */
 template <class Count>
-bool CoversAllSides(size_t slots, size_t sides, const Count& count) {
+std::optional<size_t> CountSides(size_t slots, const Count& count) {
     constexpr size_t    kBatch = 512;
     std::vector<size_t> totals((slots + kBatch - 1) / kBatch);
     Base::ParallelFor(totals.size(), 2, [&](size_t batch) {
@@ -130,11 +134,37 @@ bool CoversAllSides(size_t slots, size_t sides, const Count& count) {
     size_t covered = 0;
     for (auto total : totals) {
         if (!total) {
-            return false;
+            return std::nullopt;
         }
         covered += total;
     }
-    return covered == sides;
+    return covered;
+}
+
+/**
+ * @brief Verifies that unclaimed sides form simple rims with one outgoing side per rim vertex.
+ * @param mesh Dense mesh whose fans cover every side and whose face rings are disjoint.
+ * @param remaining Number of sides outside the verified face cycles.
+ * @return True when each unclaimed side is the unique boundary representative of its vertex.
+ */
+bool CoversRims(const Mesh& mesh, size_t remaining) {
+    /*
+     * Fan ownership makes these representatives distinct. Bijective links
+     * and boundary successors force closed cycles. The opposite must belong
+     * to a face, excluding wires. Unique neighbors exclude two-edge cycles.
+     */
+    for (size_t i = 0; i < mesh.VerticesSize(); ++i) {
+        const auto h = mesh.GetHalfedge(Vertex(i));
+        if (!mesh.IsBoundary(h)) {
+            continue;
+        }
+        if (!remaining || mesh.IsBoundary(mesh.OppositeHalfedge(h)) ||
+            !mesh.IsBoundary(mesh.NextHalfedge(h))) {
+            return false;
+        }
+        --remaining;
+    }
+    return remaining == 0;
 }
 
 /**
@@ -237,9 +267,10 @@ bool TroubleshootInspector::IsValidUpdate(const Mesh& verified, bool requireClos
 /**
  * @brief Checks every live slot, including elements unreachable from their representatives.
  * @param requireClosed Reject an empty mesh and all open rims for a solid result.
+ * @param geometry Also diagnose positions, edge lengths and polygon area.
  * @throws std::runtime_error When connectivity, coordinates or cached counts are inconsistent.
  */
-void TroubleshootInspector::Check(bool requireClosed) const {
+void TroubleshootInspector::Check(bool requireClosed, bool geometry) const {
     const auto& mesh        = *mesh_;
     const auto  vertexSlots = mesh.VerticesSize();
     const auto  sideSlots   = mesh.HalfedgesSize();
@@ -252,20 +283,22 @@ void TroubleshootInspector::Check(bool requireClosed) const {
 
     /*
      * Each directed edge has exactly one start vertex and one incident face in
-     * a closed mesh. Distinct cycles of each kind cannot overlap once ownership
-     * and unique corners are checked. Full coverage then excludes disconnected
-     * fans, loose edges, support edges and orphan loops. Open, high-degree or
-     * damaged inputs fall through to the general diagnostic traversal.
+     * a closed mesh. On a patch, face rings and boundary representatives
+     * together must account for every side. A failed proof, a high degree or
+     * a deleted slot falls through to the general diagnostic traversal.
      */
     constexpr size_t kParallelThreshold = 8192;
     if (sideSlots >= kParallelThreshold && !mesh.HasGarbage() &&
         vertexSlots == mesh.VerticesCount() && sideSlots == mesh.HalfedgesCount() &&
-        mesh.FacesSize() == mesh.FacesCount() &&
-        CoversAllSides(
-            vertexSlots, sideSlots, [&](size_t i) { return CountFan(mesh, Vertex(i)); }) &&
-        CoversAllSides(
-            mesh.FacesSize(), sideSlots, [&](size_t i) { return CountPolygon(mesh, Face(i)); })) {
-        return;
+        mesh.FacesSize() == mesh.FacesCount() && CountSides(vertexSlots, [&](size_t i) {
+                                                     return CountFan(mesh, Vertex(i), geometry);
+                                                 }) == sideSlots) {
+        const auto owned = CountSides(
+            mesh.FacesSize(), [&](size_t i) { return CountPolygon(mesh, Face(i), geometry); });
+        if (owned && (*owned == sideSlots || (!requireClosed && *owned < sideSlots &&
+                                              CoversRims(mesh, sideSlots - *owned)))) {
+            return;
+        }
     }
 
     /*
@@ -294,11 +327,12 @@ void TroubleshootInspector::Check(bool requireClosed) const {
             mesh.FromVertex(next) != to) {
             throw std::runtime_error("Invalid halfedge endpoints");
         }
+
         /*
          * Distinct handles can still collapse to one point after a float conversion.
          * Use exact coordinate equality here to keep representable small features.
          */
-        if ((i & 1u) == 0) {
+        if (geometry && (i & 1u) == 0) {
             const auto& a = mesh.GetPosition(from);
             const auto& b = mesh.GetPosition(to);
             if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) {
@@ -329,9 +363,11 @@ void TroubleshootInspector::Check(bool requireClosed) const {
             continue;
         }
         ++vertices;
-        const auto& point = mesh.GetPosition(vertex);
-        if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])) {
-            throw std::runtime_error("Nonfinite vertex position");
+        if (geometry) {
+            const auto& point = mesh.GetPosition(vertex);
+            if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])) {
+                throw std::runtime_error("Nonfinite vertex position");
+            }
         }
         const auto first = mesh.GetHalfedge(vertex);
         if (!degree[i] || !mesh.Available(first)) {
@@ -381,7 +417,7 @@ void TroubleshootInspector::Check(bool requireClosed) const {
             }
             mark = cycle;
 
-            if (face.IsValid()) {
+            if (geometry && face.IsValid()) {
                 const auto&      point = mesh.GetPosition(vertex);
                 const glm::dvec3 position(point[0], point[1], point[2]);
                 if (!length) {
@@ -395,7 +431,7 @@ void TroubleshootInspector::Check(bool requireClosed) const {
             side = mesh.NextHalfedge(side);
         } while (side != start);
 
-        if (length < 3 || (face.IsValid() && !(glm::dot(area, area) > 0))) {
+        if (length < 3 || (geometry && face.IsValid() && !(glm::dot(area, area) > 0))) {
             throw std::runtime_error("Degenerate face or boundary");
         }
     };

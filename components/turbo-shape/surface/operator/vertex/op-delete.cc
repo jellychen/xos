@@ -31,12 +31,10 @@ bool OP::Delete(const Vertex* vertices, size_t count) {
      * Gather incident faces on the unchanged input so adjacent vertices
      * cannot invalidate each other's handles halfway through the selection.
      */
-    if (!mesh_->IsManifoldSurface()) {
-        return false;
-    }
     std::vector<Face> patch;
+    patch.reserve(count * 4);
     for (size_t i = 0; i < count; ++i) {
-        if (!mesh_->Available(vertices[i])) {
+        if (!mesh_->IsManifold(vertices[i]) || mesh_->IsIsolated(vertices[i])) {
             return false;
         }
         for (auto face : mesh_->Faces(vertices[i])) {

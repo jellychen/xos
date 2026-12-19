@@ -5,6 +5,8 @@
 
 #include "op.h"
 
+#include "surface/operator/selection-normal.h"
+
 #include "surface/algorithms/normals.h"
 
 namespace XOS::TS::Surface::VertexOps {
@@ -22,13 +24,12 @@ bool OP::CalcNormal() {
 /**
  * @brief Computes normals from the incident geometry.
  * @param vertex Vertex handle in the active mesh.
- * @return Normal.
+ * @return Unit normal, or zero for a selection with no net direction.
  * @throws std::runtime_error Mesh or face invalidate.
  */
 glm::vec3 OP::CalcNormal(const Vertex vertex) {
     if (!mesh_ || !mesh_->IsValid(vertex) || mesh_->IsDeleted(vertex)) {
-        throw std::runtime_error("mesh or face invalidate");
-        return {};
+        throw std::runtime_error("Invalid mesh or vertex");
     }
 
     return ToGLM(VertexNormal(*mesh_, vertex));
@@ -38,7 +39,7 @@ glm::vec3 OP::CalcNormal(const Vertex vertex) {
  * @brief Computes normals from the incident geometry.
  * @param vertices Vertex data in traversal order.
  * @param count Number of entries to process.
- * @return Normal.
+ * @return Unit normal, or zero for a selection with no net direction.
  */
 glm::vec3 OP::CalcNormal(const Vertex* vertices, size_t count) {
     assert(mesh_);
@@ -63,7 +64,7 @@ glm::vec3 OP::CalcNormal(const Vertex* vertices, size_t count) {
         return {};
     }
 
-    return glm::normalize(normal);
+    return Surface::Detail::SelectionNormal(normal);
 }
 
 }

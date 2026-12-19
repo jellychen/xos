@@ -8,19 +8,31 @@
 
 #include "recycler-local-arena.h"
 
+#include "base/containers/noncopyable.h"
+
 namespace XOS::TS::Surface::Detail {
 
 /**
  * @brief Binds an empty thread-local recycler until its owning transaction leaves scope.
  */
-class ScopedRecycler final {
+class ScopedRecycler final : public Base::Noncopyable {
 public:
 
     /**
-     * @brief Saves any enclosing recycler without consuming its slots.
+     * @brief Avoids collecting retired handles in operations that never reuse them.
      */
-    ScopedRecycler() : arena_(RecyclerLocalArena::GetInstance()), previous_(arena_.GetRecycler()) {
-        arena_.SetRecycler(&local_);
+    enum class Mode {
+        Reuse,
+        Discard
+    };
+
+    /**
+     * @brief Saves any enclosing recycler without consuming its slots.
+     * @param mode Whether subsequent insertions can reuse slots from this scope.
+     */
+    explicit ScopedRecycler(Mode mode = Mode::Reuse)
+        : arena_(RecyclerLocalArena::GetInstance()), previous_(arena_.GetRecycler()) {
+        arena_.SetRecycler(mode == Mode::Reuse ? &local_ : nullptr);
     }
 
     /**

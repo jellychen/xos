@@ -1,9 +1,11 @@
 /**
  * @file op-pullout.cc
- * @brief Stages a new boundary strip without publishing coincident corners.
+ * @brief Links a new strip and records its original boundary positions.
  */
 
 #include "op.h"
+
+#include "surface/scoped-recycler.h"
 
 #include "op-pullout-halfedge-preprocess.h"
 #include "op-pullout-context.h"
@@ -12,7 +14,7 @@
 namespace XOS::TS::Surface::EdgeOps {
 
 /**
- * @brief Prepares a private strip for the first valid transform on the returned context.
+ * @brief Builds the strip on the selected rim before its first transform.
  * @param edges Edges participating in the operation.
  * @param count Number of entries to process.
  * @param context Shared operation pullout context handle.
@@ -41,12 +43,8 @@ bool OP::PullOut(const Edge* edges, size_t count, std::shared_ptr<OPPulloutConte
         return false;
     }
 
-    /*
-     * Before the first drag every bridge corner coincides with its source rim.
-     * Build this intermediate state on a private COW branch.
-     */
-    auto                 candidate = mesh_->MakeSnapshot();
-    OPPulloutTopoBuilder builder(candidate);
+    const Surface::Detail::ScopedRecycler scope;
+    OPPulloutTopoBuilder                  builder(mesh_);
     if (!builder.Exec(partitions)) {
         return false;
     }
@@ -57,22 +55,14 @@ bool OP::PullOut(const Edge* edges, size_t count, std::shared_ptr<OPPulloutConte
     for (const auto& v : vertices) {
         OPPulloutContext::V currentVertex;
         currentVertex.vertex_ = v;
-        currentVertex.start_  = ToGLM(candidate->GetPosition(v));
+        currentVertex.start_  = ToGLM(mesh_->GetPosition(v));
         staged.push_back(currentVertex);
     }
-    if (staged.empty() || builder.faces_.size() != count) {
-        return false;
-    }
-    for (const auto face : builder.faces_) {
-        if (!candidate->Available(face)) {
-            return false;
-        }
-    }
-    context->expected_ = mesh_->MakeSnapshot();
-    context->pending_  = std::move(candidate);
-    context->vs_       = std::move(staged);
-    context->faces_    = std::move(builder.faces_);
-    context->edges_    = std::move(builder.edges_);
+    context->targets_.resize(staged.size());
+    context->vertex_slots_ = mesh_->VerticesSize();
+    context->vs_           = std::move(staged);
+    context->faces_        = std::move(builder.faces_);
+    context->edges_        = std::move(builder.edges_);
 
     return true;
 }

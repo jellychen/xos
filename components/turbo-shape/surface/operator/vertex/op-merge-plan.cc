@@ -6,7 +6,6 @@
 #include "op-merge-plan.h"
 
 #include <algorithm>
-#include <limits>
 
 namespace XOS::TS::Surface::VertexOps {
 
@@ -15,63 +14,57 @@ namespace MergeDetail {
 /**
  * @brief Collects the face plans.
  * @param mesh Surface mesh borrowed for the operation.
- * @param selectedMask Selection mask indexed by mesh element.
+ * @param selected Borrowed selection in the original mesh.
  * @param plans Plans.
  * @return True if the requested operation succeeds.
  */
 bool CollectFacePlans(
-    const Mesh*                         mesh,
-    const std::span<const std::uint8_t> selectedMask,
-    std::vector<FacePlan>*              plans) {
-    if (!mesh || !plans || selectedMask.size() < mesh->VerticesSize()) {
+    const Mesh*             mesh,
+    std::span<const Vertex> selected,
+    std::vector<FacePlan>*  plans) {
+    if (!mesh || !plans) {
         return false;
     }
 
-    plans->clear();
-    for (const auto face : mesh->Faces()) {
-        plans->emplace_back();
-        auto& plan   = plans->back();
-        plan.source_ = face;
-
-        bool affected = false;
-        for (const auto halfedge : mesh->Halfedges(face)) {
-            const auto vertex = mesh->ToVertex(halfedge);
-            if (vertex.Index() >= selectedMask.size()) {
-                return false;
-            }
-            plan.source_vertices_.push_back(vertex);
-            plan.source_halfedges_.push_back(halfedge);
-            affected = affected || selectedMask[vertex.Index()] != 0;
-        }
-
-        if (!affected) {
-            plans->pop_back();
-            continue;
+    /*
+     * Preserve the source face order for stable handles and property transfer.
+     * Work is bounded by the selected fans even on a large disconnected mesh.
+     */
+    std::vector<Face> faces;
+    for (auto vertex : selected) {
+        for (auto face : mesh->Faces(vertex)) {
+            faces.push_back(face);
         }
     }
-
-    return true;
+    std::sort(faces.begin(), faces.end(), [](Face a, Face b) { return a.Index() < b.Index(); });
+    faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    plans->clear();
+    plans->reserve(faces.size());
+    for (auto face : faces) {
+        auto& plan   = plans->emplace_back();
+        plan.source_ = face;
+        for (auto side : mesh->Halfedges(face)) {
+            plan.source_vertices_.push_back(mesh->ToVertex(side));
+            plan.source_halfedges_.push_back(side);
+        }
+    }
+    return !plans->empty();
 }
 
 /**
  * @brief Builds the contracted face loops.
  * @param selectedMask Selection mask indexed by mesh element.
  * @param mergedVertex Merged vertex.
- * @param vertexStamps Vertex stamps.
  * @param plans Plans.
  * @return True on success, false if the input or operation is invalid.
  */
 bool BuildContractedFaceLoops(
-    const std::span<const std::uint8_t> selectedMask,
-    const Vertex                        mergedVertex,
-    std::vector<std::uint32_t>*         vertexStamps,
-    std::vector<FacePlan>*              plans) {
-    if (!mergedVertex.IsValid() || !vertexStamps || !plans ||
-        mergedVertex.Index() >= vertexStamps->size()) {
+    const std::unordered_set<IndexType>& selectedMask,
+    const Vertex                         mergedVertex,
+    std::vector<FacePlan>*               plans) {
+    if (!mergedVertex.IsValid() || !plans) {
         return false;
     }
-
-    std::uint32_t stamp = 1;
     for (auto& plan : *plans) {
         if (plan.source_vertices_.size() != plan.source_halfedges_.size()) {
             return false;
@@ -89,12 +82,12 @@ bool BuildContractedFaceLoops(
         for (size_t index = 0; index < plan.source_vertices_.size(); ++index) {
             const auto sourceVertex   = plan.source_vertices_[index];
             const auto sourceHalfedge = plan.source_halfedges_[index];
-            if (sourceVertex.Index() >= selectedMask.size() || !sourceHalfedge.IsValid()) {
+            if (!sourceHalfedge.IsValid()) {
                 return false;
             }
 
             const auto mappedVertex =
-                selectedMask[sourceVertex.Index()] != 0 ? mergedVertex : sourceVertex;
+                selectedMask.contains(sourceVertex.Index()) ? mergedVertex : sourceVertex;
             if (!plan.result_vertices_.empty() && plan.result_vertices_.back() == mappedVertex) {
                 continue;
             }
@@ -110,19 +103,14 @@ bool BuildContractedFaceLoops(
             plan.result_source_halfedges_.pop_back();
         }
 
-        if (stamp == std::numeric_limits<std::uint32_t>::max()) {
-            std::fill(vertexStamps->begin(), vertexStamps->end(), 0);
-            stamp = 1;
+        /*
+         * Every other handle is inherited from a simple face. Only the
+         * contracted handle could occur twice, from two separated runs.
+         */
+        if (std::count(plan.result_vertices_.begin(), plan.result_vertices_.end(), mergedVertex) >
+            1) {
+            return false;
         }
-
-        for (const auto vertex : plan.result_vertices_) {
-            if (vertex.Index() >= vertexStamps->size() ||
-                (*vertexStamps)[vertex.Index()] == stamp) {
-                return false;
-            }
-            (*vertexStamps)[vertex.Index()] = stamp;
-        }
-        ++stamp;
     }
 
     return true;

@@ -78,17 +78,17 @@ public:
 private:
 
     /**
-     * @brief Applies an absolute or cumulative transform to an unpublished strip.
+     * @brief Applies an absolute or cumulative transform to the selected strip.
      * @param matrix Transformation in the current model space.
      * @param cumulative Start from the latest committed coordinates instead of the rim.
-     * @return True when a complete, nondegenerate preview has been committed.
+     * @return True when a complete preview has been committed.
      */
     [[nodiscard]] bool Apply(const glm::mat4& matrix, bool cumulative);
 
     /**
-     * @brief Staged topology before its first displacement, never exposed through the live mesh.
+     * @brief Vertex range after building the strip.
      */
-    std::shared_ptr<Mesh> pending_;
+    size_t vertex_slots_ = 0;
 
     /**
      * @brief Rim vertices and their undisplaced positions.
@@ -96,14 +96,14 @@ private:
     std::vector<V> vs_;
 
     /**
+     * @brief Reused local destinations. No coordinate is written until the transform is finite.
+     */
+    std::vector<Point> targets_;
+
+    /**
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
-
-    /**
-     * @brief Last published state used to detect unrelated edits or history navigation.
-     */
-    std::shared_ptr<const Mesh> expected_;
 
     /**
      * @brief Polygon data in face order.

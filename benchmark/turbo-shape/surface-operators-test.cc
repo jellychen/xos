@@ -6,11 +6,13 @@
 #include "surface-state.h"
 #include "surface-topology.h"
 
+#include <surface/doctor/doctor.h>
 #include <surface/embedded/shapes.h>
 #include <surface/operator/operator.h>
 #include <surface/operator/edge/op-cut-performer.h>
 #include <surface/operator/edge/op-pullout-context.h>
 #include <surface/operator/parameterization/op.h>
+#include <surface/scoped-recycler.h>
 
 #include <array>
 #include <cmath>
@@ -61,6 +63,10 @@ void Trial(const std::shared_ptr<Mesh>& root, const Edit& operation, int rims = 
     RequireSurface(operation(active), "Valid operator request was rejected");
     active->InspectorTroubleshoot();
     CheckTopology(*active, rims, euler);
+    const auto audit = Doctor::Inspect(*active);
+    RequireSurface(
+        rims == 0 ? audit.IsClean() : audit.IsCleanSurface(),
+        "Operation produced contact, unresolved geometry or invalid shell orientation");
     const auto changed = State(*active);
     RequireSurface(
         saved != changed && State(*root) == saved, "Operation had no effect or changed its input");
@@ -159,7 +165,7 @@ void CheckExtrusions() {
     }
 
     /*
-     * A staged strip must never replace an intervening sculpt or attribute edit.
+     * Strip transforms only move the new rim and preserve independent position edits.
      */
     auto active = sheet->MakeSnapshot();
     auto staged = std::make_shared<EdgeOps::OPPulloutContext>(active);
@@ -169,8 +175,30 @@ void CheckExtrusions() {
     glm::mat4  translation(1.0f);
     translation[3][2] = 0.1f;
     RequireSurface(
-        !staged->SetTransform(translation) && State(*active) == edited,
-        "Stale strip overwrote a position change");
+        staged->SetTransform(translation) && State(*active) != edited &&
+            active->GetPosition(Vertex(0)) == Point(0, 0, 0.25f) && active->IsManifoldTopology(),
+        "Rim transform overwrote an independent position change");
+    *active = *sheet;
+
+    /*
+     * Only the second destination overflows. A streaming transform would
+     * incorrectly publish the first endpoint and then report failure.
+     */
+    {
+        auto       probe = sheet->MakeSnapshot();
+        const auto first = boundary.front();
+        probe->SetPosition(probe->FromVertex(first), Point(0, 0, 0));
+        probe->SetPosition(probe->ToVertex(first), Point(3, 0, 0));
+        auto tool = std::make_shared<EdgeOps::OPPulloutContext>(probe);
+        RequireSurface(EdgeOps::OP(probe).PullOut(rim.data(), 1, tool), "Missing test strip");
+        const auto prior = probe->MakeSnapshot();
+        glm::mat4  overflow(1.f);
+        overflow[0][0] = std::numeric_limits<float>::max();
+        overflow[3][2] = .125f;
+        RequireSurface(
+            !tool->SetTransform(overflow) && probe->SharesStateWith(*prior),
+            "A late overflow changed an earlier endpoint");
+    }
 
     auto extrusion = std::make_shared<EdgeOps::OPExtrusionContext>(active);
     RequireSurface(
@@ -183,19 +211,27 @@ void CheckExtrusions() {
 
     /*
      * A final edge between consecutive floating point coordinates has no distinct midpoint.
-     * A rejected batch must also discard earlier, representable midpoint insertions.
+     * Every topological midpoint still receives its own slot. Doctor reports the contact.
      */
     auto       narrow    = sheet->MakeSnapshot();
     const auto shortSide = narrow->GetHalfedge(rim.back(), 0);
     narrow->SetPosition(narrow->FromVertex(shortSide), Point(1, 0, 0));
     narrow->SetPosition(
         narrow->ToVertex(shortSide), Point(std::nextafter(Scalar(1), Scalar(2)), 0, 0));
-    const auto  original = State(*narrow);
+    const auto  original = narrow->MakeSnapshot();
+    const auto  before   = State(*narrow);
     EdgeOps::OP split(narrow);
     RequireSurface(
-        !split.CenterSplitSlant(shortSide).IsValid() && !split.CenterSplit() &&
-            State(*narrow) == original,
-        "Unrepresentable midpoint corrupted a batch");
+        split.CenterSplitSlant(shortSide).IsValid() && narrow->IsManifoldTopology() &&
+            narrow->VerticesCount() == original->VerticesCount() + 1 &&
+            !Doctor::Inspect(*narrow).degenerate_edges_.empty(),
+        "Rounded split changed connectivity or hid the geometric degeneracy");
+    *narrow = *original;
+    RequireSurface(
+        split.CenterSplit() && narrow->IsManifoldTopology() &&
+            narrow->VerticesCount() == original->VerticesCount() + original->EdgesCount() &&
+            !Doctor::Inspect(*narrow).degenerate_edges_.empty() && State(*original) == before,
+        "Batch split lost a vertex or changed its parent");
 
     const auto saved = State(*sheet);
     for (const auto edge : sheet->Edges()) {
@@ -211,20 +247,36 @@ void CheckExtrusions() {
         [&](auto& mesh) {
             auto      context = std::make_shared<EdgeOps::OPPulloutContext>(mesh);
             glm::mat4 shift(1);
-            shift[3][2]        = 0.125f;
-            const auto initial = State(*mesh);
+            shift[3][2] = 0.125f;
             RequireSurface(
-                EdgeOps::OP(mesh).PullOut(rim.data(), 4, context) && State(*mesh) == initial,
-                "Published a zero-width strip");
-            auto invalid  = shift;
-            invalid[3][2] = std::numeric_limits<float>::infinity();
+                EdgeOps::OP(mesh).PullOut(rim.data(), 4, context) && mesh->IsManifoldTopology() &&
+                    mesh->FacesCount() == sheet->FacesCount() + 4,
+                "The initial strip is missing faces or has broken connectivity");
+            const auto initial = State(*mesh);
+            auto       invalid = shift;
+            invalid[3][2]      = std::numeric_limits<float>::infinity();
             RequireSurface(
                 !context->SetTransform(invalid) && State(*mesh) == initial,
                 "Published a nonfinite strip");
             RequireSurface(context->SetTransform(shift), "Valid strip was refused");
+            RequireSurface(
+                context->NewBorderEdges().size() == 4 && context->NewInsertedFaces().size() == 4,
+                "Wrong strip provenance");
+            for (auto face : context->NewInsertedFaces()) {
+                RequireSurface(
+                    mesh->Available(face) && mesh->Valence(face) == 4, "Missing strip quad");
+            }
+            for (auto edge : context->NewBorderEdges()) {
+                RequireSurface(mesh->Available(edge) && mesh->IsBoundary(edge), "Lost strip rim");
+            }
             const auto valid = State(*mesh);
             shift[3][2]      = -shift[3][2];
-            return !context->Transform(shift) && State(*mesh) == valid;
+            RequireSurface(
+                context->Transform(shift) && mesh->IsManifoldTopology() &&
+                    !Doctor::Inspect(*mesh).degenerate_faces_.empty(),
+                "Coincident strip lost topology or escaped diagnosis");
+            shift[3][2] = -shift[3][2];
+            return context->SetTransform(shift) && State(*mesh) == valid;
         },
         1,
         1);
@@ -294,7 +346,7 @@ bool Deform(std::string_view name, std::shared_ptr<Mesh>& mesh) {
         auto       context = std::make_shared<VertexOps::OPExpandAndShrinkContext>(mesh);
         const auto ok      = VertexOps::OP(mesh).ExpandAndShrink(glm::vec3(0), context, true);
         context->SetOffset(0.03f);
-        return ok;
+        return ok && context->Offset() == .03f;
     }
     if (name == "noise") {
         const Vertex target(0);
@@ -328,10 +380,44 @@ bool EditCube(std::string_view name, std::shared_ptr<Mesh>& mesh) {
     EdgeOps::OP edges(mesh);
     const Face  selection[] = {Face(0), Face(1)};
     if (name == "extract") {
-        return faces.Extract(selection, 2, std::make_shared<FaceOps::OPExtractContext>(mesh));
+        const XOS::TS::Surface::Detail::ScopedRecycler enclosing;
+        auto&                                          arena = RecyclerLocalArena::GetInstance();
+        arena.AddVertex(Vertex(0));
+        auto       context = std::make_shared<FaceOps::OPExtractContext>(mesh);
+        const auto saved   = mesh->MakeSnapshot();
+        const auto before  = State(*mesh);
+        RequireSurface(
+            !faces.Extract(selection, 2, nullptr) && faces.Extract(selection, 2, context) &&
+                context->Faces().size() == 2 && !context->SetOffset(Point(0)) &&
+                mesh->FacesCount() == saved->FacesCount() + 2 && mesh->IsManifoldTopology() &&
+                State(*saved) == before && mesh->Available(context->Faces().front()),
+            "Extract did not append an independent manifold patch");
+        RequireSurface(context->SetOffset(Point(4, 0, 0)), "First separated patch");
+        const auto accepted = State(*mesh);
+        RequireSurface(
+            !context->SetOffset(Point(0)) && State(*mesh) == accepted &&
+                context->SetOffset(Point(-4, 0, 0)) && context->SetOffset(Point(4, 0, 0)) &&
+                State(*mesh) == accepted,
+            "Absolute extract displacement drifted");
+        const auto result = mesh->MakeSnapshot();
+        *mesh             = *saved;
+        RequireSurface(
+            !context->SetOffset(Point(8, 0, 0)) && State(*mesh) == before,
+            "Stale extraction overwrote undo");
+        *mesh = *result;
+        return mesh->FacesCount() == saved->FacesCount() + 2 && arena.ObtainVertex() == Vertex(0) &&
+               !arena.HasVertices();
     }
     if (name == "merge") {
-        return faces.Merge(selection, 2, std::make_shared<FaceOps::OPMergeContext>(mesh));
+        auto context = std::make_shared<FaceOps::OPMergeContext>(mesh);
+        if (!faces.Merge(selection, 2, context)) {
+            return false;
+        }
+        RequireSurface(
+            context->Faces().size() == 1 && mesh->Available(context->Faces().front()),
+            "Merged face missing");
+        context->Clear();
+        return context->Faces().empty();
     }
     if (name == "separate") {
         auto context = std::make_shared<FaceOps::OPExtrudeContext>(mesh);
@@ -351,7 +437,7 @@ bool EditCube(std::string_view name, std::shared_ptr<Mesh>& mesh) {
         auto       context = std::make_shared<VertexOps::OPExtrusionFaceContext>(mesh);
         const auto ok      = VertexOps::OP(mesh).ExtrusionFace(Vertex(0), context, 0.1f);
         context->SetPercentOffset(0.15f);
-        return ok;
+        return ok && context->PercentOffset() == .15f;
     }
     if (name == "planar" || name == "circular") {
         mesh->SetPosition(Vertex(0), mesh->GetPosition(Vertex(0)) + Point(0.02f, 0.04f, 0.08f));
@@ -392,6 +478,10 @@ bool EditCube(std::string_view name, std::shared_ptr<Mesh>& mesh) {
 int main(int argc, char** argv) {
     unsigned   checks = 0, failures = 0;
     const auto run = [&](std::string_view name, const auto& test) {
+        if (argc == 2 && std::string_view(argv[1]) == "--list") {
+            std::printf("%.*s\n", int(name.size()), name.data());
+            return;
+        }
         if (argc > 1 && name != argv[1]) {
             return;
         }
@@ -509,6 +599,9 @@ int main(int argc, char** argv) {
     });
     run("unfold",
         [&] { Trial(sheet, [](auto& mesh) { return UVOps::OP(mesh, false).Unfold(); }, 1, 1); });
+    if (argc == 2 && std::string_view(argv[1]) == "--list") {
+        return 0;
+    }
     std::fprintf(stderr, "Verified %u transactions with %u failures\n", checks, failures);
     return !checks || failures;
 }

@@ -1,0 +1,4 @@
+Verified 100000 analytic boxes, sections, reflections, center splits and extrusions
+1000 prepared transform comparisons
+7680 disabled operator comparisons
+10000 paired prism edits, peak relative volume error 6.323907e-08

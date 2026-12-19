@@ -8,8 +8,8 @@
 
 #include "boundary.h"
 #include "bvh/box-tree.h"
+#include "tessellation/planar-projection.h"
 
-#include <array>
 #include <unordered_map>
 
 namespace XOS::TS::Detail {
@@ -30,7 +30,7 @@ public:
         glm::dvec3 normal_;
 
         /**
-         * @brief First.
+         * @brief First corner in the contiguous index buffer.
          */
         std::uint32_t first_;
 
@@ -40,9 +40,14 @@ public:
         std::uint32_t count_;
 
         /**
-         * @brief Parent.
+         * @brief First primitive sharing the same planar outline.
          */
         std::uint32_t parent_;
+
+        /**
+         * @brief Original polygon slot before any planar or spatial decomposition.
+         */
+        std::uint32_t source_;
     };
 
     /**
@@ -53,7 +58,7 @@ public:
     FaceIndex(const Boundary& source, double tolerance);
 
     /**
-     * @brief Computes the loop result for boundary representation booleans.
+     * @brief Reads the convex primitive used for clipping and classification.
      * @param face Face to process.
      * @return Computed value.
      */
@@ -63,7 +68,7 @@ public:
     }
 
     /**
-     * @brief Computes the parent position in the heap.
+     * @brief Finds the representative primitive for planar clipping.
      * @param f Face index.
      * @return Parent.
      */
@@ -72,7 +77,16 @@ public:
     }
 
     /**
-     * @brief Computes the outline result for boundary representation booleans.
+     * @brief Maps a clipping primitive to its original boundary polygon.
+     * @param f Primitive index within this index.
+     * @return Polygon slot in the input boundary.
+     */
+    [[nodiscard]] unsigned Source(unsigned f) const noexcept {
+        return faces_[f].source_;
+    }
+
+    /**
+     * @brief Restores the parent perimeter of a decomposed planar face.
      * @param f Face index.
      * @return Outline.
      */
@@ -88,7 +102,7 @@ public:
     }
 
     /**
-     * @brief Computes the boundary edge result for boundary representation booleans.
+     * @brief Distinguishes original directed edges from internal clipping diagonals.
      * @param f Face index.
      * @param a First operand.
      * @param b Second operand.
@@ -111,7 +125,15 @@ public:
     }
 
     /**
-     * @brief Computes the point result for boundary representation booleans.
+     * @brief Reports the input vertex domain shared by all clipping primitives.
+     * @return Number of addressable original positions.
+     */
+    [[nodiscard]] size_t PointCount() const noexcept {
+        return points_.size();
+    }
+
+    /**
+     * @brief Looks up an original point in model space.
      * @param id Identifier in the owning collection.
      * @return Borrowed point reference, valid while the underlying storage is unchanged.
      */
@@ -120,7 +142,7 @@ public:
     }
 
     /**
-     * @brief Computes the normal result for boundary representation booleans.
+     * @brief Reads the oriented unit normal of a primitive.
      * @param face Face to process.
      * @return Borrowed normal reference, valid while the underlying storage is unchanged.
      */
@@ -129,7 +151,7 @@ public:
     }
 
     /**
-     * @brief Computes the Euclidean distance in model coordinates.
+     * @brief Computes the signed plane distance of a sample.
      * @param face Face to process.
      * @param sample Sample index.
      * @return Euclidean distance in model units.
@@ -171,7 +193,7 @@ public:
     }
 
     /**
-     * @brief Computes the box result for boundary representation booleans.
+     * @brief Reads the tight bounds of one convex primitive.
      * @param face Face to process.
      * @return Borrowed box reference, valid while the underlying storage is unchanged.
      */
@@ -193,8 +215,9 @@ private:
      * @brief Adds the supplied elements after the existing data.
      * @param loop Boundary indices in cyclic order.
      * @param normal Normal direction in model space.
+     * @param source Original input polygon index.
      */
-    void Append(std::span<const int> loop, const glm::dvec3& normal);
+    void Append(std::span<const int> loop, const glm::dvec3& normal, size_t source);
 
     /**
      * @brief Point coordinates in model space.
@@ -217,37 +240,20 @@ private:
     std::vector<Bounds> boxes_;
 
     /**
-     * @brief Outlines.
+     * @brief Original loops keyed by the first primitive of a planar decomposition.
      */
     std::unordered_map<unsigned, std::span<const int>> outlines_;
 
     /**
-     * @brief Tree.
+     * @brief Acceleration structure shared by overlap and winding queries.
      */
     BoxTree tree_;
 
     /**
-     * @brief Tolerance.
+     * @brief Geometric tolerance in model units.
      */
     double tolerance_;
 };
-
-using Projected = std::array<double, 2>;
-
-/**
- * @brief Computes the projection axis result for boundary representation booleans.
- * @param normal Normal direction in model space.
- * @return Projection axis.
- */
-[[nodiscard]] int ProjectionAxis(const glm::dvec3& normal);
-
-/**
- * @brief Projects a position into the selected two-dimensional basis.
- * @param point Point in model coordinates.
- * @param axis Axis used for the operation.
- * @return Project2D.
- */
-[[nodiscard]] Projected Project2D(const glm::dvec3& point, int axis);
 
 }
 

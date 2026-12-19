@@ -5,6 +5,8 @@
 
 #include "op-extrude-context.h"
 
+#include <cmath>
+
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -36,40 +38,23 @@ float OPExtrudeContext::Offset() const {
 }
 
 /**
- * @brief Publishes the first valid preview or replaces a previously accepted displacement.
+ * @brief Moves the captured vertices from their starting positions without rebuilding walls.
  * @param offset Displacement or starting offset.
  * @param uniform Flag controlling uniform.
  * @return True on success, false if the input or operation is invalid.
  */
 bool OPExtrudeContext::SetOffset(float offset, bool uniform) {
-    if (!expected_ || vs_.empty() || !std::isfinite(offset) || offset == 0.0f ||
-        !related_mesh_->SharesStateWith(*expected_)) {
+    if (vs_.empty() || related_mesh_->VerticesSize() != vertex_slots_ || !std::isfinite(offset) ||
+        offset == 0.0f) {
         return false;
     }
-
-    /*
-     * Rejected drags retain the last valid mesh and the original absolute
-     * displacement records. The zero-width construction is never published.
-     */
-    auto candidate = (pending_ ? pending_ : related_mesh_)->MakeSnapshot();
     for (const auto& item : vs_) {
-        if (!candidate->Available(item.vertex_)) {
-            return false;
-        }
         const auto direction = uniform ? item.dir_uniform_ : item.dir_;
         const auto gain      = uniform ? item.dir_uniform_gain_ : item.dir_gain_;
         const auto p         = item.start_position_ + offset * direction * gain;
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
-            return false;
-        }
-        candidate->SetPosition(item.vertex_, Point(p.x, p.y, p.z));
+        related_mesh_->SetPosition(item.vertex_, Point(p.x, p.y, p.z));
     }
-    if (!related_mesh_->TryCommit(*candidate)) {
-        return false;
-    }
-    pending_.reset();
-    expected_ = std::move(candidate);
-    offset_   = offset;
+    offset_ = offset;
     return true;
 }
 

@@ -9,7 +9,6 @@
 #include "base/parallel/parallel.h"
 #include "bvh/box-tree.h"
 #include "bvh/ray-triangle.h"
-#include "surface/algorithms/intersections.h"
 #include "surface/algorithms/normals.h"
 #include "tessellation/tess.h"
 
@@ -88,7 +87,7 @@ public:
      * @return False if a polygon cannot be triangulated completely.
      */
     bool Build(const Mesh& mesh, const ShrinkWrapOptions& options) {
-        if (!mesh.FacesCount() || mesh.VerticesSize() > UINT32_MAX || !mesh.IsManifoldSurface()) {
+        if (!mesh.FacesCount() || mesh.VerticesSize() > UINT32_MAX) {
             return false;
         }
 
@@ -319,7 +318,7 @@ bool OP::ShrinkWrap(const Mesh& target, const ShrinkWrapOptions& options) {
         }
     }
     Target surface;
-    if (!mesh_->IsManifoldSurface() || !surface.Build(target, options)) {
+    if (!surface.Build(target, options)) {
         return false;
     }
 
@@ -370,9 +369,6 @@ bool OP::ShrinkWrap(const Mesh& target, const ShrinkWrapOptions& options) {
     }
     if (source.GetVertexProperty<Normal>("v:normal")) {
         VertexNormals(*candidate);
-    }
-    if (!IsManifoldWithoutIntersections(*candidate)) {
-        return false;
     }
     *mesh_ = *candidate;
     return true;

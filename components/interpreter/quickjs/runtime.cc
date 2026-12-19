@@ -18,6 +18,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <system_error>
 
@@ -32,6 +33,22 @@
 extern "C" JSValue PetNewDenseArray(JSContext* context, int count, JSValue** slots);
 
 /**
+ * @brief Share fixed backing memory without retaining the QuickJS context.
+ * @param context Current context.
+ * @param obj Borrowed candidate buffer.
+ * @param size Output byte count on success.
+ * @param adopt Called once for storage originally allocated by QuickJS.
+ * @param release Called when JS relinquishes its reference.
+ * @return Pointer to the engine's shared owner, or null if the buffer cannot be pinned.
+ */
+extern "C" void* PetPinArrayBuffer(
+    JSContext*   context,
+    JSValueConst obj,
+    std::size_t* size,
+    void* (*adopt)(void*),
+    JSFreeArrayBufferDataFunc* release);
+
+/**
  * @brief Drop unexecuted jobs before closing their realm.
  * @param context Context whose jobs should be removed.
  */
@@ -41,6 +58,41 @@ extern "C" void PetDiscardContextJobs(JSContext* context);
 namespace XOS::Interpreter::Detail {
 
 namespace {
+
+/**
+ * @brief Drop the JS reference to an allocation on collection or detachment.
+ * @param runtime Unused engine heap.
+ * @param payload Shared owner installed by ShareBuffer or PinBuffer.
+ * @param data Address already held by the owner.
+ */
+void ReleaseBuffer(
+    [[maybe_unused]] JSRuntime* runtime,
+    void*                       payload,
+    [[maybe_unused]] void*      data) noexcept {
+    delete static_cast<std::shared_ptr<void>*>(payload);
+}
+
+#ifdef XOS_QUICKJS_BUNDLED
+/**
+ * @brief Adopt a default-allocator block without freeing it if either allocation fails.
+ * @param data Writable storage still owned by QuickJS until this operation succeeds.
+ * @return Engine-owned reference to the bytes, or null on allocation failure.
+ */
+void* AdoptBuffer(void* data) noexcept {
+    using Allocation = std::unique_ptr<void, decltype(&std::free)>;
+    try {
+        /**
+         * @brief Allocate the JS owner first. Only the final nonthrowing steps adopt the bytes.
+         */
+        auto owner  = std::make_unique<std::shared_ptr<void>>();
+        auto memory = std::make_shared<Allocation>(data, &std::free);
+        *owner      = std::shared_ptr<void>(std::move(memory), data);
+        return owner.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+#endif
 
 #if !defined(XOS_QUICKJS_BUNDLED) && QJS_VERSION_MAJOR == 0 && QJS_VERSION_MINOR == 15 && \
     QJS_VERSION_PATCH == 1
@@ -510,12 +562,19 @@ MemoryStats Runtime::GetMemoryStats() const {
      */
     JSMemoryUsage usage{};
     JS_ComputeMemoryUsage(state_->engine_, &usage);
+
+    /**
+     * @brief The engine's logical footprint includes external buffers and estimated object
+     * sizes. Retain the separate allocator measurement even when it is smaller.
+     */
+    const auto used      = static_cast<std::size_t>(usage.memory_used_size);
+    const auto allocated = static_cast<std::size_t>(usage.malloc_size);
     return {
-        .used_heap_bytes_  = static_cast<std::size_t>(usage.memory_used_size),
-        .total_heap_bytes_ = static_cast<std::size_t>(usage.malloc_size),
+        .used_heap_bytes_  = used,
+        .total_heap_bytes_ = std::max(used, allocated),
         .heap_limit_bytes_ =
             usage.malloc_limit > 0 ? static_cast<std::size_t>(usage.malloc_limit) : 0,
-        .malloced_bytes_          = static_cast<std::size_t>(usage.malloc_size),
+        .malloced_bytes_          = allocated,
         .native_contexts_         = state_->contexts_,
         .retained_object_handles_ = handles_.size(),
         .native_instances_        = instances_->size(),
@@ -826,6 +885,21 @@ Value Runtime::Evaluate(
 }
 
 /**
+ * @brief Evaluate a script and directly pin the resulting ArrayBuffer.
+ * @param script Borrowed script source.
+ * @param sourceName Name for diagnostics.
+ * @return Shared access to the original allocation.
+ * @throws std::runtime_error If execution or pinning fails.
+ */
+ArrayBuffer Runtime::EvaluateBuffer(std::string_view script, std::string_view sourceName) {
+    /**
+     * @brief Keep the completion value live until its memory has a native owner.
+     */
+    QuickJsScope scope(*this);
+    return PinBuffer(EvaluateScript(script, sourceName).Get());
+}
+
+/**
  * @brief Execute source and retain the object returned by QuickJS.
  * @param script Borrowed JavaScript source.
  * @param sourceName Resource name used for diagnostics.
@@ -906,6 +980,62 @@ std::shared_ptr<void> Runtime::ReadNative(
 }
 
 /**
+ * @brief Convert native data recursively within the transfer depth limit.
+ * @param value Borrowed data tree.
+ * @param depth Zero-based nesting level.
+ * @return Owned JavaScript value.
+ */
+inline JsValue Runtime::ToJs(const Value& value, std::size_t depth) {
+    /**
+     * @brief Largest magnitude to transfer as a Number without losing integer precision.
+     */
+    constexpr std::uint64_t kSafeInteger = (std::uint64_t{1} << 53) - 1;
+    if (depth >= kMaxTransferDepth) {
+        throw std::runtime_error("native data exceeds the JavaScript transfer depth");
+    }
+    switch (value.GetType()) {
+    case Val::Type::NULL_VALUE: return JsValue(context_, JS_NULL);
+    case Val::Type::BOOL:       return JsValue(context_, JS_NewBool(context_, *value.As<bool>()));
+    case Val::Type::INT64:      {
+        /**
+         * @brief Keep large integers exact and write common Numbers directly into the slot.
+         */
+        const auto number = *value.As<std::int64_t>();
+        if (number >= -static_cast<std::int64_t>(kSafeInteger) &&
+            number <= static_cast<std::int64_t>(kSafeInteger)) {
+            return JsValue(context_, JS_NewInt64(context_, number));
+        }
+        return Check(JS_NewBigInt64(context_, number), "<bigint>");
+    }
+    case Val::Type::UINT64: {
+        /**
+         * @brief Narrow only after checking the unsigned value against the exact Number range.
+         */
+        const auto number = *value.As<std::uint64_t>();
+        if (number <= kSafeInteger) {
+            return JsValue(context_, JS_NewInt64(context_, static_cast<std::int64_t>(number)));
+        }
+        return Check(JS_NewBigUint64(context_, number), "<bigint>");
+    }
+    case Val::Type::DOUBLE: return JsValue(context_, JS_NewFloat64(context_, *value.As<double>()));
+    default:                return ToJsPayload(value, depth);
+    }
+}
+
+/**
+ * @brief Open a binary argument without an intermediate Value snapshot.
+ * @param value Borrowed byte range or pinned backing store.
+ * @return Retained JS ArrayBuffer.
+ */
+Object Runtime::CreateBuffer(const NativeValue& value) {
+    /**
+     * @brief Handle scope for constructing and retaining the new wrapper.
+     */
+    QuickJsScope scope(*this);
+    return Retain(Open(value).Get());
+}
+
+/**
  * @brief Convert native data into a new, retained JavaScript object.
  * @param data Transfer value borrowed until conversion finishes.
  * @return Persistent handle to the new object.
@@ -916,13 +1046,98 @@ Object Runtime::CreateObject(const Value& data) {
 }
 
 /**
+ * @brief Pin the receiver or read a property once and pin its buffer.
+ * @param target Existing object, or null for globalThis.
+ * @param property Optional property to resolve.
+ * @return Shared access to the original bytes.
+ * @throws std::runtime_error If lookup or validation fails.
+ */
+ArrayBuffer Runtime::ReadBuffer(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> property) {
+    /**
+     * @brief Keep the receiver alive through getter execution and pinning.
+     */
+    QuickJsScope scope(*this);
+    if (!property && target) {
+        return PinBuffer(target->value_);
+    }
+    auto receiver = Target(target);
+    return property ? PinBuffer(Property(receiver.Get(), *property).Get())
+                    : PinBuffer(receiver.Get());
+}
+
+/**
+ * @brief Acquire the existing shared owner or install one on the first native access.
+ * @param value Borrowed JavaScript argument or property.
+ * @return Writable allocation independent of the QuickJS heap.
+ * @throws std::runtime_error For incompatible inputs or an external SDK without pinning.
+ */
+ArrayBuffer Runtime::PinBuffer(JSValueConst value) {
+#ifdef XOS_QUICKJS_BUNDLED
+    /**
+     * @brief The allocation remains charged to QuickJS until JS releases its reference.
+     */
+    std::size_t size  = 0;
+    const auto* owner = static_cast<const std::shared_ptr<void>*>(
+        PetPinArrayBuffer(context_, value, &size, AdoptBuffer, ReleaseBuffer));
+    if (!owner) {
+        throw std::runtime_error("expected a live, fixed, writable ArrayBuffer");
+    }
+    return ArrayBuffer(*owner, owner->get(), size);
+#else
+    static_cast<void>(value);
+    throw std::runtime_error("ArrayBuffer pinning is unsupported by this QuickJS SDK");
+#endif
+}
+
+/**
+ * @brief Keep native storage alive until QuickJS detaches or collects the ArrayBuffer.
+ * @param data Fixed writable native allocation.
+ * @param size Length in bytes.
+ * @return Retained ArrayBuffer sharing the allocation.
+ * @throws std::runtime_error If QuickJS rejects the requested length or allocation.
+ */
+Object Runtime::ShareBuffer(std::shared_ptr<void> data, std::size_t size) {
+    /**
+     * @brief Keep ownership local until QuickJS successfully installs its finalizer.
+     */
+    QuickJsScope scope(*this);
+    auto*        address = data.get();
+    return Retain(OpenBuffer(ArrayBuffer(std::move(data), address, size)).Get());
+}
+
+/**
+ * @brief Make QuickJS share the bytes of a native buffer without copying them.
+ * @param buffer Pinned allocation or an empty native buffer.
+ * @return Owned wrapper in the current realm.
+ * @throws std::runtime_error If creating the buffer fails.
+ */
+JsValue Runtime::OpenBuffer(const ArrayBuffer& buffer) {
+    if (buffer.Size() == 0) {
+        return Check(JS_NewArrayBufferCopy(context_, nullptr, 0), "<buffer>");
+    }
+
+    /**
+     * @brief Transfer the reference only when QuickJS has installed its finalizer.
+     */
+    auto owner = std::make_unique<std::shared_ptr<void>>(buffer.storage_);
+    auto value = Check(
+        JS_NewArrayBuffer(
+            context_, buffer.Data(), buffer.Size(), ReleaseBuffer, owner.get(), false),
+        "<buffer>");
+    owner.release();
+    return value;
+}
+
+/**
  * @brief Create an unbound object with writable fields and staged native callbacks.
  * @param fields Named data, existing objects and native functions to install.
  * @return Handle to the new JavaScript object.
  */
 Object Runtime::CreateObject(std::span<const Binding> fields) {
     QuickJsScope scope(*this);
-    return Retain(MakeObject(fields).Get());
+    return Retain(MakeObject(fields, JS_PROP_C_W_E).Get());
 }
 
 /**
@@ -983,24 +1198,10 @@ JsValue Runtime::Invoke(
     std::optional<std::string_view> name,
     std::span<const NativeValue>    arguments,
     bool                            construct) {
-#ifdef XOS_QUICKJS_INSPECTOR
-    PetBeforeExecution(context_);
-#endif
-    auto       object    = Target(target);
-    auto       callable  = name ? Property(object.Get(), *name)
-                                : JsValue(context_, JS_DupValue(context_, object.Get()));
-    const auto operation = name.value_or(construct ? "<new>" : "<call>");
     if (arguments.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::length_error("too many JavaScript call arguments");
     }
-    if (!(construct ? JS_IsConstructor(context_, callable.Get())
-                    : JS_IsFunction(context_, callable.Get()))) {
-        throw std::runtime_error(
-            construct ? "JavaScript value is not a constructor"
-                      : "JavaScript value is not callable");
-    }
 
-    // Keep typical calls on the stack. JS values remain alive through the call.
     /**
      * @brief Inline argument slots with a heap fallback for longer calls.
      */
@@ -1029,6 +1230,27 @@ JsValue Runtime::Invoke(
     } catch (const std::invalid_argument& error) {
         throw std::runtime_error(error.what());
     }
+
+    /*
+     * Finish reading all borrowed inputs before debugger hooks or JS getters can reenter C++.
+     */
+    auto object = Target(target);
+#ifdef XOS_QUICKJS_INSPECTOR
+    PetBeforeExecution(context_);
+#endif
+
+    /**
+     * @brief Keep the receiver for method calls and transfer it directly for plain functions.
+     */
+    auto       callable  = name ? Property(object.Get(), *name) : std::move(object);
+    const auto operation = name.value_or(construct ? "<new>" : "<call>");
+    if (!(construct ? JS_IsConstructor(context_, callable.Get())
+                    : JS_IsFunction(context_, callable.Get()))) {
+        throw std::runtime_error(
+            construct ? "JavaScript value is not a constructor"
+                      : "JavaScript value is not callable");
+    }
+
     const auto count  = static_cast<int>(arguments.size());
     auto       result = Check(
         construct ? JS_CallConstructor(context_, callable.Get(), count, values.data())
@@ -1061,6 +1283,25 @@ Value Runtime::CallValue(
     QuickJsScope scope(*this);
     auto         result = Invoke(target, method, arguments, false);
     return copyResult ? FromJs(result.Get(), fields) : Value{};
+}
+
+/**
+ * @brief Call a function and pin the result inside the same context scope.
+ * @param target Retained receiver, or null for a global call.
+ * @param method Method name, or no name for a direct call.
+ * @param arguments Host inputs valid through argument conversion.
+ * @return Shared access to the original allocation.
+ * @throws std::runtime_error If the call or pinning fails.
+ */
+ArrayBuffer Runtime::CallBuffer(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> method,
+    std::span<const NativeValue>    arguments) {
+    /**
+     * @brief Resolve and pin in one entry without allocating a persistent handle.
+     */
+    QuickJsScope scope(*this);
+    return PinBuffer(Invoke(target, method, arguments, false).Get());
 }
 
 /**
@@ -1098,9 +1339,9 @@ std::shared_ptr<void> Runtime::CallNative(
 }
 
 /**
- * @brief Validate handle ownership before entering QuickJS.
- * @param handle Persistent object from this context.
- * @return Owned duplicate of the registered reference.
+ * @brief Convert an input while the caller still owns all borrowed spans and strings.
+ * @param value Host argument prepared for a synchronous operation.
+ * @return Owned reference for the current call.
  * @throws std::invalid_argument For a foreign or expired handle.
  */
 JsValue Runtime::Open(const NativeValue& value) {
@@ -1116,6 +1357,13 @@ JsValue Runtime::Open(const NativeValue& value) {
                 context_, reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()),
             "<buffer>");
     }
+    if (const auto* text = std::get_if<std::string_view>(&value)) {
+        return Check(
+            JS_NewStringLen(context_, text->empty() ? "" : text->data(), text->size()), "<string>");
+    }
+    if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
+        return OpenBuffer(*buffer);
+    }
     return Wrap(std::get<NativeObject>(value));
 }
 
@@ -1124,14 +1372,17 @@ JsValue Runtime::Open(const NativeValue& value) {
  * @param value Callback result moved from the host.
  * @return Owned reference for the QuickJS caller.
  */
-JsValue Runtime::Return(NativeResult value) {
+JsValue Runtime::Return(NativeResult&& value) {
+    if (const auto* data = std::get_if<Value>(&value)) {
+        return ToJs(*data);
+    }
     if (auto* native = std::get_if<NativeObject>(&value)) {
         return Wrap(std::move(*native));
     }
-    if (const auto* handle = std::get_if<std::shared_ptr<ObjectHandle>>(&value)) {
-        return Open(*handle);
+    if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
+        return OpenBuffer(*buffer);
     }
-    return ToJs(std::get<Value>(value));
+    return Open(std::get<std::shared_ptr<ObjectHandle>>(value));
 }
 
 /**
@@ -1323,9 +1574,10 @@ void Runtime::PublishFunction(
 /**
  * @brief Stage a namespace before publishing any of its members.
  * @param fields Borrowed data and callable descriptors.
+ * @param flags Attributes for every data or function property.
  * @return Owned namespace object.
  */
-JsValue Runtime::MakeObject(std::span<const Binding> fields) {
+JsValue Runtime::MakeObject(std::span<const Binding> fields, int flags) {
     auto object = Check(JS_NewObject(context_), "<object>");
     for (const auto& field : fields) {
         const auto* callback = std::get_if<NativeFunction>(&field.item_);
@@ -1338,7 +1590,7 @@ JsValue Runtime::MakeObject(std::span<const Binding> fields) {
                           return runtime.Return(function(NativeArguments(runtime, values, count)));
                       })
                        : Open(std::get<NativeValue>(field.item_));
-        Define(object.Get(), field.name_, std::move(value), JS_PROP_C_W_E);
+        Define(object.Get(), field.name_, std::move(value), flags);
     }
     return object;
 }
@@ -1355,7 +1607,49 @@ void Runtime::PublishBindings(
     const ObjectHandle*      target) {
     QuickJsScope scope(*this);
     auto         receiver = Target(target);
-    Define(receiver.Get(), name, MakeObject(fields), JS_PROP_ENUMERABLE);
+    Define(receiver.Get(), name, MakeObject(fields, JS_PROP_ENUMERABLE), JS_PROP_ENUMERABLE);
+}
+
+/**
+ * @brief Choose method or accessor semantics once while publishing a native member.
+ * @param receiver Private destination object with names validated by the descriptor.
+ * @param method Member name and native operations.
+ * @param flags Attributes for the property.
+ * @param make Creates an owned QuickJS callback bound to the correct receiver.
+ * @throws std::runtime_error If QuickJS cannot install the property.
+ */
+template <class Make>
+void Runtime::DefineMember(
+    JSValueConst        receiver,
+    const NativeMethod& method,
+    int                 flags,
+    Make&&              make) {
+    /**
+     * @brief Non-constructible function used as the method or the getter.
+     */
+    auto function = make(method.invoke_);
+    if (!method.setter_) {
+        Define(receiver, method.name_, std::move(function), flags);
+        return;
+    }
+
+    /**
+     * @brief Accessor key and optional setter, consumed only after both functions exist.
+     */
+    const Atom key(context_, method.name_);
+    if (key.Get() == JS_ATOM_NULL) {
+        Fail(method.name_);
+    }
+    auto setter = *method.setter_ ? make(*method.setter_) : JsValue(context_, JS_UNDEFINED);
+    Check(
+        JS_DefinePropertyGetSet(
+            context_,
+            receiver,
+            key.Get(),
+            function.Release(),
+            setter.Release(),
+            flags | JS_PROP_THROW),
+        method.name_);
 }
 
 /**
@@ -1374,17 +1668,16 @@ void Runtime::PublishObject(
     }
     auto wrapper = Check(JS_NewObject(context_), name);
     for (const auto& method : methods) {
-        Define(
-            wrapper.Get(),
-            method.name_,
-            MakeFunction(
-                method.name_,
-                [object, body = method.invoke_](
-                    Runtime& runtime, JSValueConst, int count, const JSValue* values) {
-                    return runtime.Return(
-                        body(object.get(), NativeArguments(runtime, values, count)));
-                }),
-            JS_PROP_ENUMERABLE);
+        DefineMember(
+            wrapper.Get(), method, JS_PROP_ENUMERABLE, [&](const NativeMethod::Invoker& body) {
+                return MakeFunction(
+                    method.name_,
+                    [object, body](
+                        Runtime& runtime, JSValueConst, int count, const JSValue* values) {
+                        return runtime.Return(
+                            body(object.get(), NativeArguments(runtime, values, count)));
+                    });
+            });
     }
     Define(Target(nullptr).Get(), name, std::move(wrapper), JS_PROP_ENUMERABLE);
 }
@@ -1521,12 +1814,10 @@ void Runtime::PublishClass(
         true);
 
     for (const auto& method : methods) {
-        Define(
-            prototype.Get(),
-            method.name_,
-            MakeFunction(
+        DefineMember(prototype.Get(), method, 0, [&](const NativeMethod::Invoker& body) {
+            return MakeFunction(
                 method.name_,
-                [binding, body = method.invoke_](
+                [binding, body](
                     Runtime& runtime, JSValueConst receiver, int count, const JSValue* values) {
                     auto* instance = static_cast<QuickJsNative*>(
                         JS_GetOpaque(receiver, runtime.state_->instances_));
@@ -1541,8 +1832,8 @@ void Runtime::PublishClass(
                         throw std::runtime_error("native C++ object has expired");
                     }
                     return runtime.Return(body(native, NativeArguments(runtime, values, count)));
-                }),
-            0);
+                });
+        });
     }
     Check(JS_SetConstructor(context_, function.Get(), prototype.Get()), name);
 
@@ -1563,38 +1854,13 @@ void Runtime::PublishClass(
 }
 
 /**
- * @brief Convert native data recursively within the transfer depth limit.
- * @param value Borrowed data tree.
- * @param depth Zero-based nesting level.
+ * @brief Materialize variable-sized values separately from the scalar conversion path.
+ * @param value Transfer payload requiring an allocation or a traversal.
+ * @param depth Current validated nesting depth.
  * @return Owned JavaScript value.
  */
-JsValue Runtime::ToJs(const Value& value, std::size_t depth) {
-    /**
-     * @brief Largest magnitude to transfer as a Number without losing integer precision.
-     */
-    constexpr std::uint64_t kSafeInteger = (std::uint64_t{1} << 53) - 1;
-    if (depth >= kMaxTransferDepth) {
-        throw std::runtime_error("native data exceeds the JavaScript transfer depth");
-    }
+JsValue Runtime::ToJsPayload(const Value& value, std::size_t depth) {
     switch (value.GetType()) {
-    case Val::Type::NULL_VALUE: return JsValue(context_, JS_NULL);
-    case Val::Type::BOOL:       return JsValue(context_, JS_NewBool(context_, *value.As<bool>()));
-    case Val::Type::INT64:      {
-        const auto number = *value.As<std::int64_t>();
-        if (number >= -static_cast<std::int64_t>(kSafeInteger) &&
-            number <= static_cast<std::int64_t>(kSafeInteger)) {
-            return Check(JS_NewInt64(context_, number), "<number>");
-        }
-        return Check(JS_NewBigInt64(context_, number), "<bigint>");
-    }
-    case Val::Type::UINT64: {
-        const auto number = *value.As<std::uint64_t>();
-        return Check(
-            number <= kSafeInteger ? JS_NewInt64(context_, static_cast<std::int64_t>(number))
-                                   : JS_NewBigUint64(context_, number),
-            "<number>");
-    }
-    case Val::Type::DOUBLE: return Check(JS_NewFloat64(context_, *value.As<double>()), "<number>");
     case Val::Type::STRING: {
         const auto text = *value.GetString();
         return Check(JS_NewStringLen(context_, text.data(), text.size()), "<string>");
@@ -1646,8 +1912,8 @@ JsValue Runtime::ToJs(const Value& value, std::size_t depth) {
         }
         return object;
     }
+    default: throw std::runtime_error("unsupported native transfer type");
     }
-    throw std::runtime_error("unsupported native transfer type");
 }
 
 /**
@@ -1657,6 +1923,13 @@ JsValue Runtime::ToJs(const Value& value, std::size_t depth) {
  * @return Owned native data tree.
  */
 Value Runtime::FromJs(JSValueConst value, FieldSelection fields) {
+    /*
+     * Small integer results do not need a traversal stack or a node budget.
+     */
+    if (JS_VALUE_GET_TAG(value) == JS_TAG_INT) {
+        return JS_VALUE_GET_INT(value);
+    }
+
     // Store only ancestors, in a bounded array shared by the entire traversal.
     std::array<const void*, kMaxTransferDepth> ancestors;
     auto                                       remaining = kMaxTransferNodes;

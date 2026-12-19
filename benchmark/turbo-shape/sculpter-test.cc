@@ -532,6 +532,45 @@ void Reference() {
     }
 }
 
+/**
+ * @brief Checks event-rate independence and continuous coverage of sparse pointer strokes.
+ */
+void CheckStrokeSpacing() {
+    auto       sparse  = Sheet(48, false);
+    auto       dense   = sparse->MakeSnapshot();
+    const auto initial = State(*sparse);
+    Session    left(sparse), right(dense);
+    Brush      brush(Tool::DRAW, .125);
+    brush.strength_ = .04;
+    std::array<Sample, 17> samples;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        samples[i].center_   = {-.5 + double(i) / 16, 0, 0};
+        samples[i].normal_   = {0, 0, 1};
+        samples[i].pressure_ = .5 + double(i) / 32;
+    }
+    const std::array endpoints{samples.front(), samples.back()};
+    RequireSurface(
+        left.ApplyStroke(brush, endpoints) && right.ApplyStroke(brush, samples),
+        "Arc length stroke failed");
+    RequireSurface(State(*sparse) == State(*dense), "Pointer rate changed brush output");
+    size_t raised = 0;
+    for (auto v : sparse->Vertices()) {
+        const auto p = sparse->GetPosition(v);
+        if (std::abs(p[0]) <= .5 && p[1] == 0) {
+            RequireSurface(p[2] > 0, "Gap between resampled stamps");
+            ++raised;
+        }
+    }
+    RequireSurface(
+        raised >= 23 && left.Undo() && State(*sparse) == initial && !left.Undo(),
+        "Resampled path must have one undo step");
+    samples[4].pressure_ = -1;
+    RequireSurface(
+        !left.ApplyStroke(brush, samples) && !left.ApplyStroke(brush, endpoints, 0) &&
+            State(*sparse) == initial && left.Redo(),
+        "Stroke rejection consumed history");
+}
+
 }
 
 /**
@@ -551,5 +590,6 @@ int main(int argc, char** argv) {
     CheckRejections();
     CheckDensity();
     CheckSpatialHistory();
+    CheckStrokeSpacing();
     std::puts("symmetry, history, invalid inputs, density and UV charts verified");
 }

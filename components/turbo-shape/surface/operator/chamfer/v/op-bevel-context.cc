@@ -46,16 +46,12 @@ bool OPBevelContext::SetOffset(float offset) {
             return false;
         }
     }
-    auto candidate = related_mesh_->MakeSnapshot();
 
     for (const auto& v : vs_) {
         auto p = v.dir_ * offset + v.start_;
-        candidate->SetPosition(v.vertex_, Point{p.x, p.y, p.z});
+        related_mesh_->SetPosition(v.vertex_, Point{p.x, p.y, p.z});
     }
 
-    if (!related_mesh_->TryCommit(*candidate)) {
-        return false;
-    }
     offset_ = offset;
     return true;
 }

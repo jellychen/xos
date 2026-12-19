@@ -6,6 +6,8 @@
 #ifndef TS_TRIS_QUAD_ASYNC_H
 #define TS_TRIS_QUAD_ASYNC_H
 
+#include "quad-options.h"
+#include "quad-report.h"
 #include "base/containers/noncopyable.h"
 #include "base/parallel/parallel.h"
 #include "tris.h"
@@ -44,6 +46,24 @@ public:
     }
 
     /**
+     * @brief Schedules watertight reconstruction with default feature protection.
+     * @param maxFaces Maximum number of quads across all shells.
+     * @return True if the job was accepted.
+     */
+    [[nodiscard]] bool Convert(size_t maxFaces) {
+        return Convert(QuadOptions{.max_faces_ = maxFaces});
+    }
+
+    /**
+     * @brief Schedules watertight reconstruction with a private copy of the options.
+     * @param options Omit to estimate a budget from the input geometry.
+     * @return True if the job was accepted.
+     */
+    [[nodiscard]] bool Convert(const QuadOptions& options = {}) {
+        return Schedule(options, true);
+    }
+
+    /**
      * @brief Joins the previous job and submits a new conversion.
      * @param targetFaces Positive target number of quadrilaterals.
      * @param preserveSharp Whether to constrain creases.
@@ -71,13 +91,28 @@ public:
      */
     [[nodiscard]] std::shared_ptr<Soup> GetSoup();
 
+    /**
+     * @brief Joins the worker and retrieves its final budget and measurements.
+     * @return Copy of the completed report, including a possible rejection.
+     */
+    [[nodiscard]] QuadReport Report();
+
 private:
+
+    /**
+     * @brief Publishes completion after the converter has finished all checks.
+     * @param options Captured conversion settings.
+     * @param closed Whether to require a closed solid.
+     * @return True if a job was submitted.
+     */
+    bool Schedule(const QuadOptions& options, bool closed);
 
     /**
      * @brief Input retained across jobs and the last published output.
      */
     std::shared_ptr<Tris> tris_;
     std::shared_ptr<Soup> soup_;
+    QuadReport            report_;
 
     /**
      * @brief Job lifetime, worker exception and release-acquire completion flag.

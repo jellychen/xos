@@ -49,7 +49,7 @@ public:
      * @param other Instance to copy or compare.
      */
     CowSegmentsContainer(const CowSegmentsContainer& other) noexcept
-        : pages_(other.pages_), size_(other.size_) {
+        : pages_(other.pages_), single_(other.single_), size_(other.size_) {
     }
 
     /**
@@ -58,6 +58,7 @@ public:
      */
     CowSegmentsContainer(CowSegmentsContainer&& other) noexcept
         : pages_(std::move(other.pages_)),
+          single_(std::move(other.single_)),
           read_table_(std::move(other.read_table_)),
           size_(std::exchange(other.size_, 0)) {
     }
@@ -69,6 +70,7 @@ public:
      */
     CowSegmentsContainer& operator=(CowSegmentsContainer other) noexcept {
         pages_.swap(other.pages_);
+        std::swap(single_, other.single_);
         read_table_.swap(other.read_table_);
         std::swap(size_, other.size_);
         return *this;
@@ -80,7 +82,31 @@ public:
      * @return True while both containers still share the same logical range and directory.
      */
     [[nodiscard]] bool SharesStorageWith(const CowSegmentsContainer& other) const noexcept {
-        return size_ == other.size_ && pages_ == other.pages_;
+        return size_ == other.size_ && pages_ == other.pages_ &&
+               single_.value_ == other.single_.value_;
+    }
+
+    /**
+     * @brief Observes the directory without retaining pages or forcing copy-on-write.
+     * @return Weak identity for recognizing replacement by a caller-owned branch.
+     */
+    [[nodiscard]] std::weak_ptr<const void> ObserveStorage() const noexcept {
+        if (pages_) {
+            return pages_;
+        }
+        return single_.value_;
+    }
+
+    /**
+     * @brief Compares a saved directory identity without pinning pages or incrementing counts.
+     * @param observed Weak identity acquired from ObserveStorage.
+     * @return True when both handles refer to the same control block.
+     */
+    [[nodiscard]] bool OwnsStorage(const std::weak_ptr<const void>& observed) const noexcept {
+        if (pages_) {
+            return !pages_.owner_before(observed) && !observed.owner_before(pages_);
+        }
+        return !single_.value_.owner_before(observed) && !observed.owner_before(single_.value_);
     }
 
     /**
@@ -132,6 +158,9 @@ public:
      * @param count Number of entries to process.
      */
     void reserve(std::size_t count) {
+        if (count <= CellSize) {
+            return;
+        }
         const auto requested = BlockCount(PageCount(count));
         if (requested && (!pages_ || requested > pages_->capacity())) {
             WritableDirectory().reserve(requested);
@@ -153,6 +182,7 @@ public:
      */
     void clear() noexcept {
         pages_.reset();
+        single_.Reset();
         read_table_.clear();
         size_ = 0;
     }
@@ -181,6 +211,11 @@ public:
                 Write(target - 1).Resize(count % CellSize);
             }
             if (!target) {
+                clear();
+                return;
+            }
+            if (target == 1 && pages_) {
+                single_ = ReadPage(0);
                 pages_.reset();
             } else if (target != CountOfCells()) {
                 /*
@@ -262,7 +297,7 @@ public:
      * @param index Zero-based element index.
      * @return Reference to the indexed element, valid until its storage changes.
      */
-    [[nodiscard]] T& at(std::size_t index) {
+    [[nodiscard, gnu::always_inline]] T& at(std::size_t index) {
         Check(index);
         return Write(index / CellSize)[index % CellSize];
     }
@@ -331,9 +366,6 @@ public:
      */
     void CloneTo(std::vector<T>& output) const {
         output.reserve(output.size() + size_);
-        if (!pages_) {
-            return;
-        }
         for (std::size_t i = 0; i < CountOfCells(); ++i) {
             const auto& page  = ReadPage(i);
             const auto* first = page->UnsafePtr();
@@ -410,7 +442,14 @@ private:
      */
     Directory& WritableDirectory() {
         if (!pages_) {
-            pages_ = std::make_shared<Directory>();
+            auto directory = std::make_shared<Directory>();
+            if (single_) {
+                auto block  = std::make_shared<Block>();
+                (*block)[0] = single_;
+                directory->push_back(std::move(block));
+                single_.Reset();
+            }
+            pages_ = std::move(directory);
         } else if (pages_.use_count() != 1) {
             pages_ = std::make_shared<Directory>(*pages_);
         }
@@ -433,7 +472,7 @@ private:
      * @return Page handle borrowed until the next structural change.
      */
     [[nodiscard]] const Page& ReadPage(std::size_t index) const noexcept {
-        return (*(*pages_)[index / block_size_])[index % block_size_];
+        return pages_ ? (*(*pages_)[index / block_size_])[index % block_size_] : single_;
     }
 
     /**
@@ -455,6 +494,10 @@ private:
      */
     void AppendPage(Page page) {
         const auto index = CountOfCells();
+        if (!index && !pages_) {
+            single_ = std::move(page);
+            return;
+        }
         if (index % block_size_) {
             WritableBlock(index / block_size_)[index % block_size_] = std::move(page);
             return;
@@ -470,8 +513,33 @@ private:
      * @param page Zero-based storage page.
      * @return Writable page owned by this container.
      */
-    Cell& Write(std::size_t page) {
-        auto& slot = WritableBlock(page / block_size_)[page % block_size_];
+    [[gnu::always_inline]] Cell& Write(std::size_t page) {
+        /*
+         * A sole page handle can still belong to a shared block or root.
+         * Keep all three ownership tests on every write, including repeated
+         * updates to the same point across externally created snapshots.
+         */
+        if (!pages_) {
+            if (single_.Independent()) {
+                return *single_.Get(false);
+            }
+            return DetachPage(page);
+        }
+        auto& block = (*pages_)[page / block_size_];
+        auto& slot  = (*block)[page % block_size_];
+        if (pages_.use_count() == 1 && block.use_count() == 1 && slot.Independent()) [[likely]] {
+            return *slot.Get(false);
+        }
+        return DetachPage(page);
+    }
+
+    /**
+     * @brief Separates shared storage and updates any borrowed read table.
+     * @param page Initialized page index.
+     * @return Page owned exclusively by this container.
+     */
+    [[gnu::noinline]] Cell& DetachPage(std::size_t page) {
+        auto& slot = pages_ ? WritableBlock(page / block_size_)[page % block_size_] : single_;
         if (!slot.Independent()) {
             slot.MakeIndependent();
             if (!read_table_.empty()) {
@@ -483,9 +551,17 @@ private:
     }
 
     /**
-     * @brief Shared directory of separately detachable pages, null before first allocation.
+     * @brief Directory for multiple pages or an explicit reservation beyond one
+     * page.
      */
     std::shared_ptr<Directory> pages_;
+
+    /**
+     * @brief Sole page of a short column. Promotion shares this handle with the
+     * new block.
+     * @details At most one of the directory and direct handle owns any storage.
+     */
+    Page single_;
 
     /**
      * @brief Optional page addresses used by repeated read-only queries.
