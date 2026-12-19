@@ -1,10 +1,10 @@
 /**
- * @file boolean-charts.h
+ * @file charts.h
  * @brief Per-polygon UV sampling for newly clipped corners.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_CHARTS_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_CHARTS_H
+#ifndef TS_SURFACE_BOOLEAN_CHARTS_H
+#define TS_SURFACE_BOOLEAN_CHARTS_H
 
 #include "boolean/face-origin.h"
 #include "surface/mesh.h"

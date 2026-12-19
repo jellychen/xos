@@ -871,6 +871,25 @@ public:
     }
 
     /**
+     * @brief Adds a rest pose sharing the reference coordinate pages until the first write.
+     * @param name New point attribute. The name must be unused.
+     * @param reference Mesh with matching vertex slots before local refinement.
+     * @return Bound column, or an empty handle for a mismatched layout or existing name.
+     */
+    [[nodiscard]] VertexProperty<Point> AddPositionReference(
+        const std::string& name,
+        const Mesh&        reference) {
+        if (VerticesSize() != reference.VerticesSize() || vprops_.Exists(name)) {
+            return {};
+        }
+        auto column   = std::make_unique<PropertyArray<Point>>(name);
+        column->data_ = reference.vpoint_.Array().data_;
+        VertexProperty<Point> result{Property<Point>(column.get())};
+        vprops_.Arrays().push_back(std::move(column));
+        return result;
+    }
+
+    /**
      * @brief Retrieves the vertex property.
      * @param name Property or resource name.
      * @return Vertex property.

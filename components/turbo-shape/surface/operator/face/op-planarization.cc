@@ -93,7 +93,8 @@ bool OP::Planarization(const Face* face, size_t count) {
     center.z /= vertices.size();
 
     Surface::Detail::VertexMotion motion(*mesh_);
-    XOS::TS::Math3D::Plane        plane(dir, center);
+    motion.Reserve(vertices.size());
+    XOS::TS::Math3D::Plane plane(dir, center);
 
     for (auto v : vertices) {
         auto p0 = ToGLM(mesh_->GetPosition(v));

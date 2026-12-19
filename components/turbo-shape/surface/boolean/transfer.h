@@ -1,10 +1,10 @@
 /**
- * @file boolean-transfer.h
+ * @file transfer.h
  * @brief Transfers element properties between the owners of clipped face fragments.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_TRANSFER_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_TRANSFER_H
+#ifndef TS_SURFACE_BOOLEAN_TRANSFER_H
+#define TS_SURFACE_BOOLEAN_TRANSFER_H
 
 #include "boolean/face-origin.h"
 #include "surface/mesh.h"

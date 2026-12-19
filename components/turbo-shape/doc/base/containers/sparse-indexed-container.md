@@ -175,10 +175,10 @@ Stores the supplied sparse indexed container value.
 - **参数**　`index` Zero-based element index.
 - **参数**　`value` Value to store or compare.
 
-**内核调用**　[op-extrude.cc L55](../../../surface/operator/face/op-extrude.cc#L55)
+**按签名构造的调用片段**
 
 ```cpp
-facesNormal.Set(face.Index(), fn);
+self.Set(index, value);
 ```
 
 <a id="h130"></a>

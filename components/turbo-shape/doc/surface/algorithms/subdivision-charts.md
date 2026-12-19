@@ -49,7 +49,7 @@ explicit SubdivisionCharts(const Mesh& mesh);
 Collects existing texture and named UV columns without creating any.
 - **参数**　`mesh` Working version whose column descriptors remain stable until the level ends.
 
-**内核调用**　[boolean-transfer.cc L238](../../../surface/boolean/boolean-transfer.cc#L238)
+**内核调用**　[transfer.cc L238](../../../surface/boolean/transfer.cc#L238)
 
 ```cpp
 auto instance = SubdivisionCharts(output);

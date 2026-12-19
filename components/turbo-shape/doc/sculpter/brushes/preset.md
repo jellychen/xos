@@ -108,7 +108,7 @@ std::span<const Preset> Presets() noexcept;
 Lists the built-in presets in display order.
 - **返回**　Immutable catalog valid for the lifetime of the process.
 
-**测试调用**　[sculpter-perf.cc L85](../../../../../benchmark/turbo-shape/sculpter-perf.cc#L85)
+**测试调用**　[sculpter-perf.cc L86](../../../../../benchmark/turbo-shape/sculpter-perf.cc#L86)
 
 ```cpp
 Presets();
@@ -128,7 +128,7 @@ Resolves a display name, ignoring trailing whitespace.
 - **参数**　`name` Name as displayed in the brush shelf.
 - **返回**　Borrowed static descriptor or null if unknown.
 
-**测试调用**　[sculpter-test.cc L145](../../../../../benchmark/turbo-shape/sculpter-test.cc#L145)
+**测试调用**　[sculpter-test.cc L148](../../../../../benchmark/turbo-shape/sculpter-test.cc#L148)
 
 ```cpp
 FindPreset("unknown");

@@ -4,7 +4,7 @@
 
 [文档首页](README.md) · [编译和运行](maintenance.md)
 
-下面的 40 个示例都可以独立编译。每个函数在成功时返回 `true`。点击模块名查看完整代码、依赖的头文件和结果检查。
+下面的 41 个示例都可以独立编译。每个函数在成功时返回 `true`。点击模块名查看完整代码、依赖的头文件和结果检查。
 
 | 模块 | 任务与验收条件 |
 | --- | --- |
@@ -19,6 +19,7 @@
 | [convert](convert/start.md) | 把六面体转换为 Soup 再导回 Surface，检查面数和闭合性。 |
 | [lathe](lathe/start.md) | 从三个控制点生成带端盖和圆角的软管，输出独立的 Soup。 |
 | [scripter](scripter/start.md) | 开启 `--turbo_shape_scripter=y` 后用宿主解释器运行建模脚本。生成边长为 2 的立方体，在 C++ 端核对体积和闭合状态。 |
+| [sculpter](sculpter/example-mask.md) | 所有坐标都在模型局部空间中。下面的例子从球顶向下拾取，将法线传给笔刷并在遮罩内反向雕刻。清空自动历史后，显式快照仍能恢复带遮罩的状态。 |
 | [sculpter](sculpter/start.md) | 对球顶施加单次笔触，再回到笔触前的版本。 |
 | [soup/io](soup/io/start.md) | 将单个三角面从 OBJ 转成二进制 STL，再从包含零字节的缓冲区读回。截断记录应报错。 |
 | [soup](soup/start.md) | 从内存读取含四个顶点的 OBJ 面，保留多边形及其绕序，再编码到内存。 |

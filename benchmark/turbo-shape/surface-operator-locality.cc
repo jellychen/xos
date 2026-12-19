@@ -63,15 +63,11 @@ void CheckPatches(const std::shared_ptr<Mesh>& input) {
     const auto faces    = input->FacesCount();
     RequireSurface(faces <= 9 && input->IsManifoldTopology(), "Invalid selection fixture");
     for (unsigned bits = 1; bits < (1U << faces); ++bits) {
-        std::vector<Face>     selected;
-        std::vector<unsigned> corners(input->VerticesSize());
+        std::vector<Face> selected;
         const auto marked = [&](Face f) { return f.IsValid() && ((bits >> f.Index()) & 1U); };
         for (auto f : input->Faces()) {
             if (marked(f)) {
                 selected.push_back(f);
-                for (auto v : input->Vertices(f)) {
-                    ++corners[v.Index()];
-                }
             }
         }
 
@@ -115,23 +111,44 @@ void CheckPatches(const std::shared_ptr<Mesh>& input) {
             }
             RequireSurface(mesh->FacesCount() == goal && mesh->IsManifoldTopology(), name);
         };
-        run("Patch extrusion", walls > 0, faces + walls, [&](auto& m, auto& op) {
-            auto ctx = std::make_shared<FaceOps::OPExtrudeContext>(m);
-            return op.Extrude(data, count, ctx) && ctx->SetOffset(.05f);
-        });
         /*
-         * Each three-quad sector on a rim also needs a triangle between
-         * the two inset ends. The fixtures have valence at most four.
+         * The independent Blender region fixtures establish one quad per exposed
+         * edge, including reentrant corners. A complete open sheet also retains
+         * its reversed base. No internal edge may become a wall.
          */
-        size_t triangles = 0;
-        for (auto v : input->Vertices()) {
-            triangles += rim[1][v.Index()] == 1 && corners[v.Index()] == 3;
-        }
+        const auto verify = [&](const Mesh& mesh) {
+            for (auto face : selected) {
+                RequireSurface(mesh.Valence(face) == 4, "Changed cap face degree");
+                for (auto h : input->Halfedges(face)) {
+                    const auto other = input->GetFace(input->OppositeHalfedge(h));
+                    if (marked(other)) {
+                        RequireSurface(
+                            mesh.GetFace(h) == face &&
+                                mesh.GetFace(mesh.OppositeHalfedge(h)) == other,
+                            "Separated a selected internal edge");
+                    } else {
+                        const auto wall = mesh.GetFace(h);
+                        RequireSurface(
+                            wall.Index() >= faces && mesh.Valence(wall) == 4 &&
+                                mesh.GetFace(mesh.OppositeHalfedge(
+                                    mesh.NextHalfedge(mesh.NextHalfedge(h)))) == face,
+                            "Expected exactly one quadrilateral wall from base to cap");
+                    }
+                }
+            }
+            return true;
+        };
+        const auto base = count == faces && walls ? faces : 0;
+        run("Patch extrusion", walls > 0, faces + walls + base, [&](auto& m, auto& op) {
+            auto ctx = std::make_shared<FaceOps::OPExtrudeContext>(m);
+            return op.Extrude(data, count, ctx) && ctx->SetOffset(.05f) && verify(*m);
+        });
         for (bool separate : {false, true}) {
-            const auto added = separate ? 4 * count : walls + triangles;
+            const auto added = separate ? 4 * count : walls;
             run("Patch inset", added > 0, faces + added, [&](auto& m, auto& op) {
                 auto ctx = std::make_shared<FaceOps::OPHauloutContext>(m);
-                return op.Inset(data, count, separate, ctx) && ctx->SetOffset(.05f);
+                return op.Inset(data, count, separate, ctx) && ctx->SetOffset(.05f) &&
+                       (separate || verify(*m));
             });
         }
         run("Patch extraction", simple[1], faces + count, [&](auto& m, auto& op) {

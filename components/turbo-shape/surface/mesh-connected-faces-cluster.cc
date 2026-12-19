@@ -5,7 +5,7 @@
 
 #include "mesh-connected-faces-cluster.h"
 
-#include "base/containers/sparse-mask.h"
+#include "operator/selection-marks.h"
 
 namespace XOS::TS::Surface {
 
@@ -89,80 +89,35 @@ MeshConnectedFacesCluster::Divide(Mesh* mesh, const Face* faces, size_t count) {
         return {};
     }
 
-    XOS::TS::Base::SparseMask faceBitMask(false);
-    size_t                    validFacesCount = 0;
-
+    Detail::SelectionMarks selected, visited;
     for (size_t i = 0; i < count; ++i) {
-        const auto& f = faces[i];
-        if (!mesh->Available(f)) {
-            continue;
+        if (mesh->Available(faces[i])) {
+            (void)selected.Insert(faces[i].Index());
         }
-        faceBitMask.Set(f.Index(), true);
-
-        validFacesCount++;
     }
-
-    if (0 == validFacesCount) {
-        return {};
-    }
-
-    std::vector<MeshConnectedFacesCluster> clusters;
 
     /*
-     * Tracks faces already visited by the component traversal.
+     * Reuse the result vector as the breadth-first queue. A shared vertex
+     * alone never connects two components. Each selected face is queued once.
      */
-    XOS::TS::Base::SparseMask faceBitFlag(false);
-
+    std::vector<MeshConnectedFacesCluster> clusters;
     for (size_t i = 0; i < count; ++i) {
-        const auto& f = faces[i];
-        if (!mesh->Available(f)) {
+        const auto seed = faces[i];
+        if (!selected.Contains(seed.Index()) || !visited.Insert(seed.Index())) {
             continue;
         }
-
-        if (faceBitFlag.Get(f.Index())) {
-            continue;
-        } else {
-            faceBitFlag.Set(f.Index(), true);
-        }
-
-        MeshConnectedFacesCluster cluster;
-
-        std::queue<Face> q;
-        q.push(f);
-        while (!q.empty()) {
-            const auto face = q.front();
-            q.pop();
-            assert(mesh->Available(face));
-
-            cluster.faces_.emplace_back(face);
-
-            for (auto h : mesh->Halfedges(face)) {
-                assert(mesh->Available(h));
-                auto opposite = mesh->OppositeHalfedge(h);
-                assert(mesh->Available(opposite));
-
-                if (mesh->IsBoundary(opposite)) {
-                    cluster.borders_.emplace(h);
-                    continue;
-                }
-
-                auto oppositeFace = mesh->GetFace(opposite);
-                assert(mesh->Available(oppositeFace));
-                if (!faceBitMask.Get(oppositeFace.Index())) {
-                    cluster.borders_.emplace(h);
-                    continue;
-                }
-
-                if (!faceBitFlag.Get(oppositeFace.Index())) {
-                    q.push(oppositeFace);
-                    faceBitFlag.Set(oppositeFace.Index(), true);
-                    continue;
+        auto& cluster = clusters.emplace_back();
+        cluster.faces_.push_back(seed);
+        for (size_t j = 0; j < cluster.faces_.size(); ++j) {
+            const auto face = cluster.faces_[j];
+            for (const auto side : mesh->Halfedges(face)) {
+                const auto neighbor = mesh->GetFace(mesh->OppositeHalfedge(side));
+                if (!selected.Contains(neighbor.Index())) {
+                    cluster.borders_.emplace(side);
+                } else if (visited.Insert(neighbor.Index())) {
+                    cluster.faces_.push_back(neighbor);
                 }
             }
-        }
-
-        if (!cluster.Empty()) {
-            clusters.emplace_back(std::move(cluster));
         }
     }
 

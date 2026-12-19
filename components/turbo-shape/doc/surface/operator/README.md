@@ -28,4 +28,4 @@
 | [operator](operator.md) | 类型、依赖与常量 | 0 |
 | [selection-marks](selection-marks.md) | `SelectionMarks` | 2 |
 | [selection-normal](selection-normal.md) | `SelectionNormal` | 1 |
-| [vertex-motion](vertex-motion.md) | `VertexMotion` | 5 |
+| [vertex-motion](vertex-motion.md) | `VertexMotion` | 7 |

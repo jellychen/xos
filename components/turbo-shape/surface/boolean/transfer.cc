@@ -1,11 +1,11 @@
 /**
- * @file boolean-transfer.cc
+ * @file transfer.cc
  * @brief Matches retained vertices, subedges and face corners to their authored attributes.
  */
 
-#include "boolean-transfer.h"
+#include "transfer.h"
 
-#include "boolean-charts.h"
+#include "charts.h"
 #include "surface/algorithms/normals.h"
 #include "surface/algorithms/subdivision-charts.h"
 

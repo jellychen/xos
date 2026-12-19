@@ -76,11 +76,6 @@ private:
      * @brief Shared ownership of the related mesh.
      */
     std::shared_ptr<Mesh> related_mesh_;
-
-    /**
-     * @brief Reuses the selected vertex buffers across drag samples.
-     */
-    std::shared_ptr<Surface::Detail::VertexMotion> motion_;
 };
 
 }

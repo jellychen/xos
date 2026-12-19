@@ -66,7 +66,7 @@ bool Empty() const;
 Checks whether the operation haulout context contains no elements.
 - **返回**　True when the active range is empty.
 
-**测试调用**　[face-offset-test.cc L55](../../../../../../benchmark/turbo-shape/face-offset-test.cc#L55)
+**测试调用**　[face-offset-test.cc L59](../../../../../../benchmark/turbo-shape/face-offset-test.cc#L59)
 
 ```cpp
 session->Empty();
@@ -85,7 +85,7 @@ float Offset() const;
 Returns the current displacement.
 - **返回**　Last successfully committed offset, or zero before the first commit.
 
-**测试调用**　[face-offset-test.cc L83](../../../../../../benchmark/turbo-shape/face-offset-test.cc#L83)
+**测试调用**　[face-offset-test.cc L87](../../../../../../benchmark/turbo-shape/face-offset-test.cc#L87)
 
 ```cpp
 session->Offset();

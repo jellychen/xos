@@ -28,31 +28,38 @@ Owns the scratch buffers for one query and reuses capacity across samples.
 | `Hit` | `double freedom_ = 1.0` | Unprotected fraction of this vertex. |
 | `Hit` | `glm::dvec3 delta_{0.0}` | Displacement accumulated independently before any mesh write. |
 | `Footprint` | `Brush brush_` | Local settings and hit for the current dab. |
+| `Footprint` | `MaskMode mask_mode_ = MaskMode::PROTECT` | Mask behavior frozen at stroke start. |
 | `Footprint` | `Sample sample_` |  |
 | `Footprint` | `std::array<glm::dvec3, 8> signs_, centers_` | Mirror signs and centers in model space, including the unreflected sample. |
 | `Footprint` | `size_t count_ = 0` | Number of populated entries in the mirror tables. |
 | `Footprint` | `glm::dvec3 normal_{0.0}` | Unit area normal and plane offset relative to the brush center. |
 | `Footprint` | `double plane_ = 0.0` |  |
 | `Footprint` | `std::vector<Hit> hits_` | Accepted hit list, independent of the order of worker execution. |
+| `Footprint` | `std::vector<VertexTree::Candidate> candidates_` | Query scratch retained by the session, never by a history version. |
+| `Footprint` | `std::vector<size_t> visited_` |  |
+| `Footprint` | `std::vector<Surface::Face> faces_` | Unique affected faces and one reusable membership bit per slot. Only bits for the previous patch need clearing. |
+| `Footprint` | `std::vector<std::uint64_t> face_bits_` |  |
+| `Footprint` | `double longest_squared_ = 0.0` | Longest squared side of the newly formed local patch. |
 
 ## 函数索引
 
-- [`Prepare`](#h67) · [`Weight`](#h75) · [`Reflect`](#h83) · [`IsCloth`](#h118) · [`IsAttribute`](#h125) · [`Unit`](#cc22)
-- [`Measure`](#cc32)
+- [`Prepare`](#h70) · [`Weight`](#h83) · [`Reflect`](#h91) · [`Freedom`](#h107) · [`IsCloth`](#h155) · [`IsAttribute`](#h162)
+- [`Unit`](#cc24) · [`Measure`](#cc34)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h67"></a>
+<a id="h70"></a>
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Prepare`
 
-实现细节 · [footprint.cc L131](../../sculpter/footprint.cc#L131) · [footprint.h L67](../../sculpter/footprint.h#L67)
+实现细节 · [footprint.cc L150](../../sculpter/footprint.cc#L150) · [footprint.h L70](../../sculpter/footprint.h#L70)
 
 ```cpp
 [[nodiscard]] bool Prepare(const Surface::Mesh& mesh,
-    VertexTree& tree,
+    const VertexTree& tree,
     const Brush& brush,
-    const Sample& sample);
+    const Sample& sample,
+    bool refinement = false);
 ```
 
 Computes the union of reflected brush hits and fits one shared area plane.
@@ -60,19 +67,20 @@ Computes the union of reflected brush hits and fits one shared area plane.
 - **参数**　`tree` Point partition matching the mesh.
 - **参数**　`brush` Stroke parameters.
 - **参数**　`sample` Pressure and hit in object coordinates.
+- **参数**　`refinement` Gather edge candidates before measuring a refined surface.
 - **返回**　True for an effective footprint or a density query between coarse vertices.
 
-**内核调用**　[sculpter.cc L233](../../sculpter/sculpter.cc#L233)
+**内核调用**　[sculpter.cc L264](../../sculpter/sculpter.cc#L264)
 
 ```cpp
-decltype(auto) result = footprint_.Prepare(*source, *tree_, *brush_, hit);
+decltype(auto) result = footprint_.Prepare(*source, *index, *brush_, hit);
 ```
 
-<a id="h75"></a>
+<a id="h83"></a>
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Weight`
 
-实现细节 · [footprint.cc L64](../../sculpter/footprint.cc#L64) · [footprint.h L75](../../sculpter/footprint.h#L75)
+实现细节 · [footprint.cc L82](../../sculpter/footprint.cc#L82) · [footprint.h L83](../../sculpter/footprint.h#L83)
 
 ```cpp
 [[nodiscard]] double Weight(const glm::dvec3& point, size_t copy) const noexcept;
@@ -89,11 +97,11 @@ Evaluates all mirror weights for a vertex, midpoint or face center.
 decltype(auto) result = footprint.Weight(center, j);
 ```
 
-<a id="h83"></a>
+<a id="h91"></a>
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Reflect`
 
-实现细节 · [footprint.cc L115](../../sculpter/footprint.cc#L115) · [footprint.h L83](../../sculpter/footprint.h#L83)
+实现细节 · [footprint.cc L133](../../sculpter/footprint.cc#L133) · [footprint.h L91](../../sculpter/footprint.h#L91)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Reflect(const Hit& hit, const glm::dvec3& direction) const noexcept;
@@ -110,11 +118,31 @@ Reflects an individual direction with the same weighting used for positions.
 decltype(auto) result = footprint.Reflect(hit, footprint.sample_.drag_);
 ```
 
-<a id="h118"></a>
+<a id="h107"></a>
+
+### `XOS::TS::Sculpter::Detail::Footprint::Freedom`
+
+实现细节 · [footprint.cc L65](../../sculpter/footprint.cc#L65) · [footprint.h L107](../../sculpter/footprint.h#L107)
+
+```cpp
+[[nodiscard]] double Freedom(double weight) const noexcept;
+```
+
+Computes the unprotected fraction under the current selection rule.
+- **参数**　`weight` Vertex mask value, zero if the column is absent.
+- **返回**　A multiplier in the inclusive unit interval.
+
+**内核调用**　[density.cc L71](../../sculpter/brushes/density.cc#L71)
+
+```cpp
+decltype(auto) result = footprint.Freedom(mask ? mask[a] : 0.0);
+```
+
+<a id="h155"></a>
 
 ### `XOS::TS::Sculpter::Detail::IsCloth`
 
-实现细节 · [cloth.cc L21](../../sculpter/brushes/cloth.cc#L21) · [footprint.h L118](../../sculpter/footprint.h#L118)
+实现细节 · [cloth.cc L21](../../sculpter/brushes/cloth.cc#L21) · [footprint.h L155](../../sculpter/footprint.h#L155)
 
 ```cpp
 bool IsCloth(Tool tool) noexcept;
@@ -124,17 +152,17 @@ Tests whether a preset needs a cloth constraint solve after its initial forces.
 - **参数**　`tool` Active brush.
 - **返回**　True for cloth simulation and fabric handle variants.
 
-**内核调用**　[deform.cc L262](../../sculpter/brushes/deform.cc#L262)
+**内核调用**　[deform.cc L302](../../sculpter/brushes/deform.cc#L302)
 
 ```cpp
 IsCloth(tool);
 ```
 
-<a id="h125"></a>
+<a id="h162"></a>
 
 ### `XOS::TS::Sculpter::Detail::IsAttribute`
 
-实现细节 · [paint.cc L170](../../sculpter/brushes/paint.cc#L170) · [footprint.h L125](../../sculpter/footprint.h#L125)
+实现细节 · [paint.cc L170](../../sculpter/brushes/paint.cc#L170) · [footprint.h L162](../../sculpter/footprint.h#L162)
 
 ```cpp
 bool IsAttribute(Tool tool) noexcept;
@@ -144,17 +172,17 @@ Tests whether the tool edits a property rather than coordinates.
 - **参数**　`tool` Active brush.
 - **返回**　True for color, mask and face-group brushes.
 
-**内核调用**　[sculpter.cc L251](../../sculpter/sculpter.cc#L251)
+**内核调用**　[sculpter.cc L270](../../sculpter/sculpter.cc#L270)
 
 ```cpp
 Detail::IsAttribute(tool);
 ```
 
-<a id="cc22"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Sculpter::Detail::Unit`
 
-文件内部 · [footprint.cc L22](../../sculpter/footprint.cc#L22)
+文件内部 · [footprint.cc L24](../../sculpter/footprint.cc#L24)
 
 ```cpp
 glm::dvec3 Unit(const glm::dvec3& value) noexcept;
@@ -164,17 +192,17 @@ Normalizes a direction without creating NaNs at cancelling fans.
 - **参数**　`value` Accumulated vector.
 - **返回**　Unit direction or zero if there is no usable direction.
 
-**内核调用**　[footprint.cc L75](../../sculpter/footprint.cc#L75)
+**内核调用**　[footprint.cc L93](../../sculpter/footprint.cc#L93)
 
 ```cpp
 Unit(tangent);
 ```
 
-<a id="cc32"></a>
+<a id="cc34"></a>
 
 ### `XOS::TS::Sculpter::Detail::Measure`
 
-文件内部 · [footprint.cc L32](../../sculpter/footprint.cc#L32)
+文件内部 · [footprint.cc L34](../../sculpter/footprint.cc#L34)
 
 ```cpp
 void Measure(const Surface::Mesh& mesh, Hit& hit);
@@ -184,7 +212,7 @@ Measures the corner normals and boundary-aware one-ring displacement in one pass
 - **参数**　`mesh` Fixed source version for this dab.
 - **参数**　`hit` Vertex and position to measure.
 
-**内核调用**　[footprint.cc L201](../../sculpter/footprint.cc#L201)
+**内核调用**　[footprint.cc L234](../../sculpter/footprint.cc#L234)
 
 ```cpp
 Measure(mesh, hit);

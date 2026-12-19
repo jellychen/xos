@@ -479,7 +479,7 @@ Appends a disconnected copy of the selected patch.
 - **参数**　`context` Required session bound to this mesh.
 - **返回**　True after appending the patch. Use the context for absolute translations.
 
-**测试调用**　[surface-operator-locality.cc L139](../../../../../../benchmark/turbo-shape/surface-operator-locality.cc#L139)
+**测试调用**　[surface-operator-locality.cc L156](../../../../../../benchmark/turbo-shape/surface-operator-locality.cc#L156)
 
 ```cpp
 op.Extract(data, count, ctx);
@@ -511,7 +511,7 @@ op.Merge(selected, 2, context);
 
 ### `XOS::TS::Surface::FaceOps::OP::Haulout`
 
-头文件接口 · [op-stage.cc L167](../../../../surface/operator/face/op-stage.cc#L167) · [op.h L211](../../../../surface/operator/face/op.h#L211)
+头文件接口 · [op-stage.cc L170](../../../../surface/operator/face/op-stage.cc#L170) · [op.h L211](../../../../surface/operator/face/op.h#L211)
 
 ```cpp
 bool Haulout(const Face* faces,
@@ -537,7 +537,7 @@ op.Haulout(&f, 1, false, context);
 
 ### `XOS::TS::Surface::FaceOps::OP::Haulout`
 
-头文件接口 · [op-stage.cc L153](../../../../surface/operator/face/op-stage.cc#L153) · [op.h L223](../../../../surface/operator/face/op.h#L223)
+头文件接口 · [op-stage.cc L156](../../../../surface/operator/face/op-stage.cc#L156) · [op.h L223](../../../../surface/operator/face/op.h#L223)
 
 ```cpp
 bool Haulout(const MeshConnectedFacesCluster& cluster, std::shared_ptr<OPHauloutContext> context);
@@ -581,7 +581,7 @@ op.Inset(&f, 1, false, context);
 
 ### `XOS::TS::Surface::FaceOps::OP::ExtrudeSeparately`
 
-头文件接口 · [op-stage.cc L117](../../../../surface/operator/face/op-stage.cc#L117) · [op.h L249](../../../../surface/operator/face/op.h#L249)
+头文件接口 · [op-stage.cc L120](../../../../surface/operator/face/op-stage.cc#L120) · [op.h L249](../../../../surface/operator/face/op.h#L249)
 
 ```cpp
 bool ExtrudeSeparately(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context);
@@ -603,7 +603,7 @@ op.ExtrudeSeparately(selected, 2, context);
 
 ### `XOS::TS::Surface::FaceOps::OP::Extrude`
 
-头文件接口 · [op-stage.cc L131](../../../../surface/operator/face/op-stage.cc#L131) · [op.h L258](../../../../surface/operator/face/op.h#L258)
+头文件接口 · [op-stage.cc L134](../../../../surface/operator/face/op-stage.cc#L134) · [op.h L258](../../../../surface/operator/face/op.h#L258)
 
 ```cpp
 bool Extrude(const Face* faces, size_t count, std::shared_ptr<OPExtrudeContext> context);
@@ -625,7 +625,7 @@ op.Extrude(&f, 1, context);
 
 ### `XOS::TS::Surface::FaceOps::OP::Extrude`
 
-头文件接口 · [op-stage.cc L141](../../../../surface/operator/face/op-stage.cc#L141) · [op.h L266](../../../../surface/operator/face/op.h#L266)
+头文件接口 · [op-stage.cc L144](../../../../surface/operator/face/op-stage.cc#L144) · [op.h L266](../../../../surface/operator/face/op.h#L266)
 
 ```cpp
 bool Extrude(const MeshConnectedFacesCluster& cluster, std::shared_ptr<OPExtrudeContext> context);
@@ -667,7 +667,7 @@ SplitCenters(&face, context.get());
 
 ### `XOS::TS::Surface::FaceOps::OP::StageOffset`
 
-私有 · [op-stage.cc L27](../../../../surface/operator/face/op-stage.cc#L27) · [op.h L290](../../../../surface/operator/face/op.h#L290)
+私有 · [op-stage.cc L25](../../../../surface/operator/face/op-stage.cc#L25) · [op.h L290](../../../../surface/operator/face/op.h#L290)
 
 ```cpp
 template <class Context> bool StageOffset(const Face* faces,
@@ -685,7 +685,7 @@ Connects the selected regions to their side walls before the first displacement.
 - **参数**　`region` Optional precomputed cluster with selected oriented border edges.
 - **返回**　True if the side walls and their displacement records were created.
 
-**内核调用**　[op-stage.cc L121](../../../../surface/operator/face/op-stage.cc#L121)
+**内核调用**　[op-stage.cc L124](../../../../surface/operator/face/op-stage.cc#L124)
 
 ```cpp
 StageOffset(faces, count, true, context);
@@ -706,7 +706,7 @@ Builds extrusion side walls at their original positions.
 - **参数**　`context` Destination for absolute displacement records.
 - **返回**　False for a region without a usable rim.
 
-**内核调用**　[op-stage.cc L84](../../../../surface/operator/face/op-stage.cc#L84)
+**内核调用**　[op-stage.cc L73](../../../../surface/operator/face/op-stage.cc#L73)
 
 ```cpp
 BuildOffset(single, records);
@@ -716,7 +716,7 @@ BuildOffset(single, records);
 
 ### `XOS::TS::Surface::FaceOps::OP::BuildOffset`
 
-私有 · [op-haulout.cc L76](../../../../surface/operator/face/op-haulout.cc#L76) · [op.h L311](../../../../surface/operator/face/op.h#L311)
+私有 · [op-haulout.cc L19](../../../../surface/operator/face/op-haulout.cc#L19) · [op.h L311](../../../../surface/operator/face/op.h#L311)
 
 ```cpp
 bool BuildOffset(const MeshConnectedFacesCluster& cluster, OPHauloutContext& context);
@@ -727,7 +727,7 @@ Builds inset side walls at their original positions.
 - **参数**　`context` Destination for absolute displacement records.
 - **返回**　False for a region without a usable rim.
 
-**内核调用**　[op-stage.cc L84](../../../../surface/operator/face/op-stage.cc#L84)
+**内核调用**　[op-stage.cc L73](../../../../surface/operator/face/op-stage.cc#L73)
 
 ```cpp
 BuildOffset(single, records);

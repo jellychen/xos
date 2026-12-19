@@ -28,7 +28,6 @@ bool OP::Chamfer(std::shared_ptr<OPChamferContext> context, float percentOffset)
         return false;
     }
     if (context) {
-        context->motion_.reset();
         context->vs_             = std::move(entries);
         context->percent_offset_ = percentOffset;
     }
@@ -56,7 +55,6 @@ bool OP::Chamfer(
         return false;
     }
     if (context) {
-        context->motion_.reset();
         context->vs_             = std::move(entries);
         context->percent_offset_ = percentOffset;
     }

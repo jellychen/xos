@@ -8,7 +8,6 @@
 
 #include "surface/mesh.h"
 #include "surface/property-pages.h"
-#include "surface/operator/vertex-motion.h"
 
 #include <algorithm>
 #include <atomic>
@@ -50,65 +49,6 @@ bool Mesh::MapPositions(const Transform& transform) {
         });
         return finite.load(std::memory_order_relaxed);
     });
-}
-
-}
-
-namespace XOS::TS::Surface::DeformationOps::Detail {
-
-/**
- * @brief Replays absolute positions without retaining any caller-owned snapshot.
- * @param mesh Active mesh associated with this context.
- * @param changes Immutable start and target coordinates in their original slot order.
- * @param value Requested offset or normalized fraction.
- * @param current Last accepted parameter, unchanged on rejection.
- * @param cache Reusable buffers for a selected subset of vertices.
- * @param evaluate Computes a point from a captured entry and the requested parameter.
- */
-template <class Entry, class Evaluate>
-void UpdateDrag(
-    Mesh&                                           mesh,
-    const std::vector<Entry>&                       changes,
-    float                                           value,
-    float&                                          current,
-    const Evaluate&                                 evaluate,
-    std::shared_ptr<Surface::Detail::VertexMotion>* cache) {
-    if (!std::isfinite(value) || changes.empty() || Base::Equal(current, value)) {
-        return;
-    }
-    /*
-     * The common single-vertex drag has no batch to prepare. The caller
-     * controls snapshot lifetime and the position setter handles sharing.
-     */
-    if (changes.size() == 1) {
-        const auto& entry = changes.front();
-        if (Surface::Detail::VertexMotion::MoveOne(
-                mesh, entry.vertex_, evaluate(entry, current), evaluate(entry, value))) {
-            current = value;
-        }
-        return;
-    }
-    auto& plan = *cache;
-    if (!plan) {
-        plan = std::make_shared<Surface::Detail::VertexMotion>(mesh);
-    } else {
-        plan->Reset();
-    }
-    auto& motion = *plan;
-    for (const auto& entry : changes) {
-        if (!entry.vertex_.IsValid()) {
-            continue;
-        }
-        if (!mesh.Available(entry.vertex_) ||
-            ToGLM(mesh.GetPosition(entry.vertex_)) != evaluate(entry, current)) {
-            return;
-        }
-        const auto p = evaluate(entry, value);
-        motion.Set(entry.vertex_, Point(p.x, p.y, p.z));
-    }
-    if (motion.Apply()) {
-        current = value;
-    }
 }
 
 }

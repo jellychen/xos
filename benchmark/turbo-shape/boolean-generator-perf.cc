@@ -8,7 +8,7 @@
 #include "surface-topology.h"
 
 #include <surface/doctor/doctor.h>
-#include <surface/boolean/boolean-generator.h>
+#include <surface/boolean/generator.h>
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,7 @@
 # Surface 算子与 Layer3D 的性能差距
 
+[区域内插与挤出复测](../../interactive-report/README.md)包含 Blender 有向面环对照、继承属性后的首次操作与连续拖动。下表保留此前批次的数据。
+
 [全部 223 行 P50 与 P95](all.md) · [可筛选表](all.html) · [全部耗时增加项](regressions.md) · [环长与访问方向](ring.md) · [分配、拖动与镜像](cost.md) · [操作前后快照](history.md) · [保存与回滚分项](history-cost.md) · [逐步验收](history-stress.md) · [镜像效果验收](mirror-effects.md) · [环切与滑边的连续拖动](context.md) · [首次操作和连续拖动](offsets.md) · [中文 CSV](all.csv) · [小模型 204 项](comparison.md) · [大网格 19 项](large.md) · [独立复测](repeat.md) · [较慢项](slower.md) · [按签名查 P50 与 P95](comparison.csv)
 
 横向对照使用相同驱动和输入。旧版从 `/Users/gd/Desktop/Layer3D/web/code/kernel/turbo-shape/core/solid/surface/operator` 独立编译，当前版来自 `components/turbo-shape/surface/operator`。当前版的构建和运行都不需要旧仓库。135 个公开重载来自 10 组算子头文件，另有 69 个交互上下文、辅助工具和专项诊断入口。大网格 19 行是同一批入口的另一种负载。

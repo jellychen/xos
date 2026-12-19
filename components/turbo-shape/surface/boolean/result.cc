@@ -1,11 +1,11 @@
 /**
- * @file boolean-result.cc
+ * @file result.cc
  * @brief Converts checked Boolean boundaries to editable polygon cages with face provenance.
  */
 
-#include "boolean-result.h"
+#include "result.h"
 
-#include "boolean-transfer.h"
+#include "transfer.h"
 #include "boolean/combine.h"
 #include "surface/scoped-recycler.h"
 

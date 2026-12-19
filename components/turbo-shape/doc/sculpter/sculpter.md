@@ -10,6 +10,7 @@
 
 **直接包含此头文件的可运行示例**
 
+- [所有坐标都在模型局部空间中](example-mask.md)
 - [对球顶施加单次笔触，再回到笔触前的版本](start.md)
 
 ## `XOS::TS::Sculpter::Session`
@@ -26,6 +27,7 @@ Apply executes one complete stroke. For a drag, call BeginStroke, Dab for each s
 | `Session` | `Version origin_, current_, preview_` | 私有　Initial reference, published state and private stroke preview. |
 | `Session` | `std::deque<Snapshot> undo_, redo_` | 私有　Undo and redo branches together retain at most the configured number of versions. |
 | `Session` | `size_t limit_` | 私有　 |
+| `Session` | `MaskMode mask_mode_ = MaskMode::PROTECT` | 私有　Current selection rule. Mask values are stored on the mesh. |
 | `Session` | `std::optional<Brush> brush_` | 私有　Present only during a stroke. Anchored tools retain the initial hit. |
 | `Session` | `std::optional<Sample> anchor_` | 私有　 |
 | `Session` | `std::shared_ptr<Detail::VertexTree> tree_, published_tree_` | 私有　Reusable spatial index and per-dab scratch storage. |
@@ -33,18 +35,19 @@ Apply executes one complete stroke. For a drag, call BeginStroke, Dab for each s
 
 ## 函数索引
 
-- [`Session` 1](#h36) · [`Session` 2](#h41) · [`operator=`](#h47) · [`VoxelRemesh`](#h57) · [`Apply`](#h66) · [`ApplyStroke`](#h78)
-- [`BeginStroke`](#h85) · [`Dab`](#h92) · [`Preview`](#h98) · [`EndStroke`](#h104) · [`CancelStroke`](#h109) · [`TakeSnapshot`](#h115)
-- [`Rollback`](#h122) · [`Undo`](#h128) · [`Redo`](#h134) · [`IsCurrent`](#h142) · [`Published`](#h148) · [`Publish`](#h156)
-- [`Step`](#h164) · [`IsAnchored`](#cc25) · [`ValidSample`](#cc50)
+- [`Session` 1](#h37) · [`Session` 2](#h42) · [`operator=`](#h48) · [`VoxelRemesh`](#h58) · [`Apply`](#h67) · [`Raycast`](#h75)
+- [`SetMaskMode`](#h84) · [`GetMaskMode`](#h90) · [`ClearMask`](#h98) · [`ApplyStroke`](#h110) · [`BeginStroke`](#h117) · [`Dab`](#h124)
+- [`Preview`](#h130) · [`EndStroke`](#h136) · [`CancelStroke`](#h141) · [`TakeSnapshot`](#h147) · [`Rollback`](#h154) · [`Undo`](#h160)
+- [`Redo`](#h166) · [`SetHistoryLimit`](#h173) · [`HistoryLimit`](#h179) · [`UndoCount`](#h187) · [`RedoCount`](#h195) · [`IsCurrent`](#h205)
+- [`Published`](#h211) · [`Publish`](#h220) · [`Step`](#h231) · [`IsAnchored`](#cc23) · [`ValidSample`](#cc48)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h36"></a>
+<a id="h37"></a>
 
 ### `XOS::TS::Sculpter::Session::Session`
 
-头文件接口 · [sculpter.cc L64](../../sculpter/sculpter.cc#L64) · [sculpter.h L36](../../sculpter/sculpter.h#L36)
+头文件接口 · [sculpter.cc L62](../../sculpter/sculpter.cc#L62) · [sculpter.h L37](../../sculpter/sculpter.h#L37)
 
 ```cpp
 explicit Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit = 64);
@@ -61,11 +64,11 @@ Validates the initial mesh, prepares its index and retains a displacement refere
 Session instance(mesh, historyLimit);
 ```
 
-<a id="h41"></a>
+<a id="h42"></a>
 
 ### `XOS::TS::Sculpter::Session::Session`
 
-头文件接口 · [sculpter.h L41](../../sculpter/sculpter.h#L41)
+头文件接口 · [sculpter.h L42](../../sculpter/sculpter.h#L42)
 
 ```cpp
 Session(const Session&) = delete;
@@ -79,11 +82,11 @@ Prevents two histories from sharing one active editor.
 static_assert(!std::is_copy_constructible_v<Session>);
 ```
 
-<a id="h47"></a>
+<a id="h48"></a>
 
 ### `XOS::TS::Sculpter::Session::operator=`
 
-头文件接口 · [sculpter.h L47](../../sculpter/sculpter.h#L47)
+头文件接口 · [sculpter.h L48](../../sculpter/sculpter.h#L48)
 
 ```cpp
 Session& operator=(const Session&) = delete;
@@ -98,11 +101,11 @@ Keeps the live mesh binding stable.
 static_assert(!std::is_copy_assignable_v<Session>);
 ```
 
-<a id="h57"></a>
+<a id="h58"></a>
 
 ### `XOS::TS::Sculpter::Session::VoxelRemesh`
 
-头文件接口 · [sculpter.h L57](../../sculpter/sculpter.h#L57) · [voxel-remesh.cc L182](../../sculpter/voxel-remesh.cc#L182)
+头文件接口 · [sculpter.h L58](../../sculpter/sculpter.h#L58) · [voxel-remesh.cc L182](../../sculpter/voxel-remesh.cc#L182)
 
 ```cpp
 [[nodiscard]] bool VoxelRemesh(float voxelSize);
@@ -119,11 +122,11 @@ Reprojects masks, paint colors and face sets. UV charts and arbitrary topology-s
 decltype(auto) result = session.VoxelRemesh(.1f);
 ```
 
-<a id="h66"></a>
+<a id="h67"></a>
 
 ### `XOS::TS::Sculpter::Session::Apply`
 
-头文件接口 · [sculpter.cc L93](../../sculpter/sculpter.cc#L93) · [sculpter.h L66](../../sculpter/sculpter.h#L66)
+头文件接口 · [sculpter.cc L92](../../sculpter/sculpter.cc#L92) · [sculpter.h L67](../../sculpter/sculpter.h#L67)
 
 ```cpp
 [[nodiscard]] bool Apply(const Brush& brush, const Sample& sample);
@@ -134,17 +137,96 @@ Executes a single sample and publishes one validated history step.
 - **参数**　`sample` Local hit and pressure.
 - **返回**　False for a miss, invalid edit, active stroke or external mesh change.
 
-**测试调用**　[sculpter-perf.cc L77](../../../../benchmark/turbo-shape/sculpter-perf.cc#L77)
+**测试调用**　[sculpter-perf.cc L78](../../../../benchmark/turbo-shape/sculpter-perf.cc#L78)
 
 ```cpp
 decltype(auto) result = session.Apply(brush, hit);
 ```
 
-<a id="h78"></a>
+<a id="h75"></a>
+
+### `XOS::TS::Sculpter::Session::Raycast`
+
+头文件接口 · [raycast.cc L22](../../sculpter/raycast.cc#L22) · [sculpter.h L75](../../sculpter/sculpter.h#L75)
+
+```cpp
+[[nodiscard]] std::optional<RayHit> Raycast(const glm::dvec3& origin, const glm::dvec3& direction) const;
+```
+
+Picks the nearest visible polygon, including any accepted preview.
+- **参数**　`origin` Model-space ray origin.
+- **参数**　`direction` Nonzero model-space ray direction, not necessarily normalized.
+- **返回**　Hit with the original winding, or no value for an invalid ray, miss or stale mesh.
+
+**测试调用**　[sculpter-test.cc L451](../../../../benchmark/turbo-shape/sculpter-test.cc#L451)
+
+```cpp
+decltype(auto) result = pick.Raycast({0, 0, 1}, {0, 0, 0});
+```
+
+<a id="h84"></a>
+
+### `XOS::TS::Sculpter::Session::SetMaskMode`
+
+头文件接口 · [sculpter.cc L448](../../sculpter/sculpter.cc#L448) · [sculpter.h L84](../../sculpter/sculpter.h#L84)
+
+```cpp
+[[nodiscard]] bool SetMaskMode(MaskMode mode);
+```
+
+Changes mask interpretation as an undoable editing step.
+- **参数**　`mode` Protection, unrestricted editing, inside only or outside only.
+- **返回**　False when unchanged, invalid, busy or stale.
+
+**测试调用**　[sculpter-test.cc L289](../../../../benchmark/turbo-shape/sculpter-test.cc#L289)
+
+```cpp
+decltype(auto) result = session.SetMaskMode(mode);
+```
+
+<a id="h90"></a>
+
+### `XOS::TS::Sculpter::Session::GetMaskMode`
+
+头文件接口 · [sculpter.h L90](../../sculpter/sculpter.h#L90)
+
+```cpp
+[[nodiscard]] MaskMode GetMaskMode() const noexcept;
+```
+
+Reports the current mask selection rule.
+- **返回**　Mode captured by the next snapshot and stroke.
+
+**测试调用**　[sculpter-test.cc L238](../../../../benchmark/turbo-shape/sculpter-test.cc#L238)
+
+```cpp
+decltype(auto) result = session.GetMaskMode();
+```
+
+<a id="h98"></a>
+
+### `XOS::TS::Sculpter::Session::ClearMask`
+
+头文件接口 · [sculpter.cc L457](../../sculpter/sculpter.cc#L457) · [sculpter.h L98](../../sculpter/sculpter.h#L98)
+
+```cpp
+[[nodiscard]] bool ClearMask();
+```
+
+Drops the painted mask column while preserving its selection mode.
+- **返回**　True when the mask was removed as one undoable operation.
+
+**测试调用**　[sculpter-test.cc L294](../../../../benchmark/turbo-shape/sculpter-test.cc#L294)
+
+```cpp
+decltype(auto) result = session.ClearMask();
+```
+
+<a id="h110"></a>
 
 ### `XOS::TS::Sculpter::Session::ApplyStroke`
 
-头文件接口 · [sculpter.cc L116](../../sculpter/sculpter.cc#L116) · [sculpter.h L78](../../sculpter/sculpter.h#L78)
+头文件接口 · [sculpter.cc L115](../../sculpter/sculpter.cc#L115) · [sculpter.h L110](../../sculpter/sculpter.h#L110)
 
 ```cpp
 [[nodiscard]] bool ApplyStroke(const Brush& brush,
@@ -159,17 +241,17 @@ Pressure and normals are interpolated. Anchored handles use the first hit and fi
 - **参数**　`spacing` Maximum stamp spacing in brush radii, in (0, 1].
 - **返回**　False on a miss, invalid input or an unsafe resulting surface.
 
-**测试调用**　[sculpter-test.cc L569](../../../../benchmark/turbo-shape/sculpter-test.cc#L569)
+**测试调用**　[sculpter-perf.cc L213](../../../../benchmark/turbo-shape/sculpter-perf.cc#L213)
 
 ```cpp
-decltype(auto) result = left.ApplyStroke(brush, samples);
+decltype(auto) result = session.ApplyStroke(brush, path);
 ```
 
-<a id="h85"></a>
+<a id="h117"></a>
 
 ### `XOS::TS::Sculpter::Session::BeginStroke`
 
-头文件接口 · [sculpter.cc L188](../../sculpter/sculpter.cc#L188) · [sculpter.h L85](../../sculpter/sculpter.h#L85)
+头文件接口 · [sculpter.cc L188](../../sculpter/sculpter.cc#L188) · [sculpter.h L117](../../sculpter/sculpter.h#L117)
 
 ```cpp
 [[nodiscard]] bool BeginStroke(const Brush& brush);
@@ -179,17 +261,17 @@ Freezes the tool settings and starts a private edit.
 - **参数**　`brush` Settings copied for all samples of the stroke.
 - **返回**　True if the session was idle and the brush is valid.
 
-**测试调用**　[sculpter-test.cc L467](../../../../benchmark/turbo-shape/sculpter-test.cc#L467)
+**测试调用**　[sculpter-test.cc L795](../../../../benchmark/turbo-shape/sculpter-test.cc#L795)
 
 ```cpp
 decltype(auto) result = grab.BeginStroke(handle);
 ```
 
-<a id="h92"></a>
+<a id="h124"></a>
 
 ### `XOS::TS::Sculpter::Session::Dab`
 
-头文件接口 · [sculpter.cc L207](../../sculpter/sculpter.cc#L207) · [sculpter.h L92](../../sculpter/sculpter.h#L92)
+头文件接口 · [sculpter.cc L211](../../sculpter/sculpter.cc#L211) · [sculpter.h L124](../../sculpter/sculpter.h#L124)
 
 ```cpp
 [[nodiscard]] bool Dab(const Sample& sample);
@@ -199,17 +281,17 @@ Advances the preview without modifying the live mesh.
 - **参数**　`sample` Hit in local model units. Anchored tools use total drag.
 - **返回**　False when the last valid preview was retained.
 
-**测试调用**　[sculpter-perf.cc L77](../../../../benchmark/turbo-shape/sculpter-perf.cc#L77)
+**测试调用**　[sculpter-perf.cc L78](../../../../benchmark/turbo-shape/sculpter-perf.cc#L78)
 
 ```cpp
 decltype(auto) result = session.Dab(hit);
 ```
 
-<a id="h98"></a>
+<a id="h130"></a>
 
 ### `XOS::TS::Sculpter::Session::Preview`
 
-头文件接口 · [sculpter.cc L271](../../sculpter/sculpter.cc#L271) · [sculpter.h L98](../../sculpter/sculpter.h#L98)
+头文件接口 · [sculpter.cc L296](../../sculpter/sculpter.cc#L296) · [sculpter.h L130](../../sculpter/sculpter.h#L130)
 
 ```cpp
 [[nodiscard]] std::shared_ptr<Surface::Mesh> Preview() const;
@@ -218,17 +300,17 @@ decltype(auto) result = session.Dab(hit);
 Provides a snapshot suitable for rendering without exposing the internal version.
 - **返回**　Editable COW copy of the current preview or null for a stale session.
 
-**测试调用**　[sculpter-test.cc L243](../../../../benchmark/turbo-shape/sculpter-test.cc#L243)
+**测试调用**　[sculpter-perf.cc L163](../../../../benchmark/turbo-shape/sculpter-perf.cc#L163)
 
 ```cpp
 decltype(auto) result = session.Preview();
 ```
 
-<a id="h104"></a>
+<a id="h136"></a>
 
 ### `XOS::TS::Sculpter::Session::EndStroke`
 
-头文件接口 · [sculpter.cc L279](../../sculpter/sculpter.cc#L279) · [sculpter.h L104](../../sculpter/sculpter.h#L104)
+头文件接口 · [sculpter.cc L304](../../sculpter/sculpter.cc#L304) · [sculpter.h L136](../../sculpter/sculpter.h#L136)
 
 ```cpp
 [[nodiscard]] bool EndStroke();
@@ -237,17 +319,17 @@ decltype(auto) result = session.Preview();
 Commits all accepted samples as a single undoable step.
 - **返回**　False if no changed, valid version is available.
 
-**测试调用**　[sculpter-test.cc L473](../../../../benchmark/turbo-shape/sculpter-test.cc#L473)
+**测试调用**　[sculpter-test.cc L801](../../../../benchmark/turbo-shape/sculpter-test.cc#L801)
 
 ```cpp
 decltype(auto) result = grab.EndStroke();
 ```
 
-<a id="h109"></a>
+<a id="h141"></a>
 
 ### `XOS::TS::Sculpter::Session::CancelStroke`
 
-头文件接口 · [sculpter.cc L303](../../sculpter/sculpter.cc#L303) · [sculpter.h L109](../../sculpter/sculpter.h#L109)
+头文件接口 · [sculpter.cc L325](../../sculpter/sculpter.cc#L325) · [sculpter.h L141](../../sculpter/sculpter.h#L141)
 
 ```cpp
 void CancelStroke() noexcept;
@@ -255,17 +337,17 @@ void CancelStroke() noexcept;
 
 Abandons the preview, leaving history and the live mesh untouched.
 
-**测试调用**　[sculpter-test.cc L263](../../../../benchmark/turbo-shape/sculpter-test.cc#L263)
+**测试调用**　[sculpter-test.cc L422](../../../../benchmark/turbo-shape/sculpter-test.cc#L422)
 
 ```cpp
 session.CancelStroke();
 ```
 
-<a id="h115"></a>
+<a id="h147"></a>
 
 ### `XOS::TS::Sculpter::Session::TakeSnapshot`
 
-头文件接口 · [sculpter.cc L314](../../sculpter/sculpter.cc#L314) · [sculpter.h L115](../../sculpter/sculpter.h#L115)
+头文件接口 · [sculpter.cc L336](../../sculpter/sculpter.cc#L336) · [sculpter.h L147](../../sculpter/sculpter.h#L147)
 
 ```cpp
 [[nodiscard]] Snapshot TakeSnapshot() const noexcept;
@@ -274,17 +356,17 @@ session.CancelStroke();
 Retains the current preview or published version beyond the automatic history limit.
 - **返回**　Opaque snapshot, empty if an external edit invalidated this session.
 
-**测试调用**　[sculpter-perf.cc L127](../../../../benchmark/turbo-shape/sculpter-perf.cc#L127)
+**测试调用**　[sculpter-perf.cc L116](../../../../benchmark/turbo-shape/sculpter-perf.cc#L116)
 
 ```cpp
 decltype(auto) result = session.TakeSnapshot();
 ```
 
-<a id="h122"></a>
+<a id="h154"></a>
 
 ### `XOS::TS::Sculpter::Session::Rollback`
 
-头文件接口 · [sculpter.cc L331](../../sculpter/sculpter.cc#L331) · [sculpter.h L122](../../sculpter/sculpter.h#L122)
+头文件接口 · [sculpter.cc L352](../../sculpter/sculpter.cc#L352) · [sculpter.h L154](../../sculpter/sculpter.h#L154)
 
 ```cpp
 [[nodiscard]] bool Rollback(const Snapshot& snapshot);
@@ -294,17 +376,17 @@ Restores the captured geometry, attributes and topology as an undoable operation
 - **参数**　`snapshot` A capture from this session.
 - **返回**　False for foreign, stale or empty snapshots and during a stroke.
 
-**测试调用**　[sculpter-test.cc L261](../../../../benchmark/turbo-shape/sculpter-test.cc#L261)
+**测试调用**　[sculpter-test.cc L424](../../../../benchmark/turbo-shape/sculpter-test.cc#L424)
 
 ```cpp
 decltype(auto) result = session.Rollback(mid);
 ```
 
-<a id="h128"></a>
+<a id="h160"></a>
 
 ### `XOS::TS::Sculpter::Session::Undo`
 
-头文件接口 · [sculpter.cc L419](../../sculpter/sculpter.cc#L419) · [sculpter.h L128](../../sculpter/sculpter.h#L128)
+头文件接口 · [sculpter.cc L483](../../sculpter/sculpter.cc#L483) · [sculpter.h L160](../../sculpter/sculpter.h#L160)
 
 ```cpp
 [[nodiscard]] bool Undo();
@@ -313,17 +395,17 @@ decltype(auto) result = session.Rollback(mid);
 Restores the version immediately preceding the last stroke.
 - **返回**　True if a retained step was available and the editor was idle.
 
-**测试调用**　[sculpter-test.cc L565](../../../../benchmark/turbo-shape/sculpter-test.cc#L565)
+**测试调用**　[sculpter-test.cc L893](../../../../benchmark/turbo-shape/sculpter-test.cc#L893)
 
 ```cpp
 decltype(auto) result = left.Undo();
 ```
 
-<a id="h134"></a>
+<a id="h166"></a>
 
 ### `XOS::TS::Sculpter::Session::Redo`
 
-头文件接口 · [sculpter.cc L427](../../sculpter/sculpter.cc#L427) · [sculpter.h L134](../../sculpter/sculpter.h#L134)
+头文件接口 · [sculpter.cc L491](../../sculpter/sculpter.cc#L491) · [sculpter.h L166](../../sculpter/sculpter.h#L166)
 
 ```cpp
 [[nodiscard]] bool Redo();
@@ -332,17 +414,94 @@ decltype(auto) result = left.Undo();
 Reapplies the most recently undone version.
 - **返回**　True if the redo branch exists and the editor was idle.
 
-**测试调用**　[sculpter-test.cc L570](../../../../benchmark/turbo-shape/sculpter-test.cc#L570)
+**测试调用**　[sculpter-test.cc L898](../../../../benchmark/turbo-shape/sculpter-test.cc#L898)
 
 ```cpp
 decltype(auto) result = left.Redo();
 ```
 
-<a id="h142"></a>
+<a id="h173"></a>
+
+### `XOS::TS::Sculpter::Session::SetHistoryLimit`
+
+头文件接口 · [sculpter.cc L471](../../sculpter/sculpter.cc#L471) · [sculpter.h L173](../../sculpter/sculpter.h#L173)
+
+```cpp
+void SetHistoryLimit(size_t limit) noexcept;
+```
+
+Trims the combined automatic history to the nearest retained steps.
+Equal distances favor undo. Explicit snapshots and active previews survive.
+- **参数**　`limit` New number of steps. Zero clears and disables automatic history.
+
+**测试调用**　[sculpter-perf.cc L117](../../../../benchmark/turbo-shape/sculpter-perf.cc#L117)
+
+```cpp
+session.SetHistoryLimit(4);
+```
+
+<a id="h179"></a>
+
+### `XOS::TS::Sculpter::Session::HistoryLimit`
+
+头文件接口 · [sculpter.h L179](../../sculpter/sculpter.h#L179)
+
+```cpp
+[[nodiscard]] size_t HistoryLimit() const noexcept;
+```
+
+Reports the configured capacity across both automatic branches.
+- **返回**　Maximum retained steps, excluding the current version.
+
+**测试调用**　[sculpter-test.cc L325](../../../../benchmark/turbo-shape/sculpter-test.cc#L325)
+
+```cpp
+decltype(auto) result = session.HistoryLimit();
+```
+
+<a id="h187"></a>
+
+### `XOS::TS::Sculpter::Session::UndoCount`
+
+头文件接口 · [sculpter.h L187](../../sculpter/sculpter.h#L187)
+
+```cpp
+[[nodiscard]] size_t UndoCount() const noexcept;
+```
+
+Reports retained predecessors.
+- **返回**　Number of automatic undo steps.
+
+**测试调用**　[sculpter-perf.cc L194](../../../../benchmark/turbo-shape/sculpter-perf.cc#L194)
+
+```cpp
+decltype(auto) result = session.UndoCount();
+```
+
+<a id="h195"></a>
+
+### `XOS::TS::Sculpter::Session::RedoCount`
+
+头文件接口 · [sculpter.h L195](../../sculpter/sculpter.h#L195)
+
+```cpp
+[[nodiscard]] size_t RedoCount() const noexcept;
+```
+
+Reports retained successors.
+- **返回**　Number of automatic redo steps.
+
+**测试调用**　[sculpter-test.cc L326](../../../../benchmark/turbo-shape/sculpter-test.cc#L326)
+
+```cpp
+decltype(auto) result = session.RedoCount();
+```
+
+<a id="h205"></a>
 
 ### `XOS::TS::Sculpter::Session::IsCurrent`
 
-私有 · [sculpter.cc L82](../../sculpter/sculpter.cc#L82) · [sculpter.h L142](../../sculpter/sculpter.h#L142)
+私有 · [sculpter.cc L81](../../sculpter/sculpter.cc#L81) · [sculpter.h L205](../../sculpter/sculpter.h#L205)
 
 ```cpp
 [[nodiscard]] bool IsCurrent() const noexcept;
@@ -351,17 +510,17 @@ decltype(auto) result = left.Redo();
 Checks live storage identities before publishing or restoring a version.
 - **返回**　False after any external write to a retained mesh column.
 
-**内核调用**　[sculpter.cc L189](../../sculpter/sculpter.cc#L189)
+**内核调用**　[raycast.cc L24](../../sculpter/raycast.cc#L24)
 
 ```cpp
 decltype(auto) result = IsCurrent();
 ```
 
-<a id="h148"></a>
+<a id="h211"></a>
 
 ### `XOS::TS::Sculpter::Session::Published`
 
-私有 · [sculpter.cc L344](../../sculpter/sculpter.cc#L344) · [sculpter.h L148](../../sculpter/sculpter.h#L148)
+私有 · [sculpter.cc L365](../../sculpter/sculpter.cc#L365) · [sculpter.h L211](../../sculpter/sculpter.h#L211)
 
 ```cpp
 [[nodiscard]] Snapshot Published() const noexcept;
@@ -370,25 +529,28 @@ decltype(auto) result = IsCurrent();
 Captures geometry and its matching spatial index at a history boundary.
 - **返回**　Retained published state, ignoring any in-progress preview.
 
-**内核调用**　[sculpter.cc L364](../../sculpter/sculpter.cc#L364)
+**内核调用**　[sculpter.cc L388](../../sculpter/sculpter.cc#L388)
 
 ```cpp
 decltype(auto) result = Published();
 ```
 
-<a id="h156"></a>
+<a id="h220"></a>
 
 ### `XOS::TS::Sculpter::Session::Publish`
 
-私有 · [sculpter.cc L359](../../sculpter/sculpter.cc#L359) · [sculpter.h L156](../../sculpter/sculpter.h#L156)
+私有 · [sculpter.cc L382](../../sculpter/sculpter.cc#L382) · [sculpter.h L220](../../sculpter/sculpter.h#L220)
 
 ```cpp
-[[nodiscard]] bool Publish(const Version& version, bool positionsOnly);
+[[nodiscard]] bool Publish(const Version& version,
+    bool positionsOnly,
+    std::optional<MaskMode> mode = std::nullopt);
 ```
 
 Stores a new version in the live mesh and records its predecessor.
 - **参数**　`version` Validated private geometry.
 - **参数**　`positionsOnly` Use the position directory for fixed-topology edits.
+- **参数**　`mode` Optional new mask rule, including mode-only history steps.
 - **返回**　True after an atomic publish.
 
 **内核调用**　[voxel-remesh.cc L215](../../sculpter/voxel-remesh.cc#L215)
@@ -397,11 +559,11 @@ Stores a new version in the live mesh and records its predecessor.
 decltype(auto) valueFromCall = Publish(result, false);
 ```
 
-<a id="h164"></a>
+<a id="h231"></a>
 
 ### `XOS::TS::Sculpter::Session::Step`
 
-私有 · [sculpter.cc L398](../../sculpter/sculpter.cc#L398) · [sculpter.h L164](../../sculpter/sculpter.h#L164)
+私有 · [sculpter.cc L423](../../sculpter/sculpter.cc#L423) · [sculpter.h L231](../../sculpter/sculpter.h#L231)
 
 ```cpp
 [[nodiscard]] bool Step(std::deque<Snapshot>& source, std::deque<Snapshot>& destination);
@@ -412,17 +574,17 @@ Transfers one version between the two history stacks.
 - **参数**　`destination` Opposite branch receiving the previous current version.
 - **返回**　True after successful restoration.
 
-**内核调用**　[sculpter.cc L420](../../sculpter/sculpter.cc#L420)
+**内核调用**　[sculpter.cc L484](../../sculpter/sculpter.cc#L484)
 
 ```cpp
 decltype(auto) result = Step(undo_, redo_);
 ```
 
-<a id="cc25"></a>
+<a id="cc23"></a>
 
 ### `XOS::TS::Sculpter::IsAnchored`
 
-文件内部 · [sculpter.cc L25](../../sculpter/sculpter.cc#L25)
+文件内部 · [sculpter.cc L23](../../sculpter/sculpter.cc#L23)
 
 ```cpp
 bool IsAnchored(Tool tool) noexcept;
@@ -432,17 +594,17 @@ Selects tools whose handle is positioned relative to the initial hit.
 - **参数**　`tool` Active preset.
 - **返回**　True if the stroke must sample its initial coordinates at every step.
 
-**内核调用**　[sculpter.cc L212](../../sculpter/sculpter.cc#L212)
+**内核调用**　[sculpter.cc L216](../../sculpter/sculpter.cc#L216)
 
 ```cpp
 IsAnchored(tool);
 ```
 
-<a id="cc50"></a>
+<a id="cc48"></a>
 
 ### `XOS::TS::Sculpter::ValidSample`
 
-文件内部 · [sculpter.cc L50](../../sculpter/sculpter.cc#L50)
+文件内部 · [sculpter.cc L48](../../sculpter/sculpter.cc#L48)
 
 ```cpp
 bool ValidSample(const Sample& sample) noexcept;
@@ -452,7 +614,7 @@ Checks the pressure and all supplied components before any state transition.
 - **参数**　`sample` Local input from the interaction layer.
 - **返回**　True for a finite sample with positive pressure in the supported range.
 
-**内核调用**　[sculpter.cc L208](../../sculpter/sculpter.cc#L208)
+**内核调用**　[sculpter.cc L212](../../sculpter/sculpter.cc#L212)
 
 ```cpp
 ValidSample(sample);

@@ -93,7 +93,9 @@ void Evaluate(Hit& hit, const Surface::Mesh& start, const Footprint& footprint) 
     const auto&  brush  = footprint.brush_;
     const auto&  sample = footprint.sample_;
     const double amount = sample.pressure_ * hit.freedom_ * Strength(brush.tool_, brush.strength_);
-    const auto   accumulated = hit.point_ - Position(start, hit.vertex_);
+    const auto   accumulated = brush.tool_ == Tool::LAYER && start.IsValid(hit.vertex_)
+                                   ? hit.point_ - Position(start, hit.vertex_)
+                                   : glm::dvec3(0.0);
     for (size_t j = 0; j < footprint.count_; ++j) {
         const double weight = hit.weights_[j];
         if (weight == 0.0) {
@@ -124,11 +126,35 @@ void Evaluate(Hit& hit, const Surface::Mesh& start, const Footprint& footprint) 
  * @param before Surface before the current dab.
  * @param after Candidate with changed positions only.
  * @param face Incident polygon that must remain oriented and nondegenerate.
+ * @param longestSquared Conservative size bound for subsequent picks and refinement.
  * @return False for a zero-length edge, flipped face or newly inverted polygon corner.
  */
-bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface::Face face) {
-    const auto first     = before.ToVertex(before.GetHalfedge(face));
+bool ValidFace(
+    const Surface::Mesh& before,
+    const Surface::Mesh& after,
+    Surface::Face        face,
+    double&              longestSquared) {
+    const auto side      = before.GetHalfedge(face);
+    const auto first     = before.ToVertex(side);
     const auto oldOrigin = Position(before, first), newOrigin = Position(after, first);
+    /*
+     * The triangle cross product already rejects every collapsed side. Read its
+     * three vertices once and reuse the same offsets for the index size bound.
+     */
+    const auto next = before.NextHalfedge(side);
+    const auto last = before.PrevHalfedge(side);
+    if (before.NextHalfedge(next) == last) {
+        const auto b = before.ToVertex(next), c = before.ToVertex(last);
+        const auto oldNormal =
+            glm::cross(Position(before, b) - oldOrigin, Position(before, c) - oldOrigin);
+        const auto u = Position(after, b) - newOrigin, v = Position(after, c) - newOrigin;
+        const auto normal = glm::cross(u, v);
+        longestSquared =
+            std::max({longestSquared, glm::dot(u, u), glm::dot(v, v), glm::dot(u - v, u - v)});
+        return IsFinite(normal) && glm::dot(oldNormal, normal) > 0.0 &&
+               glm::dot(normal, normal) > 0.0;
+    }
+    longestSquared = std::max(longestSquared, FaceExtentSquared(after, face));
     glm::dvec3 oldArea(0.0), newArea(0.0), oldLast(0.0), newLast(0.0);
     size_t     degree = 0;
     for (auto vertex : before.Vertices(face)) {
@@ -146,9 +172,6 @@ bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface:
     if (newLast == glm::dvec3(0.0) || !IsFinite(newArea) || !(glm::dot(oldArea, newArea) > 0.0) ||
         !(glm::dot(newArea, newArea) > 0.0)) {
         return false;
-    }
-    if (degree == 3) {
-        return true;
     }
 
     /*
@@ -179,9 +202,22 @@ bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface:
  * @param footprint Affected vertices and final displacements.
  * @return True only for a changed, consistently oriented patch.
  */
-bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footprint) {
-    std::vector<Surface::Face> faces;
-    faces.reserve(4 * footprint.hits_.size());
+bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, Footprint& footprint) {
+    /*
+     * Reset only the words touched by the preceding stamp, including a rejected
+     * one. Record a face before setting its bit so allocation failure is safe.
+     */
+    auto& faces = footprint.faces_;
+    auto& words = footprint.face_bits_;
+    for (auto face : faces) {
+        words[face.Index() / 64] = 0;
+    }
+    faces.clear();
+    const size_t count = (source.FacesSize() + 63) / 64;
+    if (words.size() < count) {
+        words.resize(count);
+    }
+    faces.reserve(3 * footprint.hits_.size());
     for (const auto& hit : footprint.hits_) {
         auto point = hit.point_ + hit.delta_;
         if (!IsFinite(point)) {
@@ -212,7 +248,12 @@ bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, const Footpr
         }
         target.SetPosition(hit.vertex_, packed);
         for (auto face : source.Faces(hit.vertex_)) {
-            faces.push_back(face);
+            auto&      word = words[face.Index() / 64];
+            const auto bit  = std::uint64_t{1} << (face.Index() % 64);
+            if (!(word & bit)) {
+                faces.push_back(face);
+                word |= bit;
+            }
         }
     }
     if (faces.empty()) {
@@ -222,10 +263,9 @@ bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, const Footpr
     /*
      * Connectivity never changes on this path. Every affected edge has an incident face.
      */
-    std::sort(faces.begin(), faces.end());
-    const auto end = std::unique(faces.begin(), faces.end());
-    return std::all_of(
-        faces.begin(), end, [&](auto face) { return ValidFace(source, target, face); });
+    return std::all_of(faces.begin(), faces.end(), [&](auto face) {
+        return ValidFace(source, target, face, footprint.longest_squared_);
+    });
 }
 
 }

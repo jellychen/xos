@@ -49,7 +49,7 @@ Replaces unstable internal diagonals at reported contacts in a closed candidate.
 - **参数**　`inherit` Optional receiver of parent and child slots.
 - **返回**　True only after a clean full inspection.
 
-**内核调用**　[boolean-cage.cc L46](../../../surface/boolean/boolean-cage.cc#L46)
+**内核调用**　[cage.cc L46](../../../surface/boolean/cage.cc#L46)
 
 ```cpp
 StabilizeClipping(mesh, std::move(audit), 0, InheritOrigin(mesh, mapping));
@@ -92,7 +92,7 @@ Subdivides concave polygons into a cage with no support edges.
 - **参数**　`inherit` Optional receiver of parent and child slots.
 - **返回**　True when every polygon has a consistent partition.
 
-**内核调用**　[boolean-cage.cc L70](../../../surface/boolean/boolean-cage.cc#L70)
+**内核调用**　[cage.cc L70](../../../surface/boolean/cage.cc#L70)
 
 ```cpp
 Detail::PartitionCage(*mesh, InheritOrigin(*mesh, prepared->map_));

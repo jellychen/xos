@@ -22,7 +22,7 @@
 | [op](op.md) | `OP` | 23 |
 | [planar-shell](planar-shell.md) | 类型、依赖与常量 | 0 |
 | [position-drag](position-drag.md) | `PositionDrag` | 6 |
-| [position-edit](position-edit.md) | `UpdateDrag` | 1 |
+| [position-edit](position-edit.md) | 类型、依赖与常量 | 0 |
 | [shell-charts](shell-charts.md) | `ChartWalls` | 1 |
 | [shell-control](shell-control.md) | `ShellControl` | 0 |
 | [shell-validation](shell-validation.md) | 类型、依赖与常量 | 0 |

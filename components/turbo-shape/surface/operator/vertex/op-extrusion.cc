@@ -28,7 +28,6 @@ bool OP::ExtrusionFace(std::shared_ptr<OPExtrusionFaceContext> context, float pe
         return false;
     }
     if (context) {
-        context->motion_.reset();
         context->vs_             = std::move(entries);
         context->percent_offset_ = percentOffset;
     }
@@ -56,7 +55,6 @@ bool OP::ExtrusionFace(
         return false;
     }
     if (context) {
-        context->motion_.reset();
         context->vs_             = std::move(entries);
         context->percent_offset_ = percentOffset;
     }

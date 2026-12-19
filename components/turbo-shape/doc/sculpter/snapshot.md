@@ -19,28 +19,29 @@ Pins COW pages independently of the session's bounded stroke history.
 | `Snapshot` | `std::shared_ptr<const Surface::Mesh> state_` | 私有　Mesh and all attributes retained until the last snapshot owner releases them. |
 | `Snapshot` | `std::shared_ptr<const Surface::Mesh> origin_` | 私有　Session identity and source of the initial displacement reference. |
 | `Snapshot` | `std::shared_ptr<Detail::VertexTree> tree_` | 私有　Matching point hierarchy, shared until an affected branch is refitted. |
+| `Snapshot` | `MaskMode mask_mode_ = MaskMode::PROTECT` | 私有　Selection behavior belonging to these exact mask values. |
 
 ## 函数索引
 
-- [`IsValid`](#h33)
+- [`IsValid`](#h35)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h33"></a>
+<a id="h35"></a>
 
 ### `XOS::TS::Sculpter::Snapshot::IsValid`
 
-头文件接口 · [snapshot.h L33](../../sculpter/snapshot.h#L33)
+头文件接口 · [snapshot.h L35](../../sculpter/snapshot.h#L35)
 
 ```cpp
 [[nodiscard]] bool IsValid() const noexcept;
 ```
 
 Reports whether a successful capture populated this handle.
-- **返回**　False for an empty handle or an externally modified session.
+- **返回**　True for a populated handle. Rollback also verifies session ownership.
 
-**测试调用**　[sculpter-test.cc L290](../../../../benchmark/turbo-shape/sculpter-test.cc#L290)
+**测试调用**　[sculpter-perf.cc L194](../../../../benchmark/turbo-shape/sculpter-perf.cc#L194)
 
 ```cpp
-decltype(auto) result = session.TakeSnapshot().IsValid();
+decltype(auto) result = before.IsValid();
 ```

@@ -52,7 +52,7 @@
 | [mesh-connected-faces-cluster](mesh-connected-faces-cluster.md) | `MeshConnectedFacesCluster` | 10 |
 | [mesh-halfedge-accessor](mesh-halfedge-accessor.md) | `MeshHalfedgeAccessor` | 19 |
 | [mesh-property](mesh-property.md) | `ElementProperty` | 6 |
-| [mesh](mesh.md) | `Mesh`、`SplitChannels`、`Corner` | 225 |
+| [mesh](mesh.md) | `Mesh`、`SplitChannels`、`Corner` | 226 |
 | [properties](properties.md) | `PropertyContainer` | 25 |
 | [property-array](property-array.md) | `PropertyArray` | 21 |
 | [property-pages](property-pages.md) | `EditPropertyPages` | 1 |

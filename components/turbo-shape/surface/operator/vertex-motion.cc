@@ -17,10 +17,21 @@ VertexMotion::VertexMotion(Mesh& source) : source_(source) {
 }
 
 /**
+ * @brief Reserves only the part of a batch that does not fit on the stack.
+ * @param count Expected number of vertex requests.
+ */
+void VertexMotion::Reserve(size_t count) {
+    if (count > local_.size()) {
+        overflow_.reserve(count - local_.size());
+    }
+}
+
+/**
  * @brief Clears only the handles used during the last frame.
  */
 void VertexMotion::Reset() {
-    changes_.clear();
+    used_ = 0;
+    overflow_.clear();
     valid_ = true;
 }
 
@@ -36,7 +47,11 @@ void VertexMotion::Set(Vertex vertex, const Point& target) {
         return;
     }
 
-    changes_.emplace_back(vertex, target);
+    if (used_ < local_.size()) {
+        local_[used_++] = {vertex, target};
+    } else {
+        overflow_.emplace_back(vertex, target);
+    }
 }
 
 /**
@@ -44,23 +59,36 @@ void VertexMotion::Set(Vertex vertex, const Point& target) {
  * @return False for an empty request, invalid handle or nonfinite coordinate.
  */
 bool VertexMotion::Apply() {
-    if (!valid_ || changes_.empty()) {
+    if (!valid_ || !used_) {
         return false;
     }
+
     /*
-     * Detach shared pages before the first assignment in a batch. A failed
-     * allocation then leaves every coordinate untouched. Unique pages stay put.
+     * A common face occupies a single page. Sparse plans must detach every
+     * changed page before writing any target, even when a handle repeats.
      */
-    if (changes_.size() > 1) {
-        for (const auto& [v, p] : changes_) {
-            const auto& from = source_.GetPosition(v);
-            if (from[0] != p[0] || from[1] != p[1] || from[2] != p[2]) {
-                static_cast<void>(source_.vpoint_(v));
+    const std::span<const Change> local(local_.data(), used_);
+    const std::span<const Change> overflow(overflow_);
+    if (source_.VerticesSize() > kSegmentCellSize && used_ > 1) {
+        size_t previous = source_.VerticesSize();
+        for (auto batch : {local, overflow}) {
+            for (const auto& [vertex, p] : batch) {
+                const auto page = vertex.Index() / kSegmentCellSize;
+                if (page == previous) {
+                    continue;
+                }
+                const auto& from = source_.GetPosition(vertex);
+                if (from[0] != p[0] || from[1] != p[1] || from[2] != p[2]) {
+                    static_cast<void>(source_.vpoint_(vertex));
+                    previous = page;
+                }
             }
         }
     }
-    for (const auto& [v, p] : changes_) {
-        source_.SetPosition(v, p);
+    for (auto batch : {local, overflow}) {
+        for (const auto& [vertex, p] : batch) {
+            source_.vpoint_.Set(vertex, p);
+        }
     }
     return true;
 }

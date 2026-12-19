@@ -10,7 +10,7 @@
 
 ## 函数索引
 
-- [`Position`](#h21) · [`IsFinite`](#h31)
+- [`Position`](#h21) · [`FaceExtentSquared`](#h32) · [`IsFinite`](#h48)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -29,17 +29,38 @@ Loads a position without narrowing a double-precision surface.
 - **参数**　`vertex` Live vertex in the source topology.
 - **返回**　Position in model coordinates.
 
-**内核调用**　[deform.cc L162](../../sculpter/brushes/deform.cc#L162)
+**内核调用**　[deform.cc L185](../../sculpter/brushes/deform.cc#L185)
 
 ```cpp
 Position(mesh, b);
 ```
 
-<a id="h31"></a>
+<a id="h32"></a>
+
+### `XOS::TS::Sculpter::Detail::FaceExtentSquared`
+
+实现细节 · [geometry.h L32](../../sculpter/geometry.h#L32)
+
+```cpp
+inline double FaceExtentSquared(const Surface::Mesh& mesh, Surface::Face face);
+```
+
+Bounds the squared diameter of a face for midpoint and ray queries.
+- **参数**　`mesh` Indexed geometry.
+- **参数**　`face` A live manifold polygon.
+- **返回**　Squared diagonal of the polygon bounds.
+
+**内核调用**　[vertex-tree.cc L39](../../sculpter/vertex-tree.cc#L39)
+
+```cpp
+FaceExtentSquared(mesh, face);
+```
+
+<a id="h48"></a>
 
 ### `XOS::TS::Sculpter::Detail::IsFinite`
 
-实现细节 · [geometry.h L31](../../sculpter/geometry.h#L31)
+实现细节 · [geometry.h L48](../../sculpter/geometry.h#L48)
 
 ```cpp
 inline bool IsFinite(const glm::dvec3& vector) noexcept;
@@ -49,7 +70,7 @@ Rejects nonfinite components before projection or storage.
 - **参数**　`vector` Position or vector in the mesh frame.
 - **返回**　True when each component is finite.
 
-**内核调用**　[deform.cc L187](../../sculpter/brushes/deform.cc#L187)
+**内核调用**　[deform.cc L223](../../sculpter/brushes/deform.cc#L223)
 
 ```cpp
 IsFinite(point);

@@ -1,11 +1,11 @@
 /**
- * @file boolean-generator.cc
+ * @file generator.cc
  * @brief Evaluates ordered solid edits with version-aware prefix reuse.
  */
 
-#include "boolean-generator.h"
+#include "generator.h"
 
-#include "boolean-result.h"
+#include "result.h"
 #include "surface/algorithms/subdivision-charts.h"
 #include "surface/doctor/doctor.h"
 

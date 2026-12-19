@@ -8,6 +8,7 @@
 #include <sculpter/sculpter.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -98,12 +99,130 @@ void Measure(
     std::fflush(stdout);
 }
 
+/**
+ * @brief Measures a complete pointer event at a distinct positive-octant torus hit.
+ * @param session Indexed editor opened on the original torus.
+ * @param mesh Live geometry shared with the caller.
+ * @param columns Number of angular slots.
+ * @param rows Number of tube slots.
+ * @param count Number of consecutive frames per mode.
+ */
+void Interactive(
+    Session&             session,
+    const Surface::Mesh& mesh,
+    unsigned             columns,
+    unsigned             rows,
+    unsigned             count) {
+    const auto root = session.TakeSnapshot();
+    session.SetHistoryLimit(4);
+    std::puts("event,axes,samples,median_ms,p95_ms,max_ms,over_60hz,added_faces");
+    const auto report =
+        [&](const char* name, unsigned axes, std::vector<double>& times, size_t added) {
+            std::sort(times.begin(), times.end());
+            const auto over = std::count_if(
+                times.begin(), times.end(), [](double ms) { return ms > 1000.0 / 60; });
+            std::printf(
+                "%s,%u,%zu,%.6f,%.6f,%.6f,%zu,%zu\n",
+                name,
+                axes,
+                times.size(),
+                times[times.size() / 2],
+                times[(95 * times.size() + 99) / 100 - 1],
+                times.back(),
+                size_t(over),
+                added);
+            std::fflush(stdout);
+        };
+
+    /*
+     * Keep all reflected centers away from seams. Each sample includes nearest
+     * ray picking against the preceding preview, the deformation and a COW preview.
+     */
+    const auto pick = [&](unsigned i) {
+        const auto       slot = (rows / 8) * columns + columns / 8 + (3 * i) % (columns / 4);
+        const auto&      p    = mesh.GetPosition(Surface::Vertex(slot));
+        const glm::dvec3 point(p[0], p[1], p[2]);
+        const auto       center = 3.0 * glm::normalize(glm::dvec3(p[0], p[1], 0));
+        const auto       normal = glm::normalize(point - center);
+        const auto       hit    = session.Raycast(point + .25 * normal, -normal);
+        RequireSurface(hit.has_value(), "Ray missed an indexed brush sample");
+        return Sample{hit->point_, hit->normal_};
+    };
+    for (unsigned axes = 0; axes <= 7; ++axes) {
+        Brush brush(Tool::DRAW, .12);
+        brush.strength_ = .04;
+        brush.mirror_   = {bool(axes & 1), bool(axes & 2), bool(axes & 4)};
+        brush.invert_   = (axes == 7);
+        RequireSurface(session.BeginStroke(brush), "Cannot start mirrored stroke");
+        std::vector<double> frames, rays;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto   begin   = Clock::now();
+            const auto   sample  = pick(i);
+            const double rayTime = Elapsed(begin);
+            RequireSurface(session.Dab(sample), "Reflected deformation failed");
+            const auto preview = session.Preview();
+            frames.push_back(Elapsed(begin));
+            rays.push_back(rayTime);
+            RequireSurface(
+                preview && preview->FacesCount() == mesh.FacesCount(),
+                "Missing interactive preview");
+        }
+        RequireSurface(session.EndStroke(), "Unable to commit mirror series");
+        report("ray", axes, rays, 0);
+        report("ray_draw_preview", axes, frames, 0);
+        RequireSurface(session.Rollback(root), "Mirror series rollback failed");
+    }
+
+    /*
+     * Time separately committed adaptive strokes, including history and a fresh
+     * query. A checkpoint between samples prevents a stale spatial cache from passing.
+     */
+    for (unsigned axes : {0u, 7u}) {
+        Brush brush(Tool::DRAW, .022);
+        brush.dynamic_topology_ = true;
+        brush.detail_           = .0095;
+        brush.strength_         = .025;
+        brush.mirror_           = glm::bvec3(axes != 0);
+        std::vector<double> frames;
+        const auto          start = mesh.FacesCount();
+        for (unsigned i = 0; i < count; ++i) {
+            const auto before = session.TakeSnapshot();
+            const auto begin  = Clock::now();
+            const auto sample = pick(i);
+            RequireSurface(session.Apply(brush, sample), "Adaptive stroke rejected");
+            frames.push_back(Elapsed(begin));
+            RequireSurface(before.IsValid() && session.UndoCount() <= 4, "Lost history bound");
+        }
+        RequireSurface(
+            mesh.FacesCount() > start && mesh.IsManifoldSurface(true),
+            "Adaptive strokes did not produce a refined solid");
+        report("ray_refine_draw_commit", axes, frames, mesh.FacesCount() - start);
+        RequireSurface(session.Rollback(root), "Adaptive rollback failed");
+    }
+
+    /*
+     * Measure full resampled strokes independently of interactive pointer events.
+     */
+    Brush brush(Tool::DRAW, .04);
+    brush.strength_ = .025;
+    brush.mirror_   = {true, true, true};
+    std::vector<double> strokes;
+    for (unsigned i = 0; i < count; ++i) {
+        const std::array path{pick(i), pick(i + 1)};
+        const auto       begin = Clock::now();
+        RequireSurface(session.ApplyStroke(brush, path), "Resampled branch rejected");
+        strokes.push_back(Elapsed(begin));
+    }
+    report("resampled_stroke", 7, strokes, 0);
+    RequireSurface(session.Rollback(root), "Batched stroke rollback failed");
+}
+
 }
 
 /**
  * @brief Exercises ten million real triangular faces at 2500 by 2000 grid cells.
  * @param argc Argument count including the executable.
- * @param argv Optional columns, rows and sample count.
+ * @param argv Optional columns, rows, sample count and --interactive for the large fixture.
  * @return Zero after verifying both the sculpted and original closed surfaces.
  */
 int main(int argc, char** argv) {
@@ -160,4 +279,9 @@ int main(int argc, char** argv) {
         session.Rollback(baseline) && mesh->SharesStateWith(*root), "Explicit rollback lost data");
     Report("rollback", begin);
     std::puts("closed_and_rollback_verified,1");
+    if (argc > 4 && std::string(argv[4]) == "--interactive") {
+        RequireSurface(columns == 2500 && rows == 2000, "Expected the ten-million-face fixture");
+        Interactive(session, *mesh, columns, rows, count);
+        RequireSurface(mesh->SharesStateWith(*root), "Interactive history changed the source");
+    }
 }

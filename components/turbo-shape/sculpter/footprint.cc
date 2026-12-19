@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <limits>
 
 namespace XOS::TS::Sculpter::Detail {
 
@@ -53,6 +55,22 @@ void Measure(const Surface::Mesh& mesh, Hit& hit) {
     }
 }
 
+}
+
+/**
+ * @brief Applies the same selection to deformation, coloring and edge refinement.
+ * @param weight Painted vertex weight or zero on a surface without a mask.
+ * @return Allowed strength at this vertex.
+ */
+double Footprint::Freedom(double weight) const noexcept {
+    if (brush_.tool_ == Tool::MASK || mask_mode_ == MaskMode::DISABLED) {
+        return 1.0;
+    }
+    switch (mask_mode_) {
+    case MaskMode::INSIDE:  return weight > 0.0 ? 1.0 : 0.0;
+    case MaskMode::OUTSIDE: return weight <= 0.0 ? 1.0 : 0.0;
+    default:                return 1.0 - std::clamp(weight, 0.0, 1.0);
+    }
 }
 
 /**
@@ -126,16 +144,19 @@ glm::dvec3 Footprint::Reflect(const Hit& hit, const glm::dvec3& direction) const
  * @param tree Point hierarchy indexing this version.
  * @param brush Requested preset and symmetry.
  * @param sample Absolute hit and pressure.
+ * @param refinement Collect potential midpoint owners instead of weighted vertices.
  * @return False when the stroke cannot affect any eligible vertex.
  */
 bool Footprint::Prepare(
     const Surface::Mesh& mesh,
-    VertexTree&          tree,
+    const VertexTree&    tree,
     const Brush&         brush,
-    const Sample&        sample) {
-    brush_  = brush;
-    sample_ = sample;
-    normal_ = Unit(sample.normal_);
+    const Sample&        sample,
+    bool                 refinement) {
+    longest_squared_ = 0;
+    brush_           = brush;
+    sample_          = sample;
+    normal_          = Unit(sample.normal_);
     if (normal_ == glm::dvec3(0.0)) {
         if (brush.front_faces_only_) {
             return false;
@@ -179,27 +200,40 @@ bool Footprint::Prepare(
             axes[j] = signs_[j] * normal_;
         }
     }
-    const double radius = brush.radius_ * (square ? std::sqrt(3.0) : 1.0);
-    const auto   vertices =
-        tree.Gather(mesh, {centers_.data(), count_}, radius, {axes.data(), axisCount});
+    double radius = brush.radius_ * (square ? std::sqrt(3.0) : 1.0);
+    if (refinement) {
+        /*
+         * An endpoint of a covered midpoint lies in this expanded sphere.
+         * Preserve a projected grab's unlimited depth along the view axis.
+         */
+        radius =
+            std::nextafter(radius + tree.MidpointReach(), std::numeric_limits<double>::infinity());
+    }
+    tree.Gather(
+        mesh, {centers_.data(), count_}, radius, {axes.data(), axisCount}, candidates_, visited_);
+    if (refinement) {
+        return !candidates_.empty();
+    }
+
     const auto mask = mesh.GetVertexProperty<float>("v:sculpt:mask");
-    hits_.resize(vertices.size());
-    Base::ParallelFor(vertices.size(), 512, [&](size_t i) {
+    hits_.resize(candidates_.size());
+    Base::ParallelFor(candidates_.size(), 512, [&](size_t i) {
         auto& hit   = hits_[i];
         hit         = Hit{};
-        hit.vertex_ = vertices[i];
+        hit.vertex_ = candidates_[i].first;
         if (brush.lock_boundary_ && mesh.IsBoundary(hit.vertex_)) {
             return;
         }
-        if (mask && brush.tool_ != Tool::MASK) {
-            hit.freedom_ = 1.0 - std::clamp<double>(mask[hit.vertex_], 0.0, 1.0);
+        if (mask || mask_mode_ == MaskMode::INSIDE) {
+            hit.freedom_ = Freedom(mask ? mask[hit.vertex_] : 0.0);
             if (!(hit.freedom_ > 0.0)) {
                 return;
             }
         }
         hit.point_ = Position(mesh, hit.vertex_);
         Measure(mesh, hit);
-        for (size_t j = 0; j < count_; ++j) {
+        for (unsigned bits = candidates_[i].second; bits; bits &= bits - 1) {
+            const auto   j      = std::countr_zero(bits);
             const double facing = glm::dot(hit.normal_ * signs_[j], normal_);
             if (brush.front_faces_only_ && facing <= 0.0) {
                 continue;
@@ -225,6 +259,9 @@ bool Footprint::Prepare(
     double     total = 0.0;
     for (const auto& hit : hits_) {
         for (size_t j = 0; j < count_; ++j) {
+            if (hit.weights_[j] == 0.0) {
+                continue;
+            }
             const double weight = hit.weights_[j] * hit.peak_ / hit.sum_ * hit.freedom_;
             normals += weight * signs_[j] * hit.normal_;
             center += weight * signs_[j] * (hit.point_ - centers_[j]);

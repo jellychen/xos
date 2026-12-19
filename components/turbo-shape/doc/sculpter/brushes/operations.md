@@ -10,7 +10,7 @@
 
 ## 函数索引
 
-- [`Deform`](#h22) · [`Paint`](#h37) · [`Refine`](#h47) · [`SolveCloth`](#h54)
+- [`Deform`](#h22) · [`Paint`](#h37) · [`Refine`](#h46) · [`SolveCloth`](#h53)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -18,7 +18,7 @@
 
 ### `XOS::TS::Sculpter::Detail::Deform`
 
-实现细节 · [deform.cc L242](../../../sculpter/brushes/deform.cc#L242) · [operations.h L22](../../../sculpter/brushes/operations.h#L22)
+实现细节 · [deform.cc L282](../../../sculpter/brushes/deform.cc#L282) · [operations.h L22](../../../sculpter/brushes/operations.h#L22)
 
 ```cpp
 bool Deform(Surface::Mesh& target,
@@ -36,7 +36,7 @@ Applies a geometry brush and validates every incident polygon before publication
 - **参数**　`footprint` Reusable measurements and per-vertex displacements.
 - **返回**　True when at least one point moved and the entire affected patch is valid.
 
-**内核调用**　[sculpter.cc L256](../../../sculpter/sculpter.cc#L256)
+**内核调用**　[sculpter.cc L275](../../../sculpter/sculpter.cc#L275)
 
 ```cpp
 Detail::Deform(*candidate, *source, *current_, *origin_, footprint_);
@@ -58,39 +58,39 @@ Applies a mask, face-group or vertex paint operation to a private candidate.
 - **参数**　`footprint` Reflected and masked brush weights.
 - **返回**　True only after a value actually changed.
 
-**内核调用**　[sculpter.cc L252](../../../sculpter/sculpter.cc#L252)
+**内核调用**　[sculpter.cc L271](../../../sculpter/sculpter.cc#L271)
 
 ```cpp
 Detail::Paint(*candidate, *source, footprint_);
 ```
 
-<a id="h47"></a>
+<a id="h46"></a>
 
 ### `XOS::TS::Sculpter::Detail::Refine`
 
-实现细节 · [density.cc L200](../../../sculpter/brushes/density.cc#L200) · [operations.h L47](../../../sculpter/brushes/operations.h#L47)
+实现细节 · [density.cc L205](../../../sculpter/brushes/density.cc#L205) · [operations.h L46](../../../sculpter/brushes/operations.h#L46)
 
 ```cpp
-bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, const Footprint& footprint);
+bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, Footprint& footprint);
 ```
 
 Bisects eligible edges of a local patch without introducing T-junctions.
 - **参数**　`target` Private candidate receiving interpolated attributes.
 - **参数**　`origin` Initial positions used for reference displacement.
 - **参数**　`footprint` Symmetric region and edge-length settings.
-- **返回**　True after the complete refined mesh passes validation.
+- **返回**　True if no edge needs splitting or every affected polygon was safely refined.
 
-**内核调用**　[sculpter.cc L247](../../../sculpter/sculpter.cc#L247)
+**内核调用**　[sculpter.cc L249](../../../sculpter/sculpter.cc#L249)
 
 ```cpp
-Detail::Refine(*candidate, *origin_, footprint_);
+Detail::Refine(*refined, *origin_, footprint_);
 ```
 
-<a id="h54"></a>
+<a id="h53"></a>
 
 ### `XOS::TS::Sculpter::Detail::SolveCloth`
 
-实现细节 · [cloth.cc L83](../../../sculpter/brushes/cloth.cc#L83) · [operations.h L54](../../../sculpter/brushes/operations.h#L54)
+实现细节 · [cloth.cc L83](../../../sculpter/brushes/cloth.cc#L83) · [operations.h L53](../../../sculpter/brushes/operations.h#L53)
 
 ```cpp
 void SolveCloth(const Surface::Mesh& source, Footprint& footprint);
@@ -100,7 +100,7 @@ Solves patch-local stretch constraints while pinning exterior vertices.
 - **参数**　`source` Undeformed mesh for this solver step.
 - **参数**　`footprint` Unconstrained handle motion on input and corrected displacements on output.
 
-**内核调用**　[deform.cc L263](../../../sculpter/brushes/deform.cc#L263)
+**内核调用**　[deform.cc L303](../../../sculpter/brushes/deform.cc#L303)
 
 ```cpp
 SolveCloth(source, footprint);

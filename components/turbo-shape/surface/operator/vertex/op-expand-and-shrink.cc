@@ -29,19 +29,20 @@ bool OP::ExpandAndShrink(
      * Prepare all directions before replacing an active drag. A point at
      * the pivot remains stationary because it has no radial direction.
      */
-    auto next = std::make_shared<OPExpandAndShrinkContext>(mesh_);
-    next->vs_.reserve(mesh_->VerticesCount());
-    for (auto v : mesh_->Vertices()) {
-        if (!ExpandAndShrink(v, pivot, next, uniform) &&
-            !Math::Equals(ToGLM(mesh_->GetPosition(v)), pivot)) {
-            return false;
+    std::vector<OPExpandAndShrinkContext::V> entries;
+    entries.reserve(mesh_->VerticesCount());
+    for (const auto vertex : mesh_->Vertices()) {
+        const auto point = ToGLM(mesh_->GetPosition(vertex));
+        if (Math::Equals(point, pivot)) {
+            continue;
         }
+        const auto direction = point - pivot;
+        entries.push_back({vertex, point, uniform ? glm::normalize(direction) : direction});
     }
-    if (next->vs_.empty()) {
+    if (entries.empty()) {
         return false;
     }
-    context->vs_ = std::move(next->vs_);
-
+    context->vs_     = std::move(entries);
     context->offset_ = 0;
     return true;
 }

@@ -31,7 +31,6 @@ Records the source and target position of one vertex for an interactive edit.
 | `OPExpandAndShrinkContext` | `float offset_ = 0` | 私有　Offset from the reference position. |
 | `OPExpandAndShrinkContext` | `std::vector<V> vs_` | 私有　Vs in storage order. |
 | `OPExpandAndShrinkContext` | `std::shared_ptr<Mesh> related_mesh_` | 私有　Shared ownership of the related mesh. |
-| `OPExpandAndShrinkContext` | `std::shared_ptr<Surface::Detail::VertexMotion> motion_` | 私有　Reuses the selected vertex buffers across drag samples. |
 
 ## 函数索引
 
@@ -71,7 +70,7 @@ float Offset() const;
 Returns the current displacement.
 - **返回**　Offset.
 
-**测试调用**　[manifold-construction-test.cc L103](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L103)
+**测试调用**　[manifold-construction-test.cc L188](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L188)
 
 ```cpp
 drag->Offset();
@@ -90,7 +89,7 @@ drag->Offset();
 Updates the offset.
 - **参数**　`offset` Displacement or starting offset.
 
-**测试调用**　[manifold-construction-test.cc L134](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L134)
+**测试调用**　[manifold-construction-test.cc L219](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L219)
 
 ```cpp
 drag->SetOffset(1);

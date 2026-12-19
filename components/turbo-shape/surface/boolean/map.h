@@ -1,10 +1,10 @@
 /**
- * @file boolean-map.h
+ * @file map.h
  * @brief Selectable provenance of a checked Boolean preview.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_MAP_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_MAP_H
+#ifndef TS_SURFACE_BOOLEAN_MAP_H
+#define TS_SURFACE_BOOLEAN_MAP_H
 
 #include "boolean/face-origin.h"
 #include "surface/edge.h"

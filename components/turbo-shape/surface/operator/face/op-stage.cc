@@ -10,8 +10,6 @@
 #include "op-haulout-context.h"
 #include "base/containers/sparse-mask.h"
 
-#include <type_traits>
-
 namespace XOS::TS::Surface::FaceOps {
 
 /**
@@ -64,7 +62,18 @@ bool OP::StageOffset(
      */
     const Surface::Detail::ScopedRecycler scope;
     Context                               records(mesh_);
-    if (separately) {
+    if (count == 1) {
+        MeshConnectedFacesCluster single;
+        single.AddFace(faces[0]);
+        auto seed = mesh_->GetHalfedge(faces[0]);
+        for (const auto side : mesh_->Halfedges(faces[0])) {
+            seed = std::min(seed, side);
+        }
+        single.AddBorder(seed);
+        if (!BuildOffset(single, records)) {
+            return false;
+        }
+    } else if (separately) {
         MeshConnectedFacesCluster single;
         for (size_t i = 0; i < count; ++i) {
             const auto face = faces[i];
@@ -74,13 +83,7 @@ bool OP::StageOffset(
             selected.Set(face.Index(), false);
             single.Clear();
             single.AddFace(face);
-            if constexpr (std::is_same_v<Context, OPExtrudeContext>) {
-                single.AddBorder(mesh_->GetHalfedge(face));
-            } else {
-                for (const auto side : mesh_->Halfedges(face)) {
-                    single.AddBorder(side);
-                }
-            }
+            single.AddBorder(mesh_->GetHalfedge(face));
             if (!BuildOffset(single, records)) {
                 return false;
             }

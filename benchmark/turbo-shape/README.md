@@ -4,9 +4,11 @@
 
 四边形重建的[布线、形状误差与水密性回归](quad-results.md)包含固定拓扑拟合、三种外部算法对照、龙模型和复现命令。
 
-2026 年 12 月 17 日在 Apple M4、10 核、macOS arm64 上实测。旧实现指 Layer3D 的 core/solid，细分对照使用其中的 parallel-subdivide 和它附带的 OpenSubdiv。对照程序单独编译，新内核和常规回归均不链接原仓库。Cinema 4D 只用于[功能评估](../../components/turbo-shape/cinema-4d-geometry.md)，没有参与测速。
+2026 年 12 月 17 日在 Apple M4、10 核、macOS arm64 上实测。旧实现指 Layer3D 的 core/solid，细分对照使用其中的 parallel-subdivide 和它附带的 OpenSubdiv。对照程序单独编译，新内核和常规回归均不链接原仓库。Cinema 4D 只用于[功能评估](../../components/turbo-shape/doc/cinema-4d-geometry.md)，没有参与测速。
 
 ## 当前编辑与性能基准
+
+[区域内插与挤出、简单编辑和千万面雕刻](interactive-report/README.md)包含 Blender 逐面对照与图例、四种非流形参考结果的处理、Layer3D 计时、属性来源和 8 种对称模式下的交互延迟。
 
 [Surface 与 Layer3D 逐项实测](surface-operator-report/direct-edits/README.md)覆盖旧目录的 132 个公开声明和当前的 135 个公开重载，另列 69 个补充入口。可直接查看[全部 223 行可筛选对照](surface-operator-report/direct-edits/all.html)、[中文 CSV](surface-operator-report/direct-edits/all.csv)、[小模型](surface-operator-report/direct-edits/comparison.md)、[较慢项](surface-operator-report/direct-edits/slower.md)和[102,400 面网格](surface-operator-report/direct-edits/large.md)。相同输入下未通过结果核对的项目单列耗时，省略倍率。
 
@@ -300,7 +302,7 @@ python3 benchmark/turbo-shape/knife-plane-reference.py "$bin/ts-knife-plane-test
 
 ## 有序布尔、接触拒绝与性能
 
-[生成器](../../components/turbo-shape/surface/boolean/boolean-generator.h)在闭合半边网格上按顺序求值，使用共享快照保留已检查的前缀。调用示例与属性规则见[布尔生成器说明](../../components/turbo-shape/surface/boolean/README.md)。下列比较分别测量二元内核、Surface 实体检查和连续编辑。
+[生成器](../../components/turbo-shape/surface/boolean/generator.h)在闭合半边网格上按顺序求值，使用共享快照保留已检查的前缀。调用示例与属性规则见[布尔生成器说明](../../components/turbo-shape/surface/boolean/README.md)。下列比较分别测量二元内核、Surface 实体检查和连续编辑。
 
 ### 正确性
 

@@ -13,6 +13,7 @@
 - [计算相交立方体的异或](../../boolean/example-parts.md)
 - [将第二个六面体沿三个方向平移，计算交集并转回半边网格检查](../../boolean/start.md)
 - [把六面体转换为 Soup 再导回 Surface，检查面数和闭合性](../../convert/start.md)
+- [所有坐标都在模型局部空间中](../../sculpter/example-mask.md)
 - [对球顶施加单次笔触，再回到笔触前的版本](../../sculpter/start.md)
 - [给一个四角网格的四个面角设置独立 UV](../algorithms/start.md)
 - [先计算差集预览，读取接缝选区](../boolean/start.md)
@@ -59,7 +60,7 @@ static std::shared_ptr<Mesh> Tetrahedron();
 Retrieves the tetrahedron of the shapes.
 - **返回**　Shared ownership of the resulting mesh.
 
-**测试调用**　[manifold-construction-test.cc L69](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L69)
+**测试调用**　[manifold-construction-test.cc L154](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L154)
 
 ```cpp
 Shapes::Tetrahedron();
@@ -97,7 +98,7 @@ static std::shared_ptr<Mesh> Octahedron();
 Retrieves the octahedron of the shapes.
 - **返回**　Shared ownership of the resulting mesh.
 
-**测试调用**　[manifold-construction-test.cc L76](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L76)
+**测试调用**　[manifold-construction-test.cc L161](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L161)
 
 ```cpp
 Shapes::Octahedron();
@@ -202,7 +203,7 @@ Generates the plane geometry.
 - **参数**　`resolution` Grid resolution.
 - **返回**　Shared ownership of the resulting mesh.
 
-**测试调用**　[manifold-construction-test.cc L149](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L149)
+**测试调用**　[manifold-construction-test.cc L234](../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L234)
 
 ```cpp
 Shapes::Plane(2, 2);

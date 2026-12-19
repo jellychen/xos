@@ -1,9 +1,9 @@
 /**
- * @file boolean-charts.cc
+ * @file charts.cc
  * @brief Uses the source tessellation to transfer independent texture islands to Boolean cuts.
  */
 
-#include "boolean-charts.h"
+#include "charts.h"
 
 #include "surface/algorithms/contact-query.h"
 

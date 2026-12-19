@@ -32,9 +32,6 @@ GUIDES = {
     "surface/modifier/README.md": "surface/modifier/guide.md",
     "surface/boolean/README.md": "surface/boolean/guide.md",
     "surface/operator/face/knife.md": "surface/operator/face/knife-guide.md",
-    "modeling-gaps.md": "modeling-gaps.md",
-    "cinema-4d-geometry.md": "cinema-4d-geometry.md",
-    "blender-modifiers.md": "blender-modifiers.md",
 }
 TITLES = {
     "base": "基础设施", "surface": "半边网格与多边形编辑", "soup": "多边形汤",

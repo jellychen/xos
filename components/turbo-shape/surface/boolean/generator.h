@@ -1,12 +1,12 @@
 /**
- * @file boolean-generator.h
+ * @file generator.h
  * @brief Non-destructive, ordered Boolean evaluation on closed polygon surfaces.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_GENERATOR_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_GENERATOR_H
+#ifndef TS_SURFACE_BOOLEAN_GENERATOR_H
+#define TS_SURFACE_BOOLEAN_GENERATOR_H
 
-#include "boolean-map.h"
+#include "map.h"
 #include "boolean/constants.h"
 #include "surface/mesh.h"
 

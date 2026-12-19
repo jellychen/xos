@@ -96,10 +96,10 @@ bool Empty() const;
 Checks whether the mesh connected faces cluster contains no elements.
 - **返回**　True when the active range is empty.
 
-**内核调用**　[mesh-connected-faces-cluster.cc L164](../../surface/mesh-connected-faces-cluster.cc#L164)
+**按签名构造的调用片段**
 
 ```cpp
-cluster.Empty();
+decltype(auto) result = self.Empty();
 ```
 
 <a id="h50"></a>
@@ -115,7 +115,7 @@ const Base::FlatSet<Halfedge>& Borders() const;
 Retrieves the borders of the mesh connected faces cluster.
 - **返回**　Borrowed borders reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[op-extrude.cc L33](../../surface/operator/face/op-extrude.cc#L33)
+**内核调用**　[offset-region.cc L144](../../surface/operator/face/offset-region.cc#L144)
 
 ```cpp
 cluster.Borders();
@@ -152,7 +152,7 @@ void Clear();
 
 Discards the current contents.
 
-**内核调用**　[op-stage.cc L75](../../surface/operator/face/op-stage.cc#L75)
+**内核调用**　[op-stage.cc L84](../../surface/operator/face/op-stage.cc#L84)
 
 ```cpp
 single.Clear();
@@ -171,10 +171,10 @@ void AddBorder(Halfedge halfedge);
 Adds the border.
 - **参数**　`halfedge` Directed halfedge in the active mesh.
 
-**内核调用**　[op-stage.cc L81](../../surface/operator/face/op-stage.cc#L81)
+**内核调用**　[op-stage.cc L72](../../surface/operator/face/op-stage.cc#L72)
 
 ```cpp
-single.AddBorder(side);
+single.AddBorder(seed);
 ```
 
 <a id="h73"></a>
@@ -190,7 +190,7 @@ void AddFace(Face face);
 Appends a polygon with the supplied corner order.
 - **参数**　`face` Face to process.
 
-**内核调用**　[op-stage.cc L76](../../surface/operator/face/op-stage.cc#L76)
+**内核调用**　[op-stage.cc L85](../../surface/operator/face/op-stage.cc#L85)
 
 ```cpp
 single.AddFace(face);

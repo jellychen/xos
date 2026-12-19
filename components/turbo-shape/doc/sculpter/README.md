@@ -10,6 +10,8 @@
 
 [可独立编译的示例](start.md)
 
+[所有坐标都在模型局部空间中](example-mask.md)
+
 [雕刻会话](guide.md)
 
 ## 子模块
@@ -20,11 +22,13 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [footprint](footprint.md) | `Hit`、`Footprint` | 7 |
-| [geometry](geometry.md) | `Position`、`IsFinite` | 2 |
+| [footprint](footprint.md) | `Hit`、`Footprint` | 8 |
+| [geometry](geometry.md) | `Position`、`FaceExtentSquared`、`IsFinite` | 3 |
+| [mask-mode](mask-mode.md) | `MaskMode` | 0 |
+| [ray-hit](ray-hit.md) | `RayHit` | 0 |
 | [sample](sample.md) | `Sample` | 0 |
-| [sculpter](sculpter.md) | `Session` | 21 |
+| [sculpter](sculpter.md) | `Session` | 29 |
 | [snapshot](snapshot.md) | `Snapshot` | 1 |
 | [spatial-order](spatial-order.md) | `Entry` | 2 |
-| [vertex-tree](vertex-tree.md) | `VertexTree`、`Node` | 6 |
+| [vertex-tree](vertex-tree.md) | `VertexTree`、`Node` | 8 |
 | [voxel-remesh](voxel-remesh.md) | `Representable`、`Transfer` | 2 |

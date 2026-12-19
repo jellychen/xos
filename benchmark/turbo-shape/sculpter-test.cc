@@ -9,9 +9,12 @@
 #include <sculpter/sculpter.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <limits>
+#include <random>
 #include <set>
 #include <string>
 #include <string_view>
@@ -224,6 +227,331 @@ void CheckSymmetry() {
     }
     RequireSurface(moved == 8 && solid->IsManifoldSurface(true), "Lost reflected copies");
     CheckTopology(*solid, 0, 0);
+}
+
+/**
+ * @brief Exercises mixed mask, geometry, manual branch and dynamic limit operations.
+ */
+void CheckBoundedBranches() {
+    auto       mesh = Sheet(8, false);
+    Session    session(mesh, 4);
+    const auto capture = [&] { return std::pair{State(*mesh), session.GetMaskMode()}; };
+    using Record       = decltype(capture());
+    std::deque<Record>                       past, future;
+    std::vector<std::pair<Snapshot, Record>> saved;
+    std::mt19937                             random(0x8071u);
+    size_t                                   limit = 4;
+    for (size_t i = 0; i < 4096; ++i) {
+        const auto before   = capture();
+        auto       expected = before;
+        bool       applied  = false;
+        switch (random() % 10) {
+        case 0: {
+            limit = random() % 12;
+            session.SetHistoryLimit(limit);
+            while (past.size() + future.size() > limit) {
+                (past.size() > future.size() ? past : future).pop_front();
+            }
+            break;
+        }
+        case 1:
+        case 2: {
+            const bool undo = random() % 2;
+            auto&      from = undo ? past : future;
+            auto&      to   = undo ? future : past;
+            RequireSurface(
+                (undo ? session.Undo() : session.Redo()) == !from.empty(),
+                "Incorrect history boundary");
+            if (!from.empty()) {
+                expected = from.back();
+                from.pop_back();
+                to.push_back(before);
+            }
+            break;
+        }
+        case 3: {
+            if (saved.size() == 12) {
+                saved.erase(saved.begin());
+            }
+            saved.emplace_back(session.TakeSnapshot(), before);
+            break;
+        }
+        case 4: {
+            if (!saved.empty()) {
+                const auto& target = saved[random() % saved.size()];
+                applied            = session.Rollback(target.first);
+                expected           = target.second;
+            }
+            break;
+        }
+        case 5: {
+            const auto mode = static_cast<MaskMode>(random() % 4);
+            applied         = session.SetMaskMode(mode);
+            expected.second = mode;
+            break;
+        }
+        case 6: {
+            applied = session.ClearMask();
+            if (applied) {
+                RequireSurface(!mesh->HasVertexProperty("v:sculpt:mask"), "Mask survived clearing");
+                expected.first = State(*mesh);
+            }
+            break;
+        }
+        default: {
+            Brush pen(i % 2 ? Tool::MASK : Tool::DRAW, .32);
+            pen.invert_   = random() % 2;
+            pen.strength_ = i % 2 ? .5 : .04;
+            pen.mirror_   = {bool(i & 1), bool(i & 2), false};
+            const Sample sample{
+                {.25 * (int(random() % 5) - 2), .25, 0},
+                {                            0,   0, 1}
+            };
+            applied = session.Apply(pen, sample);
+            if (applied) {
+                expected.first = State(*mesh);
+            }
+            break;
+        }
+        }
+        if (applied) {
+            future.clear();
+            past.push_back(before);
+            if (past.size() > limit) {
+                past.pop_front();
+            }
+        }
+        RequireSurface(
+            session.HistoryLimit() == limit && session.UndoCount() == past.size() &&
+                session.RedoCount() == future.size() && capture() == expected,
+            "Bounded history diverged from the independent state log");
+        CheckTopology(*mesh, 1, 1);
+    }
+}
+
+/**
+ * @brief Checks versioned masking, reversed stamps and trimming both sides of an undo cursor.
+ */
+void CheckMaskHistory() {
+    auto         mesh = Sheet(16, false);
+    Session      session(mesh, 8);
+    const auto   initial = State(*mesh);
+    const auto   saved   = session.TakeSnapshot();
+    const Vertex center(8 * 17 + 8), neighbor(8 * 17 + 9);
+    Brush        paint(Tool::MASK, .1);
+    paint.strength_ = 1;
+    const Sample sample{
+        {0, 0, 0},
+        {0, 0, 1}
+    };
+    RequireSurface(session.Apply(paint, sample), "Missing painted point");
+    const auto painted = State(*mesh);
+    const auto mask    = mesh->GetVertexProperty<float>("v:sculpt:mask");
+    RequireSurface(mask && mask[center] == 1 && mask[neighbor] == 0, "Wrong mask coverage");
+
+    /*
+     * Selection changes alone are undoable. Switching sides must not rewrite weights.
+     */
+    RequireSurface(
+        session.SetMaskMode(MaskMode::INSIDE) && !session.SetMaskMode(MaskMode::INSIDE) &&
+            !session.SetMaskMode(static_cast<MaskMode>(99)),
+        "Mode transition failed");
+    const auto inside = session.TakeSnapshot();
+    Brush      draw(Tool::DRAW, .5);
+    draw.strength_ = .125;
+    RequireSurface(
+        session.Apply(draw, sample) && mesh->GetPosition(center)[2] > 0 &&
+            mesh->GetPosition(neighbor)[2] == 0 && session.Undo() && State(*mesh) == painted,
+        "Inside selection leaked");
+    RequireSurface(
+        session.SetMaskMode(MaskMode::OUTSIDE) && !session.Redo() && session.Apply(draw, sample) &&
+            mesh->GetPosition(center)[2] == 0 && mesh->GetPosition(neighbor)[2] > 0,
+        "Outside selection leaked");
+    RequireSurface(
+        session.Rollback(inside) && State(*mesh) == painted &&
+            session.GetMaskMode() == MaskMode::INSIDE && session.SetMaskMode(MaskMode::DISABLED),
+        "Rollback did not restore mask mode");
+    draw.invert_ = true;
+    RequireSurface(
+        session.Apply(draw, sample) && mesh->GetPosition(center)[2] < 0 &&
+            mesh->GetPosition(neighbor)[2] < 0 && session.Undo() && State(*mesh) == painted,
+        "Reverse relief or mask bypass failed");
+    paint.invert_ = true;
+    RequireSurface(
+        session.Apply(paint, sample) &&
+            mesh->GetVertexProperty<float>("v:sculpt:mask")[center] == 0 && session.Undo() &&
+            State(*mesh) == painted,
+        "Inverted mask did not erase");
+    RequireSurface(
+        session.ClearMask() && !session.ClearMask() && State(*mesh) == initial && session.Undo() &&
+            State(*mesh) == painted && session.Redo() && State(*mesh) == initial,
+        "Clear mask lost attributes");
+
+    /*
+     * Shrink while both branches contain versions. The nearest step on each
+     * side survives. A disabled history must not keep any hidden redo steps.
+     */
+    session.SetHistoryLimit(0);
+    RequireSurface(
+        !session.UndoCount() && !session.RedoCount() && !session.Undo() && !session.Redo() &&
+            session.Rollback(saved) && !session.Undo() &&
+            session.GetMaskMode() == MaskMode::PROTECT,
+        "Disabled history retained a version");
+    session.SetHistoryLimit(6);
+    std::vector<std::vector<uint32_t>> states{State(*mesh)};
+    for (size_t i = 0; i < 6; ++i) {
+        RequireSurface(session.Apply(draw, sample), "Cannot fill history");
+        states.push_back(State(*mesh));
+    }
+    RequireSurface(
+        session.Undo() && session.Undo() && State(*mesh) == states[4],
+        "Missing history predecessor");
+    session.SetHistoryLimit(3);
+    RequireSurface(
+        session.HistoryLimit() == 3 && session.UndoCount() == 2 && session.RedoCount() == 1 &&
+            session.Redo() && State(*mesh) == states[5] && !session.Redo() && session.Undo() &&
+            session.Undo() && session.Undo() && !session.Undo() && State(*mesh) == states[2],
+        "Wrong versions survived shrinking");
+    RequireSurface(
+        session.BeginStroke(draw) && session.Dab(sample) &&
+            !session.SetMaskMode(MaskMode::INSIDE) && !session.ClearMask(),
+        "Busy mode accepted");
+    const auto mid     = session.TakeSnapshot();
+    const auto visible = State(*session.Preview());
+    session.SetHistoryLimit(0);
+    session.CancelStroke();
+    RequireSurface(
+        session.Rollback(mid) && State(*mesh) == visible && session.Rollback(inside) &&
+            State(*mesh) == painted && session.GetMaskMode() == MaskMode::INSIDE && !session.Undo(),
+        "Manual checkpoint did not survive shrinking");
+    CheckTopology(*mesh, 1, 1);
+}
+
+/**
+ * @brief Checks nearest ray hits on a concave polygon and on every visible topology version.
+ */
+void CheckRayAndRefinement() {
+    auto                polygon = std::make_shared<Mesh>();
+    std::vector<Vertex> ring;
+    for (const auto p :
+         {glm::vec2(0, 0),
+          glm::vec2(2, 0),
+          glm::vec2(2, 1),
+          glm::vec2(1, 1),
+          glm::vec2(1, 2),
+          glm::vec2(0, 2)}) {
+        ring.push_back(polygon->AddVertex(p.x, p.y, 0));
+    }
+    RequireSurface(polygon->AddFace(ring).IsValid(), "Missing concave fixture");
+    Session    pick(polygon);
+    const auto hit = pick.Raycast({.25, 1.75, 2}, {0, 0, -10});
+    RequireSurface(
+        hit && hit->distance_ == 2 && hit->face_ == Face(0) && hit->normal_.z == 1 &&
+            !pick.Raycast({1.5, 1.5, 2}, {0, 0, -1}) && !pick.Raycast({.25, 1.75, 2}, {0, 0, 1}) &&
+            !pick.Raycast({0, 0, 1}, {0, 0, 0}) &&
+            !pick.Raycast({0, 0, 1}, {0, std::numeric_limits<double>::infinity(), 0}),
+        "Ray accepted an invalid input, back half-line or concave cutout");
+
+    /*
+     * Both endpoints miss the brush. Its mirrored midpoints must be split, moved
+     * and indexed in this very stamp, without changing the live preview parent.
+     */
+    auto       mesh   = Sheet(4, false);
+    const auto before = State(*mesh);
+    Session    session(mesh);
+    Brush      brush(Tool::DRAW, .12);
+    brush.dynamic_topology_ = true;
+    brush.detail_           = .35;
+    brush.mirror_.x         = true;
+    brush.strength_         = .25;
+    const Sample hitPoint{
+        {.25, 0, 0},
+        {  0, 0, 1}
+    };
+    const auto root = session.TakeSnapshot();
+    RequireSurface(
+        session.BeginStroke(brush) && session.Dab(hitPoint) && State(*mesh) == before,
+        "Refinement escaped the private preview");
+    const auto right   = session.Raycast({.25, 0, 1}, {0, 0, -1});
+    const auto left    = session.Raycast({-.25, 0, 1}, {0, 0, -1});
+    const auto preview = session.Preview();
+    const auto mark    = session.TakeSnapshot();
+    RequireSurface(
+        right && left && right->point_.z > 0 &&
+            std::abs(left->point_.z - right->point_.z) < 1.e-7 &&
+            std::abs(glm::length(right->normal_) - 1) < 1.e-10 && preview->VerticesCount() > 25 &&
+            preview->Available(right->face_) && session.EndStroke() && session.UndoCount() == 1,
+        "Reflected split, preview picking or grouped commit failed");
+    const auto refined = State(*preview);
+    CheckTopology(*mesh, 1, 1);
+    RequireSurface(
+        session.Undo() && State(*mesh) == before && session.Redo() && State(*mesh) == refined,
+        "Undo did not include refinement");
+    const auto forward = session.Raycast({.25, 0, 1}, {0, 0, -2});
+    RequireSurface(
+        forward && forward->point_ == right->point_ && session.Rollback(root),
+        "Redo lost indexed coordinates");
+    const auto restored = session.Raycast({.25, 0, 1}, {0, 0, -1});
+    RequireSurface(
+        restored && restored->point_.z == 0 && session.Rollback(mark) && State(*mesh) == refined,
+        "Refined checkpoint lost its spatial index");
+    /*
+     * The next midpoints are 0.125 units from the previous hit.
+     */
+    brush.detail_ = .08;
+    brush.radius_ = .2;
+    RequireSurface(session.Apply(brush, hitPoint), "Repeated adaptive stroke rejected");
+    RequireSurface(mesh->FacesCount() > preview->FacesCount(), "Second generation missed an edge");
+    CheckTopology(*mesh, 1, 1);
+    RequireSurface(session.Undo() && State(*mesh) == refined, "Second generation undo mismatch");
+    CheckTopology(*mesh, 1, 1);
+    mesh->SetPosition(Vertex(0), Point(-1, -1, .1f));
+    RequireSurface(!session.Raycast({.25, 0, 1}, {0, 0, -1}), "Stale query used a foreign index");
+}
+
+/**
+ * @brief Compares all reflected octants, both directions and every history transition.
+ */
+void CheckAxisProducts() {
+    auto mesh = MakeSample(SampleKind::TORUS, 32, 16, true, 0);
+    LabelSurface(*mesh, 42);
+    const auto   source  = mesh->MakeSnapshot();
+    const auto   initial = State(*source);
+    Session      session(mesh, 4);
+    const auto   root = session.TakeSnapshot();
+    const auto   p    = mesh->GetPosition(Vertex(4 * 32 + 4));
+    const Sample sample{
+        {p[0], p[1], p[2]},
+        {   0,    0,    1}
+    };
+    for (unsigned axes = 0; axes < 8; ++axes) {
+        Brush brush(Tool::DRAW, .25);
+        brush.mirror_   = {bool(axes & 1), bool(axes & 2), bool(axes & 4)};
+        brush.strength_ = .125;
+        for (bool reverse : {false, true}) {
+            brush.invert_ = reverse;
+            RequireSurface(session.Apply(brush, sample), "Mirrored stamp failed");
+            size_t moved = 0;
+            for (auto vertex : mesh->Vertices()) {
+                const auto& a = source->GetPosition(vertex);
+                const auto& b = mesh->GetPosition(vertex);
+                if (a[2] == b[2]) {
+                    continue;
+                }
+                ++moved;
+                RequireSurface(
+                    a[0] == b[0] && a[1] == b[1] && ((b[2] - a[2]) * a[2] > 0) != reverse,
+                    "Incorrect reflected direction");
+            }
+            RequireSurface(moved == (1u << std::popcount(axes)), "Wrong reflected vertex count");
+            CheckTopology(*mesh, 0, 0);
+            const auto result = State(*mesh);
+            RequireSurface(
+                session.Undo() && State(*mesh) == initial && session.Redo() &&
+                    State(*mesh) == result && session.Rollback(root) && State(*mesh) == initial,
+                "Axis history mismatch");
+        }
+    }
 }
 
 /**
@@ -586,6 +914,10 @@ int main(int argc, char** argv) {
     }
     CheckCatalog();
     CheckSymmetry();
+    CheckMaskHistory();
+    CheckBoundedBranches();
+    CheckRayAndRefinement();
+    CheckAxisProducts();
     CheckHistory();
     CheckRejections();
     CheckDensity();

@@ -41,10 +41,9 @@ Paint(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footp
  * @param target Private candidate receiving interpolated attributes.
  * @param origin Initial positions used for reference displacement.
  * @param footprint Symmetric region and edge-length settings.
- * @return True after the complete refined mesh passes validation.
+ * @return True if no edge needs splitting or every affected polygon was safely refined.
  */
-[[nodiscard]] bool
-Refine(Surface::Mesh& target, const Surface::Mesh& origin, const Footprint& footprint);
+[[nodiscard]] bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, Footprint& footprint);
 
 /**
  * @brief Solves patch-local stretch constraints while pinning exterior vertices.

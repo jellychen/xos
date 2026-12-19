@@ -24,15 +24,15 @@ Stores measurements on the original polygon before any of its sides are split.
 
 ## 函数索引
 
-- [`Eligible`](#cc47) · [`MeasureFace`](#cc98) · [`Fan`](#cc145)
+- [`Eligible`](#cc49) · [`MeasureFace`](#cc101) · [`Fan`](#cc149)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc47"></a>
+<a id="cc49"></a>
 
 ### `XOS::TS::Sculpter::Detail::Eligible`
 
-文件内部 · [density.cc L47](../../../sculpter/brushes/density.cc#L47)
+文件内部 · [density.cc L49](../../../sculpter/brushes/density.cc#L49)
 
 ```cpp
 bool Eligible(const Mesh& mesh, Edge edge, const Footprint& footprint);
@@ -44,17 +44,17 @@ Tests the original edge against the local size threshold and all mirrored center
 - **参数**　`footprint` Brush sample and density settings.
 - **返回**　True if the unprotected side should be bisected.
 
-**内核调用**　[density.cc L206](../../../sculpter/brushes/density.cc#L206)
+**内核调用**　[density.cc L213](../../../sculpter/brushes/density.cc#L213)
 
 ```cpp
 Eligible(target, edge, footprint);
 ```
 
-<a id="cc98"></a>
+<a id="cc101"></a>
 
 ### `XOS::TS::Sculpter::Detail::MeasureFace`
 
-文件内部 · [density.cc L98](../../../sculpter/brushes/density.cc#L98)
+文件内部 · [density.cc L101](../../../sculpter/brushes/density.cc#L101)
 
 ```cpp
 FacePlan MeasureFace(const Mesh& mesh, Face face);
@@ -65,29 +65,30 @@ Computes mean properties using the corners on this side of every seam.
 - **参数**　`face` Incident face to refine.
 - **返回**　Original area and means used by the new center.
 
-**内核调用**　[density.cc L240](../../../sculpter/brushes/density.cc#L240)
+**内核调用**　[density.cc L255](../../../sculpter/brushes/density.cc#L255)
 
 ```cpp
 MeasureFace(target, face);
 ```
 
-<a id="cc145"></a>
+<a id="cc149"></a>
 
 ### `XOS::TS::Sculpter::Detail::Fan`
 
-文件内部 · [density.cc L145](../../../sculpter/brushes/density.cc#L145)
+文件内部 · [density.cc L149](../../../sculpter/brushes/density.cc#L149)
 
 ```cpp
-bool Fan(Mesh& mesh, const FacePlan& plan);
+bool Fan(Mesh& mesh, const FacePlan& plan, double& longestSquared);
 ```
 
 Splits an entire polygon around its center only when all triangles keep their winding.
 - **参数**　`mesh` Candidate with all required shared midpoints already inserted.
 - **参数**　`plan` Precomputed center and chart values.
+- **参数**　`longestSquared` Maximum squared side length of newly formed triangles.
 - **返回**　False when the center fan leaves the polygon kernel.
 
-**内核调用**　[density.cc L259](../../../sculpter/brushes/density.cc#L259)
+**内核调用**　[density.cc L274](../../../sculpter/brushes/density.cc#L274)
 
 ```cpp
-Fan(target, plan);
+Fan(target, plan, footprint.longest_squared_);
 ```

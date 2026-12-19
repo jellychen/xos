@@ -5,7 +5,7 @@
 
 #include "op-expand-and-shrink-context.h"
 
-#include "surface/operator/deformation/position-edit.h"
+#include "surface/operator/vertex-motion.h"
 
 namespace XOS::TS::Surface::VertexOps {
 
@@ -27,13 +27,10 @@ OPExpandAndShrinkContext::OPExpandAndShrinkContext(std::shared_ptr<Mesh> mesh) {
  * @param offset Displacement or starting offset.
  */
 void OPExpandAndShrinkContext::SetSelectionOffset(float offset) {
-    DeformationOps::Detail::UpdateDrag(
-        *related_mesh_,
-        vs_,
-        offset,
-        offset_,
-        [](const V& v, float value) { return v.start_ + v.dir_ * value; },
-        &motion_);
+    Surface::Detail::VertexMotion::MoveSelection(
+        *related_mesh_, vs_, offset, offset_, [](const V& v, float value) {
+            return v.start_ + v.dir_ * value;
+        });
 }
 
 }

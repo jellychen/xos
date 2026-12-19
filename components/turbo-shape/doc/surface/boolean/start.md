@@ -6,7 +6,7 @@
 
 ```cpp
 #include <surface/embedded/shapes.h>
-#include <surface/boolean/boolean-generator.h>
+#include <surface/boolean/generator.h>
 #include <surface/doctor/doctor.h>
 
 using namespace XOS::TS;

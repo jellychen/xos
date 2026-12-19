@@ -8,7 +8,7 @@
 
 ## 函数索引
 
-- [`Displacement`](#cc27) · [`Transfer`](#cc41) · [`Strength`](#cc72) · [`Evaluate`](#cc92) · [`ValidFace`](#cc129) · [`ApplyPatch`](#cc182)
+- [`Displacement`](#cc27) · [`Transfer`](#cc41) · [`Strength`](#cc72) · [`Evaluate`](#cc92) · [`ValidFace`](#cc132) · [`ApplyPatch`](#cc205)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -54,7 +54,7 @@ Transports displacement upstream from a neighbor, or erases it toward the rest s
 - **参数**　`hit` Affected vertex.
 - **返回**　Displacement correction in the model frame.
 
-**内核调用**　[deform.cc L257](../../../sculpter/brushes/deform.cc#L257)
+**内核调用**　[deform.cc L297](../../../sculpter/brushes/deform.cc#L297)
 
 ```cpp
 Transfer(source, origin, footprint, hit);
@@ -96,42 +96,46 @@ Sums reflected directions while limiting overlap to the strongest footprint.
 - **参数**　`start` Geometry at the beginning of the stroke.
 - **参数**　`footprint` Common fitted plane and brush settings.
 
-**内核调用**　[deform.cc L259](../../../sculpter/brushes/deform.cc#L259)
+**内核调用**　[deform.cc L299](../../../sculpter/brushes/deform.cc#L299)
 
 ```cpp
 Evaluate(hit, start, footprint);
 ```
 
-<a id="cc129"></a>
+<a id="cc132"></a>
 
 ### `XOS::TS::Sculpter::Detail::ValidFace`
 
-文件内部 · [deform.cc L129](../../../sculpter/brushes/deform.cc#L129)
+文件内部 · [deform.cc L132](../../../sculpter/brushes/deform.cc#L132)
 
 ```cpp
-bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface::Face face);
+bool ValidFace(const Surface::Mesh& before,
+    const Surface::Mesh& after,
+    Surface::Face face,
+    double& longestSquared);
 ```
 
 Tests the entire face perimeter for collapsed sides and reversed area.
 - **参数**　`before` Surface before the current dab.
 - **参数**　`after` Candidate with changed positions only.
 - **参数**　`face` Incident polygon that must remain oriented and nondegenerate.
+- **参数**　`longestSquared` Conservative size bound for subsequent picks and refinement.
 - **返回**　False for a zero-length edge, flipped face or newly inverted polygon corner.
 
 **按签名构造的调用片段**
 
 ```cpp
-decltype(auto) result = XOS::TS::Sculpter::Detail::ValidFace(before, after, face);
+decltype(auto) result = XOS::TS::Sculpter::Detail::ValidFace(before, after, face, longestSquared);
 ```
 
-<a id="cc182"></a>
+<a id="cc205"></a>
 
 ### `XOS::TS::Sculpter::Detail::ApplyPatch`
 
-文件内部 · [deform.cc L182](../../../sculpter/brushes/deform.cc#L182)
+文件内部 · [deform.cc L205](../../../sculpter/brushes/deform.cc#L205)
 
 ```cpp
-bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footprint);
+bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, Footprint& footprint);
 ```
 
 Writes validated finite coordinates to the isolated COW candidate.
@@ -140,7 +144,7 @@ Writes validated finite coordinates to the isolated COW candidate.
 - **参数**　`footprint` Affected vertices and final displacements.
 - **返回**　True only for a changed, consistently oriented patch.
 
-**内核调用**　[deform.cc L265](../../../sculpter/brushes/deform.cc#L265)
+**内核调用**　[deform.cc L305](../../../sculpter/brushes/deform.cc#L305)
 
 ```cpp
 ApplyPatch(target, source, footprint);

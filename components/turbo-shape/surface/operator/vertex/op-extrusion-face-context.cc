@@ -5,7 +5,7 @@
 
 #include "op-extrusion-face-context.h"
 
-#include "surface/operator/deformation/position-edit.h"
+#include "surface/operator/vertex-motion.h"
 
 namespace XOS::TS::Surface::VertexOps {
 
@@ -38,13 +38,10 @@ void OPExtrusionFaceContext::SetPercentOffset(float percentOffset) {
     if (!(percentOffset > 0 && percentOffset < 1)) {
         return;
     }
-    DeformationOps::Detail::UpdateDrag(
-        *related_mesh_,
-        vs_,
-        percentOffset,
-        percent_offset_,
-        [](const V& v, float value) { return v.start_ * (1 - value) + v.end_ * value; },
-        &motion_);
+    Surface::Detail::VertexMotion::MoveSelection(
+        *related_mesh_, vs_, percentOffset, percent_offset_, [](const V& v, float value) {
+            return v.start_ * (1 - value) + v.end_ * value;
+        });
 }
 
 }

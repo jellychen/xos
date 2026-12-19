@@ -26,7 +26,6 @@ Records the source and target position of one vertex for an interactive edit.
 | `OPChamferContext` | `float percent_offset_ = 0` | 私有　Offset of the percent. |
 | `OPChamferContext` | `std::vector<V> vs_` | 私有　Vs in storage order. |
 | `OPChamferContext` | `std::shared_ptr<Mesh> related_mesh_` | 私有　Shared ownership of the related mesh. |
-| `OPChamferContext` | `std::shared_ptr<Surface::Detail::VertexMotion> motion_` | 私有　Reuses the selected vertex buffers across drag samples. |
 
 ## 函数索引
 
@@ -66,7 +65,7 @@ float PercentOffset() const;
 Reports the current relative displacement.
 - **返回**　Percent offset.
 
-**测试调用**　[manifold-construction-test.cc L199](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L199)
+**测试调用**　[manifold-construction-test.cc L284](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L284)
 
 ```cpp
 cap->PercentOffset();
@@ -85,7 +84,7 @@ void SetPercentOffset(float percentOffset);
 Updates the displacement relative to the reference length.
 - **参数**　`percentOffset` Relative offset as a fraction of the reference length.
 
-**测试调用**　[manifold-construction-test.cc L201](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L201)
+**测试调用**　[manifold-construction-test.cc L286](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L286)
 
 ```cpp
 cap->SetPercentOffset(.5f);

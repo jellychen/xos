@@ -39,10 +39,10 @@ explicit BasePropertyArray(std::string name);
 Initializes the base property array from the supplied parameters.
 - **参数**　`name` Property or resource name.
 
-**按签名构造的调用片段**
+**内核调用**　[property-array.h L36](../../surface/property-array.h#L36)
 
 ```cpp
-struct Column : BasePropertyArray { using BasePropertyArray::BasePropertyArray; };
+auto instance = BasePropertyArray(std::move(name));
 ```
 
 <a id="h31"></a>
@@ -95,7 +95,7 @@ virtual void resize(size_t n) = 0;
 Changes the number of stored elements.
 - **参数**　`n` Number of elements.
 
-**内核调用**　[boolean-transfer.cc L58](../../surface/boolean/boolean-transfer.cc#L58)
+**内核调用**　[transfer.cc L58](../../surface/boolean/transfer.cc#L58)
 
 ```cpp
 copy->resize(0);
@@ -305,7 +305,7 @@ Copies mapped entries from a separate column without changing unmapped entries.
 - **参数**　`slots` Source slot per destination. SIZE_MAX leaves the destination unchanged.
 - **返回**　False for incompatible columns, aliasing or invalid indices. Custom storage without a mapping implementation rejects a rebuild without changing its inputs.
 
-**内核调用**　[boolean-transfer.cc L63](../../surface/boolean/boolean-transfer.cc#L63)
+**内核调用**　[transfer.cc L63](../../surface/boolean/transfer.cc#L63)
 
 ```cpp
 decltype(auto) result = target->CopyMapped(*column, slots);

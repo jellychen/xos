@@ -23,7 +23,8 @@ python3 benchmark/run-clean.py -y -m release --turbo_shape_only=y --turbo_shape_
 | [首页](README.md)、本页与各模块的 `start.md`、`example-*.md` | 手写。一个示例文件包含一个 `cpp` 代码块和一个无参数的 `bool Example…()` 函数。要检查的结果必须写入返回条件。第一个正文段落概括任务和验收，生成器按显式引用的内核头文件反向链接到示例 |
 | [模块说明](../../../benchmark/turbo-shape/doc-modules.json) | 修改模块职责、数据约定和使用提示。添加顶层模块时同步更新构建配置、说明、首页及示例 |
 | 目录页、[可运行示例索引](examples.md)、源码对应的函数页、[建模算子](operators.md) 和[逐项清单](functions.csv) | 从源码、注释和实际调用生成。修改函数签名、默认值、错误语义或示例后重新生成 |
-| `guide.md` 及专题说明 | 从原模块已有的说明同步，保留原文入口，重写相对链接。每份指南开头都有维护源链接 |
+| 模块内的 `guide.md` | 从源模块说明同步，生成时转换相对链接。维护入口在每份指南开头 |
+| [建模缺口](modeling-gaps.md)、[Blender 修改器](blender-modifiers.md)和 [Cinema 4D 对照](cinema-4d-geometry.md) | 直接维护文档根目录下的三份清单 |
 | [压力回归](../../../benchmark/turbo-shape/README.md) | 单独记录样本、输入范围、性能基准和已知差异。源码文档数量与执行覆盖率独立统计 |
 
 ## 更新和复核

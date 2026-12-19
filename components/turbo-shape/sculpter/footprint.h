@@ -8,9 +8,12 @@
 
 #include "brushes/brush.h"
 #include "sample.h"
+#include "mask-mode.h"
 #include "vertex-tree.h"
 
 #include <array>
+#include <cstdint>
+#include <vector>
 
 namespace XOS::TS::Sculpter::Detail {
 
@@ -61,10 +64,15 @@ public:
      * @param tree Point partition matching the mesh.
      * @param brush Stroke parameters.
      * @param sample Pressure and hit in object coordinates.
+     * @param refinement Gather edge candidates before measuring a refined surface.
      * @return True for an effective footprint or a density query between coarse vertices.
      */
-    [[nodiscard]] bool
-    Prepare(const Surface::Mesh& mesh, VertexTree& tree, const Brush& brush, const Sample& sample);
+    [[nodiscard]] bool Prepare(
+        const Surface::Mesh& mesh,
+        const VertexTree&    tree,
+        const Brush&         brush,
+        const Sample&        sample,
+        bool                 refinement = false);
 
     /**
      * @brief Evaluates all mirror weights for a vertex, midpoint or face center.
@@ -85,8 +93,19 @@ public:
     /**
      * @brief Local settings and hit for the current dab.
      */
-    Brush  brush_;
-    Sample sample_;
+    Brush brush_;
+    /**
+     * @brief Mask behavior frozen at stroke start.
+     */
+    MaskMode mask_mode_ = MaskMode::PROTECT;
+
+    /**
+     * @brief Computes the unprotected fraction under the current selection rule.
+     * @param weight Vertex mask value, zero if the column is absent.
+     * @return A multiplier in the inclusive unit interval.
+     */
+    [[nodiscard]] double Freedom(double weight) const noexcept;
+    Sample               sample_;
 
     /**
      * @brief Mirror signs and centers in model space, including the unreflected sample.
@@ -108,6 +127,24 @@ public:
      * @brief Accepted hit list, independent of the order of worker execution.
      */
     std::vector<Hit> hits_;
+
+    /**
+     * @brief Query scratch retained by the session, never by a history version.
+     */
+    std::vector<VertexTree::Candidate> candidates_;
+    std::vector<size_t>                visited_;
+
+    /**
+     * @brief Unique affected faces and one reusable membership bit per slot.
+     * Only bits for the previous patch need clearing.
+     */
+    std::vector<Surface::Face> faces_;
+    std::vector<std::uint64_t> face_bits_;
+
+    /**
+     * @brief Longest squared side of the newly formed local patch.
+     */
+    double longest_squared_ = 0.0;
 };
 
 /**

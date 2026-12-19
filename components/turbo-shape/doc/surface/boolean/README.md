@@ -12,9 +12,9 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [boolean-cage](boolean-cage.md) | `StabilizeClipping`、`InheritOrigin` | 2 |
-| [boolean-charts](boolean-charts.md) | `Sample` | 4 |
-| [boolean-generator](boolean-generator.md) | `BooleanGenerator`、`Stage` | 17 |
-| [boolean-map](boolean-map.md) | `BooleanMap` | 0 |
-| [boolean-result](boolean-result.md) | `BooleanResult` | 4 |
-| [boolean-transfer](boolean-transfer.md) | `BooleanTransfer` | 6 |
+| [cage](cage.md) | `StabilizeClipping`、`InheritOrigin` | 2 |
+| [charts](charts.md) | `Sample` | 4 |
+| [generator](generator.md) | `BooleanGenerator`、`Stage` | 17 |
+| [map](map.md) | `BooleanMap` | 0 |
+| [result](result.md) | `BooleanResult` | 4 |
+| [transfer](transfer.md) | `BooleanTransfer` | 6 |

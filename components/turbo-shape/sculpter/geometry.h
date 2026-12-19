@@ -24,6 +24,23 @@ namespace XOS::TS::Sculpter::Detail {
 }
 
 /**
+ * @brief Bounds the squared diameter of a face for midpoint and ray queries.
+ * @param mesh Indexed geometry.
+ * @param face A live manifold polygon.
+ * @return Squared diagonal of the polygon bounds.
+ */
+[[nodiscard]] inline double FaceExtentSquared(const Surface::Mesh& mesh, Surface::Face face) {
+    const auto first = mesh.GetHalfedge(face);
+    auto       lo = Position(mesh, mesh.ToVertex(first)), hi = lo;
+    for (auto side = mesh.NextHalfedge(first); side != first; side = mesh.NextHalfedge(side)) {
+        const auto point = Position(mesh, mesh.ToVertex(side));
+        lo               = glm::min(lo, point);
+        hi               = glm::max(hi, point);
+    }
+    return glm::dot(hi - lo, hi - lo);
+}
+
+/**
  * @brief Rejects nonfinite components before projection or storage.
  * @param vector Position or vector in the mesh frame.
  * @return True when each component is finite.

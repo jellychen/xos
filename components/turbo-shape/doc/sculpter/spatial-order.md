@@ -39,7 +39,7 @@ Orders live vertices in Morton order, breaking ties by their original slot.
 - **参数**　`mesh` Validated source topology.
 - **返回**　Immutable permutation shared by all geometry-only history steps.
 
-**内核调用**　[vertex-tree.cc L30](../../sculpter/vertex-tree.cc#L30)
+**内核调用**　[vertex-tree.cc L32](../../sculpter/vertex-tree.cc#L32)
 
 ```cpp
 SpatialOrder(mesh);

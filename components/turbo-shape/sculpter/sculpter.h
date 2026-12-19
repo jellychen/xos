@@ -8,6 +8,7 @@
 
 #include "footprint.h"
 #include "snapshot.h"
+#include "ray-hit.h"
 
 #include <deque>
 #include <optional>
@@ -64,6 +65,37 @@ public:
      * @return False for a miss, invalid edit, active stroke or external mesh change.
      */
     [[nodiscard]] bool Apply(const Brush& brush, const Sample& sample);
+
+    /**
+     * @brief Picks the nearest visible polygon, including any accepted preview.
+     * @param origin Model-space ray origin.
+     * @param direction Nonzero model-space ray direction, not necessarily normalized.
+     * @return Hit with the original winding, or no value for an invalid ray, miss or stale mesh.
+     */
+    [[nodiscard]] std::optional<RayHit> Raycast(
+        const glm::dvec3& origin,
+        const glm::dvec3& direction) const;
+
+    /**
+     * @brief Changes mask interpretation as an undoable editing step.
+     * @param mode Protection, unrestricted editing, inside only or outside only.
+     * @return False when unchanged, invalid, busy or stale.
+     */
+    [[nodiscard]] bool SetMaskMode(MaskMode mode);
+
+    /**
+     * @brief Reports the current mask selection rule.
+     * @return Mode captured by the next snapshot and stroke.
+     */
+    [[nodiscard]] MaskMode GetMaskMode() const noexcept {
+        return mask_mode_;
+    }
+
+    /**
+     * @brief Drops the painted mask column while preserving its selection mode.
+     * @return True when the mask was removed as one undoable operation.
+     */
+    [[nodiscard]] bool ClearMask();
 
     /**
      * @brief Resamples a complete stroke by arc length and records one undo step.
@@ -133,6 +165,37 @@ public:
      */
     [[nodiscard]] bool Redo();
 
+    /**
+     * @brief Trims the combined automatic history to the nearest retained steps.
+     * @param limit New number of steps. Zero clears and disables automatic history.
+     * @details Equal distances favor undo. Explicit snapshots and active previews survive.
+     */
+    void SetHistoryLimit(size_t limit) noexcept;
+
+    /**
+     * @brief Reports the configured capacity across both automatic branches.
+     * @return Maximum retained steps, excluding the current version.
+     */
+    [[nodiscard]] size_t HistoryLimit() const noexcept {
+        return limit_;
+    }
+
+    /**
+     * @brief Reports retained predecessors.
+     * @return Number of automatic undo steps.
+     */
+    [[nodiscard]] size_t UndoCount() const noexcept {
+        return undo_.size();
+    }
+
+    /**
+     * @brief Reports retained successors.
+     * @return Number of automatic redo steps.
+     */
+    [[nodiscard]] size_t RedoCount() const noexcept {
+        return redo_.size();
+    }
+
 private:
 
     /**
@@ -151,9 +214,13 @@ private:
      * @brief Stores a new version in the live mesh and records its predecessor.
      * @param version Validated private geometry.
      * @param positionsOnly Use the position directory for fixed-topology edits.
+     * @param mode Optional new mask rule, including mode-only history steps.
      * @return True after an atomic publish.
      */
-    [[nodiscard]] bool Publish(const Version& version, bool positionsOnly);
+    [[nodiscard]] bool Publish(
+        const Version&          version,
+        bool                    positionsOnly,
+        std::optional<MaskMode> mode = std::nullopt);
 
     /**
      * @brief Transfers one version between the two history stacks.
@@ -178,6 +245,11 @@ private:
      */
     std::deque<Snapshot> undo_, redo_;
     size_t               limit_;
+
+    /**
+     * @brief Current selection rule. Mask values are stored on the mesh.
+     */
+    MaskMode mask_mode_ = MaskMode::PROTECT;
 
     /**
      * @brief Present only during a stroke. Anchored tools retain the initial hit.

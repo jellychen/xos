@@ -87,31 +87,31 @@ Binds continuous attribute columns once per sequence of edge splits.
 - [`SetNextHalfedge`](#h663) · [`SetNext`](#h678) · [`SetPrevHalfedge`](#h687) · [`SetPrev`](#h702) · [`PrevHalfedge`](#h711) · [`PrevNHalfedge`](#h721)
 - [`OppositeHalfedge`](#h743) · [`CcwRotatedHalfedge`](#h752) · [`CwRotatedHalfedge`](#h761) · [`GetEdge`](#h770) · [`IsBoundary` 2](#h779) · [`GetHalfedge` 2](#h789)
 - [`GetVertex`](#h800) · [`GetFace` 2](#h811) · [`IsBoundary` 3](#h821) · [`GetHalfedge` 3](#h830) · [`SetHalfedge` 2](#h839) · [`IsBoundary` 4](#h850)
-- [`AddVertexProperty`](#h869) · [`GetVertexProperty`](#h879) · [`EnsureVertexProperty`](#h890) · [`RemoveVertexProperty`](#h899) · [`HasVertexProperty`](#h908) · [`AddHalfedgeProperty`](#h919)
-- [`AddEdgeProperty`](#h930) · [`GetHalfedgeProperty`](#h940) · [`GetEdgeProperty`](#h950) · [`EnsureHalfedgeProperty`](#h961) · [`EnsureEdgeProperty`](#h972) · [`RemoveHalfedgeProperty`](#h981)
-- [`HasHalfedgeProperty`](#h990) · [`RemoveEdgeProperty`](#h999) · [`HasEdgeProperty`](#h1008) · [`VertexProperties`](#h1016) · [`HalfedgeProperties`](#h1024) · [`EdgeProperties`](#h1032)
-- [`AddFaceProperty`](#h1043) · [`GetFaceProperty`](#h1053) · [`EnsureFaceProperty`](#h1064) · [`RemoveFaceProperty`](#h1073) · [`HasFaceProperty`](#h1082) · [`FaceProperties`](#h1090)
-- [`CopyVertexCustomProperties`](#h1099) · [`CopyHalfedgeCustomProperties`](#h1106) · [`CopyEdgeCustomProperties`](#h1113) · [`CopyFaceCustomProperties`](#h1120) · [`PropertyStats`](#h1125) · [`VerticesBegin`](#h1131)
-- [`VerticesEnd`](#h1139) · [`Vertices` 1](#h1147) · [`HalfedgesBegin`](#h1155) · [`HalfedgesEnd`](#h1163) · [`Halfedges` 1](#h1171) · [`EdgesBegin`](#h1179)
-- [`EdgesEnd`](#h1187) · [`Edges` 1](#h1195) · [`Vertices` 2](#h1204) · [`Edges` 2](#h1213) · [`Halfedges` 2](#h1222) · [`FacesBegin`](#h1230)
-- [`FacesEnd`](#h1238) · [`Faces` 1](#h1246) · [`Faces` 2](#h1255) · [`Vertices` 3](#h1264) · [`Halfedges` 3](#h1273) · [`InsertVertex` 1](#h1283)
-- [`InsertVertex` 2](#h1293) · [`InsertVertex` 3](#h1303) · [`InsertVertex` 4](#h1311) · [`InsertVertex2` 1](#h1321) · [`InsertVertex2` 2](#h1331) · [`FindHalfedge`](#h1341)
-- [`FindEdge`](#h1349) · [`FindHalfedgePointTo`](#h1357) · [`IsTriangleMesh`](#h1363) · [`IsQuadMesh`](#h1369) · [`IsCollapseOk`](#h1376) · [`Collapse`](#h1382)
-- [`IsRemovalOk`](#h1389) · [`RemoveEdge`](#h1396) · [`Split` 1](#h1404) · [`Split` 2](#h1415) · [`Split` 3](#h1423) · [`ReplaceVertex`](#h1433)
-- [`Split` 4](#h1441) · [`InsertEdge` 1](#h1449) · [`InsertEdge` 2](#h1458) · [`IsFlipOk`](#h1465) · [`Flip`](#h1471) · [`Valence` 1](#h1478)
-- [`Valence` 2](#h1485) · [`IsMorbid` 1](#h1492) · [`IsMorbid` 2](#h1499) · [`IsMorbid` 3](#h1507) · [`IsMorbid` 4](#h1514) · [`HalfedgePointTo` 1](#h1521)
-- [`HalfedgePointTo` 2](#h1529) · [`IsVertexOnFace`](#h1537) · [`IsEdgeOnFace`](#h1545) · [`IsOnSameFace` 1](#h1553) · [`IsOnSameFace` 2](#h1561) · [`FindHalfedgePointToVertex`](#h1569)
-- [`CombinedDirVector`](#h1576) · [`HalfedgeCenterPosition`](#h1583) · [`VertexAdjustOutgoingHalfedge`](#h1589) · [`AdjustOutgoingHalfedges`](#h1594) · [`HalfedgeDir`](#h1601) · [`BreakThroughAllVertices`](#h1606)
-- [`BreakThrough` 1](#h1612) · [`BreakThrough` 2](#h1621) · [`DeleteVertex`](#h1627) · [`DeleteEdge`](#h1633) · [`DeleteFace`](#h1639) · [`DeleteFaces`](#h1645)
-- [`TryDeleteFaces`](#h1654) · [`DeleteVertexUnchecked`](#h1660) · [`DeleteEdgeUnchecked`](#h1666) · [`DeleteFaceUnchecked`](#h1672) · [`GetPosition`](#h1679) · [`SetPosition`](#h1688)
-- [`NewVertex`](#h1701) · [`NewEdge` 1](#h1731) · [`NewEdge` 2](#h1770) · [`NewFace`](#h1819) · [`RestorePositions`](#h1853) · [`SharesTopologyWith`](#h1860)
-- [`ObservePositions`](#h1866) · [`OwnsPositions`](#h1875) · [`SwapState`](#h1883) · [`DissolveCoplanarEdges`](#h1889) · [`EditPositions`](#h1897) · [`MapPositions`](#h1914)
-- [`EraseFace`](#h1921) · [`SplitBoundaryFans`](#h1928) · [`CanContractLink`](#h1935) · [`CollapseUnchecked`](#h1941) · [`SplitChannels`](#h1955) · [`SplitSide`](#h1973)
-- [`AdjustOutgoingHalfedge`](#h1979) · [`RemoveEdgeHelper`](#h1985) · [`RemoveLoopHelper`](#h1991) · [`HasGarbage`](#h1997) · [`GarbageStatistics`](#h2007) · [`MakeIndependent`](#h2012)
-- [`InspectorTroubleshoot`](#h2018) · [`IsManifoldSurface`](#h2025) · [`IsManifoldTopology`](#h2032) · [`TryCommitTopology`](#h2039) · [`TryCommit`](#h2048) · [`TryCommitPositions`](#h2056)
-- [`MakeEffectiveFacesNormal`](#h2061) · [`MakeEffectiveFacesVerticesNormal`](#h2067) · [`Dump`](#h2073) · [`DumpAllVertices`](#h2078) · [`DumpFaceVertices`](#h2084) · [`DumpAllFacesVertices`](#h2089)
-- [`DumpFaceEdges`](#h2095) · [`DumpAllFacesEdges`](#h2100) · [`CopyCustomProperties`](#cc31) · [`Coordinates`](#cc1440) · [`HasThreeSides`](#cc1451) · [`PreservesArea`](#cc1461)
-- [`PreservesCorner`](#cc1473) · [`KeepsOneFan`](#cc2102) · [`CanErasePatch`](#cc2138)
+- [`AddVertexProperty`](#h869) · [`AddPositionReference`](#h879) · [`GetVertexProperty`](#h898) · [`EnsureVertexProperty`](#h909) · [`RemoveVertexProperty`](#h918) · [`HasVertexProperty`](#h927)
+- [`AddHalfedgeProperty`](#h938) · [`AddEdgeProperty`](#h949) · [`GetHalfedgeProperty`](#h959) · [`GetEdgeProperty`](#h969) · [`EnsureHalfedgeProperty`](#h980) · [`EnsureEdgeProperty`](#h991)
+- [`RemoveHalfedgeProperty`](#h1000) · [`HasHalfedgeProperty`](#h1009) · [`RemoveEdgeProperty`](#h1018) · [`HasEdgeProperty`](#h1027) · [`VertexProperties`](#h1035) · [`HalfedgeProperties`](#h1043)
+- [`EdgeProperties`](#h1051) · [`AddFaceProperty`](#h1062) · [`GetFaceProperty`](#h1072) · [`EnsureFaceProperty`](#h1083) · [`RemoveFaceProperty`](#h1092) · [`HasFaceProperty`](#h1101)
+- [`FaceProperties`](#h1109) · [`CopyVertexCustomProperties`](#h1118) · [`CopyHalfedgeCustomProperties`](#h1125) · [`CopyEdgeCustomProperties`](#h1132) · [`CopyFaceCustomProperties`](#h1139) · [`PropertyStats`](#h1144)
+- [`VerticesBegin`](#h1150) · [`VerticesEnd`](#h1158) · [`Vertices` 1](#h1166) · [`HalfedgesBegin`](#h1174) · [`HalfedgesEnd`](#h1182) · [`Halfedges` 1](#h1190)
+- [`EdgesBegin`](#h1198) · [`EdgesEnd`](#h1206) · [`Edges` 1](#h1214) · [`Vertices` 2](#h1223) · [`Edges` 2](#h1232) · [`Halfedges` 2](#h1241)
+- [`FacesBegin`](#h1249) · [`FacesEnd`](#h1257) · [`Faces` 1](#h1265) · [`Faces` 2](#h1274) · [`Vertices` 3](#h1283) · [`Halfedges` 3](#h1292)
+- [`InsertVertex` 1](#h1302) · [`InsertVertex` 2](#h1312) · [`InsertVertex` 3](#h1322) · [`InsertVertex` 4](#h1330) · [`InsertVertex2` 1](#h1340) · [`InsertVertex2` 2](#h1350)
+- [`FindHalfedge`](#h1360) · [`FindEdge`](#h1368) · [`FindHalfedgePointTo`](#h1376) · [`IsTriangleMesh`](#h1382) · [`IsQuadMesh`](#h1388) · [`IsCollapseOk`](#h1395)
+- [`Collapse`](#h1401) · [`IsRemovalOk`](#h1408) · [`RemoveEdge`](#h1415) · [`Split` 1](#h1423) · [`Split` 2](#h1434) · [`Split` 3](#h1442)
+- [`ReplaceVertex`](#h1452) · [`Split` 4](#h1460) · [`InsertEdge` 1](#h1468) · [`InsertEdge` 2](#h1477) · [`IsFlipOk`](#h1484) · [`Flip`](#h1490)
+- [`Valence` 1](#h1497) · [`Valence` 2](#h1504) · [`IsMorbid` 1](#h1511) · [`IsMorbid` 2](#h1518) · [`IsMorbid` 3](#h1526) · [`IsMorbid` 4](#h1533)
+- [`HalfedgePointTo` 1](#h1540) · [`HalfedgePointTo` 2](#h1548) · [`IsVertexOnFace`](#h1556) · [`IsEdgeOnFace`](#h1564) · [`IsOnSameFace` 1](#h1572) · [`IsOnSameFace` 2](#h1580)
+- [`FindHalfedgePointToVertex`](#h1588) · [`CombinedDirVector`](#h1595) · [`HalfedgeCenterPosition`](#h1602) · [`VertexAdjustOutgoingHalfedge`](#h1608) · [`AdjustOutgoingHalfedges`](#h1613) · [`HalfedgeDir`](#h1620)
+- [`BreakThroughAllVertices`](#h1625) · [`BreakThrough` 1](#h1631) · [`BreakThrough` 2](#h1640) · [`DeleteVertex`](#h1646) · [`DeleteEdge`](#h1652) · [`DeleteFace`](#h1658)
+- [`DeleteFaces`](#h1664) · [`TryDeleteFaces`](#h1673) · [`DeleteVertexUnchecked`](#h1679) · [`DeleteEdgeUnchecked`](#h1685) · [`DeleteFaceUnchecked`](#h1691) · [`GetPosition`](#h1698)
+- [`SetPosition`](#h1707) · [`NewVertex`](#h1720) · [`NewEdge` 1](#h1750) · [`NewEdge` 2](#h1789) · [`NewFace`](#h1838) · [`RestorePositions`](#h1872)
+- [`SharesTopologyWith`](#h1879) · [`ObservePositions`](#h1885) · [`OwnsPositions`](#h1894) · [`SwapState`](#h1902) · [`DissolveCoplanarEdges`](#h1908) · [`EditPositions`](#h1916)
+- [`MapPositions`](#h1933) · [`EraseFace`](#h1940) · [`SplitBoundaryFans`](#h1947) · [`CanContractLink`](#h1954) · [`CollapseUnchecked`](#h1960) · [`SplitChannels`](#h1974)
+- [`SplitSide`](#h1992) · [`AdjustOutgoingHalfedge`](#h1998) · [`RemoveEdgeHelper`](#h2004) · [`RemoveLoopHelper`](#h2010) · [`HasGarbage`](#h2016) · [`GarbageStatistics`](#h2026)
+- [`MakeIndependent`](#h2031) · [`InspectorTroubleshoot`](#h2037) · [`IsManifoldSurface`](#h2044) · [`IsManifoldTopology`](#h2051) · [`TryCommitTopology`](#h2058) · [`TryCommit`](#h2067)
+- [`TryCommitPositions`](#h2075) · [`MakeEffectiveFacesNormal`](#h2080) · [`MakeEffectiveFacesVerticesNormal`](#h2086) · [`Dump`](#h2092) · [`DumpAllVertices`](#h2097) · [`DumpFaceVertices`](#h2103)
+- [`DumpAllFacesVertices`](#h2108) · [`DumpFaceEdges`](#h2114) · [`DumpAllFacesEdges`](#h2119) · [`CopyCustomProperties`](#cc31) · [`Coordinates`](#cc1440) · [`HasThreeSides`](#cc1451)
+- [`PreservesArea`](#cc1461) · [`PreservesCorner`](#cc1473) · [`KeepsOneFan`](#cc2102) · [`CanErasePatch`](#cc2138)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -1357,10 +1357,10 @@ Updates the prev halfedge.
 - **参数**　`h` Halfedge handle in the active mesh.
 - **参数**　`ph` Halfedge used for this operation.
 
-**内核调用**　[op-extrude.cc L291](../../surface/operator/face/op-extrude.cc#L291)
+**内核调用**　[mesh.h L703](../../surface/mesh.h#L703)
 
 ```cpp
-mesh_->SetPrevHalfedge(h0, h1);
+SetPrevHalfedge(h, ph);
 ```
 
 <a id="h702"></a>
@@ -1690,9 +1690,30 @@ mesh->AddVertexProperty<TexCoord>("v:tex");
 
 <a id="h879"></a>
 
-### `XOS::TS::Surface::Mesh::GetVertexProperty`
+### `XOS::TS::Surface::Mesh::AddPositionReference`
 
 头文件接口 · [mesh.h L879](../../surface/mesh.h#L879)
+
+```cpp
+[[nodiscard]] VertexProperty<Point> AddPositionReference(const std::string& name, const Mesh& reference);
+```
+
+Adds a rest pose sharing the reference coordinate pages until the first write.
+- **参数**　`name` New point attribute. The name must be unused.
+- **参数**　`reference` Mesh with matching vertex slots before local refinement.
+- **返回**　Bound column, or an empty handle for a mismatched layout or existing name.
+
+**内核调用**　[density.cc L230](../../sculpter/brushes/density.cc#L230)
+
+```cpp
+decltype(auto) result = target.AddPositionReference("v:sculpt:base", origin);
+```
+
+<a id="h898"></a>
+
+### `XOS::TS::Surface::Mesh::GetVertexProperty`
+
+头文件接口 · [mesh.h L898](../../surface/mesh.h#L898)
 
 ```cpp
 template <class T> VertexProperty<T> GetVertexProperty(const std::string& name) const;
@@ -1708,11 +1729,11 @@ Retrieves the vertex property.
 mesh.GetVertexProperty<int>("v:layer");
 ```
 
-<a id="h890"></a>
+<a id="h909"></a>
 
 ### `XOS::TS::Surface::Mesh::EnsureVertexProperty`
 
-头文件接口 · [mesh.h L890](../../surface/mesh.h#L890)
+头文件接口 · [mesh.h L909](../../surface/mesh.h#L909)
 
 ```cpp
 template <class T> inline VertexProperty<T> EnsureVertexProperty(const std::string& name,
@@ -1730,11 +1751,11 @@ Ensures storage for the vertex property.
 mesh->EnsureVertexProperty<Value>("v:lifetime");
 ```
 
-<a id="h899"></a>
+<a id="h918"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveVertexProperty`
 
-头文件接口 · [mesh.h L899](../../surface/mesh.h#L899)
+头文件接口 · [mesh.h L918](../../surface/mesh.h#L918)
 
 ```cpp
 template <class T> void RemoveVertexProperty(VertexProperty<T>& p);
@@ -1749,11 +1770,11 @@ Removes the vertex property.
 mesh->RemoveVertexProperty(column);
 ```
 
-<a id="h908"></a>
+<a id="h927"></a>
 
 ### `XOS::TS::Surface::Mesh::HasVertexProperty`
 
-头文件接口 · [mesh.h L908](../../surface/mesh.h#L908)
+头文件接口 · [mesh.h L927](../../surface/mesh.h#L927)
 
 ```cpp
 bool HasVertexProperty(const std::string& name) const;
@@ -1769,11 +1790,11 @@ Checks for vertex property.
 smooth->HasVertexProperty("v:tex");
 ```
 
-<a id="h919"></a>
+<a id="h938"></a>
 
 ### `XOS::TS::Surface::Mesh::AddHalfedgeProperty`
 
-头文件接口 · [mesh.h L919](../../surface/mesh.h#L919)
+头文件接口 · [mesh.h L938](../../surface/mesh.h#L938)
 
 ```cpp
 template <class T> inline HalfedgeProperty<T> AddHalfedgeProperty(const std::string& name,
@@ -1791,11 +1812,11 @@ Adds the halfedge property.
 mesh->AddHalfedgeProperty<uint32_t>(name, 7);
 ```
 
-<a id="h930"></a>
+<a id="h949"></a>
 
 ### `XOS::TS::Surface::Mesh::AddEdgeProperty`
 
-头文件接口 · [mesh.h L930](../../surface/mesh.h#L930)
+头文件接口 · [mesh.h L949](../../surface/mesh.h#L949)
 
 ```cpp
 template <class T> inline EdgeProperty<T> AddEdgeProperty(const std::string& name, const T t = T());
@@ -1812,11 +1833,11 @@ Adds the edge property.
 cage.AddEdgeProperty<Scalar>("e:crease", 0);
 ```
 
-<a id="h940"></a>
+<a id="h959"></a>
 
 ### `XOS::TS::Surface::Mesh::GetHalfedgeProperty`
 
-头文件接口 · [mesh.h L940](../../surface/mesh.h#L940)
+头文件接口 · [mesh.h L959](../../surface/mesh.h#L959)
 
 ```cpp
 template <class T> HalfedgeProperty<T> GetHalfedgeProperty(const std::string& name) const;
@@ -1832,11 +1853,11 @@ Retrieves the halfedge property.
 mesh->GetHalfedgeProperty<int>("h:test-id");
 ```
 
-<a id="h950"></a>
+<a id="h969"></a>
 
 ### `XOS::TS::Surface::Mesh::GetEdgeProperty`
 
-头文件接口 · [mesh.h L950](../../surface/mesh.h#L950)
+头文件接口 · [mesh.h L969](../../surface/mesh.h#L969)
 
 ```cpp
 template <class T> EdgeProperty<T> GetEdgeProperty(const std::string& name) const;
@@ -1852,11 +1873,11 @@ Retrieves the edge property.
 out->GetEdgeProperty<bool>("e:seam");
 ```
 
-<a id="h961"></a>
+<a id="h980"></a>
 
 ### `XOS::TS::Surface::Mesh::EnsureHalfedgeProperty`
 
-头文件接口 · [mesh.h L961](../../surface/mesh.h#L961)
+头文件接口 · [mesh.h L980](../../surface/mesh.h#L980)
 
 ```cpp
 template <class T> inline HalfedgeProperty<T> EnsureHalfedgeProperty(const std::string& name,
@@ -1874,11 +1895,11 @@ Ensures storage for the halfedge property.
 mesh->EnsureHalfedgeProperty<int>("h:test-id", -1);
 ```
 
-<a id="h972"></a>
+<a id="h991"></a>
 
 ### `XOS::TS::Surface::Mesh::EnsureEdgeProperty`
 
-头文件接口 · [mesh.h L972](../../surface/mesh.h#L972)
+头文件接口 · [mesh.h L991](../../surface/mesh.h#L991)
 
 ```cpp
 template <class T> inline EdgeProperty<T> EnsureEdgeProperty(const std::string& name, const T t = T());
@@ -1895,11 +1916,11 @@ Ensures storage for the edge property.
 mesh->EnsureEdgeProperty<int>("e:test-id", -1);
 ```
 
-<a id="h981"></a>
+<a id="h1000"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveHalfedgeProperty`
 
-头文件接口 · [mesh.h L981](../../surface/mesh.h#L981)
+头文件接口 · [mesh.h L1000](../../surface/mesh.h#L1000)
 
 ```cpp
 template <class T> void RemoveHalfedgeProperty(HalfedgeProperty<T>& p);
@@ -1914,11 +1935,11 @@ Removes the halfedge property.
 mesh.RemoveHalfedgeProperty(texCoords);
 ```
 
-<a id="h990"></a>
+<a id="h1009"></a>
 
 ### `XOS::TS::Surface::Mesh::HasHalfedgeProperty`
 
-头文件接口 · [mesh.h L990](../../surface/mesh.h#L990)
+头文件接口 · [mesh.h L1009](../../surface/mesh.h#L1009)
 
 ```cpp
 bool HasHalfedgeProperty(const std::string& name) const;
@@ -1934,11 +1955,11 @@ Checks for halfedge property.
 mesh.HasHalfedgeProperty("h:tex");
 ```
 
-<a id="h999"></a>
+<a id="h1018"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveEdgeProperty`
 
-头文件接口 · [mesh.h L999](../../surface/mesh.h#L999)
+头文件接口 · [mesh.h L1018](../../surface/mesh.h#L1018)
 
 ```cpp
 template <class T> void RemoveEdgeProperty(EdgeProperty<T>& p);
@@ -1953,11 +1974,11 @@ Removes the edge property.
 mesh_.RemoveEdgeProperty(evec);
 ```
 
-<a id="h1008"></a>
+<a id="h1027"></a>
 
 ### `XOS::TS::Surface::Mesh::HasEdgeProperty`
 
-头文件接口 · [mesh.h L1008](../../surface/mesh.h#L1008)
+头文件接口 · [mesh.h L1027](../../surface/mesh.h#L1027)
 
 ```cpp
 bool HasEdgeProperty(const std::string& name) const;
@@ -1973,11 +1994,11 @@ Checks for edge property.
 mesh.HasEdgeProperty("e:crease");
 ```
 
-<a id="h1016"></a>
+<a id="h1035"></a>
 
 ### `XOS::TS::Surface::Mesh::VertexProperties`
 
-头文件接口 · [mesh.h L1016](../../surface/mesh.h#L1016)
+头文件接口 · [mesh.h L1035](../../surface/mesh.h#L1035)
 
 ```cpp
 std::vector<std::string> VertexProperties() const;
@@ -1992,11 +2013,11 @@ Retrieves the vertex properties of the mesh.
 source.VertexProperties();
 ```
 
-<a id="h1024"></a>
+<a id="h1043"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgeProperties`
 
-头文件接口 · [mesh.h L1024](../../surface/mesh.h#L1024)
+头文件接口 · [mesh.h L1043](../../surface/mesh.h#L1043)
 
 ```cpp
 std::vector<std::string> HalfedgeProperties() const;
@@ -2011,11 +2032,11 @@ Retrieves the halfedge properties of the mesh.
 source.HalfedgeProperties();
 ```
 
-<a id="h1032"></a>
+<a id="h1051"></a>
 
 ### `XOS::TS::Surface::Mesh::EdgeProperties`
 
-头文件接口 · [mesh.h L1032](../../surface/mesh.h#L1032)
+头文件接口 · [mesh.h L1051](../../surface/mesh.h#L1051)
 
 ```cpp
 std::vector<std::string> EdgeProperties() const;
@@ -2030,11 +2051,11 @@ Retrieves the edge properties of the mesh.
 source.EdgeProperties();
 ```
 
-<a id="h1043"></a>
+<a id="h1062"></a>
 
 ### `XOS::TS::Surface::Mesh::AddFaceProperty`
 
-头文件接口 · [mesh.h L1043](../../surface/mesh.h#L1043)
+头文件接口 · [mesh.h L1062](../../surface/mesh.h#L1062)
 
 ```cpp
 template <class T> inline FaceProperty<T> AddFaceProperty(const std::string& name, const T t = T());
@@ -2051,11 +2072,11 @@ Adds the face property.
 mesh.AddFaceProperty<int>("f:origin");
 ```
 
-<a id="h1053"></a>
+<a id="h1072"></a>
 
 ### `XOS::TS::Surface::Mesh::GetFaceProperty`
 
-头文件接口 · [mesh.h L1053](../../surface/mesh.h#L1053)
+头文件接口 · [mesh.h L1072](../../surface/mesh.h#L1072)
 
 ```cpp
 template <class T> FaceProperty<T> GetFaceProperty(const std::string& name) const;
@@ -2071,11 +2092,11 @@ Retrieves the face property.
 mesh.GetFaceProperty<int>("f:origin");
 ```
 
-<a id="h1064"></a>
+<a id="h1083"></a>
 
 ### `XOS::TS::Surface::Mesh::EnsureFaceProperty`
 
-头文件接口 · [mesh.h L1064](../../surface/mesh.h#L1064)
+头文件接口 · [mesh.h L1083](../../surface/mesh.h#L1083)
 
 ```cpp
 template <class T> inline FaceProperty<T> EnsureFaceProperty(const std::string& name, const T t = T());
@@ -2092,11 +2113,11 @@ Ensures storage for the face property.
 mesh->EnsureFaceProperty<int>("f:test-id", -1);
 ```
 
-<a id="h1073"></a>
+<a id="h1092"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveFaceProperty`
 
-头文件接口 · [mesh.h L1073](../../surface/mesh.h#L1073)
+头文件接口 · [mesh.h L1092](../../surface/mesh.h#L1092)
 
 ```cpp
 template <class T> void RemoveFaceProperty(FaceProperty<T>& p);
@@ -2111,11 +2132,11 @@ Removes the face property.
 RemoveFaceProperty(normals);
 ```
 
-<a id="h1082"></a>
+<a id="h1101"></a>
 
 ### `XOS::TS::Surface::Mesh::HasFaceProperty`
 
-头文件接口 · [mesh.h L1082](../../surface/mesh.h#L1082)
+头文件接口 · [mesh.h L1101](../../surface/mesh.h#L1101)
 
 ```cpp
 bool HasFaceProperty(const std::string& name) const;
@@ -2131,11 +2152,11 @@ Checks for face property.
 box->HasFaceProperty("f:normal");
 ```
 
-<a id="h1090"></a>
+<a id="h1109"></a>
 
 ### `XOS::TS::Surface::Mesh::FaceProperties`
 
-头文件接口 · [mesh.h L1090](../../surface/mesh.h#L1090)
+头文件接口 · [mesh.h L1109](../../surface/mesh.h#L1109)
 
 ```cpp
 std::vector<std::string> FaceProperties() const;
@@ -2150,11 +2171,11 @@ Retrieves the face properties of the mesh.
 source.FaceProperties();
 ```
 
-<a id="h1099"></a>
+<a id="h1118"></a>
 
 ### `XOS::TS::Surface::Mesh::CopyVertexCustomProperties`
 
-头文件接口 · [mesh.cc L159](../../surface/mesh.cc#L159) · [mesh.h L1099](../../surface/mesh.h#L1099)
+头文件接口 · [mesh.cc L159](../../surface/mesh.cc#L159) · [mesh.h L1118](../../surface/mesh.h#L1118)
 
 ```cpp
 void CopyVertexCustomProperties(Vertex from, Vertex to);
@@ -2170,11 +2191,11 @@ Copies the vertex custom properties.
 child.CopyVertexCustomProperties(v, copy);
 ```
 
-<a id="h1106"></a>
+<a id="h1125"></a>
 
 ### `XOS::TS::Surface::Mesh::CopyHalfedgeCustomProperties`
 
-头文件接口 · [mesh.cc L169](../../surface/mesh.cc#L169) · [mesh.h L1106](../../surface/mesh.h#L1106)
+头文件接口 · [mesh.cc L169](../../surface/mesh.cc#L169) · [mesh.h L1125](../../surface/mesh.h#L1125)
 
 ```cpp
 void CopyHalfedgeCustomProperties(Halfedge from, Halfedge to);
@@ -2190,11 +2211,11 @@ Copies the halfedge custom properties.
 work.CopyHalfedgeCustomProperties(h, inner);
 ```
 
-<a id="h1113"></a>
+<a id="h1132"></a>
 
 ### `XOS::TS::Surface::Mesh::CopyEdgeCustomProperties`
 
-头文件接口 · [mesh.cc L178](../../surface/mesh.cc#L178) · [mesh.h L1113](../../surface/mesh.h#L1113)
+头文件接口 · [mesh.cc L178](../../surface/mesh.cc#L178) · [mesh.h L1132](../../surface/mesh.h#L1132)
 
 ```cpp
 void CopyEdgeCustomProperties(Edge from, Edge to);
@@ -2210,11 +2231,11 @@ Copies the edge custom properties.
 mesh.CopyEdgeCustomProperties(edge, mesh.GetEdge(target));
 ```
 
-<a id="h1120"></a>
+<a id="h1139"></a>
 
 ### `XOS::TS::Surface::Mesh::CopyFaceCustomProperties`
 
-头文件接口 · [mesh.cc L187](../../surface/mesh.cc#L187) · [mesh.h L1120](../../surface/mesh.h#L1120)
+头文件接口 · [mesh.cc L187](../../surface/mesh.cc#L187) · [mesh.h L1139](../../surface/mesh.h#L1139)
 
 ```cpp
 void CopyFaceCustomProperties(Face from, Face to);
@@ -2230,11 +2251,11 @@ Copies the face custom properties.
 child.CopyFaceCustomProperties(f, copy);
 ```
 
-<a id="h1125"></a>
+<a id="h1144"></a>
 
 ### `XOS::TS::Surface::Mesh::PropertyStats`
 
-头文件接口 · [mesh.cc L301](../../surface/mesh.cc#L301) · [mesh.h L1125](../../surface/mesh.h#L1125)
+头文件接口 · [mesh.cc L301](../../surface/mesh.cc#L301) · [mesh.h L1144](../../surface/mesh.h#L1144)
 
 ```cpp
 void PropertyStats() const;
@@ -2248,11 +2269,11 @@ Reports the properties registered for each mesh element type.
 self.PropertyStats();
 ```
 
-<a id="h1131"></a>
+<a id="h1150"></a>
 
 ### `XOS::TS::Surface::Mesh::VerticesBegin`
 
-头文件接口 · [mesh.h L1131](../../surface/mesh.h#L1131)
+头文件接口 · [mesh.h L1150](../../surface/mesh.h#L1150)
 
 ```cpp
 VertexIterator VerticesBegin() const;
@@ -2267,11 +2288,11 @@ Retrieves the vertices begin of the mesh.
 mesh.VerticesBegin();
 ```
 
-<a id="h1139"></a>
+<a id="h1158"></a>
 
 ### `XOS::TS::Surface::Mesh::VerticesEnd`
 
-头文件接口 · [mesh.h L1139](../../surface/mesh.h#L1139)
+头文件接口 · [mesh.h L1158](../../surface/mesh.h#L1158)
 
 ```cpp
 VertexIterator VerticesEnd() const;
@@ -2280,17 +2301,17 @@ VertexIterator VerticesEnd() const;
 Retrieves the vertices end of the mesh.
 - **返回**　Vertices end.
 
-**内核调用**　[mesh.h L1148](../../surface/mesh.h#L1148)
+**内核调用**　[mesh.h L1167](../../surface/mesh.h#L1167)
 
 ```cpp
 VerticesEnd();
 ```
 
-<a id="h1147"></a>
+<a id="h1166"></a>
 
 ### `XOS::TS::Surface::Mesh::Vertices`
 
-头文件接口 · [mesh.h L1147](../../surface/mesh.h#L1147)
+头文件接口 · [mesh.h L1166](../../surface/mesh.h#L1166)
 
 ```cpp
 VertexContainer Vertices() const;
@@ -2305,11 +2326,11 @@ Provides the vertices in storage or incident order.
 mesh.Vertices();
 ```
 
-<a id="h1155"></a>
+<a id="h1174"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgesBegin`
 
-头文件接口 · [mesh.h L1155](../../surface/mesh.h#L1155)
+头文件接口 · [mesh.h L1174](../../surface/mesh.h#L1174)
 
 ```cpp
 HalfedgeIterator HalfedgesBegin() const;
@@ -2318,17 +2339,17 @@ HalfedgeIterator HalfedgesBegin() const;
 Retrieves the halfedges begin of the mesh.
 - **返回**　Halfedges begin.
 
-**内核调用**　[mesh.h L1172](../../surface/mesh.h#L1172)
+**内核调用**　[mesh.h L1191](../../surface/mesh.h#L1191)
 
 ```cpp
 HalfedgesBegin();
 ```
 
-<a id="h1163"></a>
+<a id="h1182"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgesEnd`
 
-头文件接口 · [mesh.h L1163](../../surface/mesh.h#L1163)
+头文件接口 · [mesh.h L1182](../../surface/mesh.h#L1182)
 
 ```cpp
 HalfedgeIterator HalfedgesEnd() const;
@@ -2337,17 +2358,17 @@ HalfedgeIterator HalfedgesEnd() const;
 Retrieves the halfedges end of the mesh.
 - **返回**　Halfedges end.
 
-**内核调用**　[mesh.h L1172](../../surface/mesh.h#L1172)
+**内核调用**　[mesh.h L1191](../../surface/mesh.h#L1191)
 
 ```cpp
 HalfedgesEnd();
 ```
 
-<a id="h1171"></a>
+<a id="h1190"></a>
 
 ### `XOS::TS::Surface::Mesh::Halfedges`
 
-头文件接口 · [mesh.h L1171](../../surface/mesh.h#L1171)
+头文件接口 · [mesh.h L1190](../../surface/mesh.h#L1190)
 
 ```cpp
 HalfedgeContainer Halfedges() const;
@@ -2362,11 +2383,11 @@ Provides the directed edges in traversal order.
 mesh.Halfedges();
 ```
 
-<a id="h1179"></a>
+<a id="h1198"></a>
 
 ### `XOS::TS::Surface::Mesh::EdgesBegin`
 
-头文件接口 · [mesh.h L1179](../../surface/mesh.h#L1179)
+头文件接口 · [mesh.h L1198](../../surface/mesh.h#L1198)
 
 ```cpp
 EdgeIterator EdgesBegin() const;
@@ -2375,17 +2396,17 @@ EdgeIterator EdgesBegin() const;
 Retrieves the edges begin of the mesh.
 - **返回**　Edges begin.
 
-**内核调用**　[mesh.h L1196](../../surface/mesh.h#L1196)
+**内核调用**　[mesh.h L1215](../../surface/mesh.h#L1215)
 
 ```cpp
 EdgesBegin();
 ```
 
-<a id="h1187"></a>
+<a id="h1206"></a>
 
 ### `XOS::TS::Surface::Mesh::EdgesEnd`
 
-头文件接口 · [mesh.h L1187](../../surface/mesh.h#L1187)
+头文件接口 · [mesh.h L1206](../../surface/mesh.h#L1206)
 
 ```cpp
 EdgeIterator EdgesEnd() const;
@@ -2394,17 +2415,17 @@ EdgeIterator EdgesEnd() const;
 Retrieves the edges end of the mesh.
 - **返回**　Edges end.
 
-**内核调用**　[mesh.h L1196](../../surface/mesh.h#L1196)
+**内核调用**　[mesh.h L1215](../../surface/mesh.h#L1215)
 
 ```cpp
 EdgesEnd();
 ```
 
-<a id="h1195"></a>
+<a id="h1214"></a>
 
 ### `XOS::TS::Surface::Mesh::Edges`
 
-头文件接口 · [mesh.h L1195](../../surface/mesh.h#L1195)
+头文件接口 · [mesh.h L1214](../../surface/mesh.h#L1214)
 
 ```cpp
 EdgeContainer Edges() const;
@@ -2419,11 +2440,11 @@ Provides the edges in storage or incident order.
 out->Edges();
 ```
 
-<a id="h1204"></a>
+<a id="h1223"></a>
 
 ### `XOS::TS::Surface::Mesh::Vertices`
 
-头文件接口 · [mesh.h L1204](../../surface/mesh.h#L1204)
+头文件接口 · [mesh.h L1223](../../surface/mesh.h#L1223)
 
 ```cpp
 VertexAroundVertexCirculator Vertices(Vertex v) const;
@@ -2439,11 +2460,11 @@ Provides the vertices in storage or incident order.
 input->Vertices(v);
 ```
 
-<a id="h1213"></a>
+<a id="h1232"></a>
 
 ### `XOS::TS::Surface::Mesh::Edges`
 
-头文件接口 · [mesh.h L1213](../../surface/mesh.h#L1213)
+头文件接口 · [mesh.h L1232](../../surface/mesh.h#L1232)
 
 ```cpp
 EdgeAroundVertexCirculator Edges(Vertex v) const;
@@ -2459,11 +2480,11 @@ Provides the edges in storage or incident order.
 root->Edges(v);
 ```
 
-<a id="h1222"></a>
+<a id="h1241"></a>
 
 ### `XOS::TS::Surface::Mesh::Halfedges`
 
-头文件接口 · [mesh.h L1222](../../surface/mesh.h#L1222)
+头文件接口 · [mesh.h L1241](../../surface/mesh.h#L1241)
 
 ```cpp
 HalfedgeAroundVertexCirculator Halfedges(Vertex v) const;
@@ -2479,11 +2500,11 @@ Provides the directed edges in traversal order.
 root->Halfedges(lost);
 ```
 
-<a id="h1230"></a>
+<a id="h1249"></a>
 
 ### `XOS::TS::Surface::Mesh::FacesBegin`
 
-头文件接口 · [mesh.h L1230](../../surface/mesh.h#L1230)
+头文件接口 · [mesh.h L1249](../../surface/mesh.h#L1249)
 
 ```cpp
 FaceIterator FacesBegin() const;
@@ -2498,11 +2519,11 @@ Retrieves the faces begin of the mesh.
 mesh->FacesBegin();
 ```
 
-<a id="h1238"></a>
+<a id="h1257"></a>
 
 ### `XOS::TS::Surface::Mesh::FacesEnd`
 
-头文件接口 · [mesh.h L1238](../../surface/mesh.h#L1238)
+头文件接口 · [mesh.h L1257](../../surface/mesh.h#L1257)
 
 ```cpp
 FaceIterator FacesEnd() const;
@@ -2511,17 +2532,17 @@ FaceIterator FacesEnd() const;
 Retrieves the faces end of the mesh.
 - **返回**　Faces end.
 
-**内核调用**　[mesh.h L1247](../../surface/mesh.h#L1247)
+**内核调用**　[mesh.h L1266](../../surface/mesh.h#L1266)
 
 ```cpp
 FacesEnd();
 ```
 
-<a id="h1246"></a>
+<a id="h1265"></a>
 
 ### `XOS::TS::Surface::Mesh::Faces`
 
-头文件接口 · [mesh.h L1246](../../surface/mesh.h#L1246)
+头文件接口 · [mesh.h L1265](../../surface/mesh.h#L1265)
 
 ```cpp
 FaceContainer Faces() const;
@@ -2536,11 +2557,11 @@ Provides the faces in storage or incident order.
 mesh.Faces();
 ```
 
-<a id="h1255"></a>
+<a id="h1274"></a>
 
 ### `XOS::TS::Surface::Mesh::Faces`
 
-头文件接口 · [mesh.h L1255](../../surface/mesh.h#L1255)
+头文件接口 · [mesh.h L1274](../../surface/mesh.h#L1274)
 
 ```cpp
 FaceAroundVertexCirculator Faces(Vertex v) const;
@@ -2556,11 +2577,11 @@ Provides the faces in storage or incident order.
 mesh->Faces(handle);
 ```
 
-<a id="h1264"></a>
+<a id="h1283"></a>
 
 ### `XOS::TS::Surface::Mesh::Vertices`
 
-头文件接口 · [mesh.h L1264](../../surface/mesh.h#L1264)
+头文件接口 · [mesh.h L1283](../../surface/mesh.h#L1283)
 
 ```cpp
 VertexAroundFaceCirculator Vertices(Face f) const;
@@ -2576,11 +2597,11 @@ Provides the vertices in storage or incident order.
 mesh.Vertices(f);
 ```
 
-<a id="h1273"></a>
+<a id="h1292"></a>
 
 ### `XOS::TS::Surface::Mesh::Halfedges`
 
-头文件接口 · [mesh.h L1273](../../surface/mesh.h#L1273)
+头文件接口 · [mesh.h L1292](../../surface/mesh.h#L1292)
 
 ```cpp
 HalfedgeAroundFaceCirculator Halfedges(Face f) const;
@@ -2596,11 +2617,11 @@ Provides the directed edges in traversal order.
 mesh.Halfedges(f);
 ```
 
-<a id="h1283"></a>
+<a id="h1302"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex`
 
-头文件接口 · [mesh.h L1283](../../surface/mesh.h#L1283)
+头文件接口 · [mesh.h L1302](../../surface/mesh.h#L1302)
 
 ```cpp
 Halfedge InsertVertex(Edge e, const Point& p);
@@ -2617,11 +2638,11 @@ Inserts the vertex.
 mesh.InsertVertex(e, epoint[e]);
 ```
 
-<a id="h1293"></a>
+<a id="h1312"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex`
 
-头文件接口 · [mesh.h L1293](../../surface/mesh.h#L1293)
+头文件接口 · [mesh.h L1312](../../surface/mesh.h#L1312)
 
 ```cpp
 Halfedge InsertVertex(Edge e, Vertex v);
@@ -2638,11 +2659,11 @@ Inserts the vertex.
 mesh_->InsertVertex(e, c);
 ```
 
-<a id="h1303"></a>
+<a id="h1322"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex`
 
-头文件接口 · [mesh.cc L1247](../../surface/mesh.cc#L1247) · [mesh.h L1303](../../surface/mesh.h#L1303)
+头文件接口 · [mesh.cc L1247](../../surface/mesh.cc#L1247) · [mesh.h L1322](../../surface/mesh.h#L1322)
 
 ```cpp
 Halfedge InsertVertex(Halfedge h0, Vertex v);
@@ -2653,17 +2674,17 @@ Inserts the vertex.
 - **参数**　`v` Vertex handle in the active mesh.
 - **返回**　Insert vertex.
 
-**内核调用**　[op-haulout.cc L214](../../surface/operator/face/op-haulout.cc#L214)
+**内核调用**　[density.cc L267](../../sculpter/brushes/density.cc#L267)
 
 ```cpp
-mesh_->InsertVertex(next, v1);
+target.InsertVertex(h, vertex);
 ```
 
-<a id="h1311"></a>
+<a id="h1330"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex`
 
-头文件接口 · [mesh.h L1311](../../surface/mesh.h#L1311)
+头文件接口 · [mesh.h L1330](../../surface/mesh.h#L1330)
 
 ```cpp
 Halfedge InsertVertex(Halfedge h, const Point& p);
@@ -2680,11 +2701,11 @@ Inserts the vertex.
 mesh->InsertVertex(side, point);
 ```
 
-<a id="h1321"></a>
+<a id="h1340"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex2`
 
-头文件接口 · [mesh.h L1321](../../surface/mesh.h#L1321)
+头文件接口 · [mesh.h L1340](../../surface/mesh.h#L1340)
 
 ```cpp
 Halfedge InsertVertex2(Halfedge h, const Point& p);
@@ -2701,11 +2722,11 @@ Inserts the vertex2.
 decltype(auto) result = self.InsertVertex2(h, p);
 ```
 
-<a id="h1331"></a>
+<a id="h1350"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertVertex2`
 
-头文件接口 · [mesh.h L1331](../../surface/mesh.h#L1331)
+头文件接口 · [mesh.h L1350](../../surface/mesh.h#L1350)
 
 ```cpp
 Halfedge InsertVertex2(Halfedge h0, Vertex v);
@@ -2716,17 +2737,17 @@ Inserts the vertex2.
 - **参数**　`v` Vertex handle in the active mesh.
 - **返回**　Insert vertex2.
 
-**内核调用**　[op-extrude.cc L161](../../surface/operator/face/op-extrude.cc#L161)
+**内核调用**　[corner-cut.h L73](../../surface/operator/vertex/corner-cut.h#L73)
 
 ```cpp
-mesh_->InsertVertex2(next, v1);
+mesh.InsertVertex2(spokes[i], split);
 ```
 
-<a id="h1341"></a>
+<a id="h1360"></a>
 
 ### `XOS::TS::Surface::Mesh::FindHalfedge`
 
-头文件接口 · [mesh.cc L335](../../surface/mesh.cc#L335) · [mesh.h L1341](../../surface/mesh.h#L1341)
+头文件接口 · [mesh.cc L335](../../surface/mesh.cc#L335) · [mesh.h L1360](../../surface/mesh.h#L1360)
 
 ```cpp
 Halfedge FindHalfedge(Vertex start, Vertex end) const;
@@ -2743,11 +2764,11 @@ Finds the halfedge.
 reference.FindHalfedge(b, a);
 ```
 
-<a id="h1349"></a>
+<a id="h1368"></a>
 
 ### `XOS::TS::Surface::Mesh::FindEdge`
 
-头文件接口 · [mesh.cc L357](../../surface/mesh.cc#L357) · [mesh.h L1349](../../surface/mesh.h#L1349)
+头文件接口 · [mesh.cc L357](../../surface/mesh.cc#L357) · [mesh.h L1368](../../surface/mesh.h#L1368)
 
 ```cpp
 Edge FindEdge(Vertex a, Vertex b) const;
@@ -2764,11 +2785,11 @@ Finds the edge.
 result->FindEdge(v, tip);
 ```
 
-<a id="h1357"></a>
+<a id="h1376"></a>
 
 ### `XOS::TS::Surface::Mesh::FindHalfedgePointTo`
 
-头文件接口 · [mesh.cc L368](../../surface/mesh.cc#L368) · [mesh.h L1357](../../surface/mesh.h#L1357)
+头文件接口 · [mesh.cc L368](../../surface/mesh.cc#L368) · [mesh.h L1376](../../surface/mesh.h#L1376)
 
 ```cpp
 Halfedge FindHalfedgePointTo(Face face, Vertex v) const;
@@ -2779,17 +2800,17 @@ Finds the halfedge point to.
 - **参数**　`v` Vertex handle in the active mesh.
 - **返回**　Handle of the requested halfedge.
 
-**内核调用**　[boolean-charts.cc L85](../../surface/boolean/boolean-charts.cc#L85)
+**内核调用**　[charts.cc L85](../../surface/boolean/charts.cc#L85)
 
 ```cpp
 source.FindHalfedgePointTo(face, vertices[j]);
 ```
 
-<a id="h1363"></a>
+<a id="h1382"></a>
 
 ### `XOS::TS::Surface::Mesh::IsTriangleMesh`
 
-头文件接口 · [mesh.cc L1060](../../surface/mesh.cc#L1060) · [mesh.h L1363](../../surface/mesh.h#L1363)
+头文件接口 · [mesh.cc L1060](../../surface/mesh.cc#L1060) · [mesh.h L1382](../../surface/mesh.h#L1382)
 
 ```cpp
 bool IsTriangleMesh() const;
@@ -2804,11 +2825,11 @@ Tests whether the mesh is triangle mesh.
 mesh->IsTriangleMesh();
 ```
 
-<a id="h1369"></a>
+<a id="h1388"></a>
 
 ### `XOS::TS::Surface::Mesh::IsQuadMesh`
 
-头文件接口 · [mesh.cc L1074](../../surface/mesh.cc#L1074) · [mesh.h L1369](../../surface/mesh.h#L1369)
+头文件接口 · [mesh.cc L1074](../../surface/mesh.cc#L1074) · [mesh.h L1388](../../surface/mesh.h#L1388)
 
 ```cpp
 bool IsQuadMesh() const;
@@ -2823,11 +2844,11 @@ Tests whether the mesh is quad mesh.
 mesh->IsQuadMesh();
 ```
 
-<a id="h1376"></a>
+<a id="h1395"></a>
 
 ### `XOS::TS::Surface::Mesh::IsCollapseOk`
 
-头文件接口 · [mesh.cc L1586](../../surface/mesh.cc#L1586) · [mesh.h L1376](../../surface/mesh.h#L1376)
+头文件接口 · [mesh.cc L1586](../../surface/mesh.cc#L1586) · [mesh.h L1395](../../surface/mesh.h#L1395)
 
 ```cpp
 bool IsCollapseOk(Halfedge v0v1) const;
@@ -2843,11 +2864,11 @@ Checks the link condition, boundary cycles and surviving face orientations.
 mesh->IsCollapseOk(side);
 ```
 
-<a id="h1382"></a>
+<a id="h1401"></a>
 
 ### `XOS::TS::Surface::Mesh::Collapse`
 
-头文件接口 · [mesh.cc L1806](../../surface/mesh.cc#L1806) · [mesh.h L1382](../../surface/mesh.h#L1382)
+头文件接口 · [mesh.cc L1806](../../surface/mesh.cc#L1806) · [mesh.h L1401](../../surface/mesh.h#L1401)
 
 ```cpp
 void Collapse(Halfedge h);
@@ -2862,11 +2883,11 @@ Contracts an admissible edge to its target and leaves rejected input unchanged.
 mesh->Collapse(side);
 ```
 
-<a id="h1389"></a>
+<a id="h1408"></a>
 
 ### `XOS::TS::Surface::Mesh::IsRemovalOk`
 
-头文件接口 · [mesh.cc L1677](../../surface/mesh.cc#L1677) · [mesh.h L1389](../../surface/mesh.h#L1389)
+头文件接口 · [mesh.cc L1677](../../surface/mesh.cc#L1677) · [mesh.h L1408](../../surface/mesh.h#L1408)
 
 ```cpp
 bool IsRemovalOk(Edge e) const;
@@ -2882,11 +2903,11 @@ Tests whether the mesh is removal ok.
 mesh->IsRemovalOk(candidate);
 ```
 
-<a id="h1396"></a>
+<a id="h1415"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveEdge`
 
-头文件接口 · [mesh.cc L1730](../../surface/mesh.cc#L1730) · [mesh.h L1396](../../surface/mesh.h#L1396)
+头文件接口 · [mesh.cc L1730](../../surface/mesh.cc#L1730) · [mesh.h L1415](../../surface/mesh.h#L1415)
 
 ```cpp
 bool RemoveEdge(Edge e);
@@ -2902,11 +2923,11 @@ Removes the edge.
 mesh->RemoveEdge(Edge());
 ```
 
-<a id="h1404"></a>
+<a id="h1423"></a>
 
 ### `XOS::TS::Surface::Mesh::Split`
 
-头文件接口 · [mesh.h L1404](../../surface/mesh.h#L1404)
+头文件接口 · [mesh.h L1423](../../surface/mesh.h#L1423)
 
 ```cpp
 Vertex Split(Face f, const Point& p);
@@ -2923,11 +2944,11 @@ Divides the geometry at the specified location.
 mesh->Split(f, center / Scalar(count));
 ```
 
-<a id="h1415"></a>
+<a id="h1434"></a>
 
 ### `XOS::TS::Surface::Mesh::Split`
 
-头文件接口 · [mesh.cc L1137](../../surface/mesh.cc#L1137) · [mesh.h L1415](../../surface/mesh.h#L1415)
+头文件接口 · [mesh.cc L1137](../../surface/mesh.cc#L1137) · [mesh.h L1434](../../surface/mesh.h#L1434)
 
 ```cpp
 void Split(Face f, Vertex v);
@@ -2937,17 +2958,17 @@ Divides the geometry at the specified location.
 - **参数**　`f` Face handle in the active mesh.
 - **参数**　`v` Vertex handle in the active mesh.
 
-**内核调用**　[density.cc L174](../../sculpter/brushes/density.cc#L174)
+**内核调用**　[density.cc L179](../../sculpter/brushes/density.cc#L179)
 
 ```cpp
 mesh.Split(plan.face_, center);
 ```
 
-<a id="h1423"></a>
+<a id="h1442"></a>
 
 ### `XOS::TS::Surface::Mesh::Split`
 
-头文件接口 · [mesh.h L1423](../../surface/mesh.h#L1423)
+头文件接口 · [mesh.h L1442](../../surface/mesh.h#L1442)
 
 ```cpp
 Halfedge Split(Edge e, const Point& p);
@@ -2964,11 +2985,11 @@ Divides the geometry at the specified location.
 mesh_.Split(e, 0.5 * (p0 + p1));
 ```
 
-<a id="h1433"></a>
+<a id="h1452"></a>
 
 ### `XOS::TS::Surface::Mesh::ReplaceVertex`
 
-头文件接口 · [mesh.cc L1091](../../surface/mesh.cc#L1091) · [mesh.h L1433](../../surface/mesh.h#L1433)
+头文件接口 · [mesh.cc L1091](../../surface/mesh.cc#L1091) · [mesh.h L1452](../../surface/mesh.h#L1452)
 
 ```cpp
 bool ReplaceVertex(Vertex v0, Vertex v1);
@@ -2985,11 +3006,11 @@ Replaces the vertex.
 decltype(auto) result = self.ReplaceVertex(v0, v1);
 ```
 
-<a id="h1441"></a>
+<a id="h1460"></a>
 
 ### `XOS::TS::Surface::Mesh::Split`
 
-头文件接口 · [mesh.cc L1170](../../surface/mesh.cc#L1170) · [mesh.h L1441](../../surface/mesh.h#L1441)
+头文件接口 · [mesh.cc L1170](../../surface/mesh.cc#L1170) · [mesh.h L1460](../../surface/mesh.h#L1460)
 
 ```cpp
 Halfedge Split(Edge e, Vertex v);
@@ -3000,17 +3021,17 @@ Divides the geometry at the specified location.
 - **参数**　`v` Vertex handle in the active mesh.
 - **返回**　Split.
 
-**内核调用**　[mesh.h L1424](../../surface/mesh.h#L1424)
+**内核调用**　[mesh.h L1443](../../surface/mesh.h#L1443)
 
 ```cpp
 Split(e, AddVertex(p));
 ```
 
-<a id="h1449"></a>
+<a id="h1468"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertEdge`
 
-头文件接口 · [mesh.cc L1353](../../surface/mesh.cc#L1353) · [mesh.h L1449](../../surface/mesh.h#L1449)
+头文件接口 · [mesh.cc L1353](../../surface/mesh.cc#L1353) · [mesh.h L1468](../../surface/mesh.h#L1468)
 
 ```cpp
 Halfedge InsertEdge(Halfedge h0, Halfedge h1);
@@ -3027,11 +3048,11 @@ Inserts the edge.
 mesh->InsertEdge(start, mesh->NextHalfedge(start));
 ```
 
-<a id="h1458"></a>
+<a id="h1477"></a>
 
 ### `XOS::TS::Surface::Mesh::InsertEdge`
 
-头文件接口 · [mesh.cc L1401](../../surface/mesh.cc#L1401) · [mesh.h L1458](../../surface/mesh.h#L1458)
+头文件接口 · [mesh.cc L1401](../../surface/mesh.cc#L1401) · [mesh.h L1477](../../surface/mesh.h#L1477)
 
 ```cpp
 Halfedge InsertEdge(Face face, Vertex v0, Vertex v1);
@@ -3049,11 +3070,11 @@ Inserts the edge.
 mesh.InsertEdge(Face(1), Vertex(1), Vertex(6));
 ```
 
-<a id="h1465"></a>
+<a id="h1484"></a>
 
 ### `XOS::TS::Surface::Mesh::IsFlipOk`
 
-头文件接口 · [mesh.cc L1507](../../surface/mesh.cc#L1507) · [mesh.h L1465](../../surface/mesh.h#L1465)
+头文件接口 · [mesh.cc L1507](../../surface/mesh.cc#L1507) · [mesh.h L1484](../../surface/mesh.h#L1484)
 
 ```cpp
 bool IsFlipOk(Edge e) const;
@@ -3069,11 +3090,11 @@ Checks the two incident triangles and the proposed replacement diagonal.
 mesh->IsFlipOk(edge);
 ```
 
-<a id="h1471"></a>
+<a id="h1490"></a>
 
 ### `XOS::TS::Surface::Mesh::Flip`
 
-头文件接口 · [mesh.cc L1541](../../surface/mesh.cc#L1541) · [mesh.h L1471](../../surface/mesh.h#L1471)
+头文件接口 · [mesh.cc L1541](../../surface/mesh.cc#L1541) · [mesh.h L1490](../../surface/mesh.h#L1490)
 
 ```cpp
 void Flip(Edge e);
@@ -3088,11 +3109,11 @@ Exchanges a legal diagonal and leaves inadmissible input unchanged.
 mesh->Flip(edge);
 ```
 
-<a id="h1478"></a>
+<a id="h1497"></a>
 
 ### `XOS::TS::Surface::Mesh::Valence`
 
-头文件接口 · [mesh.cc L708](../../surface/mesh.cc#L708) · [mesh.h L1478](../../surface/mesh.h#L1478)
+头文件接口 · [mesh.cc L708](../../surface/mesh.cc#L708) · [mesh.h L1497](../../surface/mesh.h#L1497)
 
 ```cpp
 size_t Valence(Vertex v) const;
@@ -3108,11 +3129,11 @@ Counts the edges incident to the supplied mesh element.
 mesh.Valence(v);
 ```
 
-<a id="h1485"></a>
+<a id="h1504"></a>
 
 ### `XOS::TS::Surface::Mesh::Valence`
 
-头文件接口 · [mesh.cc L718](../../surface/mesh.cc#L718) · [mesh.h L1485](../../surface/mesh.h#L1485)
+头文件接口 · [mesh.cc L718](../../surface/mesh.cc#L718) · [mesh.h L1504](../../surface/mesh.h#L1504)
 
 ```cpp
 size_t Valence(Face f) const;
@@ -3128,11 +3149,11 @@ Counts the edges incident to the supplied mesh element.
 mesh.Valence(f);
 ```
 
-<a id="h1492"></a>
+<a id="h1511"></a>
 
 ### `XOS::TS::Surface::Mesh::IsMorbid`
 
-头文件接口 · [mesh.cc L728](../../surface/mesh.cc#L728) · [mesh.h L1492](../../surface/mesh.h#L1492)
+头文件接口 · [mesh.cc L728](../../surface/mesh.cc#L728) · [mesh.h L1511](../../surface/mesh.h#L1511)
 
 ```cpp
 bool IsMorbid(Face f) const;
@@ -3148,11 +3169,11 @@ Tests whether the geometry is degenerate.
 IsMorbid(GetFace(h));
 ```
 
-<a id="h1499"></a>
+<a id="h1518"></a>
 
 ### `XOS::TS::Surface::Mesh::IsMorbid`
 
-头文件接口 · [mesh.cc L741](../../surface/mesh.cc#L741) · [mesh.h L1499](../../surface/mesh.h#L1499)
+头文件接口 · [mesh.cc L741](../../surface/mesh.cc#L741) · [mesh.h L1518](../../surface/mesh.h#L1518)
 
 ```cpp
 bool IsMorbid(Halfedge h) const;
@@ -3168,11 +3189,11 @@ Tests whether the geometry is degenerate.
 IsMorbid(GetHalfedge(e, 0));
 ```
 
-<a id="h1507"></a>
+<a id="h1526"></a>
 
 ### `XOS::TS::Surface::Mesh::IsMorbid`
 
-头文件接口 · [mesh.cc L755](../../surface/mesh.cc#L755) · [mesh.h L1507](../../surface/mesh.h#L1507)
+头文件接口 · [mesh.cc L755](../../surface/mesh.cc#L755) · [mesh.h L1526](../../surface/mesh.h#L1526)
 
 ```cpp
 bool IsMorbid(Edge a, Edge b) const;
@@ -3189,11 +3210,11 @@ Tests whether the geometry is degenerate.
 decltype(auto) result = self.IsMorbid(a, b);
 ```
 
-<a id="h1514"></a>
+<a id="h1533"></a>
 
 ### `XOS::TS::Surface::Mesh::IsMorbid`
 
-头文件接口 · [mesh.cc L781](../../surface/mesh.cc#L781) · [mesh.h L1514](../../surface/mesh.h#L1514)
+头文件接口 · [mesh.cc L781](../../surface/mesh.cc#L781) · [mesh.h L1533](../../surface/mesh.h#L1533)
 
 ```cpp
 bool IsMorbid(Edge e) const;
@@ -3209,11 +3230,11 @@ Tests whether the geometry is degenerate.
 IsMorbid(a);
 ```
 
-<a id="h1521"></a>
+<a id="h1540"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgePointTo`
 
-头文件接口 · [mesh.cc L794](../../surface/mesh.cc#L794) · [mesh.h L1521](../../surface/mesh.h#L1521)
+头文件接口 · [mesh.cc L794](../../surface/mesh.cc#L794) · [mesh.h L1540](../../surface/mesh.h#L1540)
 
 ```cpp
 Halfedge HalfedgePointTo(Vertex vertex) const;
@@ -3229,11 +3250,11 @@ Finds the incident halfedge ending at the specified vertex.
 mesh_->HalfedgePointTo(v0);
 ```
 
-<a id="h1529"></a>
+<a id="h1548"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgePointTo`
 
-头文件接口 · [mesh.cc L812](../../surface/mesh.cc#L812) · [mesh.h L1529](../../surface/mesh.h#L1529)
+头文件接口 · [mesh.cc L812](../../surface/mesh.cc#L812) · [mesh.h L1548](../../surface/mesh.h#L1548)
 
 ```cpp
 Halfedge HalfedgePointTo(Halfedge h, Vertex vertex) const;
@@ -3250,11 +3271,11 @@ Finds the incident halfedge ending at the specified vertex.
 mesh_->HalfedgePointTo(current, v1);
 ```
 
-<a id="h1537"></a>
+<a id="h1556"></a>
 
 ### `XOS::TS::Surface::Mesh::IsVertexOnFace`
 
-头文件接口 · [mesh.cc L841](../../surface/mesh.cc#L841) · [mesh.h L1537](../../surface/mesh.h#L1537)
+头文件接口 · [mesh.cc L841](../../surface/mesh.cc#L841) · [mesh.h L1556](../../surface/mesh.h#L1556)
 
 ```cpp
 bool IsVertexOnFace(Face face, Vertex vertex) const;
@@ -3271,11 +3292,11 @@ Tests whether the mesh is vertex on face.
 decltype(auto) result = self.IsVertexOnFace(face, vertex);
 ```
 
-<a id="h1545"></a>
+<a id="h1564"></a>
 
 ### `XOS::TS::Surface::Mesh::IsEdgeOnFace`
 
-头文件接口 · [mesh.cc L871](../../surface/mesh.cc#L871) · [mesh.h L1545](../../surface/mesh.h#L1545)
+头文件接口 · [mesh.cc L871](../../surface/mesh.cc#L871) · [mesh.h L1564](../../surface/mesh.h#L1564)
 
 ```cpp
 bool IsEdgeOnFace(Face face, Edge e) const;
@@ -3292,11 +3313,11 @@ Tests whether the mesh is edge on face.
 decltype(auto) result = self.IsEdgeOnFace(face, e);
 ```
 
-<a id="h1553"></a>
+<a id="h1572"></a>
 
 ### `XOS::TS::Surface::Mesh::IsOnSameFace`
 
-头文件接口 · [mesh.cc L899](../../surface/mesh.cc#L899) · [mesh.h L1553](../../surface/mesh.h#L1553)
+头文件接口 · [mesh.cc L899](../../surface/mesh.cc#L899) · [mesh.h L1572](../../surface/mesh.h#L1572)
 
 ```cpp
 bool IsOnSameFace(Halfedge h0, Halfedge h1) const;
@@ -3313,11 +3334,11 @@ Tests whether the mesh is on same face.
 IsOnSameFace(e0h0, e1h0);
 ```
 
-<a id="h1561"></a>
+<a id="h1580"></a>
 
 ### `XOS::TS::Surface::Mesh::IsOnSameFace`
 
-头文件接口 · [mesh.cc L933](../../surface/mesh.cc#L933) · [mesh.h L1561](../../surface/mesh.h#L1561)
+头文件接口 · [mesh.cc L933](../../surface/mesh.cc#L933) · [mesh.h L1580](../../surface/mesh.h#L1580)
 
 ```cpp
 bool IsOnSameFace(Edge e0, Edge e1) const;
@@ -3334,11 +3355,11 @@ Tests whether the mesh is on same face.
 decltype(auto) result = self.IsOnSameFace(e0, e1);
 ```
 
-<a id="h1569"></a>
+<a id="h1588"></a>
 
 ### `XOS::TS::Surface::Mesh::FindHalfedgePointToVertex`
 
-头文件接口 · [mesh.cc L957](../../surface/mesh.cc#L957) · [mesh.h L1569](../../surface/mesh.h#L1569)
+头文件接口 · [mesh.cc L957](../../surface/mesh.cc#L957) · [mesh.h L1588](../../surface/mesh.h#L1588)
 
 ```cpp
 Halfedge FindHalfedgePointToVertex(Face face, Vertex vertex) const;
@@ -3355,11 +3376,11 @@ Finds the halfedge point to vertex.
 decltype(auto) result = self.FindHalfedgePointToVertex(face, vertex);
 ```
 
-<a id="h1576"></a>
+<a id="h1595"></a>
 
 ### `XOS::TS::Surface::Mesh::CombinedDirVector`
 
-头文件接口 · [mesh.cc L988](../../surface/mesh.cc#L988) · [mesh.h L1576](../../surface/mesh.h#L1576)
+头文件接口 · [mesh.cc L988](../../surface/mesh.cc#L988) · [mesh.h L1595](../../surface/mesh.h#L1595)
 
 ```cpp
 DIR CombinedDirVector(Halfedge h) const;
@@ -3375,11 +3396,11 @@ Computes the combined dir vector result for halfedge connectivity.
 decltype(auto) result = self.CombinedDirVector(h);
 ```
 
-<a id="h1583"></a>
+<a id="h1602"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgeCenterPosition`
 
-头文件接口 · [mesh.cc L1007](../../surface/mesh.cc#L1007) · [mesh.h L1583](../../surface/mesh.h#L1583)
+头文件接口 · [mesh.cc L1007](../../surface/mesh.cc#L1007) · [mesh.h L1602](../../surface/mesh.h#L1602)
 
 ```cpp
 Point HalfedgeCenterPosition(Halfedge h) const;
@@ -3395,11 +3416,11 @@ Computes the midpoint of the directed edge.
 mesh_->HalfedgeCenterPosition(current);
 ```
 
-<a id="h1589"></a>
+<a id="h1608"></a>
 
 ### `XOS::TS::Surface::Mesh::VertexAdjustOutgoingHalfedge`
 
-头文件接口 · [mesh.cc L1019](../../surface/mesh.cc#L1019) · [mesh.h L1589](../../surface/mesh.h#L1589)
+头文件接口 · [mesh.cc L1019](../../surface/mesh.cc#L1019) · [mesh.h L1608](../../surface/mesh.h#L1608)
 
 ```cpp
 void VertexAdjustOutgoingHalfedge(Vertex v);
@@ -3414,11 +3435,11 @@ Performs the vertex adjust outgoing halfedge step for halfedge connectivity.
 mesh_->VertexAdjustOutgoingHalfedge(v);
 ```
 
-<a id="h1594"></a>
+<a id="h1613"></a>
 
 ### `XOS::TS::Surface::Mesh::AdjustOutgoingHalfedges`
 
-头文件接口 · [mesh.cc L1026](../../surface/mesh.cc#L1026) · [mesh.h L1594](../../surface/mesh.h#L1594)
+头文件接口 · [mesh.cc L1026](../../surface/mesh.cc#L1026) · [mesh.h L1613](../../surface/mesh.h#L1613)
 
 ```cpp
 void AdjustOutgoingHalfedges();
@@ -3432,11 +3453,11 @@ Adjusts the outgoing halfedges.
 mesh_->AdjustOutgoingHalfedges();
 ```
 
-<a id="h1601"></a>
+<a id="h1620"></a>
 
 ### `XOS::TS::Surface::Mesh::HalfedgeDir`
 
-头文件接口 · [mesh.cc L1051](../../surface/mesh.cc#L1051) · [mesh.h L1601](../../surface/mesh.h#L1601)
+头文件接口 · [mesh.cc L1051](../../surface/mesh.cc#L1051) · [mesh.h L1620](../../surface/mesh.h#L1620)
 
 ```cpp
 DIR HalfedgeDir(Halfedge h) const;
@@ -3446,17 +3467,17 @@ Computes the direction from the source to the target vertex.
 - **参数**　`h` Halfedge handle in the active mesh.
 - **返回**　Halfedge dir.
 
-**内核调用**　[op.cc L252](../../surface/operator/chamfer/v/op.cc#L252)
+**测试调用**　[face-offset-test.cc L193](../../../../benchmark/turbo-shape/face-offset-test.cc#L193)
 
 ```cpp
-mesh_->HalfedgeDir(h0);
+root->HalfedgeDir(h);
 ```
 
-<a id="h1606"></a>
+<a id="h1625"></a>
 
 ### `XOS::TS::Surface::Mesh::BreakThroughAllVertices`
 
-头文件接口 · [mesh-break-through.cc L13](../../surface/mesh-break-through.cc#L13) · [mesh.h L1606](../../surface/mesh.h#L1606)
+头文件接口 · [mesh-break-through.cc L13](../../surface/mesh-break-through.cc#L13) · [mesh.h L1625](../../surface/mesh.h#L1625)
 
 ```cpp
 void BreakThroughAllVertices();
@@ -3470,11 +3491,11 @@ Performs the break through all vertices step for halfedge connectivity.
 self.BreakThroughAllVertices();
 ```
 
-<a id="h1612"></a>
+<a id="h1631"></a>
 
 ### `XOS::TS::Surface::Mesh::BreakThrough`
 
-头文件接口 · [mesh-break-through.cc L23](../../surface/mesh-break-through.cc#L23) · [mesh.h L1612](../../surface/mesh.h#L1612)
+头文件接口 · [mesh-break-through.cc L23](../../surface/mesh-break-through.cc#L23) · [mesh.h L1631](../../surface/mesh.h#L1631)
 
 ```cpp
 void BreakThrough(const Vertex v);
@@ -3489,11 +3510,11 @@ Determines whether the selected elements connect across the mesh.
 BreakThrough(v);
 ```
 
-<a id="h1621"></a>
+<a id="h1640"></a>
 
 ### `XOS::TS::Surface::Mesh::BreakThrough`
 
-头文件接口 · [mesh-break-through.cc L81](../../surface/mesh-break-through.cc#L81) · [mesh.h L1621](../../surface/mesh.h#L1621)
+头文件接口 · [mesh-break-through.cc L81](../../surface/mesh-break-through.cc#L81) · [mesh.h L1640](../../surface/mesh.h#L1640)
 
 ```cpp
 Vertex BreakThrough(const Vertex v, const Halfedge h0, const Halfedge h1);
@@ -3511,11 +3532,11 @@ Determines whether the selected elements connect across the mesh.
 mesh_->BreakThrough(current, h0, h1);
 ```
 
-<a id="h1627"></a>
+<a id="h1646"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteVertex`
 
-头文件接口 · [mesh.cc L1985](../../surface/mesh.cc#L1985) · [mesh.h L1627](../../surface/mesh.h#L1627)
+头文件接口 · [mesh.cc L1985](../../surface/mesh.cc#L1985) · [mesh.h L1646](../../surface/mesh.h#L1646)
 
 ```cpp
 void DeleteVertex(Vertex v);
@@ -3530,11 +3551,11 @@ Deletes the vertex.
 raw.DeleteVertex(v);
 ```
 
-<a id="h1633"></a>
+<a id="h1652"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteEdge`
 
-头文件接口 · [mesh.cc L2040](../../surface/mesh.cc#L2040) · [mesh.h L1633](../../surface/mesh.h#L1633)
+头文件接口 · [mesh.cc L2040](../../surface/mesh.cc#L2040) · [mesh.h L1652](../../surface/mesh.h#L1652)
 
 ```cpp
 void DeleteEdge(Edge e);
@@ -3549,11 +3570,11 @@ Deletes the edge.
 raw.DeleteEdge(e);
 ```
 
-<a id="h1639"></a>
+<a id="h1658"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteFace`
 
-头文件接口 · [mesh.cc L2253](../../surface/mesh.cc#L2253) · [mesh.h L1639](../../surface/mesh.h#L1639)
+头文件接口 · [mesh.cc L2253](../../surface/mesh.cc#L2253) · [mesh.h L1658](../../surface/mesh.h#L1658)
 
 ```cpp
 void DeleteFace(Face f);
@@ -3568,11 +3589,11 @@ Removes a face, splitting pinched boundary fans while retaining vertex attribute
 raw.DeleteFace(f);
 ```
 
-<a id="h1645"></a>
+<a id="h1664"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteFaces`
 
-头文件接口 · [mesh.cc L2078](../../surface/mesh.cc#L2078) · [mesh.h L1645](../../surface/mesh.h#L1645)
+头文件接口 · [mesh.cc L2078](../../surface/mesh.cc#L2078) · [mesh.h L1664](../../surface/mesh.h#L1664)
 
 ```cpp
 void DeleteFaces(std::span<const Face> faces);
@@ -3587,11 +3608,11 @@ Removes a patch before separating disconnected vertex fans on its new boundary.
 mesh->DeleteFaces(remaining);
 ```
 
-<a id="h1654"></a>
+<a id="h1673"></a>
 
 ### `XOS::TS::Surface::Mesh::TryDeleteFaces`
 
-头文件接口 · [mesh.cc L2188](../../surface/mesh.cc#L2188) · [mesh.h L1654](../../surface/mesh.h#L1654)
+头文件接口 · [mesh.cc L2188](../../surface/mesh.cc#L2188) · [mesh.h L1673](../../surface/mesh.h#L1673)
 
 ```cpp
 [[nodiscard]] bool TryDeleteFaces(std::span<const Face> faces);
@@ -3609,11 +3630,11 @@ The input is a manifold, possibly with open boundary loops.
 decltype(auto) result = source->TryDeleteFaces(lids);
 ```
 
-<a id="h1660"></a>
+<a id="h1679"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteVertexUnchecked`
 
-头文件接口 · [mesh.cc L2459](../../surface/mesh.cc#L2459) · [mesh.h L1660](../../surface/mesh.h#L1660)
+头文件接口 · [mesh.cc L2459](../../surface/mesh.cc#L2459) · [mesh.h L1679](../../surface/mesh.h#L1679)
 
 ```cpp
 void DeleteVertexUnchecked(Vertex v);
@@ -3628,11 +3649,11 @@ Deletes the vertex unchecked.
 broken->DeleteVertexUnchecked(lost);
 ```
 
-<a id="h1666"></a>
+<a id="h1685"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteEdgeUnchecked`
 
-头文件接口 · [mesh.cc L2482](../../surface/mesh.cc#L2482) · [mesh.h L1666](../../surface/mesh.h#L1666)
+头文件接口 · [mesh.cc L2482](../../surface/mesh.cc#L2482) · [mesh.h L1685](../../surface/mesh.h#L1685)
 
 ```cpp
 void DeleteEdgeUnchecked(Edge e);
@@ -3647,11 +3668,11 @@ Deletes the edge unchecked.
 mesh_->DeleteEdgeUnchecked(e);
 ```
 
-<a id="h1672"></a>
+<a id="h1691"></a>
 
 ### `XOS::TS::Surface::Mesh::DeleteFaceUnchecked`
 
-头文件接口 · [mesh.cc L2505](../../surface/mesh.cc#L2505) · [mesh.h L1672](../../surface/mesh.h#L1672)
+头文件接口 · [mesh.cc L2505](../../surface/mesh.cc#L2505) · [mesh.h L1691](../../surface/mesh.h#L1691)
 
 ```cpp
 void DeleteFaceUnchecked(Face f);
@@ -3666,11 +3687,11 @@ Deletes the face unchecked.
 mesh_->DeleteFaceUnchecked(f);
 ```
 
-<a id="h1679"></a>
+<a id="h1698"></a>
 
 ### `XOS::TS::Surface::Mesh::GetPosition`
 
-头文件接口 · [mesh.h L1679](../../surface/mesh.h#L1679)
+头文件接口 · [mesh.h L1698](../../surface/mesh.h#L1698)
 
 ```cpp
 const Point& GetPosition(Vertex v) const;
@@ -3686,11 +3707,11 @@ Retrieves the position of a vertex in model coordinates.
 mesh.GetPosition(v);
 ```
 
-<a id="h1688"></a>
+<a id="h1707"></a>
 
 ### `XOS::TS::Surface::Mesh::SetPosition`
 
-头文件接口 · [mesh.h L1688](../../surface/mesh.h#L1688)
+头文件接口 · [mesh.h L1707](../../surface/mesh.h#L1707)
 
 ```cpp
 void SetPosition(const Vertex v, const Point& point);
@@ -3706,11 +3727,11 @@ Updates a vertex position in model coordinates.
 mesh.SetPosition(v, q);
 ```
 
-<a id="h1701"></a>
+<a id="h1720"></a>
 
 ### `XOS::TS::Surface::Mesh::NewVertex`
 
-头文件接口 · [mesh.h L1701](../../surface/mesh.h#L1701)
+头文件接口 · [mesh.h L1720](../../surface/mesh.h#L1720)
 
 ```cpp
 Vertex NewVertex();
@@ -3726,11 +3747,11 @@ Receives a generated vertex in model coordinates.
 mesh_->NewVertex();
 ```
 
-<a id="h1731"></a>
+<a id="h1750"></a>
 
 ### `XOS::TS::Surface::Mesh::NewEdge`
 
-头文件接口 · [mesh.h L1731](../../surface/mesh.h#L1731)
+头文件接口 · [mesh.h L1750](../../surface/mesh.h#L1750)
 
 ```cpp
 Halfedge NewEdge();
@@ -3746,11 +3767,11 @@ Creates a new edge.
 mesh_->NewEdge();
 ```
 
-<a id="h1770"></a>
+<a id="h1789"></a>
 
 ### `XOS::TS::Surface::Mesh::NewEdge`
 
-头文件接口 · [mesh.h L1770](../../surface/mesh.h#L1770)
+头文件接口 · [mesh.h L1789](../../surface/mesh.h#L1789)
 
 ```cpp
 Halfedge NewEdge(Vertex start, Vertex end);
@@ -3768,11 +3789,11 @@ Creates a new edge.
 mesh.NewEdge(u, v);
 ```
 
-<a id="h1819"></a>
+<a id="h1838"></a>
 
 ### `XOS::TS::Surface::Mesh::NewFace`
 
-头文件接口 · [mesh.h L1819](../../surface/mesh.h#L1819)
+头文件接口 · [mesh.h L1838](../../surface/mesh.h#L1838)
 
 ```cpp
 Face NewFace();
@@ -3782,17 +3803,17 @@ Receives a generated polygon in boundary order.
 - **返回**　Handle of the requested face.
 - **异常**　`std::runtime_error` Face must be deleted.
 
-**内核调用**　[boolean-result.cc L86](../../surface/boolean/boolean-result.cc#L86)
+**内核调用**　[result.cc L86](../../surface/boolean/result.cc#L86)
 
 ```cpp
 mesh.NewFace();
 ```
 
-<a id="h1853"></a>
+<a id="h1872"></a>
 
 ### `XOS::TS::Surface::Mesh::RestorePositions`
 
-私有 · [mesh.cc L138](../../surface/mesh.cc#L138) · [mesh.h L1853](../../surface/mesh.h#L1853)
+私有 · [mesh.cc L138](../../surface/mesh.cc#L138) · [mesh.h L1872](../../surface/mesh.h#L1872)
 
 ```cpp
 [[nodiscard]] bool RestorePositions(const Mesh& snapshot) noexcept;
@@ -3803,17 +3824,17 @@ Keeps property handles and custom attributes. Reacquire borrowed position refere
 - **参数**　`snapshot` Validated geometry from the same topology, borrowed for this call.
 - **返回**　False if the connectivity or live slots changed since the snapshot.
 
-**内核调用**　[sculpter.cc L368](../../sculpter/sculpter.cc#L368)
+**内核调用**　[sculpter.cc L392](../../sculpter/sculpter.cc#L392)
 
 ```cpp
 decltype(auto) result = mesh_->RestorePositions(*version);
 ```
 
-<a id="h1860"></a>
+<a id="h1879"></a>
 
 ### `XOS::TS::Surface::Mesh::SharesTopologyWith`
 
-私有 · [mesh.cc L114](../../surface/mesh.cc#L114) · [mesh.h L1860](../../surface/mesh.h#L1860)
+私有 · [mesh.cc L114](../../surface/mesh.cc#L114) · [mesh.h L1879](../../surface/mesh.h#L1879)
 
 ```cpp
 [[nodiscard]] bool SharesTopologyWith(const Mesh& snapshot) const noexcept;
@@ -3829,11 +3850,11 @@ Compares the COW directories defining vertex, edge and face identity.
 decltype(auto) result = work->SharesTopologyWith(*cage_);
 ```
 
-<a id="h1866"></a>
+<a id="h1885"></a>
 
 ### `XOS::TS::Surface::Mesh::ObservePositions`
 
-私有 · [mesh.h L1866](../../surface/mesh.h#L1866)
+私有 · [mesh.h L1885](../../surface/mesh.h#L1885)
 
 ```cpp
 [[nodiscard]] std::weak_ptr<const void> ObservePositions() const noexcept;
@@ -3848,11 +3869,11 @@ Observes the current position column without pinning its COW pages.
 decltype(auto) result = mesh.ObservePositions();
 ```
 
-<a id="h1875"></a>
+<a id="h1894"></a>
 
 ### `XOS::TS::Surface::Mesh::OwnsPositions`
 
-私有 · [mesh.h L1875](../../surface/mesh.h#L1875)
+私有 · [mesh.h L1894](../../surface/mesh.h#L1894)
 
 ```cpp
 [[nodiscard]] bool OwnsPositions(const std::weak_ptr<const void>& observed) const noexcept;
@@ -3868,11 +3889,11 @@ Tests whether a drag still refers to the active position column.
 decltype(auto) result = mesh.OwnsPositions(owner_);
 ```
 
-<a id="h1883"></a>
+<a id="h1902"></a>
 
 ### `XOS::TS::Surface::Mesh::SwapState`
 
-私有 · [mesh.cc L2230](../../surface/mesh.cc#L2230) · [mesh.h L1883](../../surface/mesh.h#L1883)
+私有 · [mesh.cc L2230](../../surface/mesh.cc#L2230) · [mesh.h L1902](../../surface/mesh.h#L1902)
 
 ```cpp
 void SwapState(Mesh& other) noexcept;
@@ -3887,11 +3908,11 @@ Exchanges the complete property state of two meshes without cloning descriptors.
 mesh_->SwapState(work);
 ```
 
-<a id="h1889"></a>
+<a id="h1908"></a>
 
 ### `XOS::TS::Surface::Mesh::DissolveCoplanarEdges`
 
-私有 · [mesh.h L1889](../../surface/mesh.h#L1889) · [op-dissolve-coplanar.cc L18](../../surface/operator/edge/op-dissolve-coplanar.cc#L18)
+私有 · [mesh.h L1908](../../surface/mesh.h#L1908) · [op-dissolve-coplanar.cc L18](../../surface/operator/edge/op-dissolve-coplanar.cc#L18)
 
 ```cpp
 [[nodiscard]] bool DissolveCoplanarEdges();
@@ -3906,11 +3927,11 @@ Removes coplanar edges in slot order while preserving a rejected normal cache.
 decltype(auto) result = mesh_->DissolveCoplanarEdges();
 ```
 
-<a id="h1897"></a>
+<a id="h1916"></a>
 
 ### `XOS::TS::Surface::Mesh::EditPositions`
 
-私有 · [mesh.h L1897](../../surface/mesh.h#L1897)
+私有 · [mesh.h L1916](../../surface/mesh.h#L1916)
 
 ```cpp
 template <class Edit> [[nodiscard]] bool EditPositions(const Edit& edit);
@@ -3926,11 +3947,11 @@ Edits only the position column while connectivity remains immutable.
 decltype(auto) result = self.EditPositions<Edit>(edit);
 ```
 
-<a id="h1914"></a>
+<a id="h1933"></a>
 
 ### `XOS::TS::Surface::Mesh::MapPositions`
 
-私有 · [mesh.h L1914](../../surface/mesh.h#L1914) · [position-edit.h L28](../../surface/operator/deformation/position-edit.h#L28)
+私有 · [mesh.h L1933](../../surface/mesh.h#L1933) · [position-edit.h L27](../../surface/operator/deformation/position-edit.h#L27)
 
 ```cpp
 template <class Transform> [[nodiscard]] bool MapPositions(const Transform& transform);
@@ -3947,11 +3968,11 @@ Computes finite coordinates on the position column alone.
 decltype(auto) result = mesh_->MapPositions(transform);
 ```
 
-<a id="h1921"></a>
+<a id="h1940"></a>
 
 ### `XOS::TS::Surface::Mesh::EraseFace`
 
-私有 · [mesh.cc L2309](../../surface/mesh.cc#L2309) · [mesh.h L1921](../../surface/mesh.h#L1921)
+私有 · [mesh.cc L2309](../../surface/mesh.cc#L2309) · [mesh.h L1940](../../surface/mesh.h#L1940)
 
 ```cpp
 void EraseFace(Face f, std::vector<Vertex>* pinches);
@@ -3967,11 +3988,11 @@ Unlinks one face in a batch without prematurely separating neighboring fans.
 EraseFace(face, &pinches);
 ```
 
-<a id="h1928"></a>
+<a id="h1947"></a>
 
 ### `XOS::TS::Surface::Mesh::SplitBoundaryFans`
 
-私有 · [mesh.cc L2262](../../surface/mesh.cc#L2262) · [mesh.h L1928](../../surface/mesh.h#L1928)
+私有 · [mesh.cc L2262](../../surface/mesh.cc#L2262) · [mesh.h L1947](../../surface/mesh.h#L1947)
 
 ```cpp
 bool SplitBoundaryFans(Vertex vertex);
@@ -3987,11 +4008,11 @@ Separates boundary sectors sharing a single vertex into independent fans.
 mesh_->SplitBoundaryFans(vertex);
 ```
 
-<a id="h1935"></a>
+<a id="h1954"></a>
 
 ### `XOS::TS::Surface::Mesh::CanContractLink`
 
-私有 · [mesh.cc L1607](../../surface/mesh.cc#L1607) · [mesh.h L1935](../../surface/mesh.h#L1935)
+私有 · [mesh.cc L1607](../../surface/mesh.cc#L1607) · [mesh.h L1954](../../surface/mesh.h#L1954)
 
 ```cpp
 bool CanContractLink(Halfedge side) const;
@@ -4007,11 +4028,11 @@ Tests the endpoints and surviving polygon links without reading coordinates.
 mesh_->CanContractLink(h);
 ```
 
-<a id="h1941"></a>
+<a id="h1960"></a>
 
 ### `XOS::TS::Surface::Mesh::CollapseUnchecked`
 
-私有 · [mesh.cc L1817](../../surface/mesh.cc#L1817) · [mesh.h L1941](../../surface/mesh.h#L1941)
+私有 · [mesh.cc L1817](../../surface/mesh.cc#L1817) · [mesh.h L1960](../../surface/mesh.h#L1960)
 
 ```cpp
 void CollapseUnchecked(Halfedge h);
@@ -4026,11 +4047,11 @@ Contracts a halfedge immediately after a successful admissibility check.
 mesh_->CollapseUnchecked(h);
 ```
 
-<a id="h1955"></a>
+<a id="h1974"></a>
 
 ### `XOS::TS::Surface::Mesh::SplitChannels::SplitChannels`
 
-私有 · [mesh.cc L1258](../../surface/mesh.cc#L1258) · [mesh.h L1955](../../surface/mesh.h#L1955)
+私有 · [mesh.cc L1258](../../surface/mesh.cc#L1258) · [mesh.h L1974](../../surface/mesh.h#L1974)
 
 ```cpp
 explicit SplitChannels(const Mesh& mesh);
@@ -4045,11 +4066,11 @@ Borrows property descriptors until their owning mesh changes schema.
 SplitChannels instance(mesh);
 ```
 
-<a id="h1973"></a>
+<a id="h1992"></a>
 
 ### `XOS::TS::Surface::Mesh::SplitSide`
 
-私有 · [mesh.cc L1272](../../surface/mesh.cc#L1272) · [mesh.h L1973](../../surface/mesh.h#L1973)
+私有 · [mesh.cc L1272](../../surface/mesh.cc#L1272) · [mesh.h L1992](../../surface/mesh.h#L1992)
 
 ```cpp
 Halfedge SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t);
@@ -4068,11 +4089,11 @@ Links an isolated vertex into a directed edge, interpolating its attributes.
 work.SplitSide(side, vertex, channels, t);
 ```
 
-<a id="h1979"></a>
+<a id="h1998"></a>
 
 ### `XOS::TS::Surface::Mesh::AdjustOutgoingHalfedge`
 
-私有 · [mesh.cc L382](../../surface/mesh.cc#L382) · [mesh.h L1979](../../surface/mesh.h#L1979)
+私有 · [mesh.cc L382](../../surface/mesh.cc#L382) · [mesh.h L1998](../../surface/mesh.h#L1998)
 
 ```cpp
 void AdjustOutgoingHalfedge(Vertex v);
@@ -4087,11 +4108,11 @@ Adjusts the outgoing halfedge.
 candidate->AdjustOutgoingHalfedge(moved);
 ```
 
-<a id="h1985"></a>
+<a id="h2004"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveEdgeHelper`
 
-私有 · [mesh.cc L1844](../../surface/mesh.cc#L1844) · [mesh.h L1985](../../surface/mesh.h#L1985)
+私有 · [mesh.cc L1844](../../surface/mesh.cc#L1844) · [mesh.h L2004](../../surface/mesh.h#L2004)
 
 ```cpp
 void RemoveEdgeHelper(Halfedge h);
@@ -4106,11 +4127,11 @@ Removes the edge helper.
 RemoveEdgeHelper(h0);
 ```
 
-<a id="h1991"></a>
+<a id="h2010"></a>
 
 ### `XOS::TS::Surface::Mesh::RemoveLoopHelper`
 
-私有 · [mesh.cc L1912](../../surface/mesh.cc#L1912) · [mesh.h L1991](../../surface/mesh.h#L1991)
+私有 · [mesh.cc L1912](../../surface/mesh.cc#L1912) · [mesh.h L2010](../../surface/mesh.h#L2010)
 
 ```cpp
 void RemoveLoopHelper(Halfedge h);
@@ -4125,11 +4146,11 @@ Removes the loop helper.
 RemoveLoopHelper(h1);
 ```
 
-<a id="h1997"></a>
+<a id="h2016"></a>
 
 ### `XOS::TS::Surface::Mesh::HasGarbage`
 
-私有 · [mesh.h L1997](../../surface/mesh.h#L1997)
+私有 · [mesh.h L2016](../../surface/mesh.h#L2016)
 
 ```cpp
 bool HasGarbage() const;
@@ -4144,11 +4165,11 @@ Checks for garbage.
 mesh.HasGarbage();
 ```
 
-<a id="h2007"></a>
+<a id="h2026"></a>
 
 ### `XOS::TS::Surface::Mesh::GarbageStatistics`
 
-头文件接口 · [mesh-garbage-statistics.cc L14](../../surface/mesh-garbage-statistics.cc#L14) · [mesh.h L2007](../../surface/mesh.h#L2007)
+头文件接口 · [mesh-garbage-statistics.cc L14](../../surface/mesh-garbage-statistics.cc#L14) · [mesh.h L2026](../../surface/mesh.h#L2026)
 
 ```cpp
 void GarbageStatistics(Recycler* recycler);
@@ -4163,11 +4184,11 @@ Counts deleted elements available for recycling.
 self.GarbageStatistics(recycler);
 ```
 
-<a id="h2012"></a>
+<a id="h2031"></a>
 
 ### `XOS::TS::Surface::Mesh::MakeIndependent`
 
-头文件接口 · [mesh.cc L2527](../../surface/mesh.cc#L2527) · [mesh.h L2012](../../surface/mesh.h#L2012)
+头文件接口 · [mesh.cc L2527](../../surface/mesh.cc#L2527) · [mesh.h L2031](../../surface/mesh.h#L2031)
 
 ```cpp
 void MakeIndependent();
@@ -4181,11 +4202,11 @@ Detaches the writable state from any existing snapshots.
 mesh->MakeIndependent();
 ```
 
-<a id="h2018"></a>
+<a id="h2037"></a>
 
 ### `XOS::TS::Surface::Mesh::InspectorTroubleshoot`
 
-头文件接口 · [mesh.cc L2538](../../surface/mesh.cc#L2538) · [mesh.h L2018](../../surface/mesh.h#L2018)
+头文件接口 · [mesh.cc L2538](../../surface/mesh.cc#L2538) · [mesh.h L2037](../../surface/mesh.h#L2037)
 
 ```cpp
 void InspectorTroubleshoot() const;
@@ -4200,11 +4221,11 @@ Checks all live fans, polygon cycles, boundary components and deletion counts.
 mesh.InspectorTroubleshoot();
 ```
 
-<a id="h2025"></a>
+<a id="h2044"></a>
 
 ### `XOS::TS::Surface::Mesh::IsManifoldSurface`
 
-头文件接口 · [mesh.cc L2548](../../surface/mesh.cc#L2548) · [mesh.h L2025](../../surface/mesh.h#L2025)
+头文件接口 · [mesh.cc L2548](../../surface/mesh.cc#L2548) · [mesh.h L2044](../../surface/mesh.h#L2044)
 
 ```cpp
 [[nodiscard]] bool IsManifoldSurface(bool requireClosed = false) const;
@@ -4220,11 +4241,11 @@ Checks the complete live surface, including disconnected fans and collapsed edge
 decltype(auto) result = mesh.IsManifoldSurface();
 ```
 
-<a id="h2032"></a>
+<a id="h2051"></a>
 
 ### `XOS::TS::Surface::Mesh::IsManifoldTopology`
 
-头文件接口 · [mesh.cc L2562](../../surface/mesh.cc#L2562) · [mesh.h L2032](../../surface/mesh.h#L2032)
+头文件接口 · [mesh.cc L2562](../../surface/mesh.cc#L2562) · [mesh.h L2051](../../surface/mesh.h#L2051)
 
 ```cpp
 [[nodiscard]] bool IsManifoldTopology(bool requireClosed = false) const;
@@ -4234,17 +4255,17 @@ Checks only the incidence, ignoring every position and geometric coincidence.
 - **参数**　`requireClosed` Require at least one face and no open boundary.
 - **返回**　True when all live halfedges, polygons and vertex fans form a manifold.
 
-**测试调用**　[manifold-construction-test.cc L46](../../../../benchmark/turbo-shape/manifold-construction-test.cc#L46)
+**测试调用**　[manifold-construction-test.cc L131](../../../../benchmark/turbo-shape/manifold-construction-test.cc#L131)
 
 ```cpp
 decltype(auto) result = mesh->IsManifoldTopology();
 ```
 
-<a id="h2039"></a>
+<a id="h2058"></a>
 
 ### `XOS::TS::Surface::Mesh::TryCommitTopology`
 
-头文件接口 · [mesh.cc L2576](../../surface/mesh.cc#L2576) · [mesh.h L2039](../../surface/mesh.h#L2039)
+头文件接口 · [mesh.cc L2576](../../surface/mesh.cc#L2576) · [mesh.h L2058](../../surface/mesh.h#L2058)
 
 ```cpp
 [[nodiscard]] bool TryCommitTopology(const Mesh& candidate);
@@ -4260,11 +4281,11 @@ Publishes an operator result with nonempty manifold connectivity.
 decltype(auto) result = self.TryCommitTopology(candidate);
 ```
 
-<a id="h2048"></a>
+<a id="h2067"></a>
 
 ### `XOS::TS::Surface::Mesh::TryCommit`
 
-头文件接口 · [mesh.cc L2591](../../surface/mesh.cc#L2591) · [mesh.h L2048](../../surface/mesh.h#L2048)
+头文件接口 · [mesh.cc L2591](../../surface/mesh.cc#L2591) · [mesh.h L2067](../../surface/mesh.h#L2067)
 
 ```cpp
 [[nodiscard]] bool TryCommit(const Mesh& candidate, bool requireClosed = false);
@@ -4281,11 +4302,11 @@ Publishes an explicitly diagnosed edit, including a full Doctor inspection.
 decltype(auto) result = root->TryCommit(*broken);
 ```
 
-<a id="h2056"></a>
+<a id="h2075"></a>
 
 ### `XOS::TS::Surface::Mesh::TryCommitPositions`
 
-头文件接口 · [mesh.cc L2605](../../surface/mesh.cc#L2605) · [mesh.h L2056](../../surface/mesh.h#L2056)
+头文件接口 · [mesh.cc L2605](../../surface/mesh.cc#L2605) · [mesh.h L2075](../../surface/mesh.h#L2075)
 
 ```cpp
 [[nodiscard]] bool TryCommitPositions(const Mesh& candidate);
@@ -4302,11 +4323,11 @@ Only the position directory is exchanged. Reacquire raw point references.
 decltype(auto) result = self.TryCommitPositions(candidate);
 ```
 
-<a id="h2061"></a>
+<a id="h2080"></a>
 
 ### `XOS::TS::Surface::Mesh::MakeEffectiveFacesNormal`
 
-头文件接口 · [mesh-normal.cc L15](../../surface/mesh-normal.cc#L15) · [mesh.h L2061](../../surface/mesh.h#L2061)
+头文件接口 · [mesh-normal.cc L15](../../surface/mesh-normal.cc#L15) · [mesh.h L2080](../../surface/mesh.h#L2080)
 
 ```cpp
 void MakeEffectiveFacesNormal();
@@ -4320,11 +4341,11 @@ Creates the effective faces normal.
 mesh_->MakeEffectiveFacesNormal();
 ```
 
-<a id="h2067"></a>
+<a id="h2086"></a>
 
 ### `XOS::TS::Surface::Mesh::MakeEffectiveFacesVerticesNormal`
 
-头文件接口 · [mesh-normal.cc L23](../../surface/mesh-normal.cc#L23) · [mesh.h L2067](../../surface/mesh.h#L2067)
+头文件接口 · [mesh-normal.cc L23](../../surface/mesh-normal.cc#L23) · [mesh.h L2086](../../surface/mesh.h#L2086)
 
 ```cpp
 bool MakeEffectiveFacesVerticesNormal();
@@ -4339,11 +4360,11 @@ Creates the effective faces vertices normal.
 work.MakeEffectiveFacesVerticesNormal();
 ```
 
-<a id="h2073"></a>
+<a id="h2092"></a>
 
 ### `XOS::TS::Surface::Mesh::Dump`
 
-头文件接口 · [mesh-dump.cc L14](../../surface/mesh-dump.cc#L14) · [mesh.h L2073](../../surface/mesh.h#L2073)
+头文件接口 · [mesh-dump.cc L14](../../surface/mesh-dump.cc#L14) · [mesh.h L2092](../../surface/mesh.h#L2092)
 
 ```cpp
 void Dump(const Vertex& v) const;
@@ -4358,11 +4379,11 @@ Writes diagnostic data for the current geometry.
 Dump(v);
 ```
 
-<a id="h2078"></a>
+<a id="h2097"></a>
 
 ### `XOS::TS::Surface::Mesh::DumpAllVertices`
 
-头文件接口 · [mesh-dump.cc L26](../../surface/mesh-dump.cc#L26) · [mesh.h L2078](../../surface/mesh.h#L2078)
+头文件接口 · [mesh-dump.cc L26](../../surface/mesh-dump.cc#L26) · [mesh.h L2097](../../surface/mesh.h#L2097)
 
 ```cpp
 void DumpAllVertices() const;
@@ -4376,11 +4397,11 @@ Dumps the all vertices.
 self.DumpAllVertices();
 ```
 
-<a id="h2084"></a>
+<a id="h2103"></a>
 
 ### `XOS::TS::Surface::Mesh::DumpFaceVertices`
 
-头文件接口 · [mesh-dump.cc L36](../../surface/mesh-dump.cc#L36) · [mesh.h L2084](../../surface/mesh.h#L2084)
+头文件接口 · [mesh-dump.cc L36](../../surface/mesh-dump.cc#L36) · [mesh.h L2103](../../surface/mesh.h#L2103)
 
 ```cpp
 void DumpFaceVertices(const Face& face) const;
@@ -4395,11 +4416,11 @@ Dumps the face vertices.
 DumpFaceVertices(f);
 ```
 
-<a id="h2089"></a>
+<a id="h2108"></a>
 
 ### `XOS::TS::Surface::Mesh::DumpAllFacesVertices`
 
-头文件接口 · [mesh-dump.cc L51](../../surface/mesh-dump.cc#L51) · [mesh.h L2089](../../surface/mesh.h#L2089)
+头文件接口 · [mesh-dump.cc L51](../../surface/mesh-dump.cc#L51) · [mesh.h L2108](../../surface/mesh.h#L2108)
 
 ```cpp
 void DumpAllFacesVertices() const;
@@ -4413,11 +4434,11 @@ Dumps the all faces vertices.
 self.DumpAllFacesVertices();
 ```
 
-<a id="h2095"></a>
+<a id="h2114"></a>
 
 ### `XOS::TS::Surface::Mesh::DumpFaceEdges`
 
-头文件接口 · [mesh-dump.cc L61](../../surface/mesh-dump.cc#L61) · [mesh.h L2095](../../surface/mesh.h#L2095)
+头文件接口 · [mesh-dump.cc L61](../../surface/mesh-dump.cc#L61) · [mesh.h L2114](../../surface/mesh.h#L2114)
 
 ```cpp
 void DumpFaceEdges(const Face& face) const;
@@ -4432,11 +4453,11 @@ Dumps the face edges.
 DumpFaceEdges(f);
 ```
 
-<a id="h2100"></a>
+<a id="h2119"></a>
 
 ### `XOS::TS::Surface::Mesh::DumpAllFacesEdges`
 
-头文件接口 · [mesh-dump.cc L76](../../surface/mesh-dump.cc#L76) · [mesh.h L2100](../../surface/mesh.h#L2100)
+头文件接口 · [mesh-dump.cc L76](../../surface/mesh-dump.cc#L76) · [mesh.h L2119](../../surface/mesh.h#L2119)
 
 ```cpp
 void DumpAllFacesEdges() const;

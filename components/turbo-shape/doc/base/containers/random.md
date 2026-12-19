@@ -48,8 +48,8 @@ Computes the random float result for geometry.
 - **参数**　`max` Max.
 - **返回**　Random float.
 
-**内核调用**　[op-noise-gaussian.cc L43](../../../soup/modifier/op-noise-gaussian.cc#L43)
+**内核调用**　[op-noise-gaussian.cc L34](../../../surface/operator/vertex/op-noise-gaussian.cc#L34)
 
 ```cpp
-XOS::TS::Base::RandomFloat(-1.0f, 1.0f);
+Base::RandomFloat(-1.0f, 1.0f);
 ```

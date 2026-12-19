@@ -50,7 +50,7 @@ Updates authored normal caches using translation-stable polygon areas.
 - **参数**　`mesh` Fully inspected working version with validated property types.
 - **返回**　False for an unusable area vector.
 
-**内核调用**　[boolean-cage.cc L74](../../../surface/boolean/boolean-cage.cc#L74)
+**内核调用**　[cage.cc L74](../../../surface/boolean/cage.cc#L74)
 
 ```cpp
 RefreshNormalCaches(*mesh);

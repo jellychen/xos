@@ -80,8 +80,12 @@ bool ExampleDragDiagnosis() {
 
 ## 挤出、内插和拉边
 
+`Extrude(faces, count, context)` 和 `Inset(faces, count, false, context)` 按共边连通分区，保留选区内部边。外轮廓和孔边每条边各生成一面四边形侧壁。共用单个顶点的面分别处理，重复面只计一次。整片开口组件挤出时保留反向底面。内插以相邻轮廓边在各自面内的向内方向计算厚度，共线边中间点不沿斜向内部边滑动。
+
+挤出调用 `SetOffset(height, true)` 时每个区域沿自己的公共法线移动，传入 `false` 时使用局部顶点法线。逐面编辑可显式选择 `ExtrudeSeparately` 和 `Inset(faces, count, true, context)`。开启镜像的控制网格使用 `MirrorEditor` 的区域接口，让对称缝保留共用点。
+
 `Extrude`、`Inset` 和 `PullOut` 在创建工具时就连接侧壁。第一次移动前，侧壁两端的顶点可能重合，半边已连接。连续拖动只需保存同一个上下文并更新位移。传入零位移会被拒绝，取消时由调用者恢复开始前的版本。
 
 坐标更新不会覆盖期间独立修改的属性。替换网格、撤销或改变拓扑后应丢弃旧上下文，即使新旧顶点槽位数量相同也要重新选取。拖动只检查槽位数量等局部条件，无法识别所有等长的版本替换。
 
-[首次操作和连续拖动实测](../../../../../benchmark/turbo-shape/surface-operator-report/direct-edits/offsets.md)分开记录建壁到首次位移和复用同一个工具更新位置的耗时。
+[选区与 Blender 逐面对照](../../../../../benchmark/turbo-shape/interactive-report/README.md)和[首次操作与连续拖动实测](../../../../../benchmark/turbo-shape/interactive-report/offsets.md)分开记录建壁到首次位移和复用同一个工具更新位置的耗时。

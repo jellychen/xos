@@ -5,6 +5,8 @@
 
 #include "check-surface.h"
 #include "surface-sample.h"
+#include "surface-state.h"
+#include "surface-topology.h"
 
 #include <surface/embedded/shapes.h>
 #include <surface/operator/edge/op.h>
@@ -14,6 +16,7 @@
 #include <surface/operator/vertex/op-expand-and-shrink-context.h>
 #include <surface/operator/vertex/op-extrusion-face-context.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <limits>
@@ -23,6 +26,88 @@ namespace {
 using namespace XOS::TS;
 using namespace XOS::TS::Surface;
 using namespace XOS::TS::Test;
+
+/**
+ * @brief Exercises sparse requests straddling shared pages and multiple pending snapshots.
+ */
+void CheckMotionPages() {
+    auto mesh = MakeSample(SampleKind::SHEET, 48, 32, false, 0);
+    LabelSurface(*mesh, 91);
+    const auto    original = SurfaceState(*mesh);
+    const auto    root     = mesh->MakeSnapshot();
+    VertexOps::OP edit(mesh);
+
+    /*
+     * The final request for a repeated handle must win even across the end of
+     * the inline buffer. A late invalid handle must not publish earlier writes.
+     */
+    const std::array selection{
+        Vertex(0),
+        Vertex(511),
+        Vertex(512),
+        Vertex(513),
+        Vertex(8),
+        Vertex(128),
+        Vertex(869),
+        Vertex(1024),
+        Vertex(1488),
+        Vertex(0)};
+    auto invalid   = selection;
+    invalid.back() = Vertex();
+    RequireSurface(
+        !edit.NoiseGaussian(invalid.data(), invalid.size(), .2f, .01f) &&
+            !edit.NoiseGaussian(.1f, std::numeric_limits<float>::infinity()) &&
+            mesh->SharesStateWith(*root),
+        "Sparse rejection changed an earlier point");
+    RequireSurface(
+        edit.NoiseGaussian(selection.data(), selection.size(), .2f, .001f), "Sparse motion failed");
+    for (auto v : mesh->Vertices()) {
+        const auto delta  = ToGLM(mesh->GetPosition(v)) - ToGLM(root->GetPosition(v));
+        const bool picked = std::find(selection.begin(), selection.end(), v) != selection.end();
+        RequireSurface(
+            std::abs(glm::length(delta) - (picked ? .001f : 0.f)) < 2.e-7f,
+            "Sparse motion accumulated repeated handles or changed another page");
+    }
+    CheckTopology(*mesh, 1, 1);
+    *mesh = *root;
+    RequireSurface(edit.NoiseGaussian(.2f, .001f), "Full coordinate edit failed");
+    CheckTopology(*mesh, 1, 1);
+    RequireSurface(SurfaceState(*root) == original, "Noise overwrote a retained position page");
+    *mesh = *root;
+
+    /*
+     * A stale final control and an infinite displacement must leave earlier
+     * pages, custom attributes and the context parameter unchanged.
+     */
+    auto context = std::make_shared<VertexOps::OPExpandAndShrinkContext>(mesh);
+    RequireSurface(
+        edit.ExpandAndShrink(selection.data(), selection.size(), context),
+        "Cross-page selection failed");
+    context->SetOffset(.125f);
+    const auto first = mesh->MakeSnapshot();
+    const auto state = SurfaceState(*first);
+    context->SetOffset(.25f);
+    const auto second   = mesh->MakeSnapshot();
+    const auto accepted = SurfaceState(*second);
+    RequireSurface(
+        accepted != state && SurfaceState(*first) == state && SurfaceState(*root) == original &&
+            context->Offset() == .25f,
+        "Drag wrote through a retained branch");
+    mesh->SetPosition(Vertex(1488), Point(0, 0, 3));
+    const auto external = mesh->MakeSnapshot();
+    context->SetOffset(.5f);
+    RequireSurface(
+        mesh->SharesStateWith(*external) && context->Offset() == .25f,
+        "Stale trailing control changed an earlier point");
+    *mesh = *second;
+    context->SetOffset(std::numeric_limits<float>::infinity());
+    RequireSurface(mesh->SharesStateWith(*second), "Invalid drag detached a position page");
+    *mesh = *root;
+    RequireSurface(SurfaceState(*mesh) == original, "Position undo mismatch");
+    *mesh = *second;
+    RequireSurface(SurfaceState(*mesh) == accepted, "Position redo mismatch");
+    CheckTopology(*mesh, 1, 1);
+}
 
 /**
  * @brief Exercises exterior and interior chords with independent contact diagnostics.
@@ -290,6 +375,7 @@ int main(int argc, char** argv) {
     const auto count = argc > 1 ? std::stoul(argv[1]) : 256;
     CheckDisks();
     CheckMotion();
+    CheckMotionPages();
     CheckDragIndex();
     CheckCorners();
     CheckPartsAndAliases();

@@ -273,7 +273,7 @@ Evaluates relief, planar trimming and local buildup variants.
 - **参数**　`input` Measurements for the current mirror copy.
 - **返回**　Displacement in the original brush frame.
 
-**内核调用**　[deform.cc L118](../../../sculpter/brushes/deform.cc#L118)
+**内核调用**　[deform.cc L120](../../../sculpter/brushes/deform.cc#L120)
 
 ```cpp
 Relief(input);

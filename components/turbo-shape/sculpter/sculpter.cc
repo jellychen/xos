@@ -7,8 +7,6 @@
 
 #include "brushes/operations.h"
 
-#include "surface/doctor/doctor.h"
-
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -67,6 +65,7 @@ Session::Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit)
         throw std::invalid_argument("Sculpting requires a nonempty manifold surface");
     }
     current_ = origin_ = mesh_->MakeSnapshot();
+    footprint_.face_bits_.resize((mesh_->FacesSize() + 63) / 64);
 
     /*
      * Prepare the index while opening the session so the first pointer event, and an
@@ -169,10 +168,11 @@ bool Session::ApplyStroke(const Brush& brush, std::span<const Sample> samples, d
             }
             (void)Dab(samples.back());
         }
-        if (preview_ == current_ || !Surface::Doctor::Inspect(*preview_).IsCleanSurface()) {
-            CancelStroke();
-            return false;
-        }
+
+        /*
+         * Each accepted dab has already checked its local patch. Publication has
+         * identical semantics for a resampled stroke and for interactive input.
+         */
         return EndStroke();
     } catch (...) {
         CancelStroke();
@@ -193,9 +193,13 @@ bool Session::BeginStroke(const Brush& brush) {
         brush.detail_ < 0.0 || !std::isfinite(brush.detail_) || brush.face_set_ < 1) {
         return false;
     }
-    brush_   = brush;
-    preview_ = current_;
-    tree_    = published_tree_;
+    brush_ = brush;
+    if (brush.invert_) {
+        brush_->strength_ = -brush.strength_;
+    }
+    footprint_.mask_mode_ = mask_mode_;
+    preview_              = current_;
+    tree_                 = published_tree_;
     return true;
 }
 
@@ -208,29 +212,22 @@ bool Session::Dab(const Sample& sample) {
     if (!brush_ || !IsCurrent() || !ValidSample(sample)) {
         return false;
     }
-    const auto  tool     = brush_->tool_;
-    const bool  anchored = IsAnchored(tool);
-    const auto& source   = anchored ? current_ : preview_;
-    auto        hit      = sample;
+    const auto tool     = brush_->tool_;
+    const bool anchored = IsAnchored(tool);
+    Version    source   = anchored ? current_ : preview_;
+    auto       hit      = sample;
     if (anchored && anchor_) {
         hit.center_ = anchor_->center_;
         hit.normal_ = anchor_->normal_;
     }
 
     /*
-     * Frozen handles always query the start geometry. Returning to the initial
-     * position clears their preview without consuming an undo slot.
+     * Keep the start index for anchored grabs and the last accepted preview
+     * index for incremental tools. Failed samples leave both indexes untouched.
      */
-    if (!tree_) {
-        tree_ = std::make_shared<Detail::VertexTree>(*source);
-        if (source == current_) {
-            published_tree_ = tree_;
-        }
-    }
-    if (tree_.use_count() > 1) {
-        tree_ = std::make_shared<Detail::VertexTree>(*tree_);
-    }
-    if (!footprint_.Prepare(*source, *tree_, *brush_, hit)) {
+    auto       index  = anchored ? published_tree_ : tree_;
+    const bool refine = tool == Tool::DENSITY || brush_->dynamic_topology_;
+    if (!footprint_.Prepare(*source, *index, *brush_, hit, refine)) {
         return false;
     }
     if (anchored) {
@@ -238,17 +235,39 @@ bool Session::Dab(const Sample& sample) {
         if (hit.drag_ == glm::dvec3(0.0) && hit.angle_ == 0.0) {
             const bool changed = preview_ != current_;
             preview_           = current_;
+            tree_              = published_tree_;
             return changed;
         }
     }
 
-    auto candidate = source->MakeSnapshot();
-    if (tool == Tool::DENSITY) {
-        if (!Detail::Refine(*candidate, *origin_, footprint_)) {
+    /*
+     * Refine and evaluate on the same private branch. A stamp that makes no
+     * visible change cannot leave behind unrequested topology or consume undo.
+     */
+    if (refine) {
+        auto refined = source->MakeSnapshot();
+        if (!Detail::Refine(*refined, *origin_, footprint_)) {
             return false;
         }
-        tree_.reset();
-    } else if (Detail::IsAttribute(tool)) {
+        if (refined->VerticesSize() != source->VerticesSize()) {
+            index = std::make_shared<Detail::VertexTree>(*index);
+            index->Append(*refined, source->VerticesSize(), footprint_.longest_squared_);
+            source = std::move(refined);
+        } else if (tool == Tool::DENSITY) {
+            return false;
+        }
+        if (tool == Tool::DENSITY) {
+            preview_ = std::move(source);
+            tree_    = std::move(index);
+            return true;
+        }
+        if (!footprint_.Prepare(*source, *index, *brush_, hit)) {
+            return false;
+        }
+    }
+
+    auto candidate = source->MakeSnapshot();
+    if (Detail::IsAttribute(tool)) {
         if (!Detail::Paint(*candidate, *source, footprint_)) {
             return false;
         }
@@ -256,10 +275,16 @@ bool Session::Dab(const Sample& sample) {
         if (!Detail::Deform(*candidate, *source, *current_, *origin_, footprint_)) {
             return false;
         }
-        if (!anchored) {
-            tree_->Refit(*candidate);
+        /*
+         * The local handle and tree_ can be the only two owners on later dabs.
+         * A preview snapshot, history entry or frozen start requires a fresh directory.
+         */
+        if (index.use_count() > (index == tree_ ? 2 : 1)) {
+            index = std::make_shared<Detail::VertexTree>(*index);
         }
+        index->Refit(*candidate, footprint_.visited_, footprint_.longest_squared_);
     }
+    tree_    = std::move(index);
     preview_ = std::move(candidate);
     return true;
 }
@@ -281,11 +306,8 @@ bool Session::EndStroke() {
         CancelStroke();
         return false;
     }
-    const auto tool          = brush_->tool_;
-    const bool positionsOnly = tool != Tool::DENSITY && !Detail::IsAttribute(tool);
-    if (IsAnchored(tool)) {
-        tree_->Refit(*preview_);
-    }
+    const bool positionsOnly =
+        !Detail::IsAttribute(brush_->tool_) && preview_->SharesTopologyWith(*current_);
     if (!Publish(preview_, positionsOnly)) {
         CancelStroke();
         return false;
@@ -314,11 +336,10 @@ void Session::CancelStroke() noexcept {
 Snapshot Session::TakeSnapshot() const noexcept {
     Snapshot result;
     if (IsCurrent()) {
-        result.origin_ = origin_;
-        result.state_  = preview_ ? preview_ : current_;
-        if (!brush_ || !IsAnchored(brush_->tool_)) {
-            result.tree_ = brush_ ? tree_ : published_tree_;
-        }
+        result.origin_    = origin_;
+        result.state_     = preview_ ? preview_ : current_;
+        result.tree_      = brush_ ? tree_ : published_tree_;
+        result.mask_mode_ = mask_mode_;
     }
     return result;
 }
@@ -330,7 +351,7 @@ Snapshot Session::TakeSnapshot() const noexcept {
  */
 bool Session::Rollback(const Snapshot& snapshot) {
     if (brush_ || !IsCurrent() || snapshot.origin_ != origin_ || !snapshot.state_ ||
-        !Publish(snapshot.state_, false)) {
+        !Publish(snapshot.state_, false, snapshot.mask_mode_)) {
         return false;
     }
     published_tree_ = snapshot.tree_;
@@ -343,9 +364,10 @@ bool Session::Rollback(const Snapshot& snapshot) {
  */
 Snapshot Session::Published() const noexcept {
     Snapshot result;
-    result.origin_ = origin_;
-    result.state_  = current_;
-    result.tree_   = published_tree_;
+    result.origin_    = origin_;
+    result.state_     = current_;
+    result.tree_      = published_tree_;
+    result.mask_mode_ = mask_mode_;
     return result;
 }
 
@@ -353,25 +375,27 @@ Snapshot Session::Published() const noexcept {
  * @brief Retains the parent before committing, so a failed copy leaves the old history usable.
  * @param version Validated version to make current.
  * @param positionsOnly Whether connectivity and custom properties are known to be unchanged.
+ * @param mode Optional mask selection rule of the requested version.
  * @return True if the new version was published.
  * @throws std::exception Propagates allocation failure without consuming history.
  */
-bool Session::Publish(const Version& version, bool positionsOnly) {
-    if (version == current_ || version->SharesStateWith(*current_)) {
+bool Session::Publish(const Version& version, bool positionsOnly, std::optional<MaskMode> mode) {
+    const bool same = version == current_ || version->SharesStateWith(*current_);
+    if (same && mode.value_or(mask_mode_) == mask_mode_) {
         return false;
     }
     if (limit_) {
         undo_.push_back(Published());
     }
     try {
-        if (positionsOnly) {
+        if (!same && positionsOnly) {
             if (!mesh_->RestorePositions(*version)) {
                 if (limit_) {
                     undo_.pop_back();
                 }
                 return false;
             }
-        } else {
+        } else if (!same) {
             *mesh_ = *version;
         }
     } catch (...) {
@@ -380,7 +404,8 @@ bool Session::Publish(const Version& version, bool positionsOnly) {
         }
         throw;
     }
-    current_ = version;
+    mask_mode_ = mode.value_or(mask_mode_);
+    current_   = version;
     redo_.clear();
     if (undo_.size() > limit_) {
         undo_.pop_front();
@@ -401,15 +426,54 @@ bool Session::Step(std::deque<Snapshot>& source, std::deque<Snapshot>& destinati
     }
     destination.push_back(Published());
     try {
-        *mesh_ = *source.back().state_;
+        if (current_ != source.back().state_) {
+            *mesh_ = *source.back().state_;
+        }
     } catch (...) {
         destination.pop_back();
         throw;
     }
+    mask_mode_      = source.back().mask_mode_;
     current_        = std::move(source.back().state_);
     published_tree_ = std::move(source.back().tree_);
     source.pop_back();
     return true;
+}
+
+/**
+ * @brief Records a mode-only step with the same geometry, index and mask pages.
+ * @param mode Requested mask behavior.
+ * @return True on a valid mode change while idle.
+ */
+bool Session::SetMaskMode(MaskMode mode) {
+    return !brush_ && IsCurrent() && mode >= MaskMode::PROTECT && mode <= MaskMode::OUTSIDE &&
+           Publish(current_, false, mode);
+}
+
+/**
+ * @brief Removes protection in one undoable step without rewriting individual weights.
+ * @return False for a missing mask, a stale version or an active stroke.
+ */
+bool Session::ClearMask() {
+    if (brush_ || !IsCurrent() || !current_->GetVertexProperty<float>("v:sculpt:mask")) {
+        return false;
+    }
+    auto candidate = current_->MakeSnapshot();
+    auto mask      = candidate->GetVertexProperty<float>("v:sculpt:mask");
+    candidate->RemoveVertexProperty(mask);
+    return Publish(candidate, false);
+}
+
+/**
+ * @brief Releases the most distant automatic states and their index pages first.
+ * @param limit Combined capacity. A tie preserves the nearest predecessor.
+ */
+void Session::SetHistoryLimit(size_t limit) noexcept {
+    limit_ = limit;
+    while (undo_.size() + redo_.size() > limit_) {
+        auto& branch = undo_.size() > redo_.size() ? undo_ : redo_;
+        branch.pop_front();
+    }
 }
 
 /**

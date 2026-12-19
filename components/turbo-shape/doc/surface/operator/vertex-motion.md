@@ -17,21 +17,25 @@ The caller owns history. Only position pages touched by the edit can detach. Non
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `VertexMotion` | `Mesh& source_` | 私有　Borrowed surface and the absolute target for each distinct selected vertex. |
-| `VertexMotion` | `std::vector<std::pair<Vertex, Point>> changes_` | 私有　 |
+| `VertexMotion` | `using Change = std::pair<Vertex, Point>` | 私有　 |
+| `VertexMotion` | `Mesh& source_` | 私有　Borrowed surface and inline targets for common polygon sizes. |
+| `VertexMotion` | `std::array<Change, 8> local_` | 私有　 |
+| `VertexMotion` | `size_t used_ = 0` | 私有　 |
+| `VertexMotion` | `std::vector<Change> overflow_` | 私有　Additional targets in input order for larger selections. |
 | `VertexMotion` | `bool valid_ = true` | 私有　Invalid handles and nonfinite inputs invalidate the entire request. |
 
 ## 函数索引
 
-- [`MoveOne`](#h35) · [`VertexMotion`](#h51) · [`Reset`](#h56) · [`Set`](#h63) · [`Apply`](#h69)
+- [`MoveOne`](#h36) · [`MoveSelection`](#h57) · [`VertexMotion`](#h138) · [`Reserve`](#h144) · [`Reset`](#h149) · [`Set`](#h156)
+- [`Apply`](#h162)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h35"></a>
+<a id="h36"></a>
 
 ### `XOS::TS::Surface::Detail::VertexMotion::MoveOne`
 
-实现细节 · [vertex-motion.h L35](../../../surface/operator/vertex-motion.h#L35)
+实现细节 · [vertex-motion.h L36](../../../surface/operator/vertex-motion.h#L36)
 
 ```cpp
 [[gnu::always_inline]] static inline bool MoveOne(Mesh& mesh,
@@ -47,17 +51,45 @@ Writes one absolute point through the mesh COW column.
 - **参数**　`target` New absolute position.
 - **返回**　False for a stale handle or nonfinite position.
 
-**内核调用**　[position-edit.h L85](../../../surface/operator/deformation/position-edit.h#L85)
+**内核调用**　[vertex-motion.h L68](../../../surface/operator/vertex-motion.h#L68)
 
 ```cpp
-Surface::Detail::VertexMotion::MoveOne( mesh, entry.vertex_, evaluate(entry, current), evaluate(entry, value));
+MoveOne(mesh, item.vertex_, evaluate(item, current), evaluate(item, value));
 ```
 
-<a id="h51"></a>
+<a id="h57"></a>
+
+### `XOS::TS::Surface::Detail::VertexMotion::MoveSelection`
+
+实现细节 · [vertex-motion.h L57](../../../surface/operator/vertex-motion.h#L57)
+
+```cpp
+template <class Entry,
+    class Evaluate> static void MoveSelection(Mesh& mesh,
+    const std::vector<Entry>& entries,
+    float value,
+    float& current,
+    const Evaluate& evaluate);
+```
+
+Replays immutable drag controls directly into the current coordinate pages.
+- **参数**　`mesh` Live mesh, borrowed only for this sample.
+- **参数**　`entries` Controls in original selection order. Empty slots are skipped.
+- **参数**　`value` Absolute parameter requested by the caller.
+- **参数**　`current` Last accepted parameter, advanced only after successful publication.
+- **参数**　`evaluate` Pure position function of a control and an absolute parameter.
+
+**内核调用**　[op-expand-and-shrink-context.cc L30](../../../surface/operator/vertex/op-expand-and-shrink-context.cc#L30)
+
+```cpp
+Surface::Detail::VertexMotion::MoveSelection( *related_mesh_, vs_, offset, offset_, [](const V& v, float value) { return v.start_ + v.dir_ * value; });
+```
+
+<a id="h138"></a>
 
 ### `XOS::TS::Surface::Detail::VertexMotion::VertexMotion`
 
-实现细节 · [vertex-motion.cc L16](../../../surface/operator/vertex-motion.cc#L16) · [vertex-motion.h L51](../../../surface/operator/vertex-motion.h#L51)
+实现细节 · [vertex-motion.cc L16](../../../surface/operator/vertex-motion.cc#L16) · [vertex-motion.h L138](../../../surface/operator/vertex-motion.h#L138)
 
 ```cpp
 explicit VertexMotion(Mesh& source);
@@ -72,11 +104,30 @@ Starts one synchronous motion plan.
 VertexMotion instance(source);
 ```
 
-<a id="h56"></a>
+<a id="h144"></a>
+
+### `XOS::TS::Surface::Detail::VertexMotion::Reserve`
+
+实现细节 · [vertex-motion.cc L23](../../../surface/operator/vertex-motion.cc#L23) · [vertex-motion.h L144](../../../surface/operator/vertex-motion.h#L144)
+
+```cpp
+void Reserve(size_t count);
+```
+
+Reserves at most one spill buffer for a known selection.
+- **参数**　`count` Upper bound on the number of requested targets.
+
+**内核调用**　[op-noise-gaussian.cc L101](../../../surface/operator/vertex/op-noise-gaussian.cc#L101)
+
+```cpp
+motion.Reserve(count);
+```
+
+<a id="h149"></a>
 
 ### `XOS::TS::Surface::Detail::VertexMotion::Reset`
 
-实现细节 · [vertex-motion.cc L22](../../../surface/operator/vertex-motion.cc#L22) · [vertex-motion.h L56](../../../surface/operator/vertex-motion.h#L56)
+实现细节 · [vertex-motion.cc L32](../../../surface/operator/vertex-motion.cc#L32) · [vertex-motion.h L149](../../../surface/operator/vertex-motion.h#L149)
 
 ```cpp
 void Reset();
@@ -90,11 +141,11 @@ Begins another frame while retaining selection scratch space.
 cached.Reset();
 ```
 
-<a id="h63"></a>
+<a id="h156"></a>
 
 ### `XOS::TS::Surface::Detail::VertexMotion::Set`
 
-实现细节 · [vertex-motion.cc L32](../../../surface/operator/vertex-motion.cc#L32) · [vertex-motion.h L63](../../../surface/operator/vertex-motion.h#L63)
+实现细节 · [vertex-motion.cc L43](../../../surface/operator/vertex-motion.cc#L43) · [vertex-motion.h L156](../../../surface/operator/vertex-motion.h#L156)
 
 ```cpp
 void Set(Vertex vertex, const Point& target);
@@ -110,11 +161,11 @@ Requests an absolute position for a source vertex.
 fresh.Set(v, p);
 ```
 
-<a id="h69"></a>
+<a id="h162"></a>
 
 ### `XOS::TS::Surface::Detail::VertexMotion::Apply`
 
-实现细节 · [vertex-motion.cc L46](../../../surface/operator/vertex-motion.cc#L46) · [vertex-motion.h L69](../../../surface/operator/vertex-motion.h#L69)
+实现细节 · [vertex-motion.cc L61](../../../surface/operator/vertex-motion.cc#L61) · [vertex-motion.h L162](../../../surface/operator/vertex-motion.h#L162)
 
 ```cpp
 [[nodiscard]] bool Apply();

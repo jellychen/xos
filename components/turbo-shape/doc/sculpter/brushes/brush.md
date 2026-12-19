@@ -22,6 +22,8 @@ Configures one stroke. All distances use mesh-local units.
 | `Brush` | `Tool tool_ = Tool::DRAW` | Displacement rule applied to each covered vertex. |
 | `Brush` | `double radius_ = 1.0` | Positive radius of the spherical footprint. |
 | `Brush` | `double strength_ = 0.25` | Signed intensity in [-1, 1]. Negative values reverse the tool. |
+| `Brush` | `bool invert_ = false` | Reverse the signed strength for this stroke without changing the preset. |
+| `Brush` | `bool dynamic_topology_ = false` | Refine long edges under the tip before applying a deformation or paint stamp. |
 | `Brush` | `glm::bvec3 mirror_{false}` | Generate the full product of the selected X, Y and Z reflections. |
 | `Brush` | `glm::dvec3 origin_{0.0}` | Intersection of the three mirror planes in local coordinates. |
 | `Brush` | `bool lock_boundary_ = false` | Leave vertices on open boundary loops untouched. |
@@ -47,7 +49,7 @@ Starts with the catalog strength and a caller-supplied model radius.
 - **参数**　`tool` Selected preset.
 - **参数**　`radius` Radius in local model units.
 
-**测试调用**　[sculpter-test.cc L124](../../../../../benchmark/turbo-shape/sculpter-test.cc#L124)
+**测试调用**　[sculpter-test.cc L127](../../../../../benchmark/turbo-shape/sculpter-test.cc#L127)
 
 ```cpp
 auto instance = Brush(Tool::DRAW, 0.3);

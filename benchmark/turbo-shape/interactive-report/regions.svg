@@ -1,0 +1,629 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 1010" width="1220" height="1010">
+<rect width="1220" height="1010" fill="#f8fafc"/>
+<g font-family="PingFang SC, Microsoft YaHei, sans-serif" fill="#15334a">
+<text x="28" y="44" font-size="28" font-weight="650" text-anchor="start">区域内插与挤出</text>
+<text x="28" y="76" font-size="16" font-weight="400" text-anchor="start">仅显示选区和新增侧壁。厚度与高度均为 0.0625，挤出图的高度方向放大 4 倍。</text>
+<text x="392" y="119" font-size="20" font-weight="600" text-anchor="middle">选中的面</text>
+<text x="718" y="119" font-size="20" font-weight="600" text-anchor="middle">Blender 5.1.2</text>
+<text x="1044" y="119" font-size="20" font-weight="600" text-anchor="middle">Turbo Shape</text>
+<path d="M28 138H1192" stroke="#c8d6e1"/>
+<text x="28" y="219" font-size="21" font-weight="600" text-anchor="start">共线边内插</text>
+<text x="28" y="253" font-size="17" font-weight="400" text-anchor="start">中间点沿轮廓法向移动</text>
+<text x="28" y="281" font-size="17" font-weight="400" text-anchor="start">保留倾斜的内部边</text>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="256.00,297.40 364.80,297.40 405.60,188.60 310.40,188.60"/>
+<circle cx="256.00" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="364.80" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="405.60" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="310.40" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="364.80,297.40 473.60,297.40 528.00,188.60 405.60,188.60"/>
+<circle cx="364.80" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="473.60" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="528.00" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="405.60" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="640.60,195.40 731.60,195.40 731.60,188.60 636.40,188.60"/>
+<circle cx="640.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="731.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="731.60" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="636.40" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="593.00,290.60 640.60,195.40 636.40,188.60 582.00,297.40"/>
+<circle cx="593.00" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="640.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="636.40" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="582.00" cy="297.40" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="593.00,290.60 690.80,290.60 731.60,195.40 640.60,195.40"/>
+<circle cx="593.00" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="690.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="731.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="640.60" cy="195.40" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="731.60,195.40 843.00,195.40 854.00,188.60 731.60,188.60"/>
+<circle cx="731.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="843.00" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="854.00" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="731.60" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="690.80,290.60 593.00,290.60 582.00,297.40 690.80,297.40"/>
+<circle cx="690.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="593.00" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="582.00" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="690.80" cy="297.40" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="690.80,290.60 795.40,290.60 843.00,195.40 731.60,195.40"/>
+<circle cx="690.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="795.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="843.00" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="731.60" cy="195.40" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="843.00,195.40 795.40,290.60 799.60,297.40 854.00,188.60"/>
+<circle cx="843.00" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="795.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="799.60" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="854.00" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="795.40,290.60 690.80,290.60 690.80,297.40 799.60,297.40"/>
+<circle cx="795.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="690.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="690.80" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="799.60" cy="297.40" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="962.40,188.60 966.60,195.40 1057.60,195.40 1057.60,188.60"/>
+<circle cx="962.40" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="966.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1057.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1057.60" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="908.00,297.40 919.00,290.60 966.60,195.40 962.40,188.60"/>
+<circle cx="908.00" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="919.00" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="966.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="962.40" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1016.80,290.60 1057.60,195.40 966.60,195.40 919.00,290.60"/>
+<circle cx="1016.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1057.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="966.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="919.00" cy="290.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1057.60,188.60 1057.60,195.40 1169.00,195.40 1180.00,188.60"/>
+<circle cx="1057.60" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="1057.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1169.00" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1180.00" cy="188.60" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1016.80,297.40 1016.80,290.60 919.00,290.60 908.00,297.40"/>
+<circle cx="1016.80" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="1016.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="919.00" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="908.00" cy="297.40" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1057.60,195.40 1016.80,290.60 1121.40,290.60 1169.00,195.40"/>
+<circle cx="1057.60" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1016.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1121.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1169.00" cy="195.40" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1180.00,188.60 1169.00,195.40 1121.40,290.60 1125.60,297.40"/>
+<circle cx="1180.00" cy="188.60" r="2.8" fill="#163b54"/>
+<circle cx="1169.00" cy="195.40" r="2.8" fill="#163b54"/>
+<circle cx="1121.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1125.60" cy="297.40" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1125.60,297.40 1121.40,290.60 1016.80,290.60 1016.80,297.40"/>
+<circle cx="1125.60" cy="297.40" r="2.8" fill="#163b54"/>
+<circle cx="1121.40" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1016.80" cy="290.60" r="2.8" fill="#163b54"/>
+<circle cx="1016.80" cy="297.40" r="2.8" fill="#163b54"/>
+<path d="M28 348H1192" stroke="#c8d6e1"/>
+<text x="28" y="429" font-size="21" font-weight="600" text-anchor="start">凹角内插</text>
+<text x="28" y="463" font-size="17" font-weight="400" text-anchor="start">连通的三面整体收缩</text>
+<text x="28" y="491" font-size="17" font-weight="400" text-anchor="start">凹角没有多余三角面</text>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="313.00,453.00 392.00,453.00 392.00,374.00 313.00,374.00"/>
+<circle cx="313.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="392.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="392.00" cy="374.00" r="2.8" fill="#163b54"/>
+<circle cx="313.00" cy="374.00" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="313.00,532.00 392.00,532.00 392.00,453.00 313.00,453.00"/>
+<circle cx="313.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="392.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="392.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="313.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="392.00,532.00 471.00,532.00 471.00,453.00 392.00,453.00"/>
+<circle cx="392.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="471.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="471.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="392.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.94,378.94 713.06,378.94 718.00,374.00 639.00,374.00"/>
+<circle cx="643.94" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="374.00" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="374.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.94,453.00 643.94,378.94 639.00,374.00 639.00,453.00"/>
+<circle cx="643.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="643.94" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="374.00" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.94,453.00 713.06,457.94 713.06,378.94 643.94,378.94"/>
+<circle cx="643.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="643.94" cy="378.94" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="713.06,378.94 713.06,457.94 718.00,453.00 718.00,374.00"/>
+<circle cx="713.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="374.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.94,527.06 643.94,453.00 639.00,453.00 639.00,532.00"/>
+<circle cx="643.94" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="643.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="532.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.94,527.06 718.00,527.06 713.06,457.94 643.94,453.00"/>
+<circle cx="643.94" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="643.94" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="713.06,457.94 792.06,457.94 797.00,453.00 718.00,453.00"/>
+<circle cx="713.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="792.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="797.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="718.00,527.06 643.94,527.06 639.00,532.00 718.00,532.00"/>
+<circle cx="718.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="643.94" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="639.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="532.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="718.00,527.06 792.06,527.06 792.06,457.94 713.06,457.94"/>
+<circle cx="718.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="792.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="792.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="713.06" cy="457.94" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="792.06,457.94 792.06,527.06 797.00,532.00 797.00,453.00"/>
+<circle cx="792.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="792.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="797.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="797.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="792.06,527.06 718.00,527.06 718.00,532.00 797.00,532.00"/>
+<circle cx="792.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="718.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="797.00" cy="532.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="965.00,374.00 969.94,378.94 1039.06,378.94 1044.00,374.00"/>
+<circle cx="965.00" cy="374.00" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="374.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="965.00,453.00 969.94,453.00 969.94,378.94 965.00,374.00"/>
+<circle cx="965.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="965.00" cy="374.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="969.94,453.00 1039.06,457.94 1039.06,378.94 969.94,378.94"/>
+<circle cx="969.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="378.94" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1044.00,374.00 1039.06,378.94 1039.06,457.94 1044.00,453.00"/>
+<circle cx="1044.00" cy="374.00" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="378.94" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="965.00,532.00 969.94,527.06 969.94,453.00 965.00,453.00"/>
+<circle cx="965.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="965.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1044.00,527.06 1039.06,457.94 969.94,453.00 969.94,527.06"/>
+<circle cx="1044.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="527.06" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1044.00,453.00 1039.06,457.94 1118.06,457.94 1123.00,453.00"/>
+<circle cx="1044.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="1039.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1123.00" cy="453.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1044.00,532.00 1044.00,527.06 969.94,527.06 965.00,532.00"/>
+<circle cx="1044.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="969.94" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="965.00" cy="532.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1039.06,457.94 1044.00,527.06 1118.06,527.06 1118.06,457.94"/>
+<circle cx="1039.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="457.94" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1123.00,453.00 1118.06,457.94 1118.06,527.06 1123.00,532.00"/>
+<circle cx="1123.00" cy="453.00" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="457.94" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1123.00" cy="532.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1123.00,532.00 1118.06,527.06 1044.00,527.06 1044.00,532.00"/>
+<circle cx="1123.00" cy="532.00" r="2.8" fill="#163b54"/>
+<circle cx="1118.06" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="527.06" r="2.8" fill="#163b54"/>
+<circle cx="1044.00" cy="532.00" r="2.8" fill="#163b54"/>
+<path d="M28 558H1192" stroke="#c8d6e1"/>
+<text x="28" y="639" font-size="21" font-weight="600" text-anchor="start">环形挤出</text>
+<text x="28" y="673" font-size="17" font-weight="400" text-anchor="start">外圈和孔口都有侧壁</text>
+<text x="28" y="701" font-size="17" font-weight="400" text-anchor="start">内部共享边保持相连</text>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="322.88,629.14 379.30,646.07 410.34,615.04 353.91,598.11"/>
+<circle cx="322.88" cy="629.14" r="2.8" fill="#163b54"/>
+<circle cx="379.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="410.34" cy="615.04" r="2.8" fill="#163b54"/>
+<circle cx="353.91" cy="598.11" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="379.30,646.07 435.73,663.00 466.77,631.96 410.34,615.04"/>
+<circle cx="379.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="435.73" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="466.77" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="410.34" cy="615.04" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="291.84,660.18 348.27,677.11 379.30,646.07 322.88,629.14"/>
+<circle cx="291.84" cy="660.18" r="2.8" fill="#163b54"/>
+<circle cx="348.27" cy="677.11" r="2.8" fill="#163b54"/>
+<circle cx="379.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="322.88" cy="629.14" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="435.73,663.00 492.16,679.93 523.20,648.89 466.77,631.96"/>
+<circle cx="435.73" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="492.16" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="523.20" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="466.77" cy="631.96" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="260.80,691.21 317.23,708.14 348.27,677.11 291.84,660.18"/>
+<circle cx="260.80" cy="691.21" r="2.8" fill="#163b54"/>
+<circle cx="317.23" cy="708.14" r="2.8" fill="#163b54"/>
+<circle cx="348.27" cy="677.11" r="2.8" fill="#163b54"/>
+<circle cx="291.84" cy="660.18" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="404.70,694.04 461.12,710.96 492.16,679.93 435.73,663.00"/>
+<circle cx="404.70" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="461.12" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="492.16" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="435.73" cy="663.00" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="317.23,708.14 373.66,725.07 404.70,694.04 348.27,677.11"/>
+<circle cx="317.23" cy="708.14" r="2.8" fill="#163b54"/>
+<circle cx="373.66" cy="725.07" r="2.8" fill="#163b54"/>
+<circle cx="404.70" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="348.27" cy="677.11" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="373.66,725.07 430.09,742.00 461.12,710.96 404.70,694.04"/>
+<circle cx="373.66" cy="725.07" r="2.8" fill="#163b54"/>
+<circle cx="430.09" cy="742.00" r="2.8" fill="#163b54"/>
+<circle cx="461.12" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="404.70" cy="694.04" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="648.88,615.04 705.30,631.96 736.34,600.93 679.91,584.00"/>
+<circle cx="648.88" cy="615.04" r="2.8" fill="#163b54"/>
+<circle cx="705.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="736.34" cy="600.93" r="2.8" fill="#163b54"/>
+<circle cx="679.91" cy="584.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="705.30,631.96 761.73,648.89 792.77,617.86 736.34,600.93"/>
+<circle cx="705.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="761.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="792.77" cy="617.86" r="2.8" fill="#163b54"/>
+<circle cx="736.34" cy="600.93" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="617.84,646.07 674.27,663.00 705.30,631.96 648.88,615.04"/>
+<circle cx="617.84" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="674.27" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="705.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="648.88" cy="615.04" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="705.30,646.07 761.73,663.00 761.73,648.89 705.30,631.96"/>
+<circle cx="705.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="761.73" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="761.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="705.30" cy="631.96" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="761.73,648.89 818.16,665.82 849.20,634.79 792.77,617.86"/>
+<circle cx="761.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="818.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="849.20" cy="634.79" r="2.8" fill="#163b54"/>
+<circle cx="792.77" cy="617.86" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="674.27,677.11 705.30,646.07 705.30,631.96 674.27,663.00"/>
+<circle cx="674.27" cy="677.11" r="2.8" fill="#163b54"/>
+<circle cx="705.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="705.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="674.27" cy="663.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="818.16,679.93 849.20,648.89 849.20,634.79 818.16,665.82"/>
+<circle cx="818.16" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="849.20" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="849.20" cy="634.79" r="2.8" fill="#163b54"/>
+<circle cx="818.16" cy="665.82" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="586.80,677.11 643.23,694.04 674.27,663.00 617.84,646.07"/>
+<circle cx="586.80" cy="677.11" r="2.8" fill="#163b54"/>
+<circle cx="643.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="674.27" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="617.84" cy="646.07" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="730.70,679.93 787.12,696.86 818.16,665.82 761.73,648.89"/>
+<circle cx="730.70" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="787.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="818.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="761.73" cy="648.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="787.12,710.96 818.16,679.93 818.16,665.82 787.12,696.86"/>
+<circle cx="787.12" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="818.16" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="818.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="787.12" cy="696.86" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="586.80,691.21 643.23,708.14 643.23,694.04 586.80,677.11"/>
+<circle cx="586.80" cy="691.21" r="2.8" fill="#163b54"/>
+<circle cx="643.23" cy="708.14" r="2.8" fill="#163b54"/>
+<circle cx="643.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="586.80" cy="677.11" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.23,694.04 699.66,710.96 730.70,679.93 674.27,663.00"/>
+<circle cx="643.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="699.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="730.70" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="674.27" cy="663.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="643.23,708.14 699.66,725.07 699.66,710.96 643.23,694.04"/>
+<circle cx="643.23" cy="708.14" r="2.8" fill="#163b54"/>
+<circle cx="699.66" cy="725.07" r="2.8" fill="#163b54"/>
+<circle cx="699.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="643.23" cy="694.04" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="699.66,710.96 756.09,727.89 787.12,696.86 730.70,679.93"/>
+<circle cx="699.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="756.09" cy="727.89" r="2.8" fill="#163b54"/>
+<circle cx="787.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="730.70" cy="679.93" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="756.09,742.00 787.12,710.96 787.12,696.86 756.09,727.89"/>
+<circle cx="756.09" cy="742.00" r="2.8" fill="#163b54"/>
+<circle cx="787.12" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="787.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="756.09" cy="727.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="699.66,725.07 756.09,742.00 756.09,727.89 699.66,710.96"/>
+<circle cx="699.66" cy="725.07" r="2.8" fill="#163b54"/>
+<circle cx="756.09" cy="742.00" r="2.8" fill="#163b54"/>
+<circle cx="756.09" cy="727.89" r="2.8" fill="#163b54"/>
+<circle cx="699.66" cy="710.96" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="974.88,615.04 1031.30,631.96 1062.34,600.93 1005.91,584.00"/>
+<circle cx="974.88" cy="615.04" r="2.8" fill="#163b54"/>
+<circle cx="1031.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="1062.34" cy="600.93" r="2.8" fill="#163b54"/>
+<circle cx="1005.91" cy="584.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1087.73,648.89 1118.77,617.86 1062.34,600.93 1031.30,631.96"/>
+<circle cx="1087.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="1118.77" cy="617.86" r="2.8" fill="#163b54"/>
+<circle cx="1062.34" cy="600.93" r="2.8" fill="#163b54"/>
+<circle cx="1031.30" cy="631.96" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1031.30,631.96 974.88,615.04 943.84,646.07 1000.27,663.00"/>
+<circle cx="1031.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="974.88" cy="615.04" r="2.8" fill="#163b54"/>
+<circle cx="943.84" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="1000.27" cy="663.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1087.73,663.00 1087.73,648.89 1031.30,631.96 1031.30,646.07"/>
+<circle cx="1087.73" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="1087.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="1031.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="1031.30" cy="646.07" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1118.77,617.86 1087.73,648.89 1144.16,665.82 1175.20,634.79"/>
+<circle cx="1118.77" cy="617.86" r="2.8" fill="#163b54"/>
+<circle cx="1087.73" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="1144.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="1175.20" cy="634.79" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1031.30,646.07 1031.30,631.96 1000.27,663.00 1000.27,677.11"/>
+<circle cx="1031.30" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="1031.30" cy="631.96" r="2.8" fill="#163b54"/>
+<circle cx="1000.27" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="1000.27" cy="677.11" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1175.20,648.89 1175.20,634.79 1144.16,665.82 1144.16,679.93"/>
+<circle cx="1175.20" cy="648.89" r="2.8" fill="#163b54"/>
+<circle cx="1175.20" cy="634.79" r="2.8" fill="#163b54"/>
+<circle cx="1144.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="1144.16" cy="679.93" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="969.23,694.04 1000.27,663.00 943.84,646.07 912.80,677.11"/>
+<circle cx="969.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="1000.27" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="943.84" cy="646.07" r="2.8" fill="#163b54"/>
+<circle cx="912.80" cy="677.11" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1056.70,679.93 1113.12,696.86 1144.16,665.82 1087.73,648.89"/>
+<circle cx="1056.70" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="1113.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="1144.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="1087.73" cy="648.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1144.16,679.93 1144.16,665.82 1113.12,696.86 1113.12,710.96"/>
+<circle cx="1144.16" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="1144.16" cy="665.82" r="2.8" fill="#163b54"/>
+<circle cx="1113.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="1113.12" cy="710.96" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="969.23,708.14 969.23,694.04 912.80,677.11 912.80,691.21"/>
+<circle cx="969.23" cy="708.14" r="2.8" fill="#163b54"/>
+<circle cx="969.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="912.80" cy="677.11" r="2.8" fill="#163b54"/>
+<circle cx="912.80" cy="691.21" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1000.27,663.00 969.23,694.04 1025.66,710.96 1056.70,679.93"/>
+<circle cx="1000.27" cy="663.00" r="2.8" fill="#163b54"/>
+<circle cx="969.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="1025.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="1056.70" cy="679.93" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1025.66,725.07 1025.66,710.96 969.23,694.04 969.23,708.14"/>
+<circle cx="1025.66" cy="725.07" r="2.8" fill="#163b54"/>
+<circle cx="1025.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="969.23" cy="694.04" r="2.8" fill="#163b54"/>
+<circle cx="969.23" cy="708.14" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1113.12,696.86 1056.70,679.93 1025.66,710.96 1082.09,727.89"/>
+<circle cx="1113.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="1056.70" cy="679.93" r="2.8" fill="#163b54"/>
+<circle cx="1025.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="1082.09" cy="727.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1113.12,710.96 1113.12,696.86 1082.09,727.89 1082.09,742.00"/>
+<circle cx="1113.12" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="1113.12" cy="696.86" r="2.8" fill="#163b54"/>
+<circle cx="1082.09" cy="727.89" r="2.8" fill="#163b54"/>
+<circle cx="1082.09" cy="742.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1082.09,742.00 1082.09,727.89 1025.66,710.96 1025.66,725.07"/>
+<circle cx="1082.09" cy="742.00" r="2.8" fill="#163b54"/>
+<circle cx="1082.09" cy="727.89" r="2.8" fill="#163b54"/>
+<circle cx="1025.66" cy="710.96" r="2.8" fill="#163b54"/>
+<circle cx="1025.66" cy="725.07" r="2.8" fill="#163b54"/>
+<path d="M28 768H1192" stroke="#c8d6e1"/>
+<text x="28" y="830" font-size="21" font-weight="600" text-anchor="start">孔与外圈接触</text>
+<text x="28" y="864" font-size="17" font-weight="400" text-anchor="start">红线处的几何位置相同</text>
+<text x="28" y="892" font-size="17" font-weight="400" text-anchor="start">两侧的拓扑不同</text>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="338.39,820.14 394.82,837.07 425.86,806.04 369.43,789.11"/>
+<circle cx="338.39" cy="820.14" r="2.8" fill="#163b54"/>
+<circle cx="394.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="425.86" cy="806.04" r="2.8" fill="#163b54"/>
+<circle cx="369.43" cy="789.11" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="394.82,837.07 451.25,854.00 482.29,822.96 425.86,806.04"/>
+<circle cx="394.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="451.25" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="482.29" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="425.86" cy="806.04" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="307.36,851.18 363.79,868.11 394.82,837.07 338.39,820.14"/>
+<circle cx="307.36" cy="851.18" r="2.8" fill="#163b54"/>
+<circle cx="363.79" cy="868.11" r="2.8" fill="#163b54"/>
+<circle cx="394.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="338.39" cy="820.14" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="276.32,882.21 332.75,899.14 363.79,868.11 307.36,851.18"/>
+<circle cx="276.32" cy="882.21" r="2.8" fill="#163b54"/>
+<circle cx="332.75" cy="899.14" r="2.8" fill="#163b54"/>
+<circle cx="363.79" cy="868.11" r="2.8" fill="#163b54"/>
+<circle cx="307.36" cy="851.18" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="420.21,885.04 476.64,901.96 507.68,870.93 451.25,854.00"/>
+<circle cx="420.21" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="476.64" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="507.68" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="451.25" cy="854.00" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="332.75,899.14 389.18,916.07 420.21,885.04 363.79,868.11"/>
+<circle cx="332.75" cy="899.14" r="2.8" fill="#163b54"/>
+<circle cx="389.18" cy="916.07" r="2.8" fill="#163b54"/>
+<circle cx="420.21" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="363.79" cy="868.11" r="2.8" fill="#163b54"/>
+<polygon fill="#ffe3a5" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="389.18,916.07 445.61,933.00 476.64,901.96 420.21,885.04"/>
+<circle cx="389.18" cy="916.07" r="2.8" fill="#163b54"/>
+<circle cx="445.61" cy="933.00" r="2.8" fill="#163b54"/>
+<circle cx="476.64" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="420.21" cy="885.04" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="664.39,806.04 720.82,822.96 751.86,791.93 695.43,775.00"/>
+<circle cx="664.39" cy="806.04" r="2.8" fill="#163b54"/>
+<circle cx="720.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="751.86" cy="791.93" r="2.8" fill="#163b54"/>
+<circle cx="695.43" cy="775.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="720.82,822.96 777.25,839.89 808.29,808.86 751.86,791.93"/>
+<circle cx="720.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="777.25" cy="839.89" r="2.8" fill="#163b54"/>
+<circle cx="808.29" cy="808.86" r="2.8" fill="#163b54"/>
+<circle cx="751.86" cy="791.93" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="777.25,854.00 808.29,822.96 808.29,808.86 777.25,839.89"/>
+<circle cx="777.25" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="808.29" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="808.29" cy="808.86" r="2.8" fill="#163b54"/>
+<circle cx="777.25" cy="839.89" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="633.36,837.07 689.79,854.00 720.82,822.96 664.39,806.04"/>
+<circle cx="633.36" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="689.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="720.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="664.39" cy="806.04" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="720.82,837.07 777.25,854.00 777.25,839.89 720.82,822.96"/>
+<circle cx="720.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="777.25" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="777.25" cy="839.89" r="2.8" fill="#163b54"/>
+<circle cx="720.82" cy="822.96" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="689.79,868.11 720.82,837.07 720.82,822.96 689.79,854.00"/>
+<circle cx="689.79" cy="868.11" r="2.8" fill="#163b54"/>
+<circle cx="720.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="720.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="689.79" cy="854.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="602.32,868.11 658.75,885.04 689.79,854.00 633.36,837.07"/>
+<circle cx="602.32" cy="868.11" r="2.8" fill="#163b54"/>
+<circle cx="658.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="689.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="633.36" cy="837.07" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="746.21,870.93 802.64,887.86 833.68,856.82 777.25,839.89"/>
+<circle cx="746.21" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="802.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="833.68" cy="856.82" r="2.8" fill="#163b54"/>
+<circle cx="777.25" cy="839.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="802.64,901.96 833.68,870.93 833.68,856.82 802.64,887.86"/>
+<circle cx="802.64" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="833.68" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="833.68" cy="856.82" r="2.8" fill="#163b54"/>
+<circle cx="802.64" cy="887.86" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="602.32,882.21 658.75,899.14 658.75,885.04 602.32,868.11"/>
+<circle cx="602.32" cy="882.21" r="2.8" fill="#163b54"/>
+<circle cx="658.75" cy="899.14" r="2.8" fill="#163b54"/>
+<circle cx="658.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="602.32" cy="868.11" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="658.75,885.04 715.18,901.96 746.21,870.93 689.79,854.00"/>
+<circle cx="658.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="715.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="746.21" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="689.79" cy="854.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="658.75,899.14 715.18,916.07 715.18,901.96 658.75,885.04"/>
+<circle cx="658.75" cy="899.14" r="2.8" fill="#163b54"/>
+<circle cx="715.18" cy="916.07" r="2.8" fill="#163b54"/>
+<circle cx="715.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="658.75" cy="885.04" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="715.18,901.96 771.61,918.89 802.64,887.86 746.21,870.93"/>
+<circle cx="715.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="771.61" cy="918.89" r="2.8" fill="#163b54"/>
+<circle cx="802.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="746.21" cy="870.93" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="771.61,933.00 802.64,901.96 802.64,887.86 771.61,918.89"/>
+<circle cx="771.61" cy="933.00" r="2.8" fill="#163b54"/>
+<circle cx="802.64" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="802.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="771.61" cy="918.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="715.18,916.07 771.61,933.00 771.61,918.89 715.18,901.96"/>
+<circle cx="715.18" cy="916.07" r="2.8" fill="#163b54"/>
+<circle cx="771.61" cy="933.00" r="2.8" fill="#163b54"/>
+<circle cx="771.61" cy="918.89" r="2.8" fill="#163b54"/>
+<circle cx="715.18" cy="901.96" r="2.8" fill="#163b54"/>
+<path d="M777.25 854.00V839.89" fill="none" stroke="#db3434" stroke-width="5" stroke-linecap="round"/>
+<text x="718" y="960" font-size="16" font-weight="600" text-anchor="middle">一条边连接四个面</text>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="990.39,806.04 1046.82,822.96 1077.86,791.93 1021.43,775.00"/>
+<circle cx="990.39" cy="806.04" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="1077.86" cy="791.93" r="2.8" fill="#163b54"/>
+<circle cx="1021.43" cy="775.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1077.86,791.93 1046.82,822.96 1103.25,839.89 1134.29,808.86"/>
+<circle cx="1077.86" cy="791.93" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="1103.25" cy="839.89" r="2.8" fill="#163b54"/>
+<circle cx="1134.29" cy="808.86" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1134.29,822.96 1134.29,808.86 1103.25,839.89 1103.25,854.00"/>
+<circle cx="1134.29" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="1134.29" cy="808.86" r="2.8" fill="#163b54"/>
+<circle cx="1103.25" cy="839.89" r="2.8" fill="#163b54"/>
+<circle cx="1103.25" cy="854.00" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="959.36,837.07 1015.79,854.00 1046.82,822.96 990.39,806.04"/>
+<circle cx="959.36" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="1015.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="990.39" cy="806.04" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1103.25,854.00 1103.25,839.89 1046.82,822.96 1046.82,837.07"/>
+<circle cx="1103.25" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="1103.25" cy="839.89" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="837.07" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1046.82,837.07 1046.82,822.96 1015.79,854.00 1015.79,868.11"/>
+<circle cx="1046.82" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="1046.82" cy="822.96" r="2.8" fill="#163b54"/>
+<circle cx="1015.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="1015.79" cy="868.11" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="984.75,885.04 1015.79,854.00 959.36,837.07 928.32,868.11"/>
+<circle cx="984.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="1015.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="959.36" cy="837.07" r="2.8" fill="#163b54"/>
+<circle cx="928.32" cy="868.11" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1072.21,870.93 1128.64,887.86 1159.68,856.82 1103.25,839.89"/>
+<circle cx="1072.21" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="1128.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="1159.68" cy="856.82" r="2.8" fill="#163b54"/>
+<circle cx="1103.25" cy="839.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1159.68,870.93 1159.68,856.82 1128.64,887.86 1128.64,901.96"/>
+<circle cx="1159.68" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="1159.68" cy="856.82" r="2.8" fill="#163b54"/>
+<circle cx="1128.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="1128.64" cy="901.96" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="984.75,899.14 984.75,885.04 928.32,868.11 928.32,882.21"/>
+<circle cx="984.75" cy="899.14" r="2.8" fill="#163b54"/>
+<circle cx="984.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="928.32" cy="868.11" r="2.8" fill="#163b54"/>
+<circle cx="928.32" cy="882.21" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1015.79,854.00 984.75,885.04 1041.18,901.96 1072.21,870.93"/>
+<circle cx="1015.79" cy="854.00" r="2.8" fill="#163b54"/>
+<circle cx="984.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="1041.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="1072.21" cy="870.93" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1041.18,916.07 1041.18,901.96 984.75,885.04 984.75,899.14"/>
+<circle cx="1041.18" cy="916.07" r="2.8" fill="#163b54"/>
+<circle cx="1041.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="984.75" cy="885.04" r="2.8" fill="#163b54"/>
+<circle cx="984.75" cy="899.14" r="2.8" fill="#163b54"/>
+<polygon fill="#d3f1ec" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1128.64,887.86 1072.21,870.93 1041.18,901.96 1097.61,918.89"/>
+<circle cx="1128.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="1072.21" cy="870.93" r="2.8" fill="#163b54"/>
+<circle cx="1041.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="1097.61" cy="918.89" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1128.64,901.96 1128.64,887.86 1097.61,918.89 1097.61,933.00"/>
+<circle cx="1128.64" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="1128.64" cy="887.86" r="2.8" fill="#163b54"/>
+<circle cx="1097.61" cy="918.89" r="2.8" fill="#163b54"/>
+<circle cx="1097.61" cy="933.00" r="2.8" fill="#163b54"/>
+<polygon fill="#6bb6b9" stroke="#18425a" stroke-width="1.6" stroke-linejoin="round" points="1097.61,933.00 1097.61,918.89 1041.18,901.96 1041.18,916.07"/>
+<circle cx="1097.61" cy="933.00" r="2.8" fill="#163b54"/>
+<circle cx="1097.61" cy="918.89" r="2.8" fill="#163b54"/>
+<circle cx="1041.18" cy="901.96" r="2.8" fill="#163b54"/>
+<circle cx="1041.18" cy="916.07" r="2.8" fill="#163b54"/>
+<path d="M1103.25 854.00V839.89" fill="none" stroke="#db3434" stroke-width="5" stroke-linecap="round"/>
+<text x="1044" y="960" font-size="16" font-weight="600" text-anchor="middle">两条边各连接两个面</text>
+</g></svg>

@@ -47,7 +47,8 @@ bool OP::PlanarizationCircular(const Face face) {
     }
 
     Surface::Detail::VertexMotion motion(*mesh_);
-    const float                   radius = static_cast<float>(sum / directions.size());
+    motion.Reserve(directions.size());
+    const float radius = static_cast<float>(sum / directions.size());
     for (const auto& [vertex, direction] : directions) {
         const auto point = center + direction * radius;
         motion.Set(vertex, Point(point.x, point.y, point.z));

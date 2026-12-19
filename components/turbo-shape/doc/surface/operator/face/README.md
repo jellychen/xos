@@ -21,13 +21,12 @@
 | [knife-preview](knife-preview.md) | `KnifePreview` | 6 |
 | [knife-refine](knife-refine.md) | `Warped`、`RestoreDiagonals` | 2 |
 | [knife](knife.md) | `PlaneCutStatus`、`KnifeSide`、`KnifeOptions`、`Knife` | 14 |
+| [offset-region](offset-region.md) | `OffsetCorner` | 4 |
 | [op-center-split-context](op-center-split-context.md) | `OPCenterSplitContext`、`V` | 5 |
 | [op-center-split](op-center-split.md) | `Interpolate` | 1 |
 | [op-extract-context](op-extract-context.md) | `OPExtractContext` | 3 |
 | [op-extrude-context](op-extrude-context.md) | `OPExtrudeContext`、`V` | 4 |
-| [op-extrude](op-extrude.md) | `InsertedVertexInfo` | 0 |
 | [op-haulout-context](op-haulout-context.md) | `OPHauloutContext`、`V` | 4 |
-| [op-haulout](op-haulout.md) | `InsertedVertexInfo` | 2 |
 | [op-merge-context](op-merge-context.md) | `OPMergeContext` | 3 |
 | [op](op.md) | `OP` | 33 |
 | [refine-cage](refine-cage.md) | `Channels` | 4 |

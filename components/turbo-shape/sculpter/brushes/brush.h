@@ -60,6 +60,17 @@ struct Brush {
     double strength_ = 0.25;
 
     /**
+     * @brief Reverse the signed strength for this stroke without changing the preset.
+     */
+    bool invert_ = false;
+
+    /**
+     * @brief Refine long edges under the tip before applying a deformation or paint stamp.
+     * @details Uses detail_ or a quarter of the radius. Density always refines.
+     */
+    bool dynamic_topology_ = false;
+
+    /**
      * @brief Generate the full product of the selected X, Y and Z reflections.
      */
     glm::bvec3 mirror_{false};

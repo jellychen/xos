@@ -88,7 +88,7 @@ base/containers/sparse-indexed-container.h,49,XOS::TS::Base::SparseIndexedContai
 base/containers/sparse-indexed-container.h,58,XOS::TS::Base::SparseIndexedContainer::Has,bool Has(size_t index) const,头文件接口,按签名构造的调用片段,base/containers/sparse-indexed-container.md#h58
 base/containers/sparse-indexed-container.h,77,XOS::TS::Base::SparseIndexedContainer::Get,const T& Get(size_t index) const,头文件接口,按签名构造的调用片段,base/containers/sparse-indexed-container.md#h77
 base/containers/sparse-indexed-container.h,87,XOS::TS::Base::SparseIndexedContainer::Get,T& Get(size_t index),头文件接口,按签名构造的调用片段,base/containers/sparse-indexed-container.md#h87
-base/containers/sparse-indexed-container.h,111,XOS::TS::Base::SparseIndexedContainer::Set,"void Set(size_t index, const T& value)",头文件接口,内核调用,base/containers/sparse-indexed-container.md#h111
+base/containers/sparse-indexed-container.h,111,XOS::TS::Base::SparseIndexedContainer::Set,"void Set(size_t index, const T& value)",头文件接口,按签名构造的调用片段,base/containers/sparse-indexed-container.md#h111
 base/containers/sparse-indexed-container.h,130,XOS::TS::Base::SparseIndexedContainer::Set,"void Set(size_t index, T&& value)",头文件接口,按签名构造的调用片段,base/containers/sparse-indexed-container.md#h130
 base/containers/sparse-mask.h,25,XOS::TS::Base::SparseMask::SparseMask,"SparseMask(bool initValue = false, size_t segmentSize = 1024)",头文件接口,按签名构造的调用片段,base/containers/sparse-mask.md#h25
 base/containers/sparse-mask.h,31,XOS::TS::Base::SparseMask::SparseMask,SparseMask(SparseMask&& other),头文件接口,按签名构造的调用片段,base/containers/sparse-mask.md#h31
@@ -1152,11 +1152,11 @@ sculpter/brushes/deform.cc,27,XOS::TS::Sculpter::Detail::Displacement,"glm::dvec
 sculpter/brushes/deform.cc,41,XOS::TS::Sculpter::Detail::Transfer,"glm::dvec3 Transfer(const Surface::Mesh& mesh, const Surface::Mesh& origin, const Footprint& footprint, const Hit& hit)",文件内部,内核调用,sculpter/brushes/deform.md#cc41
 sculpter/brushes/deform.cc,72,XOS::TS::Sculpter::Detail::Strength,"double Strength(Tool tool, double strength) noexcept",文件内部,内核调用,sculpter/brushes/deform.md#cc72
 sculpter/brushes/deform.cc,92,XOS::TS::Sculpter::Detail::Evaluate,"void Evaluate(Hit& hit, const Surface::Mesh& start, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/deform.md#cc92
-sculpter/brushes/deform.cc,129,XOS::TS::Sculpter::Detail::ValidFace,"bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface::Face face)",文件内部,按签名构造的调用片段,sculpter/brushes/deform.md#cc129
-sculpter/brushes/deform.cc,182,XOS::TS::Sculpter::Detail::ApplyPatch,"bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/deform.md#cc182
-sculpter/brushes/density.cc,47,XOS::TS::Sculpter::Detail::Eligible,"bool Eligible(const Mesh& mesh, Edge edge, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/density.md#cc47
-sculpter/brushes/density.cc,98,XOS::TS::Sculpter::Detail::MeasureFace,"FacePlan MeasureFace(const Mesh& mesh, Face face)",文件内部,内核调用,sculpter/brushes/density.md#cc98
-sculpter/brushes/density.cc,145,XOS::TS::Sculpter::Detail::Fan,"bool Fan(Mesh& mesh, const FacePlan& plan)",文件内部,内核调用,sculpter/brushes/density.md#cc145
+sculpter/brushes/deform.cc,132,XOS::TS::Sculpter::Detail::ValidFace,"bool ValidFace(const Surface::Mesh& before, const Surface::Mesh& after, Surface::Face face, double& longestSquared)",文件内部,按签名构造的调用片段,sculpter/brushes/deform.md#cc132
+sculpter/brushes/deform.cc,205,XOS::TS::Sculpter::Detail::ApplyPatch,"bool ApplyPatch(Surface::Mesh& target, const Surface::Mesh& source, Footprint& footprint)",文件内部,内核调用,sculpter/brushes/deform.md#cc205
+sculpter/brushes/density.cc,49,XOS::TS::Sculpter::Detail::Eligible,"bool Eligible(const Mesh& mesh, Edge edge, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/density.md#cc49
+sculpter/brushes/density.cc,101,XOS::TS::Sculpter::Detail::MeasureFace,"FacePlan MeasureFace(const Mesh& mesh, Face face)",文件内部,内核调用,sculpter/brushes/density.md#cc101
+sculpter/brushes/density.cc,149,XOS::TS::Sculpter::Detail::Fan,"bool Fan(Mesh& mesh, const FacePlan& plan, double& longestSquared)",文件内部,内核调用,sculpter/brushes/density.md#cc149
 sculpter/brushes/kernel.h,88,XOS::TS::Sculpter::Detail::Draw,glm::dvec3 Draw(const Input& input) noexcept,实现细节,内核调用,sculpter/brushes/kernel.md#h88
 sculpter/brushes/kernel.h,95,XOS::TS::Sculpter::Detail::Inflate,glm::dvec3 Inflate(const Input& input) noexcept,实现细节,内核调用,sculpter/brushes/kernel.md#h95
 sculpter/brushes/kernel.h,102,XOS::TS::Sculpter::Detail::Grab,glm::dvec3 Grab(const Input& input) noexcept,实现细节,内核调用,sculpter/brushes/kernel.md#h102
@@ -1172,8 +1172,8 @@ sculpter/brushes/kernel.h,165,XOS::TS::Sculpter::Detail::Relief,glm::dvec3 Relie
 sculpter/brushes/kernel.h,172,XOS::TS::Sculpter::Detail::ClothForce,glm::dvec3 ClothForce(const Input& input) noexcept,实现细节,内核调用,sculpter/brushes/kernel.md#h172
 sculpter/brushes/operations.h,22,XOS::TS::Sculpter::Detail::Deform,"bool Deform(Surface::Mesh& target, const Surface::Mesh& source, const Surface::Mesh& start, const Surface::Mesh& origin, Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h22
 sculpter/brushes/operations.h,37,XOS::TS::Sculpter::Detail::Paint,"bool Paint(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h37
-sculpter/brushes/operations.h,47,XOS::TS::Sculpter::Detail::Refine,"bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, const Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h47
-sculpter/brushes/operations.h,54,XOS::TS::Sculpter::Detail::SolveCloth,"void SolveCloth(const Surface::Mesh& source, Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h54
+sculpter/brushes/operations.h,46,XOS::TS::Sculpter::Detail::Refine,"bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h46
+sculpter/brushes/operations.h,53,XOS::TS::Sculpter::Detail::SolveCloth,"void SolveCloth(const Surface::Mesh& source, Footprint& footprint)",实现细节,内核调用,sculpter/brushes/operations.md#h53
 sculpter/brushes/paint.cc,21,XOS::TS::Sculpter::Detail::PaintMask,"bool PaintMask(Surface::Mesh& target, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/paint.md#cc21
 sculpter/brushes/paint.cc,53,XOS::TS::Sculpter::Detail::PaintSets,"bool PaintSets(Surface::Mesh& target, const Footprint& footprint)",文件内部,内核调用,sculpter/brushes/paint.md#cc53
 sculpter/brushes/paint.cc,95,XOS::TS::Sculpter::Detail::MeanColor,"glm::dvec3 MeanColor(const Surface::Mesh& mesh, const Surface::VertexProperty<glm::vec3>& colors, const Hit& hit, const glm::dvec3& drag)",文件内部,内核调用,sculpter/brushes/paint.md#cc95
@@ -1182,45 +1182,57 @@ sculpter/brushes/preset.h,364,XOS::TS::Sculpter::Presets,std::span<const Preset>
 sculpter/brushes/preset.h,371,XOS::TS::Sculpter::FindPreset,const Preset* FindPreset(std::string_view name) noexcept,头文件接口,测试调用,sculpter/brushes/preset.md#h371
 sculpter/brushes/transform.cc,22,XOS::TS::Sculpter::Detail::Rotate,"glm::dvec3 Rotate(const glm::dvec3& offset, const glm::dvec3& axis, double angle) noexcept",文件内部,内核调用,sculpter/brushes/transform.md#cc22
 sculpter/brushes/transform.cc,32,XOS::TS::Sculpter::Detail::Elastic,glm::dvec3 Elastic(const Input& input) noexcept,文件内部,内核调用,sculpter/brushes/transform.md#cc32
-sculpter/footprint.h,67,XOS::TS::Sculpter::Detail::Footprint::Prepare,"[[nodiscard]] bool Prepare(const Surface::Mesh& mesh, VertexTree& tree, const Brush& brush, const Sample& sample)",实现细节,内核调用,sculpter/footprint.md#h67
-sculpter/footprint.h,75,XOS::TS::Sculpter::Detail::Footprint::Weight,"[[nodiscard]] double Weight(const glm::dvec3& point, size_t copy) const noexcept",实现细节,内核调用,sculpter/footprint.md#h75
-sculpter/footprint.h,83,XOS::TS::Sculpter::Detail::Footprint::Reflect,"[[nodiscard]] glm::dvec3 Reflect(const Hit& hit, const glm::dvec3& direction) const noexcept",实现细节,内核调用,sculpter/footprint.md#h83
-sculpter/footprint.h,118,XOS::TS::Sculpter::Detail::IsCloth,bool IsCloth(Tool tool) noexcept,实现细节,内核调用,sculpter/footprint.md#h118
-sculpter/footprint.h,125,XOS::TS::Sculpter::Detail::IsAttribute,bool IsAttribute(Tool tool) noexcept,实现细节,内核调用,sculpter/footprint.md#h125
-sculpter/footprint.cc,22,XOS::TS::Sculpter::Detail::Unit,glm::dvec3 Unit(const glm::dvec3& value) noexcept,文件内部,内核调用,sculpter/footprint.md#cc22
-sculpter/footprint.cc,32,XOS::TS::Sculpter::Detail::Measure,"void Measure(const Surface::Mesh& mesh, Hit& hit)",文件内部,内核调用,sculpter/footprint.md#cc32
+sculpter/footprint.h,70,XOS::TS::Sculpter::Detail::Footprint::Prepare,"[[nodiscard]] bool Prepare(const Surface::Mesh& mesh, const VertexTree& tree, const Brush& brush, const Sample& sample, bool refinement = false)",实现细节,内核调用,sculpter/footprint.md#h70
+sculpter/footprint.h,83,XOS::TS::Sculpter::Detail::Footprint::Weight,"[[nodiscard]] double Weight(const glm::dvec3& point, size_t copy) const noexcept",实现细节,内核调用,sculpter/footprint.md#h83
+sculpter/footprint.h,91,XOS::TS::Sculpter::Detail::Footprint::Reflect,"[[nodiscard]] glm::dvec3 Reflect(const Hit& hit, const glm::dvec3& direction) const noexcept",实现细节,内核调用,sculpter/footprint.md#h91
+sculpter/footprint.h,107,XOS::TS::Sculpter::Detail::Footprint::Freedom,[[nodiscard]] double Freedom(double weight) const noexcept,实现细节,内核调用,sculpter/footprint.md#h107
+sculpter/footprint.h,155,XOS::TS::Sculpter::Detail::IsCloth,bool IsCloth(Tool tool) noexcept,实现细节,内核调用,sculpter/footprint.md#h155
+sculpter/footprint.h,162,XOS::TS::Sculpter::Detail::IsAttribute,bool IsAttribute(Tool tool) noexcept,实现细节,内核调用,sculpter/footprint.md#h162
+sculpter/footprint.cc,24,XOS::TS::Sculpter::Detail::Unit,glm::dvec3 Unit(const glm::dvec3& value) noexcept,文件内部,内核调用,sculpter/footprint.md#cc24
+sculpter/footprint.cc,34,XOS::TS::Sculpter::Detail::Measure,"void Measure(const Surface::Mesh& mesh, Hit& hit)",文件内部,内核调用,sculpter/footprint.md#cc34
 sculpter/geometry.h,21,XOS::TS::Sculpter::Detail::Position,"inline glm::dvec3 Position(const Surface::Mesh& mesh, Surface::Vertex vertex)",实现细节,内核调用,sculpter/geometry.md#h21
-sculpter/geometry.h,31,XOS::TS::Sculpter::Detail::IsFinite,inline bool IsFinite(const glm::dvec3& vector) noexcept,实现细节,内核调用,sculpter/geometry.md#h31
-sculpter/sculpter.h,36,XOS::TS::Sculpter::Session::Session,"explicit Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit = 64)",头文件接口,按签名构造的调用片段,sculpter/sculpter.md#h36
-sculpter/sculpter.h,41,XOS::TS::Sculpter::Session::Session,Session(const Session&) = delete,头文件接口,编译期约束,sculpter/sculpter.md#h41
-sculpter/sculpter.h,47,XOS::TS::Sculpter::Session::operator=,Session& operator=(const Session&) = delete,头文件接口,编译期约束,sculpter/sculpter.md#h47
-sculpter/sculpter.h,57,XOS::TS::Sculpter::Session::VoxelRemesh,[[nodiscard]] bool VoxelRemesh(float voxelSize),头文件接口,测试调用,sculpter/sculpter.md#h57
-sculpter/sculpter.h,66,XOS::TS::Sculpter::Session::Apply,"[[nodiscard]] bool Apply(const Brush& brush, const Sample& sample)",头文件接口,测试调用,sculpter/sculpter.md#h66
-sculpter/sculpter.h,78,XOS::TS::Sculpter::Session::ApplyStroke,"[[nodiscard]] bool ApplyStroke(const Brush& brush, std::span<const Sample> samples, double spacing = .25)",头文件接口,测试调用,sculpter/sculpter.md#h78
-sculpter/sculpter.h,85,XOS::TS::Sculpter::Session::BeginStroke,[[nodiscard]] bool BeginStroke(const Brush& brush),头文件接口,测试调用,sculpter/sculpter.md#h85
-sculpter/sculpter.h,92,XOS::TS::Sculpter::Session::Dab,[[nodiscard]] bool Dab(const Sample& sample),头文件接口,测试调用,sculpter/sculpter.md#h92
-sculpter/sculpter.h,98,XOS::TS::Sculpter::Session::Preview,[[nodiscard]] std::shared_ptr<Surface::Mesh> Preview() const,头文件接口,测试调用,sculpter/sculpter.md#h98
-sculpter/sculpter.h,104,XOS::TS::Sculpter::Session::EndStroke,[[nodiscard]] bool EndStroke(),头文件接口,测试调用,sculpter/sculpter.md#h104
-sculpter/sculpter.h,109,XOS::TS::Sculpter::Session::CancelStroke,void CancelStroke() noexcept,头文件接口,测试调用,sculpter/sculpter.md#h109
-sculpter/sculpter.h,115,XOS::TS::Sculpter::Session::TakeSnapshot,[[nodiscard]] Snapshot TakeSnapshot() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h115
-sculpter/sculpter.h,122,XOS::TS::Sculpter::Session::Rollback,[[nodiscard]] bool Rollback(const Snapshot& snapshot),头文件接口,测试调用,sculpter/sculpter.md#h122
-sculpter/sculpter.h,128,XOS::TS::Sculpter::Session::Undo,[[nodiscard]] bool Undo(),头文件接口,测试调用,sculpter/sculpter.md#h128
-sculpter/sculpter.h,134,XOS::TS::Sculpter::Session::Redo,[[nodiscard]] bool Redo(),头文件接口,测试调用,sculpter/sculpter.md#h134
-sculpter/sculpter.h,142,XOS::TS::Sculpter::Session::IsCurrent,[[nodiscard]] bool IsCurrent() const noexcept,私有,内核调用,sculpter/sculpter.md#h142
-sculpter/sculpter.h,148,XOS::TS::Sculpter::Session::Published,[[nodiscard]] Snapshot Published() const noexcept,私有,内核调用,sculpter/sculpter.md#h148
-sculpter/sculpter.h,156,XOS::TS::Sculpter::Session::Publish,"[[nodiscard]] bool Publish(const Version& version, bool positionsOnly)",私有,内核调用,sculpter/sculpter.md#h156
-sculpter/sculpter.h,164,XOS::TS::Sculpter::Session::Step,"[[nodiscard]] bool Step(std::deque<Snapshot>& source, std::deque<Snapshot>& destination)",私有,内核调用,sculpter/sculpter.md#h164
-sculpter/sculpter.cc,25,XOS::TS::Sculpter::IsAnchored,bool IsAnchored(Tool tool) noexcept,文件内部,内核调用,sculpter/sculpter.md#cc25
-sculpter/sculpter.cc,50,XOS::TS::Sculpter::ValidSample,bool ValidSample(const Sample& sample) noexcept,文件内部,内核调用,sculpter/sculpter.md#cc50
-sculpter/snapshot.h,33,XOS::TS::Sculpter::Snapshot::IsValid,[[nodiscard]] bool IsValid() const noexcept,头文件接口,测试调用,sculpter/snapshot.md#h33
+sculpter/geometry.h,32,XOS::TS::Sculpter::Detail::FaceExtentSquared,"inline double FaceExtentSquared(const Surface::Mesh& mesh, Surface::Face face)",实现细节,内核调用,sculpter/geometry.md#h32
+sculpter/geometry.h,48,XOS::TS::Sculpter::Detail::IsFinite,inline bool IsFinite(const glm::dvec3& vector) noexcept,实现细节,内核调用,sculpter/geometry.md#h48
+sculpter/sculpter.h,37,XOS::TS::Sculpter::Session::Session,"explicit Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit = 64)",头文件接口,按签名构造的调用片段,sculpter/sculpter.md#h37
+sculpter/sculpter.h,42,XOS::TS::Sculpter::Session::Session,Session(const Session&) = delete,头文件接口,编译期约束,sculpter/sculpter.md#h42
+sculpter/sculpter.h,48,XOS::TS::Sculpter::Session::operator=,Session& operator=(const Session&) = delete,头文件接口,编译期约束,sculpter/sculpter.md#h48
+sculpter/sculpter.h,58,XOS::TS::Sculpter::Session::VoxelRemesh,[[nodiscard]] bool VoxelRemesh(float voxelSize),头文件接口,测试调用,sculpter/sculpter.md#h58
+sculpter/sculpter.h,67,XOS::TS::Sculpter::Session::Apply,"[[nodiscard]] bool Apply(const Brush& brush, const Sample& sample)",头文件接口,测试调用,sculpter/sculpter.md#h67
+sculpter/sculpter.h,75,XOS::TS::Sculpter::Session::Raycast,"[[nodiscard]] std::optional<RayHit> Raycast(const glm::dvec3& origin, const glm::dvec3& direction) const",头文件接口,测试调用,sculpter/sculpter.md#h75
+sculpter/sculpter.h,84,XOS::TS::Sculpter::Session::SetMaskMode,[[nodiscard]] bool SetMaskMode(MaskMode mode),头文件接口,测试调用,sculpter/sculpter.md#h84
+sculpter/sculpter.h,90,XOS::TS::Sculpter::Session::GetMaskMode,[[nodiscard]] MaskMode GetMaskMode() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h90
+sculpter/sculpter.h,98,XOS::TS::Sculpter::Session::ClearMask,[[nodiscard]] bool ClearMask(),头文件接口,测试调用,sculpter/sculpter.md#h98
+sculpter/sculpter.h,110,XOS::TS::Sculpter::Session::ApplyStroke,"[[nodiscard]] bool ApplyStroke(const Brush& brush, std::span<const Sample> samples, double spacing = .25)",头文件接口,测试调用,sculpter/sculpter.md#h110
+sculpter/sculpter.h,117,XOS::TS::Sculpter::Session::BeginStroke,[[nodiscard]] bool BeginStroke(const Brush& brush),头文件接口,测试调用,sculpter/sculpter.md#h117
+sculpter/sculpter.h,124,XOS::TS::Sculpter::Session::Dab,[[nodiscard]] bool Dab(const Sample& sample),头文件接口,测试调用,sculpter/sculpter.md#h124
+sculpter/sculpter.h,130,XOS::TS::Sculpter::Session::Preview,[[nodiscard]] std::shared_ptr<Surface::Mesh> Preview() const,头文件接口,测试调用,sculpter/sculpter.md#h130
+sculpter/sculpter.h,136,XOS::TS::Sculpter::Session::EndStroke,[[nodiscard]] bool EndStroke(),头文件接口,测试调用,sculpter/sculpter.md#h136
+sculpter/sculpter.h,141,XOS::TS::Sculpter::Session::CancelStroke,void CancelStroke() noexcept,头文件接口,测试调用,sculpter/sculpter.md#h141
+sculpter/sculpter.h,147,XOS::TS::Sculpter::Session::TakeSnapshot,[[nodiscard]] Snapshot TakeSnapshot() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h147
+sculpter/sculpter.h,154,XOS::TS::Sculpter::Session::Rollback,[[nodiscard]] bool Rollback(const Snapshot& snapshot),头文件接口,测试调用,sculpter/sculpter.md#h154
+sculpter/sculpter.h,160,XOS::TS::Sculpter::Session::Undo,[[nodiscard]] bool Undo(),头文件接口,测试调用,sculpter/sculpter.md#h160
+sculpter/sculpter.h,166,XOS::TS::Sculpter::Session::Redo,[[nodiscard]] bool Redo(),头文件接口,测试调用,sculpter/sculpter.md#h166
+sculpter/sculpter.h,173,XOS::TS::Sculpter::Session::SetHistoryLimit,void SetHistoryLimit(size_t limit) noexcept,头文件接口,测试调用,sculpter/sculpter.md#h173
+sculpter/sculpter.h,179,XOS::TS::Sculpter::Session::HistoryLimit,[[nodiscard]] size_t HistoryLimit() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h179
+sculpter/sculpter.h,187,XOS::TS::Sculpter::Session::UndoCount,[[nodiscard]] size_t UndoCount() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h187
+sculpter/sculpter.h,195,XOS::TS::Sculpter::Session::RedoCount,[[nodiscard]] size_t RedoCount() const noexcept,头文件接口,测试调用,sculpter/sculpter.md#h195
+sculpter/sculpter.h,205,XOS::TS::Sculpter::Session::IsCurrent,[[nodiscard]] bool IsCurrent() const noexcept,私有,内核调用,sculpter/sculpter.md#h205
+sculpter/sculpter.h,211,XOS::TS::Sculpter::Session::Published,[[nodiscard]] Snapshot Published() const noexcept,私有,内核调用,sculpter/sculpter.md#h211
+sculpter/sculpter.h,220,XOS::TS::Sculpter::Session::Publish,"[[nodiscard]] bool Publish(const Version& version, bool positionsOnly, std::optional<MaskMode> mode = std::nullopt)",私有,内核调用,sculpter/sculpter.md#h220
+sculpter/sculpter.h,231,XOS::TS::Sculpter::Session::Step,"[[nodiscard]] bool Step(std::deque<Snapshot>& source, std::deque<Snapshot>& destination)",私有,内核调用,sculpter/sculpter.md#h231
+sculpter/sculpter.cc,23,XOS::TS::Sculpter::IsAnchored,bool IsAnchored(Tool tool) noexcept,文件内部,内核调用,sculpter/sculpter.md#cc23
+sculpter/sculpter.cc,48,XOS::TS::Sculpter::ValidSample,bool ValidSample(const Sample& sample) noexcept,文件内部,内核调用,sculpter/sculpter.md#cc48
+sculpter/snapshot.h,35,XOS::TS::Sculpter::Snapshot::IsValid,[[nodiscard]] bool IsValid() const noexcept,头文件接口,测试调用,sculpter/snapshot.md#h35
 sculpter/spatial-order.h,21,XOS::TS::Sculpter::Detail::SpatialOrder,std::shared_ptr<const std::vector<Surface::Vertex>> SpatialOrder(const Surface::Mesh& mesh),实现细节,内核调用,sculpter/spatial-order.md#h21
 sculpter/spatial-order.cc,37,XOS::TS::Sculpter::Detail::Spread,uint32_t Spread(uint32_t value) noexcept,文件内部,内核调用,sculpter/spatial-order.md#cc37
-sculpter/vertex-tree.h,27,XOS::TS::Sculpter::Detail::VertexTree::VertexTree,explicit VertexTree(const Surface::Mesh& mesh),实现细节,按签名构造的调用片段,sculpter/vertex-tree.md#h27
-sculpter/vertex-tree.h,33,XOS::TS::Sculpter::Detail::VertexTree::VertexTree,VertexTree(const VertexTree& other) noexcept,实现细节,按签名构造的调用片段,sculpter/vertex-tree.md#h33
-sculpter/vertex-tree.h,44,XOS::TS::Sculpter::Detail::VertexTree::Gather,"[[nodiscard]] std::span<const Surface::Vertex> Gather(const Surface::Mesh& mesh, std::span<const glm::dvec3> centers, double radius, std::span<const glm::dvec3> axes = {})",实现细节,内核调用,sculpter/vertex-tree.md#h44
-sculpter/vertex-tree.h,54,XOS::TS::Sculpter::Detail::VertexTree::Refit,void Refit(const Surface::Mesh& mesh),实现细节,内核调用,sculpter/vertex-tree.md#h54
-sculpter/vertex-tree.h,85,XOS::TS::Sculpter::Detail::VertexTree::Partition,"void Partition(const Surface::Mesh& mesh, size_t node, size_t begin, size_t end)",私有,内核调用,sculpter/vertex-tree.md#h85
-sculpter/vertex-tree.h,92,XOS::TS::Sculpter::Detail::VertexTree::Update,"void Update(const Surface::Mesh& mesh, size_t node)",私有,内核调用,sculpter/vertex-tree.md#h92
+sculpter/vertex-tree.h,29,XOS::TS::Sculpter::Detail::VertexTree::VertexTree,explicit VertexTree(const Surface::Mesh& mesh),实现细节,按签名构造的调用片段,sculpter/vertex-tree.md#h29
+sculpter/vertex-tree.h,45,XOS::TS::Sculpter::Detail::VertexTree::Gather,"void Gather(const Surface::Mesh& mesh, std::span<const glm::dvec3> centers, double radius, std::span<const glm::dvec3> axes, std::vector<Candidate>& hits, std::vector<size_t>& visited) const",实现细节,内核调用,sculpter/vertex-tree.md#h45
+sculpter/vertex-tree.h,59,XOS::TS::Sculpter::Detail::VertexTree::Refit,"void Refit(const Surface::Mesh& mesh, std::span<const size_t> visited, double longestSquared)",实现细节,内核调用,sculpter/vertex-tree.md#h59
+sculpter/vertex-tree.h,67,XOS::TS::Sculpter::Detail::VertexTree::Append,"void Append(const Surface::Mesh& mesh, size_t first, double longestSquared)",实现细节,内核调用,sculpter/vertex-tree.md#h67
+sculpter/vertex-tree.h,73,XOS::TS::Sculpter::Detail::VertexTree::MidpointReach,[[nodiscard]] double MidpointReach() const noexcept,实现细节,内核调用,sculpter/vertex-tree.md#h73
+sculpter/vertex-tree.h,111,XOS::TS::Sculpter::Detail::VertexTree::Partition,"void Partition(const Surface::Mesh& mesh, size_t node, size_t begin, size_t end)",私有,内核调用,sculpter/vertex-tree.md#h111
+sculpter/vertex-tree.h,118,XOS::TS::Sculpter::Detail::VertexTree::Update,"void Update(const Surface::Mesh& mesh, size_t node)",私有,内核调用,sculpter/vertex-tree.md#h118
+sculpter/vertex-tree.h,147,XOS::TS::Sculpter::Detail::VertexTree::At,[[nodiscard]] Surface::Vertex At(size_t index) const,私有,内核调用,sculpter/vertex-tree.md#h147
 sculpter/voxel-remesh.cc,39,XOS::TS::Sculpter::Representable,"bool Representable(const Mesh& source, double size)",文件内部,内核调用,sculpter/voxel-remesh.md#cc39
 sculpter/voxel-remesh.cc,67,XOS::TS::Sculpter::Transfer,"bool Transfer(const Mesh& source, Mesh& target)",文件内部,内核调用,sculpter/voxel-remesh.md#cc67
 soup/boolean/builder.h,27,XOS::TS::SoupBooleanBuilder::ToCsgPolygon,static std::shared_ptr<CsgPolygon> ToCsgPolygon(const Soup* soup),头文件接口,按签名构造的调用片段,soup/boolean/builder.md#h27
@@ -2082,7 +2094,7 @@ surface/arena.h,54,XOS::TS::Surface::Arena::ObtainFace,Face ObtainFace(),头文�
 surface/arena.h,60,XOS::TS::Surface::Arena::Recycle,void Recycle(const Vertex& vertex),头文件接口,按签名构造的调用片段,surface/arena.md#h60
 surface/arena.h,66,XOS::TS::Surface::Arena::Recycle,void Recycle(const Edge& edge),头文件接口,按签名构造的调用片段,surface/arena.md#h66
 surface/arena.h,72,XOS::TS::Surface::Arena::Recycle,void Recycle(const Face& face),头文件接口,按签名构造的调用片段,surface/arena.md#h72
-surface/base-property-array.h,25,XOS::TS::Surface::BasePropertyArray::BasePropertyArray,explicit BasePropertyArray(std::string name),头文件接口,按签名构造的调用片段,surface/base-property-array.md#h25
+surface/base-property-array.h,25,XOS::TS::Surface::BasePropertyArray::BasePropertyArray,explicit BasePropertyArray(std::string name),头文件接口,内核调用,surface/base-property-array.md#h25
 surface/base-property-array.h,31,XOS::TS::Surface::BasePropertyArray::~BasePropertyArray,virtual ~BasePropertyArray() = default,头文件接口,编译期约束,surface/base-property-array.md#h31
 surface/base-property-array.h,37,XOS::TS::Surface::BasePropertyArray::reserve,virtual void reserve(size_t n) = 0,头文件接口,内核调用,surface/base-property-array.md#h37
 surface/base-property-array.h,43,XOS::TS::Surface::BasePropertyArray::resize,virtual void resize(size_t n) = 0,头文件接口,内核调用,surface/base-property-array.md#h43
@@ -2130,39 +2142,39 @@ surface/bean/cow-container.h,279,XOS::TS::Surface::CowContainer::Ref,const_refer
 surface/bean/cow-container.h,288,XOS::TS::Surface::CowContainer::Set,"void Set(size_t index, const T& value)",头文件接口,测试调用,surface/bean/cow-container.md#h288
 surface/bean/cow-container.h,299,XOS::TS::Surface::CowContainer::Access,"CowIndexedAccessor<CowContainer, T> Access(size_t index)",头文件接口,测试调用,surface/bean/cow-container.md#h299
 surface/bean/cow-container.h,309,XOS::TS::Surface::CowContainer::Mutable,Array& Mutable(),私有,内核调用,surface/bean/cow-container.md#h309
-surface/boolean/boolean-cage.h,22,XOS::TS::Surface::Detail::StabilizeClipping,"bool StabilizeClipping(Mesh& mesh, BooleanMap& mapping, Doctor::Report audit)",实现细节,按签名构造的调用片段,surface/boolean/boolean-cage.md#h22
-surface/boolean/boolean-cage.cc,28,XOS::TS::Surface::InheritOrigin,"Detail::InheritFace InheritOrigin(const Mesh& mesh, BooleanMap& mapping)",文件内部,内核调用,surface/boolean/boolean-cage.md#cc28
-surface/boolean/boolean-charts.h,26,XOS::TS::Surface::Detail::TransferBooleanCharts,"bool TransferBooleanCharts(const Mesh& source, size_t side, std::span<const glm::dvec3> points, std::span<const BooleanOrigin> origins, std::span<const size_t> corners, Mesh& output)",实现细节,内核调用,surface/boolean/boolean-charts.md#h26
-surface/boolean/boolean-charts.cc,46,XOS::TS::Surface::Detail::Locate,"bool Locate(const Mesh& source, Face face, std::span<const ContactTriangle> triangles, const glm::dvec3& p, Sample& sample)",文件内部,内核调用,surface/boolean/boolean-charts.md#cc46
-surface/boolean/boolean-charts.cc,102,XOS::TS::Surface::Detail::Interpolate,"template <class T> T Interpolate(const Sample& sample, const auto& read)",文件内部,内核调用,surface/boolean/boolean-charts.md#cc102
-surface/boolean/boolean-charts.cc,123,XOS::TS::Surface::Detail::TransferLayer,"template <class T> void TransferLayer(const Mesh& source, const std::string& suffix, std::span<const Sample> samples, std::span<const size_t> corners, Mesh& output)",文件内部,内核调用,surface/boolean/boolean-charts.md#cc123
-surface/boolean/boolean-generator.h,42,XOS::TS::Surface::BooleanGenerator::Append,"size_t Append(std::shared_ptr<const Mesh> mesh, Boolean op = Boolean::A_NOT_B)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h42
-surface/boolean/boolean-generator.h,51,XOS::TS::Surface::BooleanGenerator::Insert,"[[nodiscard]] bool Insert(size_t index, std::shared_ptr<const Mesh> mesh, Boolean op)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h51
-surface/boolean/boolean-generator.h,60,XOS::TS::Surface::BooleanGenerator::Replace,"[[nodiscard]] bool Replace(size_t index, std::shared_ptr<const Mesh> mesh, Boolean op)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h60
-surface/boolean/boolean-generator.h,68,XOS::TS::Surface::BooleanGenerator::SetOperation,"[[nodiscard]] bool SetOperation(size_t index, Boolean op)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h68
-surface/boolean/boolean-generator.h,76,XOS::TS::Surface::BooleanGenerator::SetEnabled,"[[nodiscard]] bool SetEnabled(size_t index, bool enabled)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h76
-surface/boolean/boolean-generator.h,84,XOS::TS::Surface::BooleanGenerator::Move,"[[nodiscard]] bool Move(size_t from, size_t to)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h84
-surface/boolean/boolean-generator.h,91,XOS::TS::Surface::BooleanGenerator::Remove,[[nodiscard]] bool Remove(size_t index),头文件接口,测试调用,surface/boolean/boolean-generator.md#h91
-surface/boolean/boolean-generator.h,96,XOS::TS::Surface::BooleanGenerator::Clear,void Clear() noexcept,头文件接口,测试调用,surface/boolean/boolean-generator.md#h96
-surface/boolean/boolean-generator.h,102,XOS::TS::Surface::BooleanGenerator::Count,[[nodiscard]] size_t Count() const noexcept,头文件接口,测试调用,surface/boolean/boolean-generator.md#h102
-surface/boolean/boolean-generator.h,110,XOS::TS::Surface::BooleanGenerator::Recomputed,[[nodiscard]] size_t Recomputed() const noexcept,头文件接口,测试调用,surface/boolean/boolean-generator.md#h110
-surface/boolean/boolean-generator.h,120,XOS::TS::Surface::BooleanGenerator::Preview,"[[nodiscard]] std::shared_ptr<Mesh> Preview(const Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h120
-surface/boolean/boolean-generator.h,128,XOS::TS::Surface::BooleanGenerator::PreviewCage,"[[nodiscard]] std::shared_ptr<Mesh> PreviewCage(const Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h128
-surface/boolean/boolean-generator.h,138,XOS::TS::Surface::BooleanGenerator::Apply,"[[nodiscard]] bool Apply(Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/boolean-generator.md#h138
-surface/boolean/boolean-generator.h,168,XOS::TS::Surface::BooleanGenerator::Invalidate,void Invalidate(size_t first) noexcept,私有,内核调用,surface/boolean/boolean-generator.md#h168
-surface/boolean/boolean-generator.h,175,XOS::TS::Surface::BooleanGenerator::Evaluate,[[nodiscard]] const Detail::BooleanResult* Evaluate(const Mesh& base),私有,内核调用,surface/boolean/boolean-generator.md#h175
-surface/boolean/boolean-generator.cc,24,XOS::TS::Surface::Supported,bool Supported(Boolean op),文件内部,内核调用,surface/boolean/boolean-generator.md#cc24
-surface/boolean/boolean-generator.cc,34,XOS::TS::Surface::ValidInput,bool ValidInput(const Mesh& mesh),文件内部,内核调用,surface/boolean/boolean-generator.md#cc34
-surface/boolean/boolean-result.h,31,XOS::TS::Surface::Detail::BooleanResult::Input,"[[nodiscard]] static std::shared_ptr<const BooleanResult> Input(std::shared_ptr<const Mesh> mesh, size_t operand)",实现细节,内核调用,surface/boolean/boolean-result.md#h31
-surface/boolean/boolean-result.h,43,XOS::TS::Surface::Detail::BooleanResult::Combine,"[[nodiscard]] static std::shared_ptr<const BooleanResult> Combine(const std::shared_ptr<const BooleanResult>& left, const std::shared_ptr<const Mesh>& right, size_t operand, Boolean op)",实现细节,内核调用,surface/boolean/boolean-result.md#h43
-surface/boolean/boolean-result.cc,28,XOS::TS::Surface::Detail::Export,"Boundary Export(const Mesh& mesh, std::vector<Face>& slots)",文件内部,内核调用,surface/boolean/boolean-result.md#cc28
-surface/boolean/boolean-result.cc,67,XOS::TS::Surface::Detail::Import,"bool Import(const Boundary& boundary, Mesh& mesh)",文件内部,内核调用,surface/boolean/boolean-result.md#cc67
-surface/boolean/boolean-transfer.h,31,XOS::TS::Surface::Detail::BooleanTransfer::Run,"[[nodiscard]] static bool Run(const Mesh& left, const Mesh& right, std::span<const glm::dvec3> points, std::span<const BooleanOrigin> origins, Mesh& output)",实现细节,内核调用,surface/boolean/boolean-transfer.md#h31
-surface/boolean/boolean-transfer.cc,26,XOS::TS::Surface::Detail::Find,"BasePropertyArray* Find(PropertyContainer& columns, const std::string& name)",文件内部,内核调用,surface/boolean/boolean-transfer.md#cc26
-surface/boolean/boolean-transfer.cc,43,XOS::TS::Surface::Detail::Gather,"bool Gather(const PropertyContainer& source, PropertyContainer& destination, std::span<const size_t> slots, size_t builtins)",文件内部,内核调用,surface/boolean/boolean-transfer.md#cc43
-surface/boolean/boolean-transfer.cc,76,XOS::TS::Surface::Detail::Position,"glm::dvec3 Position(const Mesh& source, Halfedge h)",文件内部,内核调用,surface/boolean/boolean-transfer.md#cc76
-surface/boolean/boolean-transfer.cc,89,XOS::TS::Surface::Detail::OnEdge,"bool OnEdge(glm::dvec3 p, glm::dvec3 a, glm::dvec3 d, double lengthSquared)",文件内部,内核调用,surface/boolean/boolean-transfer.md#cc89
-surface/boolean/boolean-transfer.cc,108,XOS::TS::Surface::Detail::Match,"Halfedge Match(const Mesh& source, const BooleanOrigin& origin, Halfedge previous, Halfedge side, const Mesh& output, std::span<const glm::dvec3> points, std::span<size_t> vertices, std::span<size_t> edges, std::span<size_t> corners)",文件内部,内核调用,surface/boolean/boolean-transfer.md#cc108
+surface/boolean/cage.h,22,XOS::TS::Surface::Detail::StabilizeClipping,"bool StabilizeClipping(Mesh& mesh, BooleanMap& mapping, Doctor::Report audit)",实现细节,按签名构造的调用片段,surface/boolean/cage.md#h22
+surface/boolean/cage.cc,28,XOS::TS::Surface::InheritOrigin,"Detail::InheritFace InheritOrigin(const Mesh& mesh, BooleanMap& mapping)",文件内部,内核调用,surface/boolean/cage.md#cc28
+surface/boolean/charts.h,26,XOS::TS::Surface::Detail::TransferBooleanCharts,"bool TransferBooleanCharts(const Mesh& source, size_t side, std::span<const glm::dvec3> points, std::span<const BooleanOrigin> origins, std::span<const size_t> corners, Mesh& output)",实现细节,内核调用,surface/boolean/charts.md#h26
+surface/boolean/charts.cc,46,XOS::TS::Surface::Detail::Locate,"bool Locate(const Mesh& source, Face face, std::span<const ContactTriangle> triangles, const glm::dvec3& p, Sample& sample)",文件内部,内核调用,surface/boolean/charts.md#cc46
+surface/boolean/charts.cc,102,XOS::TS::Surface::Detail::Interpolate,"template <class T> T Interpolate(const Sample& sample, const auto& read)",文件内部,内核调用,surface/boolean/charts.md#cc102
+surface/boolean/charts.cc,123,XOS::TS::Surface::Detail::TransferLayer,"template <class T> void TransferLayer(const Mesh& source, const std::string& suffix, std::span<const Sample> samples, std::span<const size_t> corners, Mesh& output)",文件内部,内核调用,surface/boolean/charts.md#cc123
+surface/boolean/generator.h,42,XOS::TS::Surface::BooleanGenerator::Append,"size_t Append(std::shared_ptr<const Mesh> mesh, Boolean op = Boolean::A_NOT_B)",头文件接口,测试调用,surface/boolean/generator.md#h42
+surface/boolean/generator.h,51,XOS::TS::Surface::BooleanGenerator::Insert,"[[nodiscard]] bool Insert(size_t index, std::shared_ptr<const Mesh> mesh, Boolean op)",头文件接口,测试调用,surface/boolean/generator.md#h51
+surface/boolean/generator.h,60,XOS::TS::Surface::BooleanGenerator::Replace,"[[nodiscard]] bool Replace(size_t index, std::shared_ptr<const Mesh> mesh, Boolean op)",头文件接口,测试调用,surface/boolean/generator.md#h60
+surface/boolean/generator.h,68,XOS::TS::Surface::BooleanGenerator::SetOperation,"[[nodiscard]] bool SetOperation(size_t index, Boolean op)",头文件接口,测试调用,surface/boolean/generator.md#h68
+surface/boolean/generator.h,76,XOS::TS::Surface::BooleanGenerator::SetEnabled,"[[nodiscard]] bool SetEnabled(size_t index, bool enabled)",头文件接口,测试调用,surface/boolean/generator.md#h76
+surface/boolean/generator.h,84,XOS::TS::Surface::BooleanGenerator::Move,"[[nodiscard]] bool Move(size_t from, size_t to)",头文件接口,测试调用,surface/boolean/generator.md#h84
+surface/boolean/generator.h,91,XOS::TS::Surface::BooleanGenerator::Remove,[[nodiscard]] bool Remove(size_t index),头文件接口,测试调用,surface/boolean/generator.md#h91
+surface/boolean/generator.h,96,XOS::TS::Surface::BooleanGenerator::Clear,void Clear() noexcept,头文件接口,测试调用,surface/boolean/generator.md#h96
+surface/boolean/generator.h,102,XOS::TS::Surface::BooleanGenerator::Count,[[nodiscard]] size_t Count() const noexcept,头文件接口,测试调用,surface/boolean/generator.md#h102
+surface/boolean/generator.h,110,XOS::TS::Surface::BooleanGenerator::Recomputed,[[nodiscard]] size_t Recomputed() const noexcept,头文件接口,测试调用,surface/boolean/generator.md#h110
+surface/boolean/generator.h,120,XOS::TS::Surface::BooleanGenerator::Preview,"[[nodiscard]] std::shared_ptr<Mesh> Preview(const Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/generator.md#h120
+surface/boolean/generator.h,128,XOS::TS::Surface::BooleanGenerator::PreviewCage,"[[nodiscard]] std::shared_ptr<Mesh> PreviewCage(const Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/generator.md#h128
+surface/boolean/generator.h,138,XOS::TS::Surface::BooleanGenerator::Apply,"[[nodiscard]] bool Apply(Mesh& base, BooleanMap* mapping = nullptr)",头文件接口,测试调用,surface/boolean/generator.md#h138
+surface/boolean/generator.h,168,XOS::TS::Surface::BooleanGenerator::Invalidate,void Invalidate(size_t first) noexcept,私有,内核调用,surface/boolean/generator.md#h168
+surface/boolean/generator.h,175,XOS::TS::Surface::BooleanGenerator::Evaluate,[[nodiscard]] const Detail::BooleanResult* Evaluate(const Mesh& base),私有,内核调用,surface/boolean/generator.md#h175
+surface/boolean/generator.cc,24,XOS::TS::Surface::Supported,bool Supported(Boolean op),文件内部,内核调用,surface/boolean/generator.md#cc24
+surface/boolean/generator.cc,34,XOS::TS::Surface::ValidInput,bool ValidInput(const Mesh& mesh),文件内部,内核调用,surface/boolean/generator.md#cc34
+surface/boolean/result.h,31,XOS::TS::Surface::Detail::BooleanResult::Input,"[[nodiscard]] static std::shared_ptr<const BooleanResult> Input(std::shared_ptr<const Mesh> mesh, size_t operand)",实现细节,内核调用,surface/boolean/result.md#h31
+surface/boolean/result.h,43,XOS::TS::Surface::Detail::BooleanResult::Combine,"[[nodiscard]] static std::shared_ptr<const BooleanResult> Combine(const std::shared_ptr<const BooleanResult>& left, const std::shared_ptr<const Mesh>& right, size_t operand, Boolean op)",实现细节,内核调用,surface/boolean/result.md#h43
+surface/boolean/result.cc,28,XOS::TS::Surface::Detail::Export,"Boundary Export(const Mesh& mesh, std::vector<Face>& slots)",文件内部,内核调用,surface/boolean/result.md#cc28
+surface/boolean/result.cc,67,XOS::TS::Surface::Detail::Import,"bool Import(const Boundary& boundary, Mesh& mesh)",文件内部,内核调用,surface/boolean/result.md#cc67
+surface/boolean/transfer.h,31,XOS::TS::Surface::Detail::BooleanTransfer::Run,"[[nodiscard]] static bool Run(const Mesh& left, const Mesh& right, std::span<const glm::dvec3> points, std::span<const BooleanOrigin> origins, Mesh& output)",实现细节,内核调用,surface/boolean/transfer.md#h31
+surface/boolean/transfer.cc,26,XOS::TS::Surface::Detail::Find,"BasePropertyArray* Find(PropertyContainer& columns, const std::string& name)",文件内部,内核调用,surface/boolean/transfer.md#cc26
+surface/boolean/transfer.cc,43,XOS::TS::Surface::Detail::Gather,"bool Gather(const PropertyContainer& source, PropertyContainer& destination, std::span<const size_t> slots, size_t builtins)",文件内部,内核调用,surface/boolean/transfer.md#cc43
+surface/boolean/transfer.cc,76,XOS::TS::Surface::Detail::Position,"glm::dvec3 Position(const Mesh& source, Halfedge h)",文件内部,内核调用,surface/boolean/transfer.md#cc76
+surface/boolean/transfer.cc,89,XOS::TS::Surface::Detail::OnEdge,"bool OnEdge(glm::dvec3 p, glm::dvec3 a, glm::dvec3 d, double lengthSquared)",文件内部,内核调用,surface/boolean/transfer.md#cc89
+surface/boolean/transfer.cc,108,XOS::TS::Surface::Detail::Match,"Halfedge Match(const Mesh& source, const BooleanOrigin& origin, Halfedge previous, Halfedge side, const Mesh& output, std::span<const glm::dvec3> points, std::span<size_t> vertices, std::span<size_t> edges, std::span<size_t> corners)",文件内部,内核调用,surface/boolean/transfer.md#cc108
 surface/doctor/diagnose.cc,30,XOS::TS::Surface::Doctor::MeasureElements,"void MeasureElements(const Mesh& mesh, Report& report)",文件内部,内核调用,surface/doctor/diagnose.md#cc30
 surface/doctor/diagnose.cc,110,XOS::TS::Surface::Doctor::CrossedOutline,"bool CrossedOutline(const Mesh& mesh, Face face)",文件内部,内核调用,surface/doctor/diagnose.md#cc110
 surface/doctor/diagnose.cc,148,XOS::TS::Surface::Doctor::GroupPairs,"void GroupPairs(const Mesh& mesh, const std::vector<FacePair>& pairs, std::vector<IntersectionGroup>& groups)",文件内部,内核调用,surface/doctor/diagnose.md#cc148
@@ -2374,7 +2386,7 @@ surface/mat-vec.h,1610,XOS::TS::Surface::Cross,"template <typename Scalar> Vecto
 surface/mesh-connected-faces-cluster.h,25,XOS::TS::Surface::MeshConnectedFacesCluster::MeshConnectedFacesCluster,MeshConnectedFacesCluster() = default,头文件接口,按签名构造的调用片段,surface/mesh-connected-faces-cluster.md#h25
 surface/mesh-connected-faces-cluster.h,31,XOS::TS::Surface::MeshConnectedFacesCluster::MeshConnectedFacesCluster,MeshConnectedFacesCluster(MeshConnectedFacesCluster&& other),头文件接口,按签名构造的调用片段,surface/mesh-connected-faces-cluster.md#h31
 surface/mesh-connected-faces-cluster.h,38,XOS::TS::Surface::MeshConnectedFacesCluster::operator=,MeshConnectedFacesCluster& operator=(MeshConnectedFacesCluster&& other),头文件接口,按签名构造的调用片段,surface/mesh-connected-faces-cluster.md#h38
-surface/mesh-connected-faces-cluster.h,44,XOS::TS::Surface::MeshConnectedFacesCluster::Empty,bool Empty() const,头文件接口,内核调用,surface/mesh-connected-faces-cluster.md#h44
+surface/mesh-connected-faces-cluster.h,44,XOS::TS::Surface::MeshConnectedFacesCluster::Empty,bool Empty() const,头文件接口,按签名构造的调用片段,surface/mesh-connected-faces-cluster.md#h44
 surface/mesh-connected-faces-cluster.h,50,XOS::TS::Surface::MeshConnectedFacesCluster::Borders,const Base::FlatSet<Halfedge>& Borders() const,头文件接口,内核调用,surface/mesh-connected-faces-cluster.md#h50
 surface/mesh-connected-faces-cluster.h,56,XOS::TS::Surface::MeshConnectedFacesCluster::Faces,const std::vector<Face>& Faces() const,头文件接口,内核调用,surface/mesh-connected-faces-cluster.md#h56
 surface/mesh-connected-faces-cluster.h,61,XOS::TS::Surface::MeshConnectedFacesCluster::Clear,void Clear(),头文件接口,内核调用,surface/mesh-connected-faces-cluster.md#h61
@@ -2485,145 +2497,146 @@ surface/mesh.h,830,XOS::TS::Surface::Mesh::GetHalfedge,Halfedge GetHalfedge(Face
 surface/mesh.h,839,XOS::TS::Surface::Mesh::SetHalfedge,"void SetHalfedge(Face f, Halfedge h)",头文件接口,测试调用,surface/mesh.md#h839
 surface/mesh.h,850,XOS::TS::Surface::Mesh::IsBoundary,bool IsBoundary(Face f) const,头文件接口,按签名构造的调用片段,surface/mesh.md#h850
 surface/mesh.h,869,XOS::TS::Surface::Mesh::AddVertexProperty,"template <class T> inline VertexProperty<T> AddVertexProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h869
-surface/mesh.h,879,XOS::TS::Surface::Mesh::GetVertexProperty,template <class T> VertexProperty<T> GetVertexProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h879
-surface/mesh.h,890,XOS::TS::Surface::Mesh::EnsureVertexProperty,"template <class T> inline VertexProperty<T> EnsureVertexProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h890
-surface/mesh.h,899,XOS::TS::Surface::Mesh::RemoveVertexProperty,template <class T> void RemoveVertexProperty(VertexProperty<T>& p),头文件接口,测试调用,surface/mesh.md#h899
-surface/mesh.h,908,XOS::TS::Surface::Mesh::HasVertexProperty,bool HasVertexProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h908
-surface/mesh.h,919,XOS::TS::Surface::Mesh::AddHalfedgeProperty,"template <class T> inline HalfedgeProperty<T> AddHalfedgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h919
-surface/mesh.h,930,XOS::TS::Surface::Mesh::AddEdgeProperty,"template <class T> inline EdgeProperty<T> AddEdgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h930
-surface/mesh.h,940,XOS::TS::Surface::Mesh::GetHalfedgeProperty,template <class T> HalfedgeProperty<T> GetHalfedgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h940
-surface/mesh.h,950,XOS::TS::Surface::Mesh::GetEdgeProperty,template <class T> EdgeProperty<T> GetEdgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h950
-surface/mesh.h,961,XOS::TS::Surface::Mesh::EnsureHalfedgeProperty,"template <class T> inline HalfedgeProperty<T> EnsureHalfedgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h961
-surface/mesh.h,972,XOS::TS::Surface::Mesh::EnsureEdgeProperty,"template <class T> inline EdgeProperty<T> EnsureEdgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h972
-surface/mesh.h,981,XOS::TS::Surface::Mesh::RemoveHalfedgeProperty,template <class T> void RemoveHalfedgeProperty(HalfedgeProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h981
-surface/mesh.h,990,XOS::TS::Surface::Mesh::HasHalfedgeProperty,bool HasHalfedgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h990
-surface/mesh.h,999,XOS::TS::Surface::Mesh::RemoveEdgeProperty,template <class T> void RemoveEdgeProperty(EdgeProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h999
-surface/mesh.h,1008,XOS::TS::Surface::Mesh::HasEdgeProperty,bool HasEdgeProperty(const std::string& name) const,头文件接口,内核调用,surface/mesh.md#h1008
-surface/mesh.h,1016,XOS::TS::Surface::Mesh::VertexProperties,std::vector<std::string> VertexProperties() const,头文件接口,测试调用,surface/mesh.md#h1016
-surface/mesh.h,1024,XOS::TS::Surface::Mesh::HalfedgeProperties,std::vector<std::string> HalfedgeProperties() const,头文件接口,测试调用,surface/mesh.md#h1024
-surface/mesh.h,1032,XOS::TS::Surface::Mesh::EdgeProperties,std::vector<std::string> EdgeProperties() const,头文件接口,测试调用,surface/mesh.md#h1032
-surface/mesh.h,1043,XOS::TS::Surface::Mesh::AddFaceProperty,"template <class T> inline FaceProperty<T> AddFaceProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h1043
-surface/mesh.h,1053,XOS::TS::Surface::Mesh::GetFaceProperty,template <class T> FaceProperty<T> GetFaceProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h1053
-surface/mesh.h,1064,XOS::TS::Surface::Mesh::EnsureFaceProperty,"template <class T> inline FaceProperty<T> EnsureFaceProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h1064
-surface/mesh.h,1073,XOS::TS::Surface::Mesh::RemoveFaceProperty,template <class T> void RemoveFaceProperty(FaceProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h1073
-surface/mesh.h,1082,XOS::TS::Surface::Mesh::HasFaceProperty,bool HasFaceProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h1082
-surface/mesh.h,1090,XOS::TS::Surface::Mesh::FaceProperties,std::vector<std::string> FaceProperties() const,头文件接口,测试调用,surface/mesh.md#h1090
-surface/mesh.h,1099,XOS::TS::Surface::Mesh::CopyVertexCustomProperties,"void CopyVertexCustomProperties(Vertex from, Vertex to)",头文件接口,内核调用,surface/mesh.md#h1099
-surface/mesh.h,1106,XOS::TS::Surface::Mesh::CopyHalfedgeCustomProperties,"void CopyHalfedgeCustomProperties(Halfedge from, Halfedge to)",头文件接口,内核调用,surface/mesh.md#h1106
-surface/mesh.h,1113,XOS::TS::Surface::Mesh::CopyEdgeCustomProperties,"void CopyEdgeCustomProperties(Edge from, Edge to)",头文件接口,内核调用,surface/mesh.md#h1113
-surface/mesh.h,1120,XOS::TS::Surface::Mesh::CopyFaceCustomProperties,"void CopyFaceCustomProperties(Face from, Face to)",头文件接口,内核调用,surface/mesh.md#h1120
-surface/mesh.h,1125,XOS::TS::Surface::Mesh::PropertyStats,void PropertyStats() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h1125
-surface/mesh.h,1131,XOS::TS::Surface::Mesh::VerticesBegin,VertexIterator VerticesBegin() const,头文件接口,内核调用,surface/mesh.md#h1131
-surface/mesh.h,1139,XOS::TS::Surface::Mesh::VerticesEnd,VertexIterator VerticesEnd() const,头文件接口,内核调用,surface/mesh.md#h1139
-surface/mesh.h,1147,XOS::TS::Surface::Mesh::Vertices,VertexContainer Vertices() const,头文件接口,测试调用,surface/mesh.md#h1147
-surface/mesh.h,1155,XOS::TS::Surface::Mesh::HalfedgesBegin,HalfedgeIterator HalfedgesBegin() const,头文件接口,内核调用,surface/mesh.md#h1155
-surface/mesh.h,1163,XOS::TS::Surface::Mesh::HalfedgesEnd,HalfedgeIterator HalfedgesEnd() const,头文件接口,内核调用,surface/mesh.md#h1163
-surface/mesh.h,1171,XOS::TS::Surface::Mesh::Halfedges,HalfedgeContainer Halfedges() const,头文件接口,测试调用,surface/mesh.md#h1171
-surface/mesh.h,1179,XOS::TS::Surface::Mesh::EdgesBegin,EdgeIterator EdgesBegin() const,头文件接口,内核调用,surface/mesh.md#h1179
-surface/mesh.h,1187,XOS::TS::Surface::Mesh::EdgesEnd,EdgeIterator EdgesEnd() const,头文件接口,内核调用,surface/mesh.md#h1187
-surface/mesh.h,1195,XOS::TS::Surface::Mesh::Edges,EdgeContainer Edges() const,头文件接口,测试调用,surface/mesh.md#h1195
-surface/mesh.h,1204,XOS::TS::Surface::Mesh::Vertices,VertexAroundVertexCirculator Vertices(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1204
-surface/mesh.h,1213,XOS::TS::Surface::Mesh::Edges,EdgeAroundVertexCirculator Edges(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1213
-surface/mesh.h,1222,XOS::TS::Surface::Mesh::Halfedges,HalfedgeAroundVertexCirculator Halfedges(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1222
-surface/mesh.h,1230,XOS::TS::Surface::Mesh::FacesBegin,FaceIterator FacesBegin() const,头文件接口,测试调用,surface/mesh.md#h1230
-surface/mesh.h,1238,XOS::TS::Surface::Mesh::FacesEnd,FaceIterator FacesEnd() const,头文件接口,内核调用,surface/mesh.md#h1238
-surface/mesh.h,1246,XOS::TS::Surface::Mesh::Faces,FaceContainer Faces() const,头文件接口,测试调用,surface/mesh.md#h1246
-surface/mesh.h,1255,XOS::TS::Surface::Mesh::Faces,FaceAroundVertexCirculator Faces(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1255
-surface/mesh.h,1264,XOS::TS::Surface::Mesh::Vertices,VertexAroundFaceCirculator Vertices(Face f) const,头文件接口,测试调用,surface/mesh.md#h1264
-surface/mesh.h,1273,XOS::TS::Surface::Mesh::Halfedges,HalfedgeAroundFaceCirculator Halfedges(Face f) const,头文件接口,测试调用,surface/mesh.md#h1273
-surface/mesh.h,1283,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Edge e, const Point& p)",头文件接口,内核调用,surface/mesh.md#h1283
-surface/mesh.h,1293,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Edge e, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1293
-surface/mesh.h,1303,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Halfedge h0, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1303
-surface/mesh.h,1311,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Halfedge h, const Point& p)",头文件接口,测试调用,surface/mesh.md#h1311
-surface/mesh.h,1321,XOS::TS::Surface::Mesh::InsertVertex2,"Halfedge InsertVertex2(Halfedge h, const Point& p)",头文件接口,按签名构造的调用片段,surface/mesh.md#h1321
-surface/mesh.h,1331,XOS::TS::Surface::Mesh::InsertVertex2,"Halfedge InsertVertex2(Halfedge h0, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1331
-surface/mesh.h,1341,XOS::TS::Surface::Mesh::FindHalfedge,"Halfedge FindHalfedge(Vertex start, Vertex end) const",头文件接口,测试调用,surface/mesh.md#h1341
-surface/mesh.h,1349,XOS::TS::Surface::Mesh::FindEdge,"Edge FindEdge(Vertex a, Vertex b) const",头文件接口,测试调用,surface/mesh.md#h1349
-surface/mesh.h,1357,XOS::TS::Surface::Mesh::FindHalfedgePointTo,"Halfedge FindHalfedgePointTo(Face face, Vertex v) const",头文件接口,内核调用,surface/mesh.md#h1357
-surface/mesh.h,1363,XOS::TS::Surface::Mesh::IsTriangleMesh,bool IsTriangleMesh() const,头文件接口,测试调用,surface/mesh.md#h1363
-surface/mesh.h,1369,XOS::TS::Surface::Mesh::IsQuadMesh,bool IsQuadMesh() const,头文件接口,测试调用,surface/mesh.md#h1369
-surface/mesh.h,1376,XOS::TS::Surface::Mesh::IsCollapseOk,bool IsCollapseOk(Halfedge v0v1) const,头文件接口,测试调用,surface/mesh.md#h1376
-surface/mesh.h,1382,XOS::TS::Surface::Mesh::Collapse,void Collapse(Halfedge h),头文件接口,测试调用,surface/mesh.md#h1382
-surface/mesh.h,1389,XOS::TS::Surface::Mesh::IsRemovalOk,bool IsRemovalOk(Edge e) const,头文件接口,测试调用,surface/mesh.md#h1389
-surface/mesh.h,1396,XOS::TS::Surface::Mesh::RemoveEdge,bool RemoveEdge(Edge e),头文件接口,测试调用,surface/mesh.md#h1396
-surface/mesh.h,1404,XOS::TS::Surface::Mesh::Split,"Vertex Split(Face f, const Point& p)",头文件接口,测试调用,surface/mesh.md#h1404
-surface/mesh.h,1415,XOS::TS::Surface::Mesh::Split,"void Split(Face f, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1415
-surface/mesh.h,1423,XOS::TS::Surface::Mesh::Split,"Halfedge Split(Edge e, const Point& p)",头文件接口,内核调用,surface/mesh.md#h1423
-surface/mesh.h,1433,XOS::TS::Surface::Mesh::ReplaceVertex,"bool ReplaceVertex(Vertex v0, Vertex v1)",头文件接口,按签名构造的调用片段,surface/mesh.md#h1433
-surface/mesh.h,1441,XOS::TS::Surface::Mesh::Split,"Halfedge Split(Edge e, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1441
-surface/mesh.h,1449,XOS::TS::Surface::Mesh::InsertEdge,"Halfedge InsertEdge(Halfedge h0, Halfedge h1)",头文件接口,测试调用,surface/mesh.md#h1449
-surface/mesh.h,1458,XOS::TS::Surface::Mesh::InsertEdge,"Halfedge InsertEdge(Face face, Vertex v0, Vertex v1)",头文件接口,测试调用,surface/mesh.md#h1458
-surface/mesh.h,1465,XOS::TS::Surface::Mesh::IsFlipOk,bool IsFlipOk(Edge e) const,头文件接口,测试调用,surface/mesh.md#h1465
-surface/mesh.h,1471,XOS::TS::Surface::Mesh::Flip,void Flip(Edge e),头文件接口,测试调用,surface/mesh.md#h1471
-surface/mesh.h,1478,XOS::TS::Surface::Mesh::Valence,size_t Valence(Vertex v) const,头文件接口,内核调用,surface/mesh.md#h1478
-surface/mesh.h,1485,XOS::TS::Surface::Mesh::Valence,size_t Valence(Face f) const,头文件接口,测试调用,surface/mesh.md#h1485
-surface/mesh.h,1492,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Face f) const,头文件接口,内核调用,surface/mesh.md#h1492
-surface/mesh.h,1499,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Halfedge h) const,头文件接口,内核调用,surface/mesh.md#h1499
-surface/mesh.h,1507,XOS::TS::Surface::Mesh::IsMorbid,"bool IsMorbid(Edge a, Edge b) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1507
-surface/mesh.h,1514,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Edge e) const,头文件接口,内核调用,surface/mesh.md#h1514
-surface/mesh.h,1521,XOS::TS::Surface::Mesh::HalfedgePointTo,Halfedge HalfedgePointTo(Vertex vertex) const,头文件接口,内核调用,surface/mesh.md#h1521
-surface/mesh.h,1529,XOS::TS::Surface::Mesh::HalfedgePointTo,"Halfedge HalfedgePointTo(Halfedge h, Vertex vertex) const",头文件接口,内核调用,surface/mesh.md#h1529
-surface/mesh.h,1537,XOS::TS::Surface::Mesh::IsVertexOnFace,"bool IsVertexOnFace(Face face, Vertex vertex) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1537
-surface/mesh.h,1545,XOS::TS::Surface::Mesh::IsEdgeOnFace,"bool IsEdgeOnFace(Face face, Edge e) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1545
-surface/mesh.h,1553,XOS::TS::Surface::Mesh::IsOnSameFace,"bool IsOnSameFace(Halfedge h0, Halfedge h1) const",头文件接口,内核调用,surface/mesh.md#h1553
-surface/mesh.h,1561,XOS::TS::Surface::Mesh::IsOnSameFace,"bool IsOnSameFace(Edge e0, Edge e1) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1561
-surface/mesh.h,1569,XOS::TS::Surface::Mesh::FindHalfedgePointToVertex,"Halfedge FindHalfedgePointToVertex(Face face, Vertex vertex) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1569
-surface/mesh.h,1576,XOS::TS::Surface::Mesh::CombinedDirVector,DIR CombinedDirVector(Halfedge h) const,头文件接口,按签名构造的调用片段,surface/mesh.md#h1576
-surface/mesh.h,1583,XOS::TS::Surface::Mesh::HalfedgeCenterPosition,Point HalfedgeCenterPosition(Halfedge h) const,头文件接口,内核调用,surface/mesh.md#h1583
-surface/mesh.h,1589,XOS::TS::Surface::Mesh::VertexAdjustOutgoingHalfedge,void VertexAdjustOutgoingHalfedge(Vertex v),头文件接口,内核调用,surface/mesh.md#h1589
-surface/mesh.h,1594,XOS::TS::Surface::Mesh::AdjustOutgoingHalfedges,void AdjustOutgoingHalfedges(),头文件接口,内核调用,surface/mesh.md#h1594
-surface/mesh.h,1601,XOS::TS::Surface::Mesh::HalfedgeDir,DIR HalfedgeDir(Halfedge h) const,头文件接口,内核调用,surface/mesh.md#h1601
-surface/mesh.h,1606,XOS::TS::Surface::Mesh::BreakThroughAllVertices,void BreakThroughAllVertices(),头文件接口,按签名构造的调用片段,surface/mesh.md#h1606
-surface/mesh.h,1612,XOS::TS::Surface::Mesh::BreakThrough,void BreakThrough(const Vertex v),头文件接口,内核调用,surface/mesh.md#h1612
-surface/mesh.h,1621,XOS::TS::Surface::Mesh::BreakThrough,"Vertex BreakThrough(const Vertex v, const Halfedge h0, const Halfedge h1)",头文件接口,内核调用,surface/mesh.md#h1621
-surface/mesh.h,1627,XOS::TS::Surface::Mesh::DeleteVertex,void DeleteVertex(Vertex v),头文件接口,测试调用,surface/mesh.md#h1627
-surface/mesh.h,1633,XOS::TS::Surface::Mesh::DeleteEdge,void DeleteEdge(Edge e),头文件接口,测试调用,surface/mesh.md#h1633
-surface/mesh.h,1639,XOS::TS::Surface::Mesh::DeleteFace,void DeleteFace(Face f),头文件接口,测试调用,surface/mesh.md#h1639
-surface/mesh.h,1645,XOS::TS::Surface::Mesh::DeleteFaces,void DeleteFaces(std::span<const Face> faces),头文件接口,测试调用,surface/mesh.md#h1645
-surface/mesh.h,1654,XOS::TS::Surface::Mesh::TryDeleteFaces,[[nodiscard]] bool TryDeleteFaces(std::span<const Face> faces),头文件接口,测试调用,surface/mesh.md#h1654
-surface/mesh.h,1660,XOS::TS::Surface::Mesh::DeleteVertexUnchecked,void DeleteVertexUnchecked(Vertex v),头文件接口,测试调用,surface/mesh.md#h1660
-surface/mesh.h,1666,XOS::TS::Surface::Mesh::DeleteEdgeUnchecked,void DeleteEdgeUnchecked(Edge e),头文件接口,内核调用,surface/mesh.md#h1666
-surface/mesh.h,1672,XOS::TS::Surface::Mesh::DeleteFaceUnchecked,void DeleteFaceUnchecked(Face f),头文件接口,内核调用,surface/mesh.md#h1672
-surface/mesh.h,1679,XOS::TS::Surface::Mesh::GetPosition,const Point& GetPosition(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1679
-surface/mesh.h,1688,XOS::TS::Surface::Mesh::SetPosition,"void SetPosition(const Vertex v, const Point& point)",头文件接口,测试调用,surface/mesh.md#h1688
-surface/mesh.h,1701,XOS::TS::Surface::Mesh::NewVertex,Vertex NewVertex(),头文件接口,内核调用,surface/mesh.md#h1701
-surface/mesh.h,1731,XOS::TS::Surface::Mesh::NewEdge,Halfedge NewEdge(),头文件接口,内核调用,surface/mesh.md#h1731
-surface/mesh.h,1770,XOS::TS::Surface::Mesh::NewEdge,"Halfedge NewEdge(Vertex start, Vertex end)",头文件接口,内核调用,surface/mesh.md#h1770
-surface/mesh.h,1819,XOS::TS::Surface::Mesh::NewFace,Face NewFace(),头文件接口,内核调用,surface/mesh.md#h1819
-surface/mesh.h,1853,XOS::TS::Surface::Mesh::RestorePositions,[[nodiscard]] bool RestorePositions(const Mesh& snapshot) noexcept,私有,内核调用,surface/mesh.md#h1853
-surface/mesh.h,1860,XOS::TS::Surface::Mesh::SharesTopologyWith,[[nodiscard]] bool SharesTopologyWith(const Mesh& snapshot) const noexcept,私有,内核调用,surface/mesh.md#h1860
-surface/mesh.h,1866,XOS::TS::Surface::Mesh::ObservePositions,[[nodiscard]] std::weak_ptr<const void> ObservePositions() const noexcept,私有,内核调用,surface/mesh.md#h1866
-surface/mesh.h,1875,XOS::TS::Surface::Mesh::OwnsPositions,[[nodiscard]] bool OwnsPositions(const std::weak_ptr<const void>& observed) const noexcept,私有,内核调用,surface/mesh.md#h1875
-surface/mesh.h,1883,XOS::TS::Surface::Mesh::SwapState,void SwapState(Mesh& other) noexcept,私有,内核调用,surface/mesh.md#h1883
-surface/mesh.h,1889,XOS::TS::Surface::Mesh::DissolveCoplanarEdges,[[nodiscard]] bool DissolveCoplanarEdges(),私有,内核调用,surface/mesh.md#h1889
-surface/mesh.h,1897,XOS::TS::Surface::Mesh::EditPositions,template <class Edit> [[nodiscard]] bool EditPositions(const Edit& edit),私有,按签名构造的调用片段,surface/mesh.md#h1897
-surface/mesh.h,1914,XOS::TS::Surface::Mesh::MapPositions,template <class Transform> [[nodiscard]] bool MapPositions(const Transform& transform),私有,内核调用,surface/mesh.md#h1914
-surface/mesh.h,1921,XOS::TS::Surface::Mesh::EraseFace,"void EraseFace(Face f, std::vector<Vertex>* pinches)",私有,内核调用,surface/mesh.md#h1921
-surface/mesh.h,1928,XOS::TS::Surface::Mesh::SplitBoundaryFans,bool SplitBoundaryFans(Vertex vertex),私有,内核调用,surface/mesh.md#h1928
-surface/mesh.h,1935,XOS::TS::Surface::Mesh::CanContractLink,bool CanContractLink(Halfedge side) const,私有,内核调用,surface/mesh.md#h1935
-surface/mesh.h,1941,XOS::TS::Surface::Mesh::CollapseUnchecked,void CollapseUnchecked(Halfedge h),私有,内核调用,surface/mesh.md#h1941
-surface/mesh.h,1955,XOS::TS::Surface::Mesh::SplitChannels::SplitChannels,explicit SplitChannels(const Mesh& mesh),私有,按签名构造的调用片段,surface/mesh.md#h1955
-surface/mesh.h,1973,XOS::TS::Surface::Mesh::SplitSide,"Halfedge SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t)",私有,内核调用,surface/mesh.md#h1973
-surface/mesh.h,1979,XOS::TS::Surface::Mesh::AdjustOutgoingHalfedge,void AdjustOutgoingHalfedge(Vertex v),私有,内核调用,surface/mesh.md#h1979
-surface/mesh.h,1985,XOS::TS::Surface::Mesh::RemoveEdgeHelper,void RemoveEdgeHelper(Halfedge h),私有,内核调用,surface/mesh.md#h1985
-surface/mesh.h,1991,XOS::TS::Surface::Mesh::RemoveLoopHelper,void RemoveLoopHelper(Halfedge h),私有,内核调用,surface/mesh.md#h1991
-surface/mesh.h,1997,XOS::TS::Surface::Mesh::HasGarbage,bool HasGarbage() const,私有,内核调用,surface/mesh.md#h1997
-surface/mesh.h,2007,XOS::TS::Surface::Mesh::GarbageStatistics,void GarbageStatistics(Recycler* recycler),头文件接口,按签名构造的调用片段,surface/mesh.md#h2007
-surface/mesh.h,2012,XOS::TS::Surface::Mesh::MakeIndependent,void MakeIndependent(),头文件接口,测试调用,surface/mesh.md#h2012
-surface/mesh.h,2018,XOS::TS::Surface::Mesh::InspectorTroubleshoot,void InspectorTroubleshoot() const,头文件接口,测试调用,surface/mesh.md#h2018
-surface/mesh.h,2025,XOS::TS::Surface::Mesh::IsManifoldSurface,[[nodiscard]] bool IsManifoldSurface(bool requireClosed = false) const,头文件接口,测试调用,surface/mesh.md#h2025
-surface/mesh.h,2032,XOS::TS::Surface::Mesh::IsManifoldTopology,[[nodiscard]] bool IsManifoldTopology(bool requireClosed = false) const,头文件接口,测试调用,surface/mesh.md#h2032
-surface/mesh.h,2039,XOS::TS::Surface::Mesh::TryCommitTopology,[[nodiscard]] bool TryCommitTopology(const Mesh& candidate),头文件接口,按签名构造的调用片段,surface/mesh.md#h2039
-surface/mesh.h,2048,XOS::TS::Surface::Mesh::TryCommit,"[[nodiscard]] bool TryCommit(const Mesh& candidate, bool requireClosed = false)",头文件接口,测试调用,surface/mesh.md#h2048
-surface/mesh.h,2056,XOS::TS::Surface::Mesh::TryCommitPositions,[[nodiscard]] bool TryCommitPositions(const Mesh& candidate),头文件接口,按签名构造的调用片段,surface/mesh.md#h2056
-surface/mesh.h,2061,XOS::TS::Surface::Mesh::MakeEffectiveFacesNormal,void MakeEffectiveFacesNormal(),头文件接口,内核调用,surface/mesh.md#h2061
-surface/mesh.h,2067,XOS::TS::Surface::Mesh::MakeEffectiveFacesVerticesNormal,bool MakeEffectiveFacesVerticesNormal(),头文件接口,内核调用,surface/mesh.md#h2067
-surface/mesh.h,2073,XOS::TS::Surface::Mesh::Dump,void Dump(const Vertex& v) const,头文件接口,内核调用,surface/mesh.md#h2073
-surface/mesh.h,2078,XOS::TS::Surface::Mesh::DumpAllVertices,void DumpAllVertices() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2078
-surface/mesh.h,2084,XOS::TS::Surface::Mesh::DumpFaceVertices,void DumpFaceVertices(const Face& face) const,头文件接口,内核调用,surface/mesh.md#h2084
-surface/mesh.h,2089,XOS::TS::Surface::Mesh::DumpAllFacesVertices,void DumpAllFacesVertices() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2089
-surface/mesh.h,2095,XOS::TS::Surface::Mesh::DumpFaceEdges,void DumpFaceEdges(const Face& face) const,头文件接口,内核调用,surface/mesh.md#h2095
-surface/mesh.h,2100,XOS::TS::Surface::Mesh::DumpAllFacesEdges,void DumpAllFacesEdges() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2100
+surface/mesh.h,879,XOS::TS::Surface::Mesh::AddPositionReference,"[[nodiscard]] VertexProperty<Point> AddPositionReference(const std::string& name, const Mesh& reference)",头文件接口,内核调用,surface/mesh.md#h879
+surface/mesh.h,898,XOS::TS::Surface::Mesh::GetVertexProperty,template <class T> VertexProperty<T> GetVertexProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h898
+surface/mesh.h,909,XOS::TS::Surface::Mesh::EnsureVertexProperty,"template <class T> inline VertexProperty<T> EnsureVertexProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h909
+surface/mesh.h,918,XOS::TS::Surface::Mesh::RemoveVertexProperty,template <class T> void RemoveVertexProperty(VertexProperty<T>& p),头文件接口,测试调用,surface/mesh.md#h918
+surface/mesh.h,927,XOS::TS::Surface::Mesh::HasVertexProperty,bool HasVertexProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h927
+surface/mesh.h,938,XOS::TS::Surface::Mesh::AddHalfedgeProperty,"template <class T> inline HalfedgeProperty<T> AddHalfedgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h938
+surface/mesh.h,949,XOS::TS::Surface::Mesh::AddEdgeProperty,"template <class T> inline EdgeProperty<T> AddEdgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h949
+surface/mesh.h,959,XOS::TS::Surface::Mesh::GetHalfedgeProperty,template <class T> HalfedgeProperty<T> GetHalfedgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h959
+surface/mesh.h,969,XOS::TS::Surface::Mesh::GetEdgeProperty,template <class T> EdgeProperty<T> GetEdgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h969
+surface/mesh.h,980,XOS::TS::Surface::Mesh::EnsureHalfedgeProperty,"template <class T> inline HalfedgeProperty<T> EnsureHalfedgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h980
+surface/mesh.h,991,XOS::TS::Surface::Mesh::EnsureEdgeProperty,"template <class T> inline EdgeProperty<T> EnsureEdgeProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h991
+surface/mesh.h,1000,XOS::TS::Surface::Mesh::RemoveHalfedgeProperty,template <class T> void RemoveHalfedgeProperty(HalfedgeProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h1000
+surface/mesh.h,1009,XOS::TS::Surface::Mesh::HasHalfedgeProperty,bool HasHalfedgeProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h1009
+surface/mesh.h,1018,XOS::TS::Surface::Mesh::RemoveEdgeProperty,template <class T> void RemoveEdgeProperty(EdgeProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h1018
+surface/mesh.h,1027,XOS::TS::Surface::Mesh::HasEdgeProperty,bool HasEdgeProperty(const std::string& name) const,头文件接口,内核调用,surface/mesh.md#h1027
+surface/mesh.h,1035,XOS::TS::Surface::Mesh::VertexProperties,std::vector<std::string> VertexProperties() const,头文件接口,测试调用,surface/mesh.md#h1035
+surface/mesh.h,1043,XOS::TS::Surface::Mesh::HalfedgeProperties,std::vector<std::string> HalfedgeProperties() const,头文件接口,测试调用,surface/mesh.md#h1043
+surface/mesh.h,1051,XOS::TS::Surface::Mesh::EdgeProperties,std::vector<std::string> EdgeProperties() const,头文件接口,测试调用,surface/mesh.md#h1051
+surface/mesh.h,1062,XOS::TS::Surface::Mesh::AddFaceProperty,"template <class T> inline FaceProperty<T> AddFaceProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h1062
+surface/mesh.h,1072,XOS::TS::Surface::Mesh::GetFaceProperty,template <class T> FaceProperty<T> GetFaceProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h1072
+surface/mesh.h,1083,XOS::TS::Surface::Mesh::EnsureFaceProperty,"template <class T> inline FaceProperty<T> EnsureFaceProperty(const std::string& name, const T t = T())",头文件接口,测试调用,surface/mesh.md#h1083
+surface/mesh.h,1092,XOS::TS::Surface::Mesh::RemoveFaceProperty,template <class T> void RemoveFaceProperty(FaceProperty<T>& p),头文件接口,内核调用,surface/mesh.md#h1092
+surface/mesh.h,1101,XOS::TS::Surface::Mesh::HasFaceProperty,bool HasFaceProperty(const std::string& name) const,头文件接口,测试调用,surface/mesh.md#h1101
+surface/mesh.h,1109,XOS::TS::Surface::Mesh::FaceProperties,std::vector<std::string> FaceProperties() const,头文件接口,测试调用,surface/mesh.md#h1109
+surface/mesh.h,1118,XOS::TS::Surface::Mesh::CopyVertexCustomProperties,"void CopyVertexCustomProperties(Vertex from, Vertex to)",头文件接口,内核调用,surface/mesh.md#h1118
+surface/mesh.h,1125,XOS::TS::Surface::Mesh::CopyHalfedgeCustomProperties,"void CopyHalfedgeCustomProperties(Halfedge from, Halfedge to)",头文件接口,内核调用,surface/mesh.md#h1125
+surface/mesh.h,1132,XOS::TS::Surface::Mesh::CopyEdgeCustomProperties,"void CopyEdgeCustomProperties(Edge from, Edge to)",头文件接口,内核调用,surface/mesh.md#h1132
+surface/mesh.h,1139,XOS::TS::Surface::Mesh::CopyFaceCustomProperties,"void CopyFaceCustomProperties(Face from, Face to)",头文件接口,内核调用,surface/mesh.md#h1139
+surface/mesh.h,1144,XOS::TS::Surface::Mesh::PropertyStats,void PropertyStats() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h1144
+surface/mesh.h,1150,XOS::TS::Surface::Mesh::VerticesBegin,VertexIterator VerticesBegin() const,头文件接口,内核调用,surface/mesh.md#h1150
+surface/mesh.h,1158,XOS::TS::Surface::Mesh::VerticesEnd,VertexIterator VerticesEnd() const,头文件接口,内核调用,surface/mesh.md#h1158
+surface/mesh.h,1166,XOS::TS::Surface::Mesh::Vertices,VertexContainer Vertices() const,头文件接口,测试调用,surface/mesh.md#h1166
+surface/mesh.h,1174,XOS::TS::Surface::Mesh::HalfedgesBegin,HalfedgeIterator HalfedgesBegin() const,头文件接口,内核调用,surface/mesh.md#h1174
+surface/mesh.h,1182,XOS::TS::Surface::Mesh::HalfedgesEnd,HalfedgeIterator HalfedgesEnd() const,头文件接口,内核调用,surface/mesh.md#h1182
+surface/mesh.h,1190,XOS::TS::Surface::Mesh::Halfedges,HalfedgeContainer Halfedges() const,头文件接口,测试调用,surface/mesh.md#h1190
+surface/mesh.h,1198,XOS::TS::Surface::Mesh::EdgesBegin,EdgeIterator EdgesBegin() const,头文件接口,内核调用,surface/mesh.md#h1198
+surface/mesh.h,1206,XOS::TS::Surface::Mesh::EdgesEnd,EdgeIterator EdgesEnd() const,头文件接口,内核调用,surface/mesh.md#h1206
+surface/mesh.h,1214,XOS::TS::Surface::Mesh::Edges,EdgeContainer Edges() const,头文件接口,测试调用,surface/mesh.md#h1214
+surface/mesh.h,1223,XOS::TS::Surface::Mesh::Vertices,VertexAroundVertexCirculator Vertices(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1223
+surface/mesh.h,1232,XOS::TS::Surface::Mesh::Edges,EdgeAroundVertexCirculator Edges(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1232
+surface/mesh.h,1241,XOS::TS::Surface::Mesh::Halfedges,HalfedgeAroundVertexCirculator Halfedges(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1241
+surface/mesh.h,1249,XOS::TS::Surface::Mesh::FacesBegin,FaceIterator FacesBegin() const,头文件接口,测试调用,surface/mesh.md#h1249
+surface/mesh.h,1257,XOS::TS::Surface::Mesh::FacesEnd,FaceIterator FacesEnd() const,头文件接口,内核调用,surface/mesh.md#h1257
+surface/mesh.h,1265,XOS::TS::Surface::Mesh::Faces,FaceContainer Faces() const,头文件接口,测试调用,surface/mesh.md#h1265
+surface/mesh.h,1274,XOS::TS::Surface::Mesh::Faces,FaceAroundVertexCirculator Faces(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1274
+surface/mesh.h,1283,XOS::TS::Surface::Mesh::Vertices,VertexAroundFaceCirculator Vertices(Face f) const,头文件接口,测试调用,surface/mesh.md#h1283
+surface/mesh.h,1292,XOS::TS::Surface::Mesh::Halfedges,HalfedgeAroundFaceCirculator Halfedges(Face f) const,头文件接口,测试调用,surface/mesh.md#h1292
+surface/mesh.h,1302,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Edge e, const Point& p)",头文件接口,内核调用,surface/mesh.md#h1302
+surface/mesh.h,1312,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Edge e, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1312
+surface/mesh.h,1322,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Halfedge h0, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1322
+surface/mesh.h,1330,XOS::TS::Surface::Mesh::InsertVertex,"Halfedge InsertVertex(Halfedge h, const Point& p)",头文件接口,测试调用,surface/mesh.md#h1330
+surface/mesh.h,1340,XOS::TS::Surface::Mesh::InsertVertex2,"Halfedge InsertVertex2(Halfedge h, const Point& p)",头文件接口,按签名构造的调用片段,surface/mesh.md#h1340
+surface/mesh.h,1350,XOS::TS::Surface::Mesh::InsertVertex2,"Halfedge InsertVertex2(Halfedge h0, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1350
+surface/mesh.h,1360,XOS::TS::Surface::Mesh::FindHalfedge,"Halfedge FindHalfedge(Vertex start, Vertex end) const",头文件接口,测试调用,surface/mesh.md#h1360
+surface/mesh.h,1368,XOS::TS::Surface::Mesh::FindEdge,"Edge FindEdge(Vertex a, Vertex b) const",头文件接口,测试调用,surface/mesh.md#h1368
+surface/mesh.h,1376,XOS::TS::Surface::Mesh::FindHalfedgePointTo,"Halfedge FindHalfedgePointTo(Face face, Vertex v) const",头文件接口,内核调用,surface/mesh.md#h1376
+surface/mesh.h,1382,XOS::TS::Surface::Mesh::IsTriangleMesh,bool IsTriangleMesh() const,头文件接口,测试调用,surface/mesh.md#h1382
+surface/mesh.h,1388,XOS::TS::Surface::Mesh::IsQuadMesh,bool IsQuadMesh() const,头文件接口,测试调用,surface/mesh.md#h1388
+surface/mesh.h,1395,XOS::TS::Surface::Mesh::IsCollapseOk,bool IsCollapseOk(Halfedge v0v1) const,头文件接口,测试调用,surface/mesh.md#h1395
+surface/mesh.h,1401,XOS::TS::Surface::Mesh::Collapse,void Collapse(Halfedge h),头文件接口,测试调用,surface/mesh.md#h1401
+surface/mesh.h,1408,XOS::TS::Surface::Mesh::IsRemovalOk,bool IsRemovalOk(Edge e) const,头文件接口,测试调用,surface/mesh.md#h1408
+surface/mesh.h,1415,XOS::TS::Surface::Mesh::RemoveEdge,bool RemoveEdge(Edge e),头文件接口,测试调用,surface/mesh.md#h1415
+surface/mesh.h,1423,XOS::TS::Surface::Mesh::Split,"Vertex Split(Face f, const Point& p)",头文件接口,测试调用,surface/mesh.md#h1423
+surface/mesh.h,1434,XOS::TS::Surface::Mesh::Split,"void Split(Face f, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1434
+surface/mesh.h,1442,XOS::TS::Surface::Mesh::Split,"Halfedge Split(Edge e, const Point& p)",头文件接口,内核调用,surface/mesh.md#h1442
+surface/mesh.h,1452,XOS::TS::Surface::Mesh::ReplaceVertex,"bool ReplaceVertex(Vertex v0, Vertex v1)",头文件接口,按签名构造的调用片段,surface/mesh.md#h1452
+surface/mesh.h,1460,XOS::TS::Surface::Mesh::Split,"Halfedge Split(Edge e, Vertex v)",头文件接口,内核调用,surface/mesh.md#h1460
+surface/mesh.h,1468,XOS::TS::Surface::Mesh::InsertEdge,"Halfedge InsertEdge(Halfedge h0, Halfedge h1)",头文件接口,测试调用,surface/mesh.md#h1468
+surface/mesh.h,1477,XOS::TS::Surface::Mesh::InsertEdge,"Halfedge InsertEdge(Face face, Vertex v0, Vertex v1)",头文件接口,测试调用,surface/mesh.md#h1477
+surface/mesh.h,1484,XOS::TS::Surface::Mesh::IsFlipOk,bool IsFlipOk(Edge e) const,头文件接口,测试调用,surface/mesh.md#h1484
+surface/mesh.h,1490,XOS::TS::Surface::Mesh::Flip,void Flip(Edge e),头文件接口,测试调用,surface/mesh.md#h1490
+surface/mesh.h,1497,XOS::TS::Surface::Mesh::Valence,size_t Valence(Vertex v) const,头文件接口,内核调用,surface/mesh.md#h1497
+surface/mesh.h,1504,XOS::TS::Surface::Mesh::Valence,size_t Valence(Face f) const,头文件接口,测试调用,surface/mesh.md#h1504
+surface/mesh.h,1511,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Face f) const,头文件接口,内核调用,surface/mesh.md#h1511
+surface/mesh.h,1518,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Halfedge h) const,头文件接口,内核调用,surface/mesh.md#h1518
+surface/mesh.h,1526,XOS::TS::Surface::Mesh::IsMorbid,"bool IsMorbid(Edge a, Edge b) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1526
+surface/mesh.h,1533,XOS::TS::Surface::Mesh::IsMorbid,bool IsMorbid(Edge e) const,头文件接口,内核调用,surface/mesh.md#h1533
+surface/mesh.h,1540,XOS::TS::Surface::Mesh::HalfedgePointTo,Halfedge HalfedgePointTo(Vertex vertex) const,头文件接口,内核调用,surface/mesh.md#h1540
+surface/mesh.h,1548,XOS::TS::Surface::Mesh::HalfedgePointTo,"Halfedge HalfedgePointTo(Halfedge h, Vertex vertex) const",头文件接口,内核调用,surface/mesh.md#h1548
+surface/mesh.h,1556,XOS::TS::Surface::Mesh::IsVertexOnFace,"bool IsVertexOnFace(Face face, Vertex vertex) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1556
+surface/mesh.h,1564,XOS::TS::Surface::Mesh::IsEdgeOnFace,"bool IsEdgeOnFace(Face face, Edge e) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1564
+surface/mesh.h,1572,XOS::TS::Surface::Mesh::IsOnSameFace,"bool IsOnSameFace(Halfedge h0, Halfedge h1) const",头文件接口,内核调用,surface/mesh.md#h1572
+surface/mesh.h,1580,XOS::TS::Surface::Mesh::IsOnSameFace,"bool IsOnSameFace(Edge e0, Edge e1) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1580
+surface/mesh.h,1588,XOS::TS::Surface::Mesh::FindHalfedgePointToVertex,"Halfedge FindHalfedgePointToVertex(Face face, Vertex vertex) const",头文件接口,按签名构造的调用片段,surface/mesh.md#h1588
+surface/mesh.h,1595,XOS::TS::Surface::Mesh::CombinedDirVector,DIR CombinedDirVector(Halfedge h) const,头文件接口,按签名构造的调用片段,surface/mesh.md#h1595
+surface/mesh.h,1602,XOS::TS::Surface::Mesh::HalfedgeCenterPosition,Point HalfedgeCenterPosition(Halfedge h) const,头文件接口,内核调用,surface/mesh.md#h1602
+surface/mesh.h,1608,XOS::TS::Surface::Mesh::VertexAdjustOutgoingHalfedge,void VertexAdjustOutgoingHalfedge(Vertex v),头文件接口,内核调用,surface/mesh.md#h1608
+surface/mesh.h,1613,XOS::TS::Surface::Mesh::AdjustOutgoingHalfedges,void AdjustOutgoingHalfedges(),头文件接口,内核调用,surface/mesh.md#h1613
+surface/mesh.h,1620,XOS::TS::Surface::Mesh::HalfedgeDir,DIR HalfedgeDir(Halfedge h) const,头文件接口,测试调用,surface/mesh.md#h1620
+surface/mesh.h,1625,XOS::TS::Surface::Mesh::BreakThroughAllVertices,void BreakThroughAllVertices(),头文件接口,按签名构造的调用片段,surface/mesh.md#h1625
+surface/mesh.h,1631,XOS::TS::Surface::Mesh::BreakThrough,void BreakThrough(const Vertex v),头文件接口,内核调用,surface/mesh.md#h1631
+surface/mesh.h,1640,XOS::TS::Surface::Mesh::BreakThrough,"Vertex BreakThrough(const Vertex v, const Halfedge h0, const Halfedge h1)",头文件接口,内核调用,surface/mesh.md#h1640
+surface/mesh.h,1646,XOS::TS::Surface::Mesh::DeleteVertex,void DeleteVertex(Vertex v),头文件接口,测试调用,surface/mesh.md#h1646
+surface/mesh.h,1652,XOS::TS::Surface::Mesh::DeleteEdge,void DeleteEdge(Edge e),头文件接口,测试调用,surface/mesh.md#h1652
+surface/mesh.h,1658,XOS::TS::Surface::Mesh::DeleteFace,void DeleteFace(Face f),头文件接口,测试调用,surface/mesh.md#h1658
+surface/mesh.h,1664,XOS::TS::Surface::Mesh::DeleteFaces,void DeleteFaces(std::span<const Face> faces),头文件接口,测试调用,surface/mesh.md#h1664
+surface/mesh.h,1673,XOS::TS::Surface::Mesh::TryDeleteFaces,[[nodiscard]] bool TryDeleteFaces(std::span<const Face> faces),头文件接口,测试调用,surface/mesh.md#h1673
+surface/mesh.h,1679,XOS::TS::Surface::Mesh::DeleteVertexUnchecked,void DeleteVertexUnchecked(Vertex v),头文件接口,测试调用,surface/mesh.md#h1679
+surface/mesh.h,1685,XOS::TS::Surface::Mesh::DeleteEdgeUnchecked,void DeleteEdgeUnchecked(Edge e),头文件接口,内核调用,surface/mesh.md#h1685
+surface/mesh.h,1691,XOS::TS::Surface::Mesh::DeleteFaceUnchecked,void DeleteFaceUnchecked(Face f),头文件接口,内核调用,surface/mesh.md#h1691
+surface/mesh.h,1698,XOS::TS::Surface::Mesh::GetPosition,const Point& GetPosition(Vertex v) const,头文件接口,测试调用,surface/mesh.md#h1698
+surface/mesh.h,1707,XOS::TS::Surface::Mesh::SetPosition,"void SetPosition(const Vertex v, const Point& point)",头文件接口,测试调用,surface/mesh.md#h1707
+surface/mesh.h,1720,XOS::TS::Surface::Mesh::NewVertex,Vertex NewVertex(),头文件接口,内核调用,surface/mesh.md#h1720
+surface/mesh.h,1750,XOS::TS::Surface::Mesh::NewEdge,Halfedge NewEdge(),头文件接口,内核调用,surface/mesh.md#h1750
+surface/mesh.h,1789,XOS::TS::Surface::Mesh::NewEdge,"Halfedge NewEdge(Vertex start, Vertex end)",头文件接口,内核调用,surface/mesh.md#h1789
+surface/mesh.h,1838,XOS::TS::Surface::Mesh::NewFace,Face NewFace(),头文件接口,内核调用,surface/mesh.md#h1838
+surface/mesh.h,1872,XOS::TS::Surface::Mesh::RestorePositions,[[nodiscard]] bool RestorePositions(const Mesh& snapshot) noexcept,私有,内核调用,surface/mesh.md#h1872
+surface/mesh.h,1879,XOS::TS::Surface::Mesh::SharesTopologyWith,[[nodiscard]] bool SharesTopologyWith(const Mesh& snapshot) const noexcept,私有,内核调用,surface/mesh.md#h1879
+surface/mesh.h,1885,XOS::TS::Surface::Mesh::ObservePositions,[[nodiscard]] std::weak_ptr<const void> ObservePositions() const noexcept,私有,内核调用,surface/mesh.md#h1885
+surface/mesh.h,1894,XOS::TS::Surface::Mesh::OwnsPositions,[[nodiscard]] bool OwnsPositions(const std::weak_ptr<const void>& observed) const noexcept,私有,内核调用,surface/mesh.md#h1894
+surface/mesh.h,1902,XOS::TS::Surface::Mesh::SwapState,void SwapState(Mesh& other) noexcept,私有,内核调用,surface/mesh.md#h1902
+surface/mesh.h,1908,XOS::TS::Surface::Mesh::DissolveCoplanarEdges,[[nodiscard]] bool DissolveCoplanarEdges(),私有,内核调用,surface/mesh.md#h1908
+surface/mesh.h,1916,XOS::TS::Surface::Mesh::EditPositions,template <class Edit> [[nodiscard]] bool EditPositions(const Edit& edit),私有,按签名构造的调用片段,surface/mesh.md#h1916
+surface/mesh.h,1933,XOS::TS::Surface::Mesh::MapPositions,template <class Transform> [[nodiscard]] bool MapPositions(const Transform& transform),私有,内核调用,surface/mesh.md#h1933
+surface/mesh.h,1940,XOS::TS::Surface::Mesh::EraseFace,"void EraseFace(Face f, std::vector<Vertex>* pinches)",私有,内核调用,surface/mesh.md#h1940
+surface/mesh.h,1947,XOS::TS::Surface::Mesh::SplitBoundaryFans,bool SplitBoundaryFans(Vertex vertex),私有,内核调用,surface/mesh.md#h1947
+surface/mesh.h,1954,XOS::TS::Surface::Mesh::CanContractLink,bool CanContractLink(Halfedge side) const,私有,内核调用,surface/mesh.md#h1954
+surface/mesh.h,1960,XOS::TS::Surface::Mesh::CollapseUnchecked,void CollapseUnchecked(Halfedge h),私有,内核调用,surface/mesh.md#h1960
+surface/mesh.h,1974,XOS::TS::Surface::Mesh::SplitChannels::SplitChannels,explicit SplitChannels(const Mesh& mesh),私有,按签名构造的调用片段,surface/mesh.md#h1974
+surface/mesh.h,1992,XOS::TS::Surface::Mesh::SplitSide,"Halfedge SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t)",私有,内核调用,surface/mesh.md#h1992
+surface/mesh.h,1998,XOS::TS::Surface::Mesh::AdjustOutgoingHalfedge,void AdjustOutgoingHalfedge(Vertex v),私有,内核调用,surface/mesh.md#h1998
+surface/mesh.h,2004,XOS::TS::Surface::Mesh::RemoveEdgeHelper,void RemoveEdgeHelper(Halfedge h),私有,内核调用,surface/mesh.md#h2004
+surface/mesh.h,2010,XOS::TS::Surface::Mesh::RemoveLoopHelper,void RemoveLoopHelper(Halfedge h),私有,内核调用,surface/mesh.md#h2010
+surface/mesh.h,2016,XOS::TS::Surface::Mesh::HasGarbage,bool HasGarbage() const,私有,内核调用,surface/mesh.md#h2016
+surface/mesh.h,2026,XOS::TS::Surface::Mesh::GarbageStatistics,void GarbageStatistics(Recycler* recycler),头文件接口,按签名构造的调用片段,surface/mesh.md#h2026
+surface/mesh.h,2031,XOS::TS::Surface::Mesh::MakeIndependent,void MakeIndependent(),头文件接口,测试调用,surface/mesh.md#h2031
+surface/mesh.h,2037,XOS::TS::Surface::Mesh::InspectorTroubleshoot,void InspectorTroubleshoot() const,头文件接口,测试调用,surface/mesh.md#h2037
+surface/mesh.h,2044,XOS::TS::Surface::Mesh::IsManifoldSurface,[[nodiscard]] bool IsManifoldSurface(bool requireClosed = false) const,头文件接口,测试调用,surface/mesh.md#h2044
+surface/mesh.h,2051,XOS::TS::Surface::Mesh::IsManifoldTopology,[[nodiscard]] bool IsManifoldTopology(bool requireClosed = false) const,头文件接口,测试调用,surface/mesh.md#h2051
+surface/mesh.h,2058,XOS::TS::Surface::Mesh::TryCommitTopology,[[nodiscard]] bool TryCommitTopology(const Mesh& candidate),头文件接口,按签名构造的调用片段,surface/mesh.md#h2058
+surface/mesh.h,2067,XOS::TS::Surface::Mesh::TryCommit,"[[nodiscard]] bool TryCommit(const Mesh& candidate, bool requireClosed = false)",头文件接口,测试调用,surface/mesh.md#h2067
+surface/mesh.h,2075,XOS::TS::Surface::Mesh::TryCommitPositions,[[nodiscard]] bool TryCommitPositions(const Mesh& candidate),头文件接口,按签名构造的调用片段,surface/mesh.md#h2075
+surface/mesh.h,2080,XOS::TS::Surface::Mesh::MakeEffectiveFacesNormal,void MakeEffectiveFacesNormal(),头文件接口,内核调用,surface/mesh.md#h2080
+surface/mesh.h,2086,XOS::TS::Surface::Mesh::MakeEffectiveFacesVerticesNormal,bool MakeEffectiveFacesVerticesNormal(),头文件接口,内核调用,surface/mesh.md#h2086
+surface/mesh.h,2092,XOS::TS::Surface::Mesh::Dump,void Dump(const Vertex& v) const,头文件接口,内核调用,surface/mesh.md#h2092
+surface/mesh.h,2097,XOS::TS::Surface::Mesh::DumpAllVertices,void DumpAllVertices() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2097
+surface/mesh.h,2103,XOS::TS::Surface::Mesh::DumpFaceVertices,void DumpFaceVertices(const Face& face) const,头文件接口,内核调用,surface/mesh.md#h2103
+surface/mesh.h,2108,XOS::TS::Surface::Mesh::DumpAllFacesVertices,void DumpAllFacesVertices() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2108
+surface/mesh.h,2114,XOS::TS::Surface::Mesh::DumpFaceEdges,void DumpFaceEdges(const Face& face) const,头文件接口,内核调用,surface/mesh.md#h2114
+surface/mesh.h,2119,XOS::TS::Surface::Mesh::DumpAllFacesEdges,void DumpAllFacesEdges() const,头文件接口,按签名构造的调用片段,surface/mesh.md#h2119
 surface/mesh.cc,31,XOS::TS::Surface::CopyCustomProperties,"void CopyCustomProperties(PropertyContainer& properties, size_t from, size_t to, const auto&... builtins)",文件内部,内核调用,surface/mesh.md#cc31
 surface/mesh.cc,1440,XOS::TS::Surface::Coordinates,"glm::dvec3 Coordinates(const Mesh& mesh, Vertex vertex)",文件内部,内核调用,surface/mesh.md#cc1440
 surface/mesh.cc,1451,XOS::TS::Surface::HasThreeSides,"bool HasThreeSides(const Mesh& mesh, Halfedge side)",文件内部,内核调用,surface/mesh.md#cc1451
@@ -2973,7 +2986,6 @@ surface/operator/deformation/position-drag.h,78,XOS::TS::Surface::DeformationOps
 surface/operator/deformation/position-drag.h,102,XOS::TS::Surface::DeformationOps::Detail::PositionDrag::Update,"template <class Track, class Evaluate> void Update(Mesh& mesh, const std::vector<Track>& tracks, float value, float& current, const Evaluate& evaluate)",实现细节,内核调用,surface/operator/deformation/position-drag.md#h102
 surface/operator/deformation/position-drag.h,153,XOS::TS::Surface::DeformationOps::Detail::PositionDrag::UpdateFraction,"template <class Track> void UpdateFraction(Mesh& mesh, const std::vector<Track>& tracks, float offset, float& current)",实现细节,内核调用,surface/operator/deformation/position-drag.md#h153
 surface/operator/deformation/position-drag.h,179,XOS::TS::Surface::DeformationOps::Detail::PositionDrag::Bounded,template <class Vector> [[nodiscard]] static bool Bounded(const Vector& p),私有,按签名构造的调用片段,surface/operator/deformation/position-drag.md#h179
-surface/operator/deformation/position-edit.h,69,XOS::TS::Surface::DeformationOps::Detail::UpdateDrag,"template <class Entry, class Evaluate> void UpdateDrag(Mesh& mesh, const std::vector<Entry>& changes, float value, float& current, const Evaluate& evaluate, std::shared_ptr<Surface::Detail::VertexMotion>* cache)",实现细节,内核调用,surface/operator/deformation/position-edit.md#h69
 surface/operator/deformation/shell-charts.h,20,XOS::TS::Surface::DeformationOps::Detail::ChartWalls,"bool ChartWalls(const Mesh& source, Mesh& shell, const SolidifyMap& map)",实现细节,内核调用,surface/operator/deformation/shell-charts.md#h20
 surface/operator/deformation/solidify.h,50,XOS::TS::Surface::DeformationOps::Solidify::Preview,"[[nodiscard]] std::shared_ptr<Mesh> Preview(const Mesh& source, SolidifyMap* mapping = nullptr) const",头文件接口,测试调用,surface/operator/deformation/solidify.md#h50
 surface/operator/deformation/solidify.h,59,XOS::TS::Surface::DeformationOps::Solidify::Apply,"[[nodiscard]] bool Apply(Mesh& mesh, SolidifyMap* mapping = nullptr) const",头文件接口,测试调用,surface/operator/deformation/solidify.md#h59
@@ -3119,6 +3131,10 @@ surface/operator/face/knife.cc,254,XOS::TS::Surface::FaceOps::Query,"template <c
 surface/operator/face/knife.cc,304,XOS::TS::Surface::FaceOps::Trace,"Plan Trace(const ContactIndex& index, std::span<const glm::vec3> path, Vector ray, const Vector* eye, KnifeOptions options)",文件内部,内核调用,surface/operator/face/knife.md#cc304
 surface/operator/face/knife.cc,339,XOS::TS::Surface::FaceOps::ValidPath,"bool ValidPath(std::span<const glm::vec3> path, Vector ray, const Vector* eye, KnifeOptions options)",文件内部,内核调用,surface/operator/face/knife.md#cc339
 surface/operator/face/knife.cc,370,XOS::TS::Surface::FaceOps::Perform,"bool Perform(Mesh& mesh, std::span<const glm::vec3> path, Vector ray, const Vector* eye, KnifeOptions options)",文件内部,内核调用,surface/operator/face/knife.md#cc370
+surface/operator/face/offset-region.h,46,XOS::TS::Surface::FaceOps::Detail::ConnectRegion,"std::vector<OffsetCorner> ConnectRegion(Mesh& mesh, const MeshConnectedFacesCluster& cluster, bool inset)",实现细节,内核调用,surface/operator/face/offset-region.md#h46
+surface/operator/face/offset-region.cc,25,XOS::TS::Surface::FaceOps::Detail::Inward,"glm::vec3 Inward(const Mesh& mesh, Halfedge side)",文件内部,内核调用,surface/operator/face/offset-region.md#cc25
+surface/operator/face/offset-region.cc,37,XOS::TS::Surface::FaceOps::Detail::CloseBase,"void CloseBase(Mesh& mesh, const MeshConnectedFacesCluster& cluster, const std::vector<OffsetCorner>& rim)",文件内部,内核调用,surface/operator/face/offset-region.md#cc37
+surface/operator/face/offset-region.cc,99,XOS::TS::Surface::FaceOps::Detail::LinkWall,"void LinkWall(Mesh& mesh, const OffsetCorner& a, const OffsetCorner& b)",文件内部,内核调用,surface/operator/face/offset-region.md#cc99
 surface/operator/face/op-center-split-context.h,28,XOS::TS::Surface::FaceOps::OPCenterSplitContext::OPCenterSplitContext,OPCenterSplitContext(std::shared_ptr<Mesh> mesh),头文件接口,按签名构造的调用片段,surface/operator/face/op-center-split-context.md#h28
 surface/operator/face/op-center-split-context.h,54,XOS::TS::Surface::FaceOps::OPCenterSplitContext::Empty,bool Empty() const,头文件接口,测试调用,surface/operator/face/op-center-split-context.md#h54
 surface/operator/face/op-center-split-context.h,60,XOS::TS::Surface::FaceOps::OPCenterSplitContext::Offset,float Offset() const,头文件接口,测试调用,surface/operator/face/op-center-split-context.md#h60
@@ -3136,8 +3152,6 @@ surface/operator/face/op-haulout-context.h,29,XOS::TS::Surface::FaceOps::OPHaulo
 surface/operator/face/op-haulout-context.h,55,XOS::TS::Surface::FaceOps::OPHauloutContext::Empty,bool Empty() const,头文件接口,测试调用,surface/operator/face/op-haulout-context.md#h55
 surface/operator/face/op-haulout-context.h,61,XOS::TS::Surface::FaceOps::OPHauloutContext::Offset,float Offset() const,头文件接口,测试调用,surface/operator/face/op-haulout-context.md#h61
 surface/operator/face/op-haulout-context.h,68,XOS::TS::Surface::FaceOps::OPHauloutContext::SetOffset,bool SetOffset(float offset),头文件接口,测试调用,surface/operator/face/op-haulout-context.md#h68
-surface/operator/face/op-haulout.cc,24,XOS::TS::Surface::FaceOps::CalcExtrusionDir,"glm::vec3 CalcExtrusionDir(const glm::vec3& faceNormal, glm::vec3 d0, glm::vec3 d1)",文件内部,内核调用,surface/operator/face/op-haulout.md#cc24
-surface/operator/face/op-haulout.cc,62,XOS::TS::Surface::FaceOps::CalcExtrusionDir,"glm::vec3 CalcExtrusionDir(glm::vec3 v0, glm::vec3 dir)",文件内部,内核调用,surface/operator/face/op-haulout.md#cc62
 surface/operator/face/op-merge-context.h,28,XOS::TS::Surface::FaceOps::OPMergeContext::OPMergeContext,OPMergeContext(std::shared_ptr<Mesh> mesh),头文件接口,按签名构造的调用片段,surface/operator/face/op-merge-context.md#h28
 surface/operator/face/op-merge-context.h,34,XOS::TS::Surface::FaceOps::OPMergeContext::Faces,const std::vector<Face>& Faces() const,头文件接口,测试调用,surface/operator/face/op-merge-context.md#h34
 surface/operator/face/op-merge-context.h,39,XOS::TS::Surface::FaceOps::OPMergeContext::Clear,void Clear(),头文件接口,测试调用,surface/operator/face/op-merge-context.md#h39
@@ -3239,6 +3253,7 @@ surface/operator/vertex/op-merge-plan.h,67,XOS::TS::Surface::VertexOps::MergeDet
 surface/operator/vertex/op-merge-plan.h,79,XOS::TS::Surface::VertexOps::MergeDetail::BuildContractedFaceLoops,"bool BuildContractedFaceLoops(const std::unordered_set<IndexType>& selectedMask, Vertex mergedVertex, std::vector<FacePlan>* plans)",头文件接口,内核调用,surface/operator/vertex/op-merge-plan.md#h79
 surface/operator/vertex/op-merge-preflight.h,25,XOS::TS::Surface::VertexOps::MergeDetail::ConnectedSelection,"bool ConnectedSelection(const Mesh& mesh, Vertex first, const std::unordered_set<IndexType>& selected)",头文件接口,内核调用,surface/operator/vertex/op-merge-preflight.md#h25
 surface/operator/vertex/op-merge-topology.h,22,XOS::TS::Surface::VertexOps::MergeDetail::HasOneManifoldFan,"bool HasOneManifoldFan(const Mesh* mesh, Vertex vertex, size_t incidentFaces)",头文件接口,内核调用,surface/operator/vertex/op-merge-topology.md#h22
+surface/operator/vertex/op-noise-gaussian.cc,27,XOS::TS::Surface::VertexOps::Displaced,"Point Displaced(Point p, std::default_random_engine& engine, std::normal_distribution<double>& distribution, float amplitude)",文件内部,内核调用,surface/operator/vertex/op-noise-gaussian.md#cc27
 surface/operator/vertex/op-weld.cc,32,XOS::TS::Surface::VertexOps::CanonicalLoop,std::vector<IndexType> CanonicalLoop(std::span<const Vertex> vertices),文件内部,内核调用,surface/operator/vertex/op-weld.md#cc32
 surface/operator/vertex/op-weld.cc,57,XOS::TS::Surface::VertexOps::EdgeKey,"uint64_t EdgeKey(IndexType first, IndexType second) noexcept",文件内部,内核调用,surface/operator/vertex/op-weld.md#cc57
 surface/operator/vertex/op.h,34,XOS::TS::Surface::VertexOps::OP::OP,OP(std::shared_ptr<Mesh>& mesh),头文件接口,测试调用,surface/operator/vertex/op.md#h34
@@ -3265,11 +3280,13 @@ surface/operator/vertex/op.h,202,XOS::TS::Surface::VertexOps::OP::ExpandAndShrin
 surface/operator/vertex/op.h,215,XOS::TS::Surface::VertexOps::OP::ExpandAndShrink,"bool ExpandAndShrink(const Vertex* vertices, size_t count, std::shared_ptr<OPExpandAndShrinkContext> context)",头文件接口,测试调用,surface/operator/vertex/op.md#h215
 surface/operator/vertex/op.h,225,XOS::TS::Surface::VertexOps::OP::Merge,std::shared_ptr<Mesh> Merge(const std::span<const Vertex> vertices),头文件接口,测试调用,surface/operator/vertex/op.md#h225
 surface/operator/vertex/op.h,233,XOS::TS::Surface::VertexOps::OP::Weld,"std::shared_ptr<Mesh> Weld(std::span<const Vertex> targets, std::vector<Vertex>* replacements)",头文件接口,测试调用,surface/operator/vertex/op.md#h233
-surface/operator/vertex-motion.h,35,XOS::TS::Surface::Detail::VertexMotion::MoveOne,"[[gnu::always_inline]] static inline bool MoveOne(Mesh& mesh, Vertex vertex, const glm::vec3& expected, const glm::vec3& target)",实现细节,内核调用,surface/operator/vertex-motion.md#h35
-surface/operator/vertex-motion.h,51,XOS::TS::Surface::Detail::VertexMotion::VertexMotion,explicit VertexMotion(Mesh& source),实现细节,按签名构造的调用片段,surface/operator/vertex-motion.md#h51
-surface/operator/vertex-motion.h,56,XOS::TS::Surface::Detail::VertexMotion::Reset,void Reset(),实现细节,测试调用,surface/operator/vertex-motion.md#h56
-surface/operator/vertex-motion.h,63,XOS::TS::Surface::Detail::VertexMotion::Set,"void Set(Vertex vertex, const Point& target)",实现细节,测试调用,surface/operator/vertex-motion.md#h63
-surface/operator/vertex-motion.h,69,XOS::TS::Surface::Detail::VertexMotion::Apply,[[nodiscard]] bool Apply(),实现细节,测试调用,surface/operator/vertex-motion.md#h69
+surface/operator/vertex-motion.h,36,XOS::TS::Surface::Detail::VertexMotion::MoveOne,"[[gnu::always_inline]] static inline bool MoveOne(Mesh& mesh, Vertex vertex, const glm::vec3& expected, const glm::vec3& target)",实现细节,内核调用,surface/operator/vertex-motion.md#h36
+surface/operator/vertex-motion.h,57,XOS::TS::Surface::Detail::VertexMotion::MoveSelection,"template <class Entry, class Evaluate> static void MoveSelection(Mesh& mesh, const std::vector<Entry>& entries, float value, float& current, const Evaluate& evaluate)",实现细节,内核调用,surface/operator/vertex-motion.md#h57
+surface/operator/vertex-motion.h,138,XOS::TS::Surface::Detail::VertexMotion::VertexMotion,explicit VertexMotion(Mesh& source),实现细节,按签名构造的调用片段,surface/operator/vertex-motion.md#h138
+surface/operator/vertex-motion.h,144,XOS::TS::Surface::Detail::VertexMotion::Reserve,void Reserve(size_t count),实现细节,内核调用,surface/operator/vertex-motion.md#h144
+surface/operator/vertex-motion.h,149,XOS::TS::Surface::Detail::VertexMotion::Reset,void Reset(),实现细节,测试调用,surface/operator/vertex-motion.md#h149
+surface/operator/vertex-motion.h,156,XOS::TS::Surface::Detail::VertexMotion::Set,"void Set(Vertex vertex, const Point& target)",实现细节,测试调用,surface/operator/vertex-motion.md#h156
+surface/operator/vertex-motion.h,162,XOS::TS::Surface::Detail::VertexMotion::Apply,[[nodiscard]] bool Apply(),实现细节,测试调用,surface/operator/vertex-motion.md#h162
 surface/picker/box-area-selector.h,33,XOS::TS::Surface::BoxAreaSelector::BoxAreaSelector,BoxAreaSelector(Mesh* mesh = nullptr),头文件接口,按签名构造的调用片段,surface/picker/box-area-selector.md#h33
 surface/picker/box-area-selector.h,39,XOS::TS::Surface::BoxAreaSelector::SetMesh,void SetMesh(Mesh* mesh),头文件接口,内核调用,surface/picker/box-area-selector.md#h39
 surface/picker/box-area-selector.h,46,XOS::TS::Surface::BoxAreaSelector::SetRange,"void SetRange(uint32_t start = 0, uint32_t count = std::numeric_limits<uint32_t>::max())",头文件接口,内核调用,surface/picker/box-area-selector.md#h46

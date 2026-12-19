@@ -282,7 +282,7 @@ op.ExtrusionFace(nullptr, .1f);
 
 ### `XOS::TS::Surface::VertexOps::OP::ExtrusionFace`
 
-头文件接口 · [op-extrusion.cc L45](../../../../surface/operator/vertex/op-extrusion.cc#L45) · [op.h L126](../../../../surface/operator/vertex/op.h#L126)
+头文件接口 · [op-extrusion.cc L44](../../../../surface/operator/vertex/op-extrusion.cc#L44) · [op.h L126](../../../../surface/operator/vertex/op.h#L126)
 
 ```cpp
 bool ExtrusionFace(const Vertex vertex,
@@ -296,7 +296,7 @@ Applies the extrusion face operation to the current selection.
 - **参数**　`percentOffset` Relative offset as a fraction of the reference length.
 - **返回**　True if the requested operation succeeds.
 
-**测试调用**　[manifold-construction-test.cc L205](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L205)
+**测试调用**　[manifold-construction-test.cc L290](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L290)
 
 ```cpp
 edit.ExtrusionFace(Vertex(i), fan, .25f);
@@ -327,7 +327,7 @@ op.Chamfer(nullptr, .1f);
 
 ### `XOS::TS::Surface::VertexOps::OP::Chamfer`
 
-头文件接口 · [op-chamfer.cc L45](../../../../surface/operator/vertex/op-chamfer.cc#L45) · [op.h L146](../../../../surface/operator/vertex/op.h#L146)
+头文件接口 · [op-chamfer.cc L44](../../../../surface/operator/vertex/op-chamfer.cc#L44) · [op.h L146](../../../../surface/operator/vertex/op.h#L146)
 
 ```cpp
 bool Chamfer(const Vertex vertex, std::shared_ptr<OPChamferContext> context, float percentOffset = 0.1);
@@ -339,7 +339,7 @@ Builds a chamfer for the selection.
 - **参数**　`percentOffset` Relative offset as a fraction of the reference length.
 - **返回**　True if the requested operation succeeds.
 
-**测试调用**　[manifold-construction-test.cc L193](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L193)
+**测试调用**　[manifold-construction-test.cc L278](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L278)
 
 ```cpp
 edit.Chamfer(Vertex(i), cap, .25f);
@@ -349,7 +349,7 @@ edit.Chamfer(Vertex(i), cap, .25f);
 
 ### `XOS::TS::Surface::VertexOps::OP::NoiseGaussian`
 
-头文件接口 · [op-noise-gaussian.cc L20](../../../../surface/operator/vertex/op-noise-gaussian.cc#L20) · [op.h L157](../../../../surface/operator/vertex/op.h#L157)
+头文件接口 · [op-noise-gaussian.cc L52](../../../../surface/operator/vertex/op-noise-gaussian.cc#L52) · [op.h L157](../../../../surface/operator/vertex/op.h#L157)
 
 ```cpp
 bool NoiseGaussian(float sigma, float amplitude);
@@ -370,7 +370,7 @@ op.NoiseGaussian(.01f, .001f);
 
 ### `XOS::TS::Surface::VertexOps::OP::NoiseGaussian`
 
-头文件接口 · [op-noise-gaussian.cc L79](../../../../surface/operator/vertex/op-noise-gaussian.cc#L79) · [op.h L167](../../../../surface/operator/vertex/op.h#L167)
+头文件接口 · [op-noise-gaussian.cc L86](../../../../surface/operator/vertex/op-noise-gaussian.cc#L86) · [op.h L167](../../../../surface/operator/vertex/op.h#L167)
 
 ```cpp
 bool NoiseGaussian(const Vertex* vertices, size_t count, float sigma, float amplitude);
@@ -446,7 +446,7 @@ Expands the and shrink.
 - **参数**　`uniform` Flag controlling uniform.
 - **返回**　True if the requested operation succeeds.
 
-**测试调用**　[manifold-construction-test.cc L101](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L101)
+**测试调用**　[manifold-construction-test.cc L186](../../../../../../benchmark/turbo-shape/manifold-construction-test.cc#L186)
 
 ```cpp
 edit.ExpandAndShrink(glm::vec3(0), drag, false);
@@ -456,7 +456,7 @@ edit.ExpandAndShrink(glm::vec3(0), drag, false);
 
 ### `XOS::TS::Surface::VertexOps::OP::ExpandAndShrink`
 
-头文件接口 · [op-expand-and-shrink.cc L57](../../../../surface/operator/vertex/op-expand-and-shrink.cc#L57) · [op.h L202](../../../../surface/operator/vertex/op.h#L202)
+头文件接口 · [op-expand-and-shrink.cc L58](../../../../surface/operator/vertex/op-expand-and-shrink.cc#L58) · [op.h L202](../../../../surface/operator/vertex/op.h#L202)
 
 ```cpp
 bool ExpandAndShrink(const Vertex v,
@@ -482,7 +482,7 @@ op.ExpandAndShrink(v, glm::vec3(0), context, true);
 
 ### `XOS::TS::Surface::VertexOps::OP::ExpandAndShrink`
 
-头文件接口 · [op-expand-and-shrink.cc L110](../../../../surface/operator/vertex/op-expand-and-shrink.cc#L110) · [op.h L215](../../../../surface/operator/vertex/op.h#L215)
+头文件接口 · [op-expand-and-shrink.cc L111](../../../../surface/operator/vertex/op-expand-and-shrink.cc#L111) · [op.h L215](../../../../surface/operator/vertex/op.h#L215)
 
 ```cpp
 bool ExpandAndShrink(const Vertex* vertices,

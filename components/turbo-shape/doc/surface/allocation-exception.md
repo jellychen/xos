@@ -31,7 +31,7 @@ AllocationException(const std::string& what);
 Initializes the allocation exception from the supplied parameters.
 - **参数**　`what` What.
 
-**内核调用**　[mesh.h L1720](../../surface/mesh.h#L1720)
+**内核调用**　[mesh.h L1739](../../surface/mesh.h#L1739)
 
 ```cpp
 auto instance = AllocationException(what);

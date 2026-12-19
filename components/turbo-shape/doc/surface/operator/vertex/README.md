@@ -20,6 +20,7 @@
 | [op-merge-plan](op-merge-plan.md) | `FacePlan` | 2 |
 | [op-merge-preflight](op-merge-preflight.md) | `ConnectedSelection` | 1 |
 | [op-merge-topology](op-merge-topology.md) | `HasOneManifoldFan` | 1 |
+| [op-noise-gaussian](op-noise-gaussian.md) | `Displaced` | 1 |
 | [op-weld](op-weld.md) | `CanonicalLoop`、`EdgeKey` | 2 |
 | [op](op.md) | `OP` | 24 |
 | [weld-face](weld-face.md) | `WeldFace` | 0 |

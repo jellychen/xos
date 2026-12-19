@@ -1,12 +1,12 @@
 /**
- * @file boolean-cage.h
+ * @file cage.h
  * @brief Repairs unstable diagonals only on freshly clipped and inspected polygons.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_CAGE_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_CAGE_H
+#ifndef TS_SURFACE_BOOLEAN_CAGE_H
+#define TS_SURFACE_BOOLEAN_CAGE_H
 
-#include "boolean-map.h"
+#include "map.h"
 #include "surface/doctor/report.h"
 #include "surface/mesh.h"
 

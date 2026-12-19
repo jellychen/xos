@@ -1,12 +1,12 @@
 /**
- * @file boolean-result.h
+ * @file result.h
  * @brief Immutable evaluation records shared by ordered Boolean prefixes.
  */
 
-#ifndef TS_SURFACE_BOOLEAN_BOOLEAN_RESULT_H
-#define TS_SURFACE_BOOLEAN_BOOLEAN_RESULT_H
+#ifndef TS_SURFACE_BOOLEAN_RESULT_H
+#define TS_SURFACE_BOOLEAN_RESULT_H
 
-#include "boolean-map.h"
+#include "map.h"
 #include "boolean/constants.h"
 #include "surface/mesh.h"
 

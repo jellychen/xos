@@ -36,7 +36,7 @@ Clips two validated nonempty solids, optionally recording the owner of each resu
 - **异常**　`std::domain_error` If the clipping contours cannot form a closed boundary.
 - **异常**　`std::length_error` If index capacity would be exceeded.
 
-**内核调用**　[boolean-result.cc L173](../../surface/boolean/boolean-result.cc#L173)
+**内核调用**　[result.cc L173](../../surface/boolean/result.cc#L173)
 
 ```cpp
 XOS::TS::Detail::CombineBoundaries( Export(base, first), Export(*right, second), op, &origins);

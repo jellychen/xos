@@ -10,7 +10,7 @@
 #include "boolean/csg.h"
 
 #ifdef TS_HAS_SURFACE
-#include "surface/boolean/boolean-generator.h"
+#include "surface/boolean/generator.h"
 #include "surface/mesh.h"
 #endif
 

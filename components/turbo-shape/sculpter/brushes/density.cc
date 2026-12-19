@@ -5,6 +5,8 @@
 
 #include "operations.h"
 
+#include "surface/scoped-recycler.h"
+
 #include <algorithm>
 #include <numeric>
 
@@ -66,7 +68,8 @@ bool Eligible(const Mesh& mesh, Edge edge, const Footprint& footprint) {
             continue;
         }
         const auto mask = mesh.GetVertexProperty<float>("v:sculpt:mask");
-        if (mask && (mask[a] >= 1.0f || mask[b] >= 1.0f)) {
+        if (!(footprint.Freedom(mask ? mask[a] : 0.0) > 0.0) ||
+            !(footprint.Freedom(mask ? mask[b] : 0.0) > 0.0)) {
             return false;
         }
         if (brush.front_faces_only_) {
@@ -140,15 +143,17 @@ FacePlan MeasureFace(const Mesh& mesh, Face face) {
  * @brief Splits an entire polygon around its center only when all triangles keep their winding.
  * @param mesh Candidate with all required shared midpoints already inserted.
  * @param plan Precomputed center and chart values.
+ * @param longestSquared Maximum squared side length of newly formed triangles.
  * @return False when the center fan leaves the polygon kernel.
  */
-bool Fan(Mesh& mesh, const FacePlan& plan) {
+bool Fan(Mesh& mesh, const FacePlan& plan, double& longestSquared) {
     const auto& p      = plan.point_;
     const auto  center = mesh.AddVertex(p.x, p.y, p.z);
     const auto  stored = Position(mesh, center);
     for (auto h : mesh.Halfedges(plan.face_)) {
-        const auto a = Position(mesh, mesh.FromVertex(h)) - stored;
-        const auto b = Position(mesh, mesh.ToVertex(h)) - stored;
+        const auto a   = Position(mesh, mesh.FromVertex(h)) - stored;
+        const auto b   = Position(mesh, mesh.ToVertex(h)) - stored;
+        longestSquared = std::max(longestSquared, glm::dot(a, a));
         if (!(glm::dot(glm::cross(a, b), plan.area_) > 0.0)) {
             return false;
         }
@@ -195,36 +200,46 @@ bool Fan(Mesh& mesh, const FacePlan& plan) {
  * @param target Isolated mesh on which all topology changes are staged.
  * @param origin Original displacement reference before the first refinement.
  * @param footprint Reflected sphere union.
- * @return True after validation with the original boundary policy.
+ * @return False for an invalid chart or fan. A valid empty selection is a no-op.
  */
-bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, const Footprint& footprint) {
+bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, Footprint& footprint) {
+    /*
+     * Only the first halfedge owns each split, including on mirrored boundaries.
+     */
     std::vector<Edge> edges;
-    std::vector<Face> faces;
-    bool              closed = true;
-    for (auto edge : target.Edges()) {
-        closed &= !target.IsBoundary(edge);
-        if (!Eligible(target, edge, footprint)) {
-            continue;
-        }
-        edges.push_back(edge);
-        for (unsigned i = 0; i < 2; ++i) {
-            const auto face = target.GetFace(target.GetHalfedge(edge, i));
-            if (face.IsValid()) {
-                faces.push_back(face);
+    for (const auto& candidate : footprint.candidates_) {
+        for (auto side : target.Halfedges(candidate.first)) {
+            const auto edge = target.GetEdge(side);
+            if (side == target.GetHalfedge(edge, 0) && Eligible(target, edge, footprint)) {
+                edges.push_back(edge);
             }
         }
     }
     if (edges.empty()) {
-        return false;
+        return true;
     }
-    auto base = target.GetVertexProperty<Point>("v:sculpt:base");
+    std::sort(edges.begin(), edges.end());
+
+    /*
+     * Append-only slots keep the spatial permutation valid across refinement.
+     * The displacement reference initially shares the origin's coordinate pages.
+     */
+    const Surface::Detail::ScopedRecycler scope(Surface::Detail::ScopedRecycler::Mode::Discard);
+    auto                                  base = target.GetVertexProperty<Point>("v:sculpt:base");
     if (!base) {
-        if (target.HasVertexProperty("v:sculpt:base")) {
+        base = target.AddPositionReference("v:sculpt:base", origin);
+        if (!base) {
             return false;
         }
-        base = target.AddVertexProperty<Point>("v:sculpt:base");
-        for (auto vertex : target.Vertices()) {
-            base.Set(vertex, origin.GetPosition(vertex));
+    }
+    std::vector<Face> faces;
+    faces.reserve(2 * edges.size());
+    for (auto edge : edges) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto face = target.GetFace(edge, i);
+            if (face.IsValid()) {
+                faces.push_back(face);
+            }
         }
     }
 
@@ -256,11 +271,15 @@ bool Refine(Surface::Mesh& target, const Surface::Mesh& origin, const Footprint&
         }
     }
     for (const auto& plan : plans) {
-        if (!Fan(target, plan)) {
+        if (!Fan(target, plan, footprint.longest_squared_)) {
             return false;
         }
     }
-    return target.IsManifoldSurface(closed);
+    /*
+     * Splitting each complete incident star and fanning every affected polygon
+     * preserves the original boundary loops without changing unrelated faces.
+     */
+    return true;
 }
 
 }

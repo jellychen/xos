@@ -8,38 +8,8 @@
 #include <surface/operator/deformation/position-edit.h>
 ```
 
-## 函数索引
+此头文件汇集依赖或转发类型。实际声明见下列文件。
 
-- [`UpdateDrag`](#h69)
+- [surface/mesh.h](../../../../surface/mesh.h)
 
-调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
-
-<a id="h69"></a>
-
-### `XOS::TS::Surface::DeformationOps::Detail::UpdateDrag`
-
-实现细节 · [position-edit.h L69](../../../../surface/operator/deformation/position-edit.h#L69)
-
-```cpp
-template <class Entry,
-    class Evaluate> void UpdateDrag(Mesh& mesh,
-    const std::vector<Entry>& changes,
-    float value,
-    float& current,
-    const Evaluate& evaluate,
-    std::shared_ptr<Surface::Detail::VertexMotion>* cache);
-```
-
-Replays absolute positions without retaining any caller-owned snapshot.
-- **参数**　`mesh` Active mesh associated with this context.
-- **参数**　`changes` Immutable start and target coordinates in their original slot order.
-- **参数**　`value` Requested offset or normalized fraction.
-- **参数**　`current` Last accepted parameter, unchanged on rejection.
-- **参数**　`cache` Reusable buffers for a selected subset of vertices.
-- **参数**　`evaluate` Computes a point from a captured entry and the requested parameter.
-
-**内核调用**　[op-expand-and-shrink-context.cc L30](../../../../surface/operator/vertex/op-expand-and-shrink-context.cc#L30)
-
-```cpp
-DeformationOps::Detail::UpdateDrag( *related_mesh_, vs_, offset, offset_, [](const V& v, float value) { return v.start_ + v.dir_ * value; }, &motion_);
-```
+- [surface/property-pages.h](../../../../surface/property-pages.h)

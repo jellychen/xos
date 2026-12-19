@@ -228,10 +228,10 @@ decltype(auto) result = cells.empty();
 Reports the size of the COW segments container.
 - **返回**　Current number of elements.
 
-**内核调用**　[vertex-tree.cc L52](../../../sculpter/vertex-tree.cc#L52)
+**内核调用**　[property-array.h L203](../../../surface/property-array.h#L203)
 
 ```cpp
-decltype(auto) result = nodes_.size();
+decltype(auto) result = data_.size();
 ```
 
 <a id="h144"></a>
@@ -652,10 +652,10 @@ void ReleaseAccessAccelerator() noexcept;
 
 Drops cached page pointers without disturbing any property values.
 
-**内核调用**　[cow-segments-container.h L207](../../../base/mem/cow-segments-container.h#L207)
+**内核调用**　[property-array.h L243](../../../surface/property-array.h#L243)
 
 ```cpp
-ReleaseAccessAccelerator();
+data_.ReleaseAccessAccelerator();
 ```
 
 <a id="h422"></a>

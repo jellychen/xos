@@ -175,7 +175,7 @@ std::vector<std::string> GetProperties() const;
 Retrieves the properties.
 - **返回**　Properties.
 
-**内核调用**　[mesh.h L1017](../../surface/mesh.h#L1017)
+**内核调用**　[mesh.h L1036](../../surface/mesh.h#L1036)
 
 ```cpp
 vprops_.GetProperties();
@@ -217,7 +217,7 @@ Checks whether an entry with the supplied name is present.
 - **参数**　`name` Property or resource name.
 - **返回**　True if the requested operation succeeds.
 
-**内核调用**　[mesh.h L909](../../surface/mesh.h#L909)
+**内核调用**　[mesh.h L882](../../surface/mesh.h#L882)
 
 ```cpp
 vprops_.Exists(name);
@@ -237,7 +237,7 @@ Looks up a typed property in this container.
 - **参数**　`name` Property or resource name.
 - **返回**　Value stored at the requested location.
 
-**内核调用**　[mesh.h L880](../../surface/mesh.h#L880)
+**内核调用**　[mesh.h L899](../../surface/mesh.h#L899)
 
 ```cpp
 vprops_.Get<T>(name);
@@ -369,7 +369,7 @@ void push_back();
 
 Appends a new element at the end of the sequence.
 
-**内核调用**　[mesh.h L1722](../../surface/mesh.h#L1722)
+**内核调用**　[mesh.h L1741](../../surface/mesh.h#L1741)
 
 ```cpp
 vprops_.push_back();
@@ -428,7 +428,7 @@ std::vector<std::unique_ptr<BasePropertyArray>>& Arrays();
 Retrieves the arrays of the property container.
 - **返回**　Borrowed arrays reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[boolean-transfer.cc L27](../../surface/boolean/boolean-transfer.cc#L27)
+**内核调用**　[transfer.cc L27](../../surface/boolean/transfer.cc#L27)
 
 ```cpp
 columns.Arrays();
@@ -447,7 +447,7 @@ const std::vector<std::unique_ptr<BasePropertyArray>>& Arrays() const;
 Retrieves the arrays of the property container.
 - **返回**　Borrowed arrays reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[boolean-transfer.cc L48](../../surface/boolean/boolean-transfer.cc#L48)
+**内核调用**　[transfer.cc L48](../../surface/boolean/transfer.cc#L48)
 
 ```cpp
 source.Arrays();

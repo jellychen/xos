@@ -6,6 +6,8 @@
 #ifndef TS_SCULPTER_SNAPSHOT_H
 #define TS_SCULPTER_SNAPSHOT_H
 
+#include "mask-mode.h"
+
 #include <memory>
 
 namespace XOS::TS::Surface {
@@ -28,7 +30,7 @@ public:
 
     /**
      * @brief Reports whether a successful capture populated this handle.
-     * @return False for an empty handle or an externally modified session.
+     * @return True for a populated handle. Rollback also verifies session ownership.
      */
     [[nodiscard]] bool IsValid() const noexcept {
         return static_cast<bool>(state_);
@@ -50,6 +52,11 @@ private:
      * @brief Matching point hierarchy, shared until an affected branch is refitted.
      */
     std::shared_ptr<Detail::VertexTree> tree_;
+
+    /**
+     * @brief Selection behavior belonging to these exact mask values.
+     */
+    MaskMode mask_mode_ = MaskMode::PROTECT;
 };
 
 }

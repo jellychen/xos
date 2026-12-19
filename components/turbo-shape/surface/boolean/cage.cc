@@ -1,13 +1,13 @@
 /**
- * @file boolean-cage.cc
+ * @file cage.cc
  * @brief Prepares concave Boolean caps for subdivision without changing the polygon preview.
  */
 
-#include "boolean-cage.h"
+#include "cage.h"
 
-#include "boolean-generator.h"
+#include "generator.h"
 
-#include "boolean-result.h"
+#include "result.h"
 #include "surface/algorithms/face-partition.h"
 #include "surface/algorithms/normals.h"
 #include "surface/doctor/doctor.h"

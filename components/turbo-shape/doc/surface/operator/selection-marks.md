@@ -61,8 +61,8 @@ Tests whether a slot is part of the selection.
 - **参数**　`index` Slot in the same element domain.
 - **返回**　True for a previously recorded slot.
 
-**内核调用**　[mirror-region.cc L280](../../../surface/modifier/mirror-region.cc#L280)
+**内核调用**　[offset-region.cc L146](../../../surface/operator/face/offset-region.cc#L146)
 
 ```cpp
-decltype(auto) result = selected.Contains(mesh.GetFace(twin).Index());
+decltype(auto) result = visited.Contains(seed.Index());
 ```

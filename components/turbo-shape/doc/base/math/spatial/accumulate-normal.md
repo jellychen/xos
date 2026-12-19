@@ -75,10 +75,10 @@ const glm::vec3& Data() const;
 Accesses the contiguous element storage.
 - **返回**　Borrowed data reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[op-extrude.cc L68](../../../../surface/operator/face/op-extrude.cc#L68)
+**内核调用**　[op-extrude.cc L33](../../../../surface/operator/face/op-extrude.cc#L33)
 
 ```cpp
-an.Data();
+normals.Data();
 ```
 
 <a id="h40"></a>
@@ -93,10 +93,10 @@ void Begin();
 
 Returns an iterator to the first element.
 
-**内核调用**　[op-extrude.cc L39](../../../../surface/operator/face/op-extrude.cc#L39)
+**内核调用**　[op-extrude.cc L28](../../../../surface/operator/face/op-extrude.cc#L28)
 
 ```cpp
-an.Begin();
+normals.Begin();
 ```
 
 <a id="h47"></a>
@@ -113,10 +113,10 @@ Stores the supplied entry for later retrieval.
 - **参数**　`normal` Normal direction in model space.
 - **参数**　`normalize` Flag controlling normalize.
 
-**内核调用**　[op-extrude.cc L57](../../../../surface/operator/face/op-extrude.cc#L57)
+**内核调用**　[op-extrude.cc L30](../../../../surface/operator/face/op-extrude.cc#L30)
 
 ```cpp
-an.Put(fn, false);
+normals.Put(ToGLM(FaceNormal(*mesh_, face)));
 ```
 
 <a id="h52"></a>
@@ -131,8 +131,8 @@ void End();
 
 Completes the current accumulate normal operation.
 
-**内核调用**　[op-extrude.cc L66](../../../../surface/operator/face/op-extrude.cc#L66)
+**内核调用**　[op-extrude.cc L32](../../../../surface/operator/face/op-extrude.cc#L32)
 
 ```cpp
-an.End();
+normals.End();
 ```
