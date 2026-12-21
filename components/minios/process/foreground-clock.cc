@@ -24,12 +24,28 @@ constinit uint64_t g_extended = 0;
 #endif
 
 /**
+ * @brief Extends the low hardware word on boards without a 64-bit counter.
+ * @return Elapsed counter ticks since initialization.
+ */
+uint64_t Elapsed() noexcept {
+    const uint64_t current = BoardCounter();
+#if defined(__mips__) || defined(MINIOS_ARM_VERSATILE)
+    g_extended += static_cast<uint32_t>(current - g_start - g_extended);
+    return g_extended;
+#else
+    return current - g_start;
+#endif
+}
+
+}  // namespace
+
+/**
  * @brief Divides a wide duration by a positive frequency on freestanding 32-bit CPUs.
  * @param value Unsigned duration.
  * @param divisor Frequency or scale no greater than one billion.
  * @return Integer quotient rounded down.
  */
-uint64_t Divide(uint64_t value, uint32_t divisor) noexcept {
+uint64_t DivideDuration(uint64_t value, uint32_t divisor) noexcept {
 #if UINTPTR_MAX == UINT64_MAX
     return value / divisor;
 #else
@@ -47,22 +63,6 @@ uint64_t Divide(uint64_t value, uint32_t divisor) noexcept {
     return result;
 #endif
 }
-
-/**
- * @brief Extends the low hardware word on boards without a 64-bit counter.
- * @return Elapsed counter ticks since initialization.
- */
-uint64_t Elapsed() noexcept {
-    const uint64_t current = BoardCounter();
-#if defined(__mips__) || defined(MINIOS_ARM_VERSATILE)
-    g_extended += static_cast<uint32_t>(current - g_start - g_extended);
-    return g_extended;
-#else
-    return current - g_start;
-#endif
-}
-
-}  // namespace
 
 /**
  * @brief Uses the calendar to recover whole wraps across long console waits.
@@ -99,10 +99,10 @@ uint64_t ForegroundNow() noexcept {
     case 100000000: return ticks * 10;
     case 160000000: return (ticks >> 2) * 25 + ((ticks & 3) * 25 >> 2);
     default:        {
-        const auto seconds  = Divide(ticks, g_frequency);
+        const auto seconds  = DivideDuration(ticks, g_frequency);
         const auto fraction = ticks - seconds * g_frequency;
         return seconds * kNanosecondsPerSecond +
-               Divide(fraction * kNanosecondsPerSecond, g_frequency);
+               DivideDuration(fraction * kNanosecondsPerSecond, g_frequency);
     }
     }
 }
@@ -123,11 +123,13 @@ int ForegroundTime(uintptr_t clock, bool resolution, timespec& output) noexcept 
     }
     if (resolution) {
         output = {
-            0, static_cast<long>(Divide(kNanosecondsPerSecond + g_frequency - 1, g_frequency))};
+            0,
+            static_cast<long>(
+                DivideDuration(kNanosecondsPerSecond + g_frequency - 1, g_frequency))};
         return 0;
     }
     const auto now     = ForegroundNow();
-    const auto whole   = Divide(now, kNanosecondsPerSecond);
+    const auto whole   = DivideDuration(now, kNanosecondsPerSecond);
     const auto seconds = whole + (clock == kClockRealtime ? g_epoch : 0);
     if (seconds > __LONG_MAX__) {
         return -kOverflow;

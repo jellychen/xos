@@ -1,0 +1,138 @@
+{
+  "groups": {
+    "error_u": {
+      "calls": 256,
+      "missing": 12
+    },
+    "single_u": {
+      "calls": 256,
+      "removed": 167,
+      "samples": 5103,
+      "rejected": 16,
+      "certified": 232,
+      "unchanged": 177,
+      "certified_changes": 55,
+      "partial_write": 3,
+      "unexpected_status": 4,
+      "over_budget": 1
+    },
+    "global_u": {
+      "calls": 256,
+      "removed": 680,
+      "samples": 8424,
+      "certified": 244,
+      "unchanged": 145,
+      "certified_changes": 99,
+      "rejected": 7,
+      "unexpected_status": 7,
+      "over_budget": 1
+    },
+    "error_v": {
+      "calls": 256,
+      "missing": 12
+    },
+    "single_v": {
+      "calls": 256,
+      "removed": 153,
+      "samples": 5103,
+      "rejected": 20,
+      "certified": 227,
+      "unchanged": 173,
+      "certified_changes": 54,
+      "unexpected_status": 8,
+      "over_budget": 2,
+      "partial_write": 4
+    },
+    "global_v": {
+      "calls": 256,
+      "removed": 681,
+      "samples": 8424,
+      "certified": 245,
+      "unchanged": 146,
+      "certified_changes": 99,
+      "rejected": 6,
+      "unexpected_status": 6
+    },
+    "global_uv": {
+      "calls": 242,
+      "both": 72,
+      "removed": 1126,
+      "samples": 7776,
+      "certified": 225,
+      "unchanged": 135,
+      "certified_changes": 90,
+      "rejected": 11,
+      "unexpected_status": 11,
+      "reference_timeout": 14,
+      "over_budget": 1
+    }
+  },
+  "worst": {
+    "single_u": {
+      "index": 323,
+      "distance": 293.50796562960426,
+      "tolerance": 10000000000.0
+    },
+    "global_u": {
+      "index": 835,
+      "distance": 3471116909.5683084,
+      "tolerance": 10000000000.0
+    },
+    "single_v": {
+      "index": 1341,
+      "distance": 877517.6105426997,
+      "tolerance": 10000000000.0
+    },
+    "global_v": {
+      "index": 502,
+      "distance": 3738973300.1368694,
+      "tolerance": 10000000000.0
+    },
+    "global_uv": {
+      "index": 503,
+      "distance": 1581646172.641303,
+      "tolerance": 10000000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    291,
+    484,
+    491,
+    935,
+    942,
+    977,
+    1009,
+    1010,
+    1014,
+    1089,
+    1397,
+    1548
+  ],
+  "timeouts": {
+    "321": "402bafc53b1a8287aad41a78075777f734904704729c27159d80b6ea30d011b9",
+    "335": "42ce550078edf5bb300fad7e653534a3a9a23a8ad53d22afd8bf5b60d826a4ae",
+    "615": "28ea2714c49654d141a22f80477cb61555415719eecef82e40caa3c730baa1e4",
+    "629": "3597aba21f231c13546793b3500766cf54285a4b6400c29a53277089e11b17fa",
+    "783": "beb5e8439f3f1908cc2f8409bb725f93cc4aa87d723024c4f5ed448b4b55377b",
+    "839": "4460557177754df73c07fc31647ef185bb911becba8e0683204487d132a1edc1",
+    "1329": "d1f352940b7e012f200cf11dd8abdda024ff17f130dd08beedba8873eff14861",
+    "1336": "787679741e049becf91a40e9aa5a1981f2d1a6bd0306aaebb53698f712224984",
+    "1399": "9e5f998e3c8c523a9981aefdecdccd497fdd53267e2b4e731d5084ded7ea8a68",
+    "1490": "39ffd9191cadbc6400ff91ee69dfd5d6ad471e97af59036a61b24b85f49f6728",
+    "1511": "633014a2cffe34994b58c6ced8546cead39e89edef98fe0a9e198a9706592948",
+    "1553": "e1a4aa6e79d9871ee02baf1489dc859685691f6cd504d40211a7ad449d840c49",
+    "1651": "b115463d9a2ea8732dbbf881901e1ca002c5e9ec42e845db49ae6c9e8ba6ac48",
+    "1665": "cbb9cb8b5ba62d95a9edbc1cb5802d3f5fbc3879d346657030a059fb4b72bbe4"
+  },
+  "seed": 30781,
+  "count": 256,
+  "stress": true,
+  "partial": false,
+  "modeling": false,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "14161a3409a6317912c6a418bb393cf5a0e0c9ebe340cb1794d1178caeafb853",
+  "native_sha256": "5961d5ebdc7005c827e66cc228874ea6827e7afbdf773bafde275ab59ad1bad2",
+  "reference_sha256": "5961d5ebdc7005c827e66cc228874ea6827e7afbdf773bafde275ab59ad1bad2",
+  "checked_sha256": "32f9b1a3da9426727a50b9ea424b3253d55deb5c50c98c8fa1608d875a9be080"
+}

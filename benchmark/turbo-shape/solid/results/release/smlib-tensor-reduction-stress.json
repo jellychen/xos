@@ -1,0 +1,92 @@
+{
+  "groups": {
+    "once_u": {
+      "calls": 1024,
+      "rejected": 835,
+      "certified": 159,
+      "certified_changes": 159,
+      "steps": 189,
+      "samples": 15309,
+      "over_budget": 7,
+      "shape_failed": 12,
+      "nonpositive": 5
+    },
+    "once_v": {
+      "calls": 1024,
+      "steps": 185,
+      "samples": 14985,
+      "rejected": 839,
+      "certified": 147,
+      "certified_changes": 147,
+      "over_budget": 8,
+      "shape_failed": 21,
+      "nonpositive": 13
+    },
+    "alternating": {
+      "calls": 1024,
+      "steps": 1508,
+      "samples": 21465,
+      "certified": 961,
+      "unchanged": 759,
+      "certified_changes": 202,
+      "both": 102,
+      "over_budget": 16,
+      "shape_failed": 34,
+      "nonpositive": 18
+    }
+  },
+  "worst": {
+    "once_v": {
+      "index": 1723,
+      "distance": 3.6290081686465647e+84,
+      "tolerance": 10000000000.0
+    },
+    "alternating": {
+      "index": 2159,
+      "distance": 2.0469272821219405e+44,
+      "tolerance": 10000000000.0
+    },
+    "once_u": {
+      "index": 2157,
+      "distance": 2.0469272821219405e+44,
+      "tolerance": 10000000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    58,
+    59,
+    69,
+    71,
+    237,
+    239,
+    280,
+    281,
+    342,
+    344,
+    346,
+    347,
+    349,
+    358,
+    359,
+    424,
+    425,
+    495,
+    497,
+    571,
+    572,
+    637,
+    638,
+    711
+  ],
+  "seed": 13147,
+  "count": 1024,
+  "stress": true,
+  "boundaries": false,
+  "modeling": false,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "dc3c449470e5588b62aabaad35ccc1aac61b83597dc518eb79271fab773af8c6",
+  "native_sha256": "8b9f72acbff1a19c22bbddb4d05cade85b4593f2b711a25237acc2892ab4b66f",
+  "reference_sha256": "8b9f72acbff1a19c22bbddb4d05cade85b4593f2b711a25237acc2892ab4b66f",
+  "checked_sha256": "3efb2c2c7fc412ccdc2429a44abf594bf0ac245cc2776dcca88969b7e1afbb32"
+}

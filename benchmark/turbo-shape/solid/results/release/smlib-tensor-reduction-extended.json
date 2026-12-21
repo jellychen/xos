@@ -1,0 +1,95 @@
+{
+  "groups": {
+    "once_u": {
+      "calls": 24576,
+      "rejected": 17484,
+      "certified": 5921,
+      "certified_changes": 5921,
+      "steps": 7092,
+      "samples": 311162,
+      "nonpositive": 368,
+      "shape_failed": 410,
+      "over_budget": 42,
+      "zero_budget_miss": 10
+    },
+    "once_v": {
+      "calls": 24576,
+      "steps": 7078,
+      "samples": 313238,
+      "rejected": 17498,
+      "certified": 5872,
+      "certified_changes": 5872,
+      "nonpositive": 393,
+      "shape_failed": 446,
+      "over_budget": 53,
+      "zero_budget_miss": 6
+    },
+    "alternating": {
+      "calls": 24576,
+      "steps": 27968,
+      "samples": 422390,
+      "certified": 22386,
+      "unchanged": 14966,
+      "certified_changes": 7420,
+      "both": 4119,
+      "nonpositive": 731,
+      "shape_failed": 812,
+      "over_budget": 81,
+      "zero_budget_miss": 16
+    }
+  },
+  "worst": {
+    "once_v": {
+      "index": 10078,
+      "distance": 534120.5514298988,
+      "tolerance": 10000000000.0
+    },
+    "alternating": {
+      "index": 12449,
+      "distance": 393480.0410733995,
+      "tolerance": 10000000000.0
+    },
+    "once_u": {
+      "index": 69042,
+      "distance": 585846.4242254779,
+      "tolerance": 10000000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    211,
+    212,
+    357,
+    359,
+    424,
+    425,
+    561,
+    563,
+    564,
+    565,
+    566,
+    568,
+    569,
+    642,
+    644,
+    846,
+    848,
+    924,
+    925,
+    926,
+    1004,
+    1074,
+    1076,
+    1281
+  ],
+  "seed": 76391,
+  "count": 24576,
+  "stress": false,
+  "boundaries": false,
+  "modeling": true,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "02194f733c3f04f3c12586ea56b3636a182caf38011c61355468d773fe53658f",
+  "native_sha256": "8164524421f41caba13a8b79c7a2cf7028ef52987336bf8621708cbb6133baba",
+  "reference_sha256": "8164524421f41caba13a8b79c7a2cf7028ef52987336bf8621708cbb6133baba",
+  "checked_sha256": "70272a8d549d142240a57b1b11dd866af4dd95479409211ac1bf77f0da904e45"
+}

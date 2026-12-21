@@ -6,8 +6,8 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "attr/attributes.h"
-#include "platform/unicode.h"
+#include "view/attr/attributes.h"
+#include "backend/unicode.h"
 #include "common/json/codec.h"
 #include "common/strings/base64.h"
 

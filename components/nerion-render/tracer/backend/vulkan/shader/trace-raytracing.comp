@@ -1,0 +1,24 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+
+struct TraceRay { vec4 origin; vec4 direction; };
+struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Input { TraceRay rays[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { TraceHit hits[]; };
+layout(push_constant) uniform QuerySize { uint rayCount; };
+
+layout(set = 0, binding = 2) uniform accelerationStructureEXT scene;
+
+#include "trace-native.glsl"
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= rayCount) {
+        return;
+    }
+    TraceRay ray = rays[index];
+    hits[index] = QueryHardwareClosest(ray);
+}

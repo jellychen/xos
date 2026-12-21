@@ -71,7 +71,7 @@ enum class MemoryAccess {
 };
 
 /**
- * @brief Three translation levels with the original ABI window and sparse extended regions.
+ * @brief Native ABI window and sparse regions with an optional fourth translation level.
  */
 class AddressSpace {
 public:
@@ -415,6 +415,17 @@ public:
     [[nodiscard]] uintptr_t FindFree(size_t pages) const noexcept;
 
     /**
+     * @brief Imports a bounded string before passing it to a kernel parser.
+     * @param address First user byte.
+     * @param output Kernel destination with room for limit bytes.
+     * @param limit Maximum byte count including the terminator.
+     * @param tooLong Positive error number when the terminator is missing.
+     * @return Zero or a negative error for inaccessible or overlong input.
+     */
+    [[nodiscard]] int ReadString(uintptr_t address, char* output, size_t limit, int tooLong)
+        const noexcept;
+
+    /**
      * @brief Copies bytes from checked user memory into a kernel buffer.
      * @param output Kernel destination with room for length bytes.
      * @param address Start of the user buffer.
@@ -615,6 +626,11 @@ private:
      * @brief Private user pages.
      */
     alignas(kUserPage) uint64_t leaves_[kPageEntries];
+
+    /**
+     * @brief Optional eight-entry top level when the board exceeds the 39-bit window.
+     */
+    alignas(64) uint64_t top_[8];
 
     /**
      * @brief Selected user aperture, or zero before initialization.

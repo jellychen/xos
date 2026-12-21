@@ -24,36 +24,9 @@ enum State : unsigned {
     kDone
 };
 
-struct alignas(64) Worker {
-    /**
-     * @brief Dispatch state exchanged with the scheduler.
-     */
-    unsigned state_;
-
-    /**
-     * @brief Thread identifier returned by the worker.
-     */
-    unsigned id_;
-
-    /**
-     * @brief Borrowed register frame of the assigned thread.
-     */
-    uintptr_t* frame_;
-
-    /**
-     * @brief Trap or yield cause reported at slice completion.
-     */
-    unsigned reason_;
-
-    /**
-     * @brief Whether cached translations must be invalidated before entry.
-     */
-    bool refresh_;
-};
-
-constinit Worker   g_workers[kForegroundCpus - 1]{};
-constinit unsigned g_count = 1;
-constinit unsigned g_stale = ~0u;
+constinit ForegroundWorker g_workers[kForegroundCpus - 1]{};
+constinit unsigned         g_count = 1;
+constinit unsigned         g_stale = ~0u;
 
 /**
  * @brief Read the local 160 MHz CP0 Count register.

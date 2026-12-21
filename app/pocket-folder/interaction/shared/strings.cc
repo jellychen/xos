@@ -5,7 +5,7 @@
 
 #include "strings.h"
 #include "../../platform/desktop.h"
-#include <components/ui/i18n/localization-manager.h>
+#include <components/ui/intl/localization-manager.h>
 #include <array>
 #include <ctime>
 #include <cstdio>

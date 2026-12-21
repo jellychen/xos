@@ -83,6 +83,8 @@ public:
     void SetOnFinished(std::function<void()> callback);
 
 private:
+    void OnAnimationsStopped() noexcept override { Pause(); }
+
 
     /**
      * @brief Parse Skottie data and initialize the first frame.

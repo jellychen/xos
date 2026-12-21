@@ -1,0 +1,76 @@
+{
+  "side": 320,
+  "vertices": 102400,
+  "edges": 204800,
+  "faces": 102400,
+  "uses": 409600,
+  "input_sha256": "7079817ae92b8ccc76c7bf0a5f6464dac071e0a963e79a1e20ba3c830e9fd232",
+  "reference": {
+    "samples": [
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 207.980458,
+        "peak_rss_bytes": 159645696
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 158.850125,
+        "peak_rss_bytes": 160563200
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 138.522084,
+        "peak_rss_bytes": 159154176
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 105.574292,
+        "peak_rss_bytes": 157958144
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 286.468833,
+        "peak_rss_bytes": 160382976
+      }
+    ],
+    "median_ms": 158.850125,
+    "median_rss_bytes": 159645696
+  },
+  "native": {
+    "samples": [
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 70.411042,
+        "peak_rss_bytes": 77578240
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 34.249709,
+        "peak_rss_bytes": 77545472
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 41.940458,
+        "peak_rss_bytes": 77611008
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 32.436666,
+        "peak_rss_bytes": 77578240
+      },
+      {
+        "sha256": "9815b0fd0cf84aeb2a65b78fc7e5729697a39a82b79ca2f6946db815e9a03665",
+        "numbering_ms": 30.609333,
+        "peak_rss_bytes": 77594624
+      }
+    ],
+    "median_ms": 34.249709,
+    "median_rss_bytes": 77578240
+  },
+  "connectivity": {
+    "sha256": "5cb20db1d4c62f0bf34eba307128090dd8bbb3a922c81e0920e01433238fb47e",
+    "numbering_ms": 67.446709,
+    "peak_rss_bytes": 77512704
+  },
+  "expected_sha256": "5cb20db1d4c62f0bf34eba307128090dd8bbb3a922c81e0920e01433238fb47e"
+}

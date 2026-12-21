@@ -1,0 +1,55 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 84433,
+  "count": 10000,
+  "samples": {
+    "global": 10000
+  },
+  "accepted": {
+    "global": 10000
+  },
+  "different": {},
+  "by_category": {},
+  "examples": {},
+  "shape": {
+    "failed": {},
+    "maximum_scaled": {
+      "global": 2.0595090379799418e-16
+    }
+  },
+  "dataset": "arcs",
+  "statuses": {},
+  "sampled_minimum": {
+    "misses": {},
+    "indices": {
+      "native": [],
+      "reference": []
+    },
+    "examples": {}
+  },
+  "input_sha256": "4fbef0bea16df62ee90590ec83758f17fb1039aec8e97b329a9cd0bad329f938",
+  "reference_sha256": "956d4453b32e058147dcfa1dd9deab0d18a4a7ca0cd4b2b462b06e1804f8d545",
+  "native_sha256": "956d4453b32e058147dcfa1dd9deab0d18a4a7ca0cd4b2b462b06e1804f8d545",
+  "milliseconds": {
+    "native": [
+      6.128937,
+      6.172329,
+      6.052233,
+      6.026621,
+      6.05412,
+      5.967993
+    ],
+    "reference": [
+      105.920563,
+      106.491751,
+      107.099201,
+      105.937891,
+      108.591308,
+      106.441826
+    ]
+  },
+  "median_ms": {
+    "native": 6.052233,
+    "reference": 106.491751
+  }
+}

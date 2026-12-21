@@ -6,7 +6,7 @@
 #include "../samples/gallery/catalog.h"
 #include "../samples/gallery/gallery.h"
 
-#include "ui/platform/application.h"
+#include "ui/backend/application.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"

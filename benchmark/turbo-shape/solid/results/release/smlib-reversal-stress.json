@@ -1,0 +1,160 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4096,
+  "seed": 5717,
+  "stress": true,
+  "large": false,
+  "input_sha256": "bde447f65fc36e17ea4884dc49b3bd1478b66c412c92e6b26f8a653650669382",
+  "reference_sha256": "2339fa6490d6af7301eba53281d4433ff55f84fde7de1b46196f4f2f425d337b",
+  "in_place_sha256": "2339fa6490d6af7301eba53281d4433ff55f84fde7de1b46196f4f2f425d337b",
+  "raw_sha256": "2339fa6490d6af7301eba53281d4433ff55f84fde7de1b46196f4f2f425d337b",
+  "native_sha256": "cf00a62a2435433e5345aee40ba89bb252e8be3e4b1cf0c09b384d63266adac4",
+  "checked_sha256": "d08b764774467f546482f9cf56424996971d72b0b6dc2c5026d8e5e3eda104f9",
+  "groups": {
+    "near_start_u": {
+      "calls": 512,
+      "controls": 57408,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 256,
+      "accepted": 0
+    },
+    "near_start_v": {
+      "calls": 512,
+      "controls": 57408,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 256,
+      "accepted": 0
+    },
+    "near_end_u": {
+      "calls": 512,
+      "controls": 57409,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 256,
+      "accepted": 0
+    },
+    "near_end_v": {
+      "calls": 512,
+      "controls": 57409,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 256,
+      "accepted": 0
+    },
+    "merged_u": {
+      "calls": 512,
+      "controls": 56303,
+      "invalid_basis": 0,
+      "merged": 256,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "merged_v": {
+      "calls": 512,
+      "controls": 56303,
+      "invalid_basis": 0,
+      "merged": 256,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "large_sum_u": {
+      "calls": 512,
+      "controls": 57906,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "large_sum_v": {
+      "calls": 512,
+      "controls": 57906,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "offset_u": {
+      "calls": 512,
+      "controls": 57241,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 512,
+      "samples": 1536,
+      "shape_failed": 0
+    },
+    "offset_v": {
+      "calls": 512,
+      "controls": 57241,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 512,
+      "samples": 1536,
+      "shape_failed": 0
+    },
+    "negative_sum_u": {
+      "calls": 512,
+      "controls": 57079,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "negative_sum_v": {
+      "calls": 512,
+      "controls": 57079,
+      "invalid_basis": 256,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 256,
+      "samples": 768,
+      "shape_failed": 0
+    },
+    "lost_step_u": {
+      "calls": 512,
+      "controls": 57830,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 512,
+      "accepted": 0
+    },
+    "lost_step_v": {
+      "calls": 512,
+      "controls": 57830,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 512,
+      "accepted": 0
+    },
+    "tiny_u": {
+      "calls": 512,
+      "controls": 57444,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 512,
+      "accepted": 0
+    },
+    "tiny_v": {
+      "calls": 512,
+      "controls": 57444,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 512,
+      "accepted": 0
+    }
+  },
+  "worst": 3.2837884269477014e-16
+}

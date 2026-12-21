@@ -1,0 +1,44 @@
+{
+  "seed": 347291,
+  "operations": 4096,
+  "families": {
+    "chamfer": 410,
+    "round": 410,
+    "chord": 410,
+    "distances": 410,
+    "angle": 410,
+    "each": 410,
+    "rim": 409,
+    "torus": 409,
+    "angle_flip": 409,
+    "distances_flip": 409
+  },
+  "failures": {},
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      1.887379141862766e-15,
+      1.7763568394002505e-15,
+      1.0658141036401503e-14
+    ],
+    "rust": [
+      2.7755575615628914e-15,
+      1.7763568394002505e-15,
+      6.597805469487007e-14
+    ],
+    "pair": [
+      3.1086244689504383e-15,
+      8.881784197001252e-16,
+      6.59998274898277e-14
+    ]
+  },
+  "witnesses": [],
+  "topology_count_differences": {
+    "rim": 409,
+    "torus": 409
+  }
+}

@@ -63,7 +63,15 @@ void TestVolume() {
     g_tree[5].name_[0] = '/';
     Check(-Abi::kInvalid);
     g_tree[5].name_[0] = 'a';
+    /*
+     * Persist an empty literal without allocating payload bytes. An embedded
+     * NUL in a nonempty payload must still invalidate the entire volume.
+     */
+    g_tree[6] = {1, 3, 1, 0777, kSymbolicLink, 1, "empty", 1};
+    Check(-Abi::kInvalid);
+    g_tree[6].size_ = 0;
     Check(0);
+    assert(g_live[5].kind_ == kSymbolicLink && !g_live[5].size_);
 }
 
 }  // namespace XOS::MiniOS::Detail

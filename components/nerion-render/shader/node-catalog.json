@@ -1,0 +1,1157 @@
+{
+  "output": {
+    "inputs": {
+      "surface": "surface"
+    },
+    "outputs": {},
+    "properties": {}
+  },
+  "group": {
+    "inputs": {},
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {},
+    "dynamicInterface": true
+  },
+  "principled": {
+    "inputs": {
+      "baseColor": "color",
+      "metalness": "float",
+      "roughness": "float",
+      "ior": "float",
+      "opacity": "float",
+      "normal": "vec3",
+      "diffuseRoughness": "float",
+      "specular": "float",
+      "specularTint": "color",
+      "anisotropy": "float",
+      "anisotropyRotation": "float",
+      "transmission": "float",
+      "coat": "float",
+      "coatRoughness": "float",
+      "sheen": "float",
+      "sheenRoughness": "float",
+      "sheenTint": "color",
+      "emissionColor": "color",
+      "emissionStrength": "float",
+      "filmThickness": "float",
+      "filmIor": "float"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "MULTI_GGX",
+        "GGX"
+      ]
+    }
+  },
+  "diffuse": {
+    "inputs": {
+      "color": "color",
+      "roughness": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "translucent": {
+    "inputs": {
+      "color": "color",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "glass": {
+    "inputs": {
+      "color": "color",
+      "roughness": "float",
+      "ior": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "MULTI_GGX",
+        "GGX"
+      ]
+    }
+  },
+  "refraction": {
+    "inputs": {
+      "color": "color",
+      "roughness": "float",
+      "ior": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "BECKMANN",
+        "GGX"
+      ]
+    }
+  },
+  "glossy": {
+    "inputs": {
+      "color": "color",
+      "roughness": "float",
+      "stretch": "float",
+      "rotation": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "MULTI_GGX",
+        "GGX"
+      ]
+    }
+  },
+  "metallic": {
+    "inputs": {
+      "baseColor": "color",
+      "edgeTint": "color",
+      "ior": "vec3",
+      "extinction": "vec3",
+      "roughness": "float",
+      "anisotropy": "float",
+      "rotation": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "MULTI_GGX",
+        "GGX"
+      ],
+      "fresnelType": [
+        "F82",
+        "PHYSICAL_CONDUCTOR"
+      ]
+    }
+  },
+  "transparent": {
+    "inputs": {},
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "emission": {
+    "inputs": {
+      "color": "color",
+      "strength": "float"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "mixSurface": {
+    "inputs": {
+      "first": "surface",
+      "second": "surface",
+      "factor": "float"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "addSurface": {
+    "inputs": {
+      "first": "surface",
+      "second": "surface"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "color": {
+    "inputs": {},
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "number": {
+    "inputs": {},
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {}
+  },
+  "math": {
+    "inputs": {
+      "value": "float",
+      "b": "float",
+      "c": "float"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {
+      "operation": [
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "MULTIPLY_ADD",
+        "POWER",
+        "LOGARITHM",
+        "SQRT",
+        "INVERSE_SQRT",
+        "ABSOLUTE",
+        "EXPONENT",
+        "MINIMUM",
+        "MAXIMUM",
+        "LESS_THAN",
+        "GREATER_THAN",
+        "SIGN",
+        "COMPARE",
+        "SMOOTH_MIN",
+        "SMOOTH_MAX",
+        "ROUND",
+        "FLOOR",
+        "CEIL",
+        "TRUNC",
+        "FRACT",
+        "MODULO",
+        "FLOORED_MODULO",
+        "WRAP",
+        "SNAP",
+        "PINGPONG",
+        "SINE",
+        "COSINE",
+        "TANGENT",
+        "ARCSINE",
+        "ARCCOSINE",
+        "ARCTANGENT",
+        "ARCTAN2",
+        "SINH",
+        "COSH",
+        "TANH",
+        "RADIANS",
+        "DEGREES"
+      ],
+      "saturate": "bool"
+    }
+  },
+  "vectorMath": {
+    "inputs": {
+      "vector": "vec3",
+      "vectorB": "vec3",
+      "vectorC": "vec3",
+      "scale": "float"
+    },
+    "outputs": {
+      "vector": "vec3",
+      "value": "float"
+    },
+    "properties": {
+      "operation": [
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "MULTIPLY_ADD",
+        "CROSS_PRODUCT",
+        "PROJECT",
+        "REFLECT",
+        "REFRACT",
+        "FACEFORWARD",
+        "DOT_PRODUCT",
+        "DISTANCE",
+        "LENGTH",
+        "SCALE",
+        "NORMALIZE",
+        "ABSOLUTE",
+        "POWER",
+        "SIGN",
+        "MINIMUM",
+        "MAXIMUM",
+        "ROUND",
+        "FLOOR",
+        "CEIL",
+        "FRACTION",
+        "MODULO",
+        "WRAP",
+        "SNAP",
+        "SINE",
+        "COSINE",
+        "TANGENT"
+      ]
+    }
+  },
+  "clamp": {
+    "inputs": {
+      "value": "float",
+      "min": "float",
+      "max": "float"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {
+      "limits": [
+        "MINMAX",
+        "RANGE"
+      ]
+    }
+  },
+  "mixColor": {
+    "inputs": {
+      "colorA": "color",
+      "colorB": "color",
+      "factor": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {
+      "saturate": "bool",
+      "mode": [
+        "MIX",
+        "MULTIPLY",
+        "ADD",
+        "SUBTRACT",
+        "SCREEN",
+        "DIVIDE",
+        "DIFFERENCE",
+        "DARKEN",
+        "LIGHTEN",
+        "OVERLAY",
+        "DODGE",
+        "BURN",
+        "SOFT_LIGHT",
+        "LINEAR_LIGHT",
+        "EXCLUSION",
+        "HUE",
+        "SATURATION",
+        "VALUE",
+        "COLOR"
+      ]
+    }
+  },
+  "combine": {
+    "inputs": {
+      "x": "float",
+      "y": "float",
+      "z": "float"
+    },
+    "outputs": {
+      "vector": "vec3"
+    },
+    "properties": {}
+  },
+  "separate": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "x": "float",
+      "y": "float",
+      "z": "float"
+    },
+    "properties": {}
+  },
+  "coordinates": {
+    "inputs": {},
+    "outputs": {
+      "uv": "vec3"
+    },
+    "properties": {}
+  },
+  "mapping": {
+    "inputs": {
+      "vector": "vec3",
+      "offset": "vec3",
+      "rotation": "vec3",
+      "scale": "vec3"
+    },
+    "outputs": {
+      "vector": "vec3"
+    },
+    "properties": {
+      "transform": [
+        "POINT",
+        "TEXTURE",
+        "VECTOR",
+        "NORMAL"
+      ]
+    }
+  },
+  "image": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "color": "color",
+      "alpha": "float"
+    },
+    "properties": {}
+  },
+  "normalMap": {
+    "inputs": {
+      "color": "color",
+      "strength": "float"
+    },
+    "outputs": {
+      "normal": "vec3"
+    },
+    "properties": {
+      "convention": [
+        "OPENGL",
+        "DIRECTX"
+      ]
+    }
+  },
+  "checker": {
+    "inputs": {
+      "vector": "vec3",
+      "colorA": "color",
+      "colorB": "color",
+      "scale": "float"
+    },
+    "outputs": {
+      "color": "color",
+      "value": "float"
+    },
+    "properties": {}
+  },
+  "noise": {
+    "inputs": {
+      "vector": "vec3",
+      "w": "float",
+      "scale": "float",
+      "detail": "float",
+      "roughness": "float",
+      "lacunarity": "float",
+      "distortion": "float",
+      "offset": "float",
+      "gain": "float"
+    },
+    "outputs": {
+      "value": "float",
+      "color": "color"
+    },
+    "properties": {
+      "dimensions": [
+        "1D",
+        "2D",
+        "3D",
+        "4D"
+      ],
+      "fractal": [
+        "FBM",
+        "MULTIFRACTAL",
+        "RIDGED_MULTIFRACTAL",
+        "HYBRID_MULTIFRACTAL",
+        "HETERO_TERRAIN"
+      ],
+      "normalize": "bool"
+    }
+  },
+  "whiteNoise": {
+    "inputs": {
+      "vector": "vec3",
+      "w": "float"
+    },
+    "outputs": {
+      "value": "float",
+      "color": "color"
+    },
+    "properties": {
+      "dimensions": [
+        "1D",
+        "2D",
+        "3D",
+        "4D"
+      ]
+    }
+  },
+  "voronoi": {
+    "inputs": {
+      "vector": "vec3",
+      "w": "float",
+      "scale": "float",
+      "detail": "float",
+      "roughness": "float",
+      "lacunarity": "float",
+      "smoothness": "float",
+      "exponent": "float",
+      "randomness": "float"
+    },
+    "outputs": {
+      "value": "float",
+      "color": "color",
+      "position": "vec3",
+      "w": "float",
+      "radius": "float"
+    },
+    "properties": {
+      "dimensions": [
+        "1D",
+        "2D",
+        "3D",
+        "4D"
+      ],
+      "feature": [
+        "F1",
+        "F2",
+        "SMOOTH_F1",
+        "DISTANCE_TO_EDGE",
+        "N_SPHERE_RADIUS"
+      ],
+      "metric": [
+        "EUCLIDEAN",
+        "MANHATTAN",
+        "CHEBYCHEV",
+        "MINKOWSKI"
+      ],
+      "normalize": "bool"
+    }
+  },
+  "wave": {
+    "inputs": {
+      "vector": "vec3",
+      "scale": "float",
+      "phase": "float",
+      "distortion": "float",
+      "detail": "float",
+      "detailScale": "float",
+      "roughness": "float"
+    },
+    "outputs": {
+      "value": "float",
+      "color": "color"
+    },
+    "properties": {
+      "shape": [
+        "BANDS",
+        "RINGS"
+      ],
+      "profile": [
+        "SIN",
+        "SAW",
+        "TRI"
+      ],
+      "axis": [
+        "X",
+        "Y",
+        "Z",
+        "DIAGONAL",
+        "SPHERICAL"
+      ]
+    }
+  },
+  "gradient": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "value": "float",
+      "color": "color"
+    },
+    "properties": {
+      "shape": [
+        "LINEAR",
+        "QUADRATIC",
+        "EASING",
+        "DIAGONAL",
+        "RADIAL",
+        "SPHERICAL",
+        "QUADRATIC_SPHERE"
+      ]
+    }
+  },
+  "colorRamp": {
+    "inputs": {
+      "factor": "float"
+    },
+    "outputs": {
+      "color": "color",
+      "alpha": "float"
+    },
+    "properties": {
+      "interpolation": [
+        "LINEAR",
+        "CONSTANT",
+        "SMOOTH"
+      ]
+    }
+  },
+  "mapRange": {
+    "inputs": {
+      "value": "float",
+      "fromMin": "float",
+      "fromMax": "float",
+      "toMin": "float",
+      "toMax": "float"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {
+      "saturate": "bool",
+      "interpolation": [
+        "LINEAR",
+        "SMOOTH",
+        "SMOOTHER"
+      ]
+    }
+  },
+  "invert": {
+    "inputs": {
+      "factor": "float",
+      "color": "color"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "gamma": {
+    "inputs": {
+      "color": "color",
+      "gamma": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "luminance": {
+    "inputs": {
+      "color": "color"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {}
+  },
+  "brightnessContrast": {
+    "inputs": {
+      "color": "color",
+      "brightness": "float",
+      "contrast": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "hueSaturation": {
+    "inputs": {
+      "color": "color",
+      "hue": "float",
+      "saturation": "float",
+      "value": "float",
+      "factor": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "combineColor": {
+    "inputs": {
+      "red": "float",
+      "green": "float",
+      "blue": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "separateColor": {
+    "inputs": {
+      "color": "color"
+    },
+    "outputs": {
+      "red": "float",
+      "green": "float",
+      "blue": "float"
+    },
+    "properties": {}
+  },
+  "displacement": {
+    "inputs": {
+      "height": "float",
+      "midlevel": "float",
+      "scale": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "displacement": "vec3"
+    },
+    "properties": {
+      "space": [
+        "OBJECT",
+        "WORLD"
+      ]
+    }
+  },
+  "tangent": {
+    "inputs": {},
+    "outputs": {
+      "tangent": "vec3"
+    },
+    "properties": {
+      "directionType": [
+        "RADIAL",
+        "UV_MAP"
+      ],
+      "axis": [
+        "X",
+        "Y",
+        "Z"
+      ],
+      "uvMap": "STRING"
+    }
+  },
+  "vectorDisplacement": {
+    "inputs": {
+      "vector": "color",
+      "midlevel": "float",
+      "scale": "float"
+    },
+    "outputs": {
+      "displacement": "vec3"
+    },
+    "properties": {
+      "space": [
+        "TANGENT",
+        "OBJECT",
+        "WORLD"
+      ]
+    }
+  },
+  "vectorTransform": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "vector": "vec3"
+    },
+    "properties": {
+      "vectorType": [
+        "VECTOR",
+        "POINT",
+        "NORMAL"
+      ],
+      "convertFrom": [
+        "WORLD",
+        "OBJECT",
+        "CAMERA"
+      ],
+      "convertTo": [
+        "WORLD",
+        "OBJECT",
+        "CAMERA"
+      ]
+    }
+  },
+  "vectorRotate": {
+    "inputs": {
+      "vector": "vec3",
+      "center": "vec3",
+      "axis": "vec3",
+      "angle": "float",
+      "rotation": "vec3"
+    },
+    "outputs": {
+      "vector": "vec3"
+    },
+    "properties": {
+      "rotationType": [
+        "AXIS_ANGLE",
+        "X_AXIS",
+        "Y_AXIS",
+        "Z_AXIS",
+        "EULER_XYZ"
+      ],
+      "invert": "bool"
+    }
+  },
+  "bump": {
+    "inputs": {
+      "height": "float",
+      "strength": "float",
+      "distance": "float"
+    },
+    "outputs": {
+      "normal": "vec3"
+    },
+    "properties": {
+      "invert": "bool"
+    }
+  },
+  "uvMap": {
+    "inputs": {},
+    "outputs": {
+      "uv": "vec3"
+    },
+    "properties": {}
+  },
+  "brick": {
+    "inputs": {
+      "vector": "vec3",
+      "colorA": "color",
+      "colorB": "color",
+      "mortar": "color",
+      "scale": "float",
+      "joint": "float",
+      "smoothness": "float",
+      "bias": "float",
+      "width": "float",
+      "height": "float"
+    },
+    "outputs": {
+      "color": "color",
+      "value": "float"
+    },
+    "properties": {
+      "offset": "float",
+      "offsetFrequency": "INT",
+      "squash": "float",
+      "squashFrequency": "INT"
+    }
+  },
+  "magic": {
+    "inputs": {
+      "vector": "vec3",
+      "scale": "float",
+      "distortion": "float"
+    },
+    "outputs": {
+      "color": "color",
+      "value": "float"
+    },
+    "properties": {
+      "depth": "INT"
+    }
+  },
+  "normal": {
+    "inputs": {
+      "normal": "vec3"
+    },
+    "outputs": {
+      "normal": "vec3",
+      "dot": "float"
+    },
+    "properties": {
+      "direction": "vec3"
+    }
+  },
+  "squeeze": {
+    "inputs": {
+      "value": "float",
+      "width": "float",
+      "center": "float"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {}
+  },
+  "mix": {
+    "inputs": {
+      "a": "float",
+      "b": "float",
+      "vectorA": "vec3",
+      "vectorB": "vec3",
+      "colorA": "color",
+      "colorB": "color",
+      "factor": "float"
+    },
+    "outputs": {
+      "value": "float",
+      "vector": "vec3",
+      "color": "color"
+    },
+    "properties": {
+      "dataType": [
+        "FLOAT",
+        "VECTOR",
+        "RGBA"
+      ],
+      "clampFactor": "bool",
+      "saturate": "bool"
+    }
+  },
+  "floatCurve": {
+    "inputs": {
+      "factor": "float",
+      "value": "float"
+    },
+    "outputs": {
+      "value": "float"
+    },
+    "properties": {}
+  },
+  "colorCurve": {
+    "inputs": {
+      "factor": "float",
+      "color": "color"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "vectorCurve": {
+    "inputs": {
+      "factor": "float",
+      "vector": "vec3"
+    },
+    "outputs": {
+      "vector": "vec3"
+    },
+    "properties": {}
+  },
+  "fresnel": {
+    "inputs": {
+      "ior": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "factor": "float"
+    },
+    "properties": {}
+  },
+  "layerWeight": {
+    "inputs": {
+      "blend": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "fresnel": "float",
+      "facing": "float"
+    },
+    "properties": {}
+  },
+  "blackbody": {
+    "inputs": {
+      "temperature": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "wavelength": {
+    "inputs": {
+      "wavelength": "float"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {}
+  },
+  "gabor": {
+    "inputs": {
+      "vector": "vec3",
+      "scale": "float",
+      "frequency": "float",
+      "anisotropy": "float",
+      "angle": "float",
+      "direction": "vec3"
+    },
+    "outputs": {
+      "value": "float",
+      "phase": "float",
+      "intensity": "float"
+    },
+    "properties": {
+      "dimensions": [
+        "2D",
+        "3D"
+      ]
+    }
+  },
+  "radialTiling": {
+    "inputs": {
+      "vector": "vec3",
+      "sides": "float",
+      "roundness": "float"
+    },
+    "outputs": {
+      "vector": "vec3",
+      "id": "float",
+      "width": "float",
+      "rotation": "float"
+    },
+    "properties": {
+      "normalize": "bool"
+    }
+  },
+  "environmentTexture": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {
+      "projection": [
+        "EQUIRECTANGULAR",
+        "MIRROR_BALL"
+      ],
+      "interpolation": [
+        "LINEAR",
+        "CLOSEST",
+        "CUBIC",
+        "SMART"
+      ]
+    }
+  },
+  "outputWorld": {
+    "inputs": {
+      "surface": "surface"
+    },
+    "outputs": {},
+    "properties": {}
+  },
+  "background": {
+    "inputs": {
+      "color": "color",
+      "strength": "float"
+    },
+    "outputs": {
+      "background": "world"
+    },
+    "properties": {}
+  },
+  "iesTexture": {
+    "inputs": {
+      "vector": "vec3",
+      "strength": "float"
+    },
+    "outputs": {
+      "factor": "float"
+    },
+    "properties": {}
+  },
+  "lightFalloff": {
+    "inputs": {
+      "strength": "float",
+      "smooth": "float"
+    },
+    "outputs": {
+      "quadratic": "float",
+      "linear": "float",
+      "constant": "float"
+    },
+    "properties": {}
+  },
+  "objectInfo": {
+    "inputs": {},
+    "outputs": {
+      "location": "vec3",
+      "color": "color",
+      "alpha": "float",
+      "objectIndex": "float",
+      "materialIndex": "float",
+      "random": "float"
+    },
+    "properties": {}
+  },
+  "attribute": {
+    "inputs": {},
+    "outputs": {
+      "color": "color",
+      "vector": "vec3",
+      "factor": "float",
+      "alpha": "float"
+    },
+    "properties": {
+      "attributeName": "STRING",
+      "attributeType": ["GEOMETRY", "OBJECT", "INSTANCER", "VIEW_LAYER"]
+    }
+  },
+  "vertexColor": {
+    "inputs": {},
+    "outputs": {
+      "color": "color",
+      "alpha": "float"
+    },
+    "properties": {
+      "layerName": "STRING"
+    }
+  },
+  "wireframe": {
+    "inputs": {
+      "size": "float"
+    },
+    "outputs": {
+      "factor": "float"
+    },
+    "properties": {
+      "usePixelSize": "bool"
+    }
+  },
+  "geometry": {
+    "inputs": {},
+    "outputs": {
+      "position": "vec3",
+      "normal": "vec3",
+      "trueNormal": "vec3",
+      "incoming": "vec3",
+      "backfacing": "float",
+      "parametric": "vec3",
+      "tangent": "vec3",
+      "pointiness": "float",
+      "randomPerIsland": "float"
+    },
+    "properties": {}
+  },
+  "cameraData": {
+    "inputs": {},
+    "outputs": {
+      "vector": "vec3",
+      "viewZDepth": "float",
+      "viewDistance": "float"
+    },
+    "properties": {}
+  },
+  "lightPath": {
+    "inputs": {},
+    "outputs": {
+      "isCameraRay": "float",
+      "isShadowRay": "float",
+      "isDiffuseRay": "float",
+      "isGlossyRay": "float",
+      "isSingularRay": "float",
+      "isReflectionRay": "float",
+      "isTransmissionRay": "float",
+      "isVolumeScatterRay": "float",
+      "rayLength": "float",
+      "rayDepth": "float",
+      "diffuseDepth": "float",
+      "glossyDepth": "float",
+      "transparentDepth": "float",
+      "transmissionDepth": "float",
+      "portalDepth": "float"
+    },
+    "properties": {}
+  }
+}

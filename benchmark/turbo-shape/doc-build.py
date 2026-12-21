@@ -34,6 +34,20 @@ GUIDES = {
     "surface/operator/face/knife.md": "surface/operator/face/knife-guide.md",
 }
 TITLES = {
+    "solid": "曲面与实体建模", "base/io/mesh": "共享网格编解码", "solid/io": "几何文件交换",
+    "solid/nurbs": "节点空间与齐次运算", "solid/curve": "参数曲线", "solid/surface": "参数曲面",
+    "solid/query": "实体拾取与裁剪面测量",
+    "solid/asm": "装配与实例",
+    "solid/dev": "可展面与曲线展开",
+    "solid/affine": "仿射变换与测量",
+    "solid/sketch": "草图几何与截面",
+    "solid/offset": "抽壳、加厚与面编辑",
+    "solid/blend": "实体倒圆与倒角",
+    "solid/boolean": "实体与平面布尔",
+    "solid/split": "实体分割与平面裁剪",
+    "solid/datum": "基准几何与点测量",
+    "solid/construct": "曲面与实体构造", "solid/tessellation": "显示网格",
+    "solid/topo": "实体边界与拓扑", "solid/historical": "实体编辑历史",
     "base": "基础设施", "surface": "半边网格与多边形编辑", "soup": "多边形汤",
     "tris": "三角网格与四边化", "boolean": "实体布尔", "tessellation": "多边形三角化",
     "bvh": "空间查询与凸包", "convert": "网格表示转换", "lathe": "旋转成面与软管",
@@ -480,10 +494,11 @@ def example_index(workflows):
             "| 模块 | 任务与验收条件 |", "| --- | --- |"]
     for path in paths:
         body = path.read_text()
-        text = body.split("\n\n")
-        if len(text) < 4 or not text[3].startswith("```cpp"):
+        before, fence, _ = body.partition("\n\n```cpp\n")
+        text = before.split("\n\n")
+        if not fence or len(text) < 2 or not text[-1].strip() or text[-1].startswith("["):
             raise ValueError(f"Missing workflow summary or C++ block in {path}")
-        task = compact(text[2]).replace("|", "\\|")
+        task = compact(text[-1]).replace("|", "\\|")
         headers = set(re.findall(r"^#include <([^>]+)>", body, re.MULTILINE))
         for header in headers:
             if (ROOT / header).is_file():
@@ -500,6 +515,14 @@ def build(index):
     definitions, aliases = normalize(index["items"])
     examples = resolved_calls(definitions, aliases, index["calls"])
     modules = json.loads((TESTS / "doc-modules.json").read_text())
+    # Modules with hand-written entry pages still participate in overload coverage.
+    # Preserve those pages and publish their generated directory alongside them.
+    manual = set()
+    for name in sorted({row["path"].split("/")[0] for row in definitions} - modules.keys()):
+        landing = DOC / name / "README.md"
+        if landing.is_file() and not landing.read_text().startswith(MARK):
+            manual.add(name)
+            modules[name] = "[模块说明](README.md)"
     entries, groups, inventory, pages = defaultdict(list), defaultdict(list), [], {}
     for entry in definitions:
         page = DOC / Path(entry["path"]).with_suffix(".md")
@@ -525,7 +548,8 @@ def build(index):
             if parent.parts:
                 groups.setdefault(parent, [])
     for folder in sorted(groups):
-        pages[DOC / folder / "README.md"] = render_section(folder, modules, groups, entries, pages)
+        landing = "api.md" if str(folder) in manual else "README.md"
+        pages[DOC / folder / landing] = render_section(folder, modules, groups, entries, pages)
     expected = sum(r["kind"] in FUNCTIONS for r in definitions)
     if len(inventory) != expected:
         raise ValueError(f"Only {len(inventory)}/{expected} overloads rendered")
@@ -540,7 +564,8 @@ def build(index):
         rows = [r for r in inventory if r[0].startswith(module + "/")]
         headers = sum(row[4] == "头文件接口" for row in rows)
         real = sum(row[5].endswith("调用") for row in rows)
-        table.append(f"| [{module}]({module}/README.md) | {headers} | {len(rows)-headers} | "
+        landing = "api.md" if module in manual else "README.md"
+        table.append(f"| [{module}]({module}/{landing}) | {headers} | {len(rows)-headers} | "
                      f"{real} | {len(rows)-real} | {len(rows)} |")
     table.extend(["", f"按 Clang 语义合并声明和定义后共 {expected:,} 个具名函数或重载。"
                   "详见[可检索的逐函数清单](functions.csv)。每个条目都包含代码。"

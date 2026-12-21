@@ -5,11 +5,11 @@
 
 #include "ui/view/controller/basic/text-field.h"
 #include "ui/view/controller/basic/spin-box.h"
-#include "ui/platform/backend/macos/appkit-clipboard.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/platform/macos/appkit-clipboard.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/container/split-view.h"
+#include "ui/view/controller/container/split-view.h"
 
 #include "../../../common/functional/scope-exit.h"
 
@@ -840,7 +840,7 @@ bool CheckAppKitTitlebarExtension(Application& app) {
             .width_ = 220,
             .height_ = 150,
             .render_mode_ = RenderMode::CPU,
-            .extend_content_into_titlebar_ = true,
+            .custom_title_bar_ = true,
         });
         if (!window) {
             return false;
@@ -849,7 +849,10 @@ bool CheckAppKitTitlebarExtension(Application& app) {
             for (NSWindow* native in NSApp.windows) {
                 if ([native.title isEqualToString:@"NXR AppKit custom title bar"]) {
                     constexpr auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
-                    return (native.styleMask & style) == style &&
+                    const auto controls = window->GetTitleBarButtonsBounds();
+                    return !controls.isEmpty() && controls.left() >= 0 && controls.top() >= 0 &&
+                           controls.right() <= 220 && !window->GetAppearance().client_title_bar_required_ &&
+                           (native.styleMask & style) == style &&
                            native.titleVisibility == NSWindowTitleHidden &&
                            native.titlebarAppearsTransparent &&
                            [native standardWindowButton:NSWindowCloseButton] != nil;

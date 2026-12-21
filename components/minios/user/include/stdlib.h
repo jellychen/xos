@@ -131,6 +131,7 @@ void MiniOSCollectHeap(void) MINIOS_POSIX_NOEXCEPT;
 
 MINIOS_POSIX_END
 
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_pty
 /**
  * @brief Opens a fresh pseudoterminal master.
  * @param flags File status flags such as O_RDWR and O_NOCTTY.
@@ -139,7 +140,7 @@ MINIOS_POSIX_END
 MINIOS_POSIX_EXTERN int posix_openpt(int flags) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Verifies the master descriptor. Access to the slave is set on creation.
+ * @brief Grants the owner read and write access and the group write access to the slave.
  * @param fd Master descriptor.
  * @return Zero or -1 with errno set.
  */
@@ -167,5 +168,6 @@ MINIOS_POSIX_EXTERN int ptsname_r(int fd, char* buffer, size_t size) MINIOS_POSI
  * @return Pathname or null with errno set.
  */
 MINIOS_POSIX_EXTERN char* ptsname(int fd) MINIOS_POSIX_NOEXCEPT;
+#endif
 
 #endif

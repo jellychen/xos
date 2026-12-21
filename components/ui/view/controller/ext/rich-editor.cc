@@ -5,10 +5,10 @@
 
 #include "rich-editor.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "common/json/codec.h"
-#include "platform/key-event.h"
-#include "platform/unicode.h"
+#include "backend/key-event.h"
+#include "backend/unicode.h"
 #include "renderer/text/text-layout.h"
 
 #include "include/core/SkCanvas.h"

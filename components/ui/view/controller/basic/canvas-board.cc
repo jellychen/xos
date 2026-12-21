@@ -5,7 +5,7 @@
 
 #include "canvas-board.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "common/functional/scope-exit.h"
 
 #include "include/core/SkCanvas.h"

@@ -8,6 +8,7 @@
 
 | 我要做什么 | 从这里开始 | 结果怎样验收 |
 | --- | --- | --- |
+| 曲面构造、带孔轮廓拉伸与回退 | [Solid 曲面与实体建模](solid/guide.md) | 核对参数域、裁剪环、流形、体积、面号与编辑快照 |
 | 读入网格，写回文件或字节串 | [格式与读写](soup/io/guide.md) · [OBJ 内存往返](soup/start.md) · [STL 与截断检测](soup/io/start.md) | 检查读写错误、面数和角点层，导入后再诊断几何 |
 | 选中点、边或面做编辑 | [拾取](surface/picker/README.md) · [算子目录](surface/operator/README.md) · [面中心拖动](surface/start.md) · [连续拖动和独立诊断](surface/operator/example-drag.md) | 在快照上编辑，失败回到前一版本，拓扑变化后重取句柄 |
 | 镜像编辑、内插和挤出 | [修改器栈与镜像](surface/modifier/guide.md) · [双轴示例](surface/modifier/start.md) · [调整顺序](surface/modifier/example-stack.md) | 确认接缝共用顶点，提交后检查显示网格 |
@@ -30,6 +31,7 @@
 | [tessellation](tessellation/README.md) | 单面剖分、投影、对角线和剪耳 | [四角面剖分](tessellation/start.md) |
 | [subdivision](subdivision/README.md) | 拓扑细化和可选 UV | [一次细分](subdivision/start.md) |
 | [bvh](bvh/README.md) | 包围盒树、射线、表面投影和凸包 | [提取凸包](bvh/start.md) |
+| [occlusion](occlusion/README.md) | 局部空间 BVH、批量可见性和最近命中 | [提交三角形与相机](occlusion/start.md) |
 | [boolean](boolean/README.md) | 闭合实体的集合运算 | [交集](boolean/start.md) |
 | [convert](convert/README.md) | 各种表示之间的转换 | [往返检查](convert/start.md) |
 | [lathe](lathe/README.md) | 路径、变截面与端口倒圆 | [封口软管](lathe/start.md) |

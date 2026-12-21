@@ -41,7 +41,14 @@
 #define SIGWINCH 28
 #define SIGRTMIN 32
 #define SIGRTMAX 64
+#define SI_USER 0
 #define SI_QUEUE (-1)
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
 
 #define SIG_DFL ((minios_sighandler_t)0)
 #define SIG_IGN ((minios_sighandler_t)1)

@@ -1,6 +1,53 @@
 # MiniOS 内核驱动开发
 
-驱动核心采用 Linux [设备绑定](https://docs.kernel.org/driver-api/driver-model/binding.html) 和 [托管资源](https://docs.kernel.org/driver-api/driver-model/devres.html) 的设计思路。MiniOS 提供自己的 C++20 内核接口，驱动静态链接，不能直接加载 Linux 的 `.ko` 文件。
+驱动核心采用[设备绑定](https://docs.kernel.org/driver-api/driver-model/binding.html) 和 [托管资源](https://docs.kernel.org/driver-api/driver-model/devres.html) 的设计思路。MiniOS 提供自己的 C++20 内核接口，平台驱动可以静态链接，AArch64 另支持自有动态格式。不能直接加载 `.ko` 文件。
+
+## 一分钟运行时钟驱动
+
+先用 [clock.cc](examples/clock.cc) 读一次 QEMU 的 PL031 时钟。在 `components/minios` 目录复制 `xmake.config.lua` 为 `/tmp/clock.lua`，把 `devices.driver_modules` 改为 `true`。示例默认单独链接成 `clock.drv`，不改内核驱动表。
+
+```sh
+make ARCH=arm64 SMP=4 MODULE_CONFIG=/tmp/clock.lua run
+```
+
+在 `mini>` 依次输入以下命令。第一步把代码装入内核，第二步让原来的驱动交出时钟。此时 `drivers` 应显示 `pl031 dynamic 1`，数字表示已绑定一个设备。调用会打印秒数。最后两步恢复原驱动。
+
+```text
+driver insert clock.drv
+driver unload board-reg
+drivers
+driver call pl031 0 0
+driver unload pl031
+driver load board-reg
+```
+
+也可以执行 `python3 ../../benchmark/minios/driver-modules.py` 自动编译并验证这个过程，包括错误镜像、重复装入、命令错误和反复卸载。
+
+## 写自己的驱动
+
+复制示例，改最后一行 `MINIOS_DRIVER(Clock, "pl031");` 中的类型与板级设备名。编译时传 `DRIVER_MODULE=/absolute/path/to/sensor.cc`，再用 `driver insert sensor.drv` 装入。驱动名来自注册语句，文件名来自源码。板级必须已经提供匹配的设备和资源。加载成功但绑定数为 0 时，先检查设备名、原驱动和探测结果。
+
+- 只需包含 [drivers/platform.h](platform.h)。首个成员是 `XOS::MiniOS::DriverDevice device_;`，其余成员给出默认值。每个设备有独立的对象，含填充在内最多 512 字节，最大对齐 16 字节。探测成功返回 0，失败返回负错误码，等待依赖返回 `-EPROBE_DEFER`，依赖就绪时输入 `driver retry`。
+- `Probe()` 中使用 `device_.Map(字节数)` 检查寄存器窗口。长度为 4 的正整数倍。用 `Read`、`Write` 访问已映射的 32 位小端寄存器，调用方负责不越界。需要 DMA 时用 `Dma` 并检查空指针，缓冲区跟随绑定释放。
+- 可选 `void Interrupt() noexcept` 自动申请独占 IRQ。只进行有界操作，不阻塞。可选析构函数负责停止硬件，探测失败也会执行。每次成功构造对应一次析构。控制器解绑时先屏蔽中断，再释放对象和 DMA。
+- 可选 `int Command(u32 operation, u32 argument, u32& reply) noexcept` 实现通信。成功返回 0，失败时调用者的输出保持原值。控制台使用十进制无符号 32 位数。直接调用 [minios_driver_call](../compat/driver/include/driver/channel.h) 可按实例号选择设备，传空指针要求唯一绑定。未绑定返回 `-ENODEV`，缺少处理器返回 `-EOPNOTSUPP`，歧义或回调内重入返回 `-EBUSY`。驱动请求只允许在 CPU 0 的串行控制点发起，禁止从中断和其他核并发操作注册表。
+- 内核代码通过 [LoadDriver、UnloadDriver、LoadedDriver](module.h) 管理独立模块。卸载先注销所有实例、完成清理，随后撤销执行权限并清零代码页。内置版本可用 `make ARCH=arm64 DRIVER_SOURCE=drivers/examples/clock.cc run`，通过 `driver load` 与 `driver unload` 控制绑定，代码常驻。
+
+### 模块格式与信任边界
+
+独立模块仅支持 AArch64，每次可装入一个，当前构建打包一个。`.drv` 由[链接脚本](module.ld)生成，头部 64 字节，整个文件最多 4096 字节。代码位置无关，禁止可写全局状态和未解析的外部引用。回调使用[版本化服务表](services.h)。[装载器](module.cc)检查文件来源、类型、机器、长度、版本和名称。[页权限切换](../arch/arm64/mmu.cc)将写入与执行分开，装载后内核只读可执行，用户态无权执行。
+
+只装入与内核一同审核的可信系统卷文件。卷校验码只能检测损坏，未做签名认证或故障隔离。驱动在内核权限运行，可影响整个系统。没有开放通过可写目录、网络上传或用户态系统调用装入内核代码的入口。没有通用目标文件重定位、任意数量模块、跨核异步调用、设备文件会话或通用内核工作线程。
+
+## 接入现有平台驱动源码
+
+`DRIVER_SOURCE` 选择一个额外的 .c 或 .cc 源文件，`DRIVER_PREFIX` 设置原源码尖括号 include 的首级目录名。若原文件包含 `<vendor/platform_device.h>`，使用下面的命令。只改变这个翻译单元的虚拟头文件搜索路径，不复制第三方头文件，也不需要修改原始 include。缺少的头文件、结构字段或符号仍需逐项适配。
+
+```sh
+make ARCH=arm64 DRIVER_SOURCE=/absolute/path/to/device.c DRIVER_PREFIX=vendor all
+```
+
+[兼容头](../compat/driver/include/driver)提供名称和索引资源查询、可选 IRQ、按名称和索引映射、8/16/32 位 MMIO、托管内存复制和数组申请、清理动作及 DMA。`devm_add_action` 失败时资源仍归调用者，`devm_add_action_or_reset` 失败时立即清理。兼容驱动在 probe 时可调用 `minios_set_command`，处理器的第一个参数来自 drvdata。外部 C 源由 C 编译器前端处理，适配器与新驱动使用 C++20。已用仓库自研 C 驱动改换头文件前缀进行绑定测试，仍需针对具体厂商源码和硬件逐个验证。
 
 ## 先看现有设备
 
@@ -18,7 +65,7 @@ virtio-mmio 4 irq 79 virtio-rng
 | [driver.h](driver.h) | 驱动名、ID、探测、移除和中断回调 |
 | [device.h](device.h) | 硬件资源、驱动私有数据、逆序清理和中断分发 |
 | [driver-bus.h](driver-bus.h) | 注册、枚举、绑定、重试及解绑 |
-| [platform-bus.cc](platform-bus.cc) | 八个目标都在页分配器启动前绑定串口 |
+| [platform-bus.cc](platform-bus.cc) | 九个目标都在页分配器启动前绑定串口 |
 | [virt-devices.cc](../arch/arm64/virt-devices.cc) | AArch64 的板级地址、槽位、GIC 映射和驱动表 |
 | [virtio-mmio.cc](virtio-mmio.cc) | 现代 VirtIO 特性协商、复位和中断确认 |
 | [virtio-input.cc](virtio-input.cc) | 多实例驱动、DMA 队列、失败回滚示例 |
@@ -86,7 +133,7 @@ AArch64 [块驱动](virtio-block.cc)协商多队列，按设备公布的队列�
 
 ## 运行中卸载和设备热插拔
 
-在内核串口执行 `drivers`，每行显示内置驱动、注册状态和已绑定设备数。Arm 的 `board` 读取 PL031 时间，MIPS 的 `board` 读取 Malta FPGA 开关。卸载后 `board` 返回 `unavailable`，重载后可再次读取。代码仍驻留镜像，启动串口独立于兼容总线。
+在内核串口执行 `drivers`，每行显示内置驱动、注册状态和已绑定设备数。Arm 的 `board` 读取 PL031 时间，MIPS 的 `board` 读取 Malta FPGA 开关，RV64 的 [`board`](../arch/riscv64/driver-board.cc) 读取 Goldfish RTC 的低位计数。卸载后 `board` 返回 `unavailable`，重载后可再次读取。代码仍驻留镜像，启动串口独立于兼容总线。
 
 ```text
 drivers

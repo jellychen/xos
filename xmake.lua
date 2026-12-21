@@ -7,7 +7,17 @@ add_rules("mode.debug", "mode.release")
 includes("xmake.config.lua")
 includes("common/build-options.lua")
 includes("components/comet/options.lua")
-includes("components/nerion/options.lua")
+if os.isfile(path.join(os.scriptdir(), "components/nerion/options.lua")) then
+    includes("components/nerion/options.lua")
+    includes("components/nerion-render/dawn-options.lua")
+else
+    includes("components/nerion-render/options.lua")
+end
+option("nerion_render_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the node material renderer and its verification targets")
+option_end()
 includes("components/onnx/options.lua")
 includes("components/picasso/options.lua")
 includes("components/picasso/xpu/options.lua")
@@ -106,19 +116,19 @@ option("sensors_only")
     set_description("Configure only the sensors module and its tests")
 option_end()
 
-option("io_bluetooth")
+option("bluetooth")
     set_default("auto")
     set_showmenu(true)
     set_description("Build the Bluetooth LE client component")
 option_end()
 
-option("io_bluetooth_only")
+option("bluetooth_only")
     set_default(false)
     set_showmenu(true)
     set_description("Configure only the Bluetooth LE client and its tests")
 option_end()
 
-option("io_bluetooth_bluez")
+option("bluetooth_bluez")
     set_default(true)
     set_showmenu(true)
     set_description("Enable the BlueZ backend on Linux")
@@ -164,6 +174,12 @@ option("request_animation_frame_only")
     set_default(false)
     set_showmenu(true)
     set_description("Build only native animation frames and display queries")
+option_end()
+
+option("clipper_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only polygon clipping and its benchmarks")
 option_end()
 
 option("clipboard_only")
@@ -456,6 +472,13 @@ option("ui_skia_libs")
     set_default("svg,skottie,sksg,skresources,skparagraph,skshaper,skunicode_icu,skunicode_core")
     set_showmenu(true)
     set_description("Comma-separated Skia UI modules in link order, before skia_libs")
+option_end()
+
+option("ui_skia_path")
+    set_default("auto")
+    set_values("auto", "legacy", "pathdata")
+    set_showmenu(true)
+    set_description("Match Skia's SkPath layout. Auto reads the selected Skia GN build flags.")
 option_end()
 
 option("ui_expat_root")
@@ -915,6 +938,7 @@ XOS_CAPTURE_TARGET = xos_capture_target(get_config("plat") or os.host(), common_
 })
 
 local component_paths = {
+    ["flexbox-layouter"] = "components/css-flexbox",
     ["glsl-compiler"] = "components/glsl",
     common = "common",
     audio = "components/av/audio",
@@ -1050,16 +1074,18 @@ end
 
 -- Single-component builds load just the requested target and its prerequisites.
 local profiles = {
+    {"nerion_render_only", "nerion-render", "common"},
     {"sme_only", "sme"},
     {"glsl_compiler_only", "glsl-compiler"},
     {"rtc_only", "rtc"},
     {"picasso_only", "picasso"},
     {"picasso_xpu_only", "picasso"},
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
-    {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
+    {"sensors_only", "sensors"}, {"bluetooth_only", "bluetooth"},
     {"crash_catcher_only", "crash-catcher"},
     {"request_animation_frame_only", "request-animation-frame"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
+    {"clipper_only", "clipper"},
     {"asm_only", "asm"},
     {"hooker_only", "hooker"}, {"barcode_only", "barcode"},
     {"barcode_creator_only", "barcode-creator"}, {"printer_slicer_only", "printer-slicer"},
@@ -1237,7 +1263,7 @@ local components = {
     {"comet", enabled("comet")},
     {"minios", enabled("minios")},
     {"torrent", enabled("torrent")},
-    {"io-bluetooth", enabled("io-bluetooth")},
+    {"bluetooth", enabled("bluetooth")},
     {"memberlist", enabled("memberlist")},
     {"crypto", enabled("crypto")},
     {"hardware-code", enabled("hardware-code")},
@@ -1287,6 +1313,7 @@ local components = {
     {"crash-catcher", enabled("crash-catcher")},
     {"request-animation-frame", enabled("request-animation-frame")},
     {"clipboard", enabled("clipboard")},
+    {"clipper", enabled("clipper")},
     {"asm", enabled("asm")},
     {"hooker", enabled("hooker")},
     {"location", enabled("location")},
@@ -1301,6 +1328,9 @@ if common_enabled then
 end
 if enabled("interpreter") then
     include_interpreter(false)
+end
+if common_enabled and enabled("nerion-render") then
+    include_component("nerion-render")
 end
 if not (common_enabled and enabled("nerion")) then
     return

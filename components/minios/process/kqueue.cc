@@ -156,10 +156,12 @@ intptr_t Available(OpenDescription& file, bool read, uint16_t ready) noexcept {
         return 0;
     }
     switch (file.kind_) {
+#if MINIOS_MODULE_local_sockets
     case DescriptorKind::LOCAL_SOCKET: return LocalAvailable(file, read);
+#endif
     case DescriptorKind::PIPE_READ:
-    case DescriptorKind::PIPE_WRITE:   return PipeAvailable(file);
-    case DescriptorKind::FILE:         return read ? FileRemaining(file) : 1;
+    case DescriptorKind::PIPE_WRITE: return PipeAvailable(file);
+    case DescriptorKind::FILE:       return read ? FileRemaining(file) : 1;
 #if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_network
     case DescriptorKind::STREAM: return TcpAvailable(file, read);
 #endif

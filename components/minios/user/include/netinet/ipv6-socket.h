@@ -41,7 +41,7 @@ struct sockaddr_in6 {
      * @brief Interface scope identifier for scoped addresses.
      */
     uint32_t sin6_scope_id;
-};
+} __attribute__((__may_alias__));
 
 MINIOS_POSIX_STATIC_ASSERT(sizeof(struct sockaddr_in6) == 28, "IPv6 socket address layout");
 

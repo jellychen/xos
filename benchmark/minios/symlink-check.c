@@ -41,6 +41,14 @@ static int verify_saved(void) {
     if (file < 0 || read(file, value, 2) != 2 || close(file) != 0 || !same(value, "ok")) {
         return 1;
     }
+#if defined(MINIOS_NATIVE_POSIX)
+    struct stat link;
+    if (lstat("/links/empty", &link) || !S_ISLNK(link.st_mode) || link.st_size ||
+        readlink("/links/empty", value, 2) != 0 || !same(value, "ok") ||
+        stat("/links/empty", &link) != -1 || errno != ENOENT) {
+        return 2;
+    }
+#endif
     report("symlink: recovered target and file data after restart\n");
     return 0;
 }
@@ -94,8 +102,11 @@ static int check_links(void) {
     for (struct dirent* entry; (entry = readdir(entries)) != NULL;) {
         found |= entry->d_type == DT_LNK && same(entry->d_name, "current");
     }
-    if (!found || closedir(entries) != 0 || close(base) != 0 || fsync(created) != 0 ||
-        close(created) != 0) {
+    if (!found || closedir(entries) != 0 || close(base) != 0 ||
+#if defined(MINIOS_NATIVE_POSIX)
+        symlink("", "/links/empty") ||
+#endif
+        fsync(created) != 0 || close(created) != 0) {
         return 7;
     }
     report("symlink: lookup, dangling creation, mount, loops and metadata OK\n");

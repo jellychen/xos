@@ -1,0 +1,22 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 334865,
+  "count": 100000,
+  "statuses": {
+    "rejected": 13547,
+    "accepted": 86453
+  },
+  "differences": {},
+  "axes_failures": {},
+  "maximum_axes_error": 4.440892098500626e-16,
+  "geometric_failures": {
+    "almost_parallel": 2353
+  },
+  "maximum_frame_error": 8.078111296685578e-05,
+  "worst": 26264,
+  "sha256": {
+    "input": "c69cb451690e6e787b6cab78c263e05483160ad0b0db994607148e18aeb42583",
+    "native": "995b5501249a9091ab7d9f041154c20429bbe17093fda20e3b8b00551e50013d",
+    "smlib": "995b5501249a9091ab7d9f041154c20429bbe17093fda20e3b8b00551e50013d"
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "seed": 882751,
+  "operations": 4096,
+  "counts": {
+    "elbow": 373,
+    "duct": 373,
+    "taper_corner": 373,
+    "scale": 373,
+    "twist": 372,
+    "guide": 372,
+    "stretch": 372,
+    "two_guides": 372,
+    "direction": 372,
+    "translate_spline": 372,
+    "follow_spline": 372
+  },
+  "failures": {},
+  "maximum_error": {
+    "elbow": {
+      "cpp_relative_volume": 3.9968028886505635e-15,
+      "rust_relative_volume": 1.0658141036401503e-14,
+      "pair": [
+        8.881784197001252e-16,
+        1.2212453270876722e-14,
+        1.2967404927621828e-13
+      ]
+    },
+    "duct": {
+      "cpp_relative_volume": 6.8833827526759706e-15,
+      "rust_relative_volume": 2.4202861936828413e-14,
+      "pair": [
+        1.1102230246251565e-15,
+        2.4868995751603507e-14,
+        2.0250467969162855e-13
+      ]
+    },
+    "taper_corner": {
+      "cpp_relative_volume": 1.4876988529977098e-14,
+      "rust_relative_volume": 1.6431300764452317e-14,
+      "pair": [
+        8.881784197001252e-16,
+        2.020605904817785e-14,
+        2.0250467969162855e-13
+      ]
+    },
+    "scale": {
+      "cpp_relative_volume": 6.661338147750939e-16,
+      "rust_relative_volume": 7.771561172376096e-16,
+      "pair": [
+        8.881784197001252e-16,
+        8.881784197001252e-16,
+        1.0658141036401503e-14
+      ]
+    },
+    "twist": {
+      "cpp_relative_volume": 1.9626444913711794e-10,
+      "rust_relative_volume": 1.9626444913711794e-10,
+      "pair": [
+        1.1102230246251565e-15,
+        1.1102230246251565e-15,
+        1.4210854715202004e-14
+      ]
+    },
+    "guide": {
+      "cpp_relative_volume": 8.881784197001252e-16,
+      "rust_relative_volume": 8.881784197001252e-16,
+      "pair": [
+        7.771561172376096e-16,
+        1.1102230246251565e-15,
+        1.0658141036401503e-14
+      ]
+    },
+    "stretch": {
+      "cpp_relative_volume": 6.661338147750939e-16,
+      "rust_relative_volume": 5.551115123125783e-16,
+      "pair": [
+        6.661338147750939e-16,
+        8.881784197001252e-16,
+        7.105427357601002e-15
+      ]
+    },
+    "two_guides": {
+      "cpp_relative_volume": 8.881784197001252e-16,
+      "rust_relative_volume": 1.1102230246251565e-15,
+      "pair": [
+        8.881784197001252e-16,
+        1.1102230246251565e-15,
+        7.105427357601002e-15
+      ]
+    },
+    "direction": {
+      "cpp_relative_volume": 1.935687166110256e-10,
+      "rust_relative_volume": 1.9356904967793298e-10,
+      "pair": [
+        8.881784197001252e-16,
+        1.3322676295501878e-15,
+        1.0658141036401503e-14
+      ]
+    },
+    "translate_spline": {
+      "cpp_relative_volume": 6.661338147750939e-16,
+      "rust_relative_volume": 5.551115123125783e-16,
+      "pair": [
+        4.440892098500626e-16,
+        1.1102230246251565e-15,
+        2.1316282072803006e-14
+      ]
+    },
+    "follow_spline": {
+      "cpp_relative_volume": 1.882412226095198e-09,
+      "rust_relative_volume": 1.4840944995153649e-06,
+      "pair": [
+        6.112386137235859e-07,
+        1.4844130774571695e-06,
+        1.409100036653399e-05
+      ]
+    }
+  },
+  "pair_metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": []
+}

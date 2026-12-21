@@ -105,6 +105,7 @@ void Mask(CompatNode& node) noexcept {
 void Release(Device& device) noexcept {
     auto& node = static_cast<CompatNode&>(device);
     Mask(node);
+    node.command_ = nullptr;
     while (node.count_) {
         const unsigned index = --node.count_;
         node.actions_[index](node.arguments_[index]);
@@ -246,6 +247,12 @@ extern "C" int platform_driver_register(platform_driver* driver) {
  * @brief Removes a descriptor while preserving devices for later rebinding.
  */
 extern "C" void platform_driver_unregister(platform_driver* driver) {
+    for (const auto& node : g_nodes) {
+        if (node.calling_ && node.driver_ == driver) {
+            return;
+        }
+    }
+
     for (auto& item : g_drivers) {
         if (driver && item.implementation_ == driver && g_bus.Unregister(item)) {
             item = {};
@@ -318,6 +325,12 @@ extern "C" int platform_device_register(platform_device* pdev) {
  * @brief Completes hardware removal before returning borrowed storage.
  */
 extern "C" void platform_device_unregister(platform_device* pdev) {
+    for (const auto& node : g_nodes) {
+        if (node.calling_ && node.platform_ == pdev) {
+            return;
+        }
+    }
+
     auto* node = pdev ? static_cast<CompatNode*>(pdev->dev.minios_node) : nullptr;
     if (node && node->platform_ == pdev && g_bus.Remove(*node)) {
         pdev->dev.minios_node = nullptr;
@@ -447,20 +460,30 @@ extern "C" void* devm_kcalloc(device* dev, size_t count, size_t size, gfp_t flag
 }
 
 /**
- * @brief Pushes a callback or immediately rolls it back when the stack is full.
+ * @brief Adds a managed callback without transferring ownership on error.
  */
-extern "C" int devm_add_action_or_reset(device* dev, void (*action)(void*), void* data) {
+extern "C" int devm_add_action(device* dev, void (*action)(void*), void* data) {
     auto* node = Probing(dev);
     if (!action) {
         return -EINVAL;
     }
     if (!node || node->count_ == sizeof(node->actions_) / sizeof(node->actions_[0])) {
-        action(data);
         return node ? -ENOMEM : -EINVAL;
     }
     node->actions_[node->count_]     = action;
     node->arguments_[node->count_++] = data;
     return 0;
+}
+
+/**
+ * @brief Runs the cleanup immediately when the binding cannot retain it.
+ */
+extern "C" int devm_add_action_or_reset(device* dev, void (*action)(void*), void* data) {
+    const int status = devm_add_action(dev, action, data);
+    if (status && action) {
+        action(data);
+    }
+    return status;
 }
 
 /**
@@ -574,6 +597,156 @@ dma_unmap_single(device* dev, dma_addr_t bus, size_t size, dma_data_direction di
         SyncCpu(**link);
         ReturnBuffer(*link);
     }
+}
+
+}  // namespace XOS::MiniOS::Detail
+
+namespace XOS::MiniOS::Detail {
+
+/**
+ * @brief Finds a named board resource of exactly the requested kind.
+ */
+extern "C" resource*
+platform_get_resource_byname(platform_device* pdev, unsigned type, const char* name) {
+    if (!pdev || !pdev->resource || !name) {
+        return nullptr;
+    }
+    for (unsigned i = 0; i < pdev->num_resources; ++i) {
+        auto& entry = pdev->resource[i];
+        if (resource_type(&entry) == type && entry.name && MatchesText(entry.name, name)) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+/**
+ * @brief Returns the number of board-provided IRQ resources.
+ */
+extern "C" int platform_irq_count(platform_device* pdev) {
+    if (!pdev || (pdev->num_resources && !pdev->resource)) {
+        return -EINVAL;
+    }
+    int count = 0;
+    for (unsigned i = 0; i < pdev->num_resources; ++i) {
+        if (resource_type(&pdev->resource[i]) == IORESOURCE_IRQ) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+/**
+ * @brief Resolves a named interrupt without programming the controller.
+ */
+extern "C" int platform_get_irq_byname(platform_device* pdev, const char* name) {
+    auto* entry = platform_get_resource_byname(pdev, IORESOURCE_IRQ, name);
+    return entry && entry->start <= INT32_MAX ? static_cast<int>(entry->start) : -ENXIO;
+}
+
+/**
+ * @brief Maps only a registered board window, optionally returning its descriptor.
+ */
+extern "C" void*
+devm_platform_get_and_ioremap_resource(platform_device* pdev, unsigned index, resource** result) {
+    auto* entry = platform_get_resource(pdev, IORESOURCE_MEM, index);
+    if (result) {
+        *result = entry;
+    }
+    return pdev ? devm_ioremap_resource(&pdev->dev, entry) : ERR_PTR(-EINVAL);
+}
+
+/**
+ * @brief Maps the named MMIO window using the same ownership checks as indexed access.
+ */
+extern "C" void* devm_platform_ioremap_resource_byname(platform_device* pdev, const char* name) {
+    auto* entry = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
+    return pdev ? devm_ioremap_resource(&pdev->dev, entry) : ERR_PTR(-EINVAL);
+}
+
+/**
+ * @brief Reuses the zeroed probe arena so the previous binding cannot leak data.
+ */
+extern "C" void* devm_kmalloc(device* dev, size_t size, gfp_t flags) {
+    return devm_kzalloc(dev, size, flags);
+}
+
+/**
+ * @brief Checks multiplication before reserving a managed array.
+ */
+extern "C" void* devm_kmalloc_array(device* dev, size_t count, size_t size, gfp_t flags) {
+    return devm_kcalloc(dev, count, size, flags);
+}
+
+/**
+ * @brief Copies configuration into binding-owned memory.
+ */
+extern "C" void* devm_kmemdup(device* dev, const void* source, size_t size, gfp_t flags) {
+    auto* copy = source ? devm_kmalloc(dev, size, flags) : nullptr;
+    if (copy) {
+        __builtin_memcpy(copy, source, size);
+    }
+    return copy;
+}
+
+}  // namespace XOS::MiniOS::Detail
+
+namespace XOS::MiniOS::Detail {
+
+/**
+ * @brief Installs one command handler during probe, unpublished until binding succeeds.
+ */
+extern "C" int minios_set_command(platform_device* pdev, minios_command_fn callback) {
+    auto* node = pdev ? Probing(&pdev->dev) : nullptr;
+    if (!node || node->platform_ != pdev || !callback) {
+        return -EINVAL;
+    }
+    if (node->command_) {
+        return -EBUSY;
+    }
+
+    node->command_ = callback;
+    return 0;
+}
+
+extern "C" int
+minios_driver_call(const char* name, const int* id, u32 operation, u32 argument, u32* reply) {
+    if (!name || !*name || !reply) {
+        return -EINVAL;
+    }
+    CompatNode* target = nullptr;
+    for (auto& node : g_nodes) {
+        if (!node.Owner() || !MatchesText(node.driver_->driver.name, name) ||
+            (id && node.platform_->id != *id)) {
+            continue;
+        }
+        if (target) {
+            return -EBUSY;
+        }
+        target = &node;
+    }
+    if (!target) {
+        return -ENODEV;
+    }
+    if (!target->command_) {
+        return -EOPNOTSUPP;
+    }
+    if (target->calling_) {
+        return -EBUSY;
+    }
+
+    u32 result       = 0;
+    target->calling_ = true;
+    const int status =
+        target->command_(target->platform_->dev.driver_data, operation, argument, &result);
+    target->calling_ = false;
+    if (!status) {
+        *reply = result;
+    }
+
+    return status;
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -3,8 +3,8 @@
  * @brief Verifies the startup renderer preference and transparent native frames on AppKit.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/canvas.h"
 
@@ -87,7 +87,11 @@ bool CheckLayeredFrames(Application& app, const WindowOptions& options, RenderMo
     const bool hasMaterial = options.backdrop_ != WindowBackdrop::NONE;
     auto* effect = hasMaterial && [native.contentView isKindOfClass:NSVisualEffectView.class]
                        ? static_cast<NSVisualEffectView*>(native.contentView) : nil;
-    if (window->GetBackdrop() != options.backdrop_ || (hasMaterial &&
+    const auto state = window->GetBackdropState();
+    if (state.requested_ != options.backdrop_ || state.effective_ != window->GetBackdrop() ||
+        state.provider_ != (hasMaterial ? WindowBackdropProvider::APPKIT : WindowBackdropProvider::NONE) ||
+        !state.transparent_ || state.IsFallback() ||
+        window->GetBackdrop() != options.backdrop_ || (hasMaterial &&
         (!effect || effect.blendingMode != NSVisualEffectBlendingModeBehindWindow ||
          effect.state != NSVisualEffectStateFollowsWindowActiveState ||
          effect.material != (options.backdrop_ == WindowBackdrop::SIDEBAR ?

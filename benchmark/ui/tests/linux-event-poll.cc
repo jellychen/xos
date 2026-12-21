@@ -3,7 +3,7 @@
  * @brief Checks the desktop poll's native descriptors and GLib dispatch ordering.
  */
 
-#include "ui/platform/backend/linux/event-poll.h"
+#include "ui/backend/platform/linux/event-poll.h"
 
 #include <array>
 

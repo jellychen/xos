@@ -1,0 +1,89 @@
+{
+  "shape": {
+    "samples": {
+      "point": 100000,
+      "insert": 26031,
+      "split_left": 21456,
+      "split_right": 21456,
+      "segment": 30000
+    },
+    "max_relative_to_pole_norm": {
+      "point": 6.469822477934478e-14,
+      "insert": 5.567810890917153e-16,
+      "split_left": 8.88217863251059e-16,
+      "split_right": 1.1212624245735587e-15,
+      "segment": 1.7123109481139348e-15
+    },
+    "threshold": 1e-11,
+    "failed": {}
+  },
+  "samples": {
+    "point": 100000,
+    "zero": 100000,
+    "basis": 200000,
+    "jet1": 200000,
+    "jet2": 200000,
+    "jet3": 200000,
+    "jet4": 200000,
+    "uv": 200000,
+    "sides": 200000,
+    "uv_point": 200000,
+    "uv_jet": 200000,
+    "polynomial": 200000,
+    "insert": 10000,
+    "split_left": 10000,
+    "split_right": 10000,
+    "segment": 10000
+  },
+  "components": {
+    "point": 300000,
+    "zero": 300000,
+    "basis": 9700000,
+    "jet1": 1200000,
+    "jet2": 1800000,
+    "jet3": 2400000,
+    "jet4": 3000000,
+    "uv": 2000000,
+    "sides": 600000,
+    "uv_point": 400000,
+    "uv_jet": 800000,
+    "polynomial": 2000000,
+    "insert": 881328,
+    "split_left": 469426,
+    "split_right": 509181,
+    "segment": 832730
+  },
+  "rejected": {
+    "insert": 1323,
+    "split_left": 2848,
+    "split_right": 2848
+  },
+  "different": {},
+  "first": {},
+  "sha256": "3a0ec10e03cd7322479c04fa4871aacdd6f7601550f991dde12139735eff429b",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 10000,
+  "seed": 60017,
+  "input_sha256": "be3fa5fccc373cec337d5cc49ebf115d98e54600dcec13e862e8a78e78d12ddf",
+  "timing": {
+    "evaluations": 256000,
+    "native_ms": [
+      26.427,
+      26.250555,
+      26.117248,
+      25.738957,
+      25.626873
+    ],
+    "smlib_ms": [
+      41.64774,
+      41.40491,
+      41.379965,
+      41.175461,
+      41.190986
+    ],
+    "median_ms": [
+      26.117248,
+      41.379965
+    ]
+  }
+}

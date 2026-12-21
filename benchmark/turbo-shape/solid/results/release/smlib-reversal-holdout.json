@@ -1,0 +1,76 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 8192,
+  "seed": 61981,
+  "stress": false,
+  "large": false,
+  "input_sha256": "8d3014b4e5ed1a11048929b744d6fa742f9050bb2c2a185c4b5c2808b250bde9",
+  "reference_sha256": "81052d6241a81573f8d553afe9c563633c0352120f3d6de44a0c48e9e1134167",
+  "in_place_sha256": "81052d6241a81573f8d553afe9c563633c0352120f3d6de44a0c48e9e1134167",
+  "raw_sha256": "81052d6241a81573f8d553afe9c563633c0352120f3d6de44a0c48e9e1134167",
+  "native_sha256": "81052d6241a81573f8d553afe9c563633c0352120f3d6de44a0c48e9e1134167",
+  "checked_sha256": "81052d6241a81573f8d553afe9c563633c0352120f3d6de44a0c48e9e1134167",
+  "groups": {
+    "closed_u": {
+      "calls": 1055,
+      "controls": 317969,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1055,
+      "samples": 3165,
+      "shape_failed": 0
+    },
+    "closed_v": {
+      "calls": 1055,
+      "controls": 317969,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1055,
+      "samples": 3165,
+      "shape_failed": 0
+    },
+    "ordinary_u": {
+      "calls": 6328,
+      "controls": 1912340,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 6328,
+      "samples": 18984,
+      "shape_failed": 0
+    },
+    "ordinary_v": {
+      "calls": 6328,
+      "controls": 1912340,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 6328,
+      "samples": 18984,
+      "shape_failed": 0
+    },
+    "unclamped_u": {
+      "calls": 809,
+      "controls": 255446,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 809,
+      "samples": 2427,
+      "shape_failed": 0
+    },
+    "unclamped_v": {
+      "calls": 809,
+      "controls": 255446,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 809,
+      "samples": 2427,
+      "shape_failed": 0
+    }
+  },
+  "worst": 4.628059669977723e-16
+}

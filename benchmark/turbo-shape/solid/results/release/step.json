@@ -1,0 +1,227 @@
+{
+  "solidcore": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "planar": {
+    "cases": 100000,
+    "oriented_triangles": 1135454,
+    "sha256": "0b869f1b6eacadb7c2e95abd1ceb7a727da06b87f7036f8e2347aa7bd6fb0380",
+    "median_fill_ns": {
+      "rust": 380784296,
+      "cpp": 204982427
+    },
+    "median_validation_ns": 33369545,
+    "runs": {
+      "rust": [
+        {
+          "fill_ns": 380784296
+        },
+        {
+          "fill_ns": 375398189
+        },
+        {
+          "fill_ns": 373428891
+        },
+        {
+          "fill_ns": 407670042
+        },
+        {
+          "fill_ns": 406761291
+        }
+      ],
+      "cpp": [
+        {
+          "fill_ns": 192334213,
+          "prepare_ns": 31507336
+        },
+        {
+          "fill_ns": 196754239,
+          "prepare_ns": 32171677
+        },
+        {
+          "fill_ns": 207527340,
+          "prepare_ns": 33726408
+        },
+        {
+          "fill_ns": 204982427,
+          "prepare_ns": 34019002
+        },
+        {
+          "fill_ns": 206112425,
+          "prepare_ns": 33369545
+        }
+      ]
+    }
+  },
+  "difficult": {
+    "cases": 2500,
+    "oriented_triangles": 284151,
+    "sha256": "14e79f80f78e543e945246ded2713870c2a849514f2727d82b64b45275c8a4d7",
+    "median_fill_ns": {
+      "rust": 229697306,
+      "cpp": 90799863
+    },
+    "median_validation_ns": 13078070,
+    "runs": {
+      "rust": [
+        {
+          "fill_ns": 229697306
+        },
+        {
+          "fill_ns": 223751597
+        },
+        {
+          "fill_ns": 219015129
+        },
+        {
+          "fill_ns": 232590813
+        },
+        {
+          "fill_ns": 232933098
+        }
+      ],
+      "cpp": [
+        {
+          "fill_ns": 87760828,
+          "prepare_ns": 12525388
+        },
+        {
+          "fill_ns": 85931918,
+          "prepare_ns": 12303250
+        },
+        {
+          "fill_ns": 90799863,
+          "prepare_ns": 13078070
+        },
+        {
+          "fill_ns": 92890963,
+          "prepare_ns": 13416512
+        },
+        {
+          "fill_ns": 92232678,
+          "prepare_ns": 13432959
+        }
+      ]
+    }
+  },
+  "step": {
+    "maximum_gap": {
+      "solidcore_mm": 2.360884497795176e-13,
+      "cpp_mm": 2.4116620165382783e-13,
+      "difference_mm": 1.0658141036401503e-13
+    },
+    "solidcore_to_cpp": {
+      "advanced": 5000,
+      "faceted": 5000
+    },
+    "cpp_roundtrip_vs_solidcore_sweep": {
+      "count": 5000,
+      "groups": {
+        "box": {
+          "cases": 625,
+          "pass": 625
+        },
+        "bracket": {
+          "cases": 625,
+          "pass": 625
+        },
+        "one-bore": {
+          "cases": 625,
+          "pass": 625
+        },
+        "two-bores": {
+          "cases": 625,
+          "pass": 625
+        },
+        "concave": {
+          "cases": 625,
+          "pass": 625
+        },
+        "star-bore": {
+          "cases": 625,
+          "pass": 625
+        },
+        "four-bores": {
+          "cases": 625,
+          "pass": 625
+        },
+        "skew": {
+          "cases": 625,
+          "pass": 625
+        }
+      },
+      "max_absolute_error": {
+        "area": 1.318767317570746e-11,
+        "volume": 4.5270098780747503e-10,
+        "x": 4.433786671143025e-12,
+        "y": 1.1937117960769683e-12,
+        "z": 8.526512829121202e-13
+      },
+      "first_failure": {}
+    },
+    "cpp_to_solidcore_vs_solidcore_sweep": {
+      "count": 5000,
+      "groups": {
+        "box": {
+          "cases": 625,
+          "pass": 625
+        },
+        "bracket": {
+          "cases": 625,
+          "pass": 625
+        },
+        "one-bore": {
+          "cases": 625,
+          "pass": 625
+        },
+        "two-bores": {
+          "cases": 625,
+          "pass": 625
+        },
+        "concave": {
+          "cases": 625,
+          "pass": 625
+        },
+        "star-bore": {
+          "cases": 625,
+          "pass": 625
+        },
+        "four-bores": {
+          "cases": 625,
+          "pass": 625
+        },
+        "skew": {
+          "cases": 625,
+          "pass": 625
+        }
+      },
+      "max_absolute_error": {
+        "area": 1.2732925824820995e-11,
+        "volume": 4.483808879740536e-10,
+        "x": 4.320099833421409e-12,
+        "y": 1.0800249583553523e-12,
+        "z": 9.094947017729282e-13
+      },
+      "first_failure": {}
+    },
+    "solidcore_export": {
+      "write_ns": 536879209,
+      "sweep_ns": 11334765122
+    },
+    "cpp": {
+      "sweep_ns": 26024389,
+      "write_ns": 118344358,
+      "read_ns": 910262827,
+      "advanced_ns": 875112128,
+      "faceted_ns": 336210082
+    },
+    "solidcore_import": {
+      "read_ns": 25469421971
+    },
+    "advanced_bytes": 87367910
+  },
+  "local": {
+    "sweep_ns": 433846214,
+    "write_ns": 2246734764,
+    "read_ns": 18065465868,
+    "cases": 100000
+  }
+}

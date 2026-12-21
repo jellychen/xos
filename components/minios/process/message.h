@@ -1,41 +1,32 @@
 /**
  * @file message.h
- * @brief An on-demand frame stores one queued payload.
+ * @brief Stable priority list node shared by both payload storage classes.
  */
 
 #ifndef MINIOS_PROCESS_MESSAGE_H
 #define MINIOS_PROCESS_MESSAGE_H
 
-#include <stdint.h>
-
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Stable priority ordering is maintained by the owning queue.
+ * @brief Encodes the allocation class in the immutable message size.
  */
 struct Message {
     /**
-     * @brief Next message in priority order.
+     * @brief Next record in descending priority and then arrival order.
      */
     Message* next_;
 
     /**
-     * @brief Valid payload length in bytes.
+     * @brief Valid payload length in bytes, including zero-length records.
      */
     unsigned size_;
 
     /**
-     * @brief Priority used for stable delivery ordering.
+     * @brief Sender-selected priority below MQ_PRIO_MAX.
      */
     unsigned priority_;
-
-    /**
-     * @brief Owned payload copied from the sender.
-     */
-    char bytes_[4080];
 };
-
-static_assert(sizeof(Message) == 4096);
 
 }  // namespace XOS::MiniOS::Detail
 

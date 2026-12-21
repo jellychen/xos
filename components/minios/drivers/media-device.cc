@@ -7,6 +7,11 @@
 
 #include "fs/media.h"
 
+#if MINIOS_MODULE_usb_storage && (defined(__i386__) || defined(__x86_64__))
+#include "arch/pc-common/usb-storage.h"
+#define MINIOS_PC_USB 1
+#endif
+
 #if defined(MINIOS_HAS_POSIX)
 #include "drivers/virtio-block.h"
 #endif
@@ -74,14 +79,29 @@ bool Submit(uint8_t command, uint32_t sector, uint8_t* bytes) noexcept {
 }  // namespace
 
 uint32_t MediaCapacity() noexcept {
-    return Media32(MiniOSMediaPort + 4);
+    const auto capacity = Media32(MiniOSMediaPort + 4);
+#if MINIOS_PC_USB
+    return capacity ? capacity : UsbCapacity();
+#else
+    return capacity;
+#endif
 }
 
 bool MediaDeviceIo(uint32_t sector, uint8_t* bytes, bool write) noexcept {
+#if MINIOS_PC_USB
+    if (!Media32(MiniOSMediaPort + 4)) {
+        return UsbSector(sector, bytes, write);
+    }
+#endif
     return sector < MediaCapacity() && Submit(write ? 2 : 1, sector, bytes);
 }
 
 bool FlushMediaDevice() noexcept {
+#if MINIOS_PC_USB
+    if (!Media32(MiniOSMediaPort + 4)) {
+        return UsbFlush();
+    }
+#endif
     return Submit(3, 0, nullptr);
 }
 

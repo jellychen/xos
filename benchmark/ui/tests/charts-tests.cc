@@ -5,8 +5,8 @@
 
 #include "common/functional/scope-exit.h"
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/canvas.h"
 #include "ui/view/controller/ext/charts/charts.h"

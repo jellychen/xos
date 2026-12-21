@@ -20,6 +20,12 @@ void EnumeratePci(void (*visit)(uint16_t bdf, uint32_t id) noexcept) noexcept;
 void ListPci() noexcept;
 
 /**
+ * @brief Enables a firmware-assigned UHCI I/O range and bus mastering.
+ * @return Base port, or zero when no controller is available.
+ */
+[[nodiscard]] uint16_t FindUhciPort() noexcept;
+
+/**
  * @brief Request a completed 64-byte hardware entropy sample.
  */
 bool ReadPciEntropy(uint8_t (&bytes)[64]) noexcept;

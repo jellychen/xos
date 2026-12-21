@@ -6,6 +6,8 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_CHILDREN_H
 #define NXR_UI_VIEW_BASE_ELEMENT_CHILDREN_H
 
+#include "include/core/SkPoint.h"
+
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -34,6 +36,9 @@ struct ElementChildren {
      * @brief Tree-order indices of direct child branches with a frame source, when cached.
      */
     std::shared_ptr<const std::vector<std::size_t>> frame_indices_;
+
+    /** @brief Fractional parent origin used when snapping the current child bounds. */
+    SkPoint layout_remainder_{0, 0};
 };
 
 }

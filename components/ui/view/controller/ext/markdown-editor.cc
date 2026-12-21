@@ -8,9 +8,9 @@
 #include "markdown-view.h"
 #include "markdown-parser.h"
 #include "markdown-preview-job.h"
-#include "attr/attributes.h"
-#include "platform/application.h"
-#include "platform/unicode.h"
+#include "view/attr/attributes.h"
+#include "backend/application.h"
+#include "backend/unicode.h"
 #include "common/thread/post-task-and-reply.h"
 #include "common/thread/task-thread.h"
 

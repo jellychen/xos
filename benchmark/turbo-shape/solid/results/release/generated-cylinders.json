@@ -1,0 +1,56 @@
+{
+  "count": 1024,
+  "absolute_limit": 1e-08,
+  "maxima": {
+    "area_mm2": {
+      "absolute": 8.526512829121202e-14,
+      "index": 73
+    },
+    "volume_mm3": {
+      "absolute": 1.4210854715202004e-13,
+      "index": 82
+    },
+    "centroid_component_mm": {
+      "absolute": 5.773159728050814e-15,
+      "index": 498
+    },
+    "inertia_mm5": {
+      "absolute": 1.5916157281026244e-12,
+      "index": 908
+    },
+    "face_area_mm2": {
+      "absolute": 5.684341886080802e-14,
+      "index": 800
+    },
+    "bounds_component_mm": {
+      "absolute": 9.942249246108759e-10,
+      "index": 190
+    },
+    "axis_point_mm": {
+      "absolute": 0.0,
+      "index": 0
+    },
+    "axis_direction": {
+      "absolute": 3.3306690738754696e-16,
+      "index": 336
+    },
+    "radius_mm": {
+      "absolute": 0.0,
+      "index": 0
+    },
+    "extent_mm": {
+      "absolute": 6.217248937900877e-15,
+      "index": 167
+    },
+    "orientation": {
+      "absolute": 0.0,
+      "index": 0
+    }
+  },
+  "model": "cylinder",
+  "topology": [
+    4,
+    6,
+    4
+  ]
+}

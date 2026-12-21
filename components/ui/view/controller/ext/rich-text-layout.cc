@@ -8,8 +8,8 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "platform/unicode.h"
-#include "platform/system-fonts.h"
+#include "backend/unicode.h"
+#include "backend/system-fonts.h"
 
 #if defined(XOS_UI_HAS_ONETBB)
 #include "common/threading/parallel.h"

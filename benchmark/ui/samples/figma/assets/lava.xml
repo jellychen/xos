@@ -1,0 +1,11 @@
+<Flex id="lava" width="1615" height="1080" background="#0E0E10">
+  <SvgView id="material" position="absolute" left="1084" top="140" width="478" height="895" src="lava-material.svg" />
+  <SvgView id="timeline" position="absolute" left="73" top="825" width="989" height="53" src="lava-timeline.svg" />
+  <SvgView id="swatches" position="absolute" left="125" top="913" width="808" height="127" src="lava-swatches.svg" />
+  <SvgView id="fields" position="absolute" left="1110" top="834" width="413" height="196" src="lava-fields.svg" />
+  <SvgView id="viewport" position="absolute" left="109" top="140" width="953" height="685" src="lava-viewport.svg" />
+  <SvgView id="tools" position="absolute" left="34" top="156" width="45" height="310" src="lava-tools.svg" />
+  <SvgView id="menu" position="absolute" left="47" top="38" width="687" height="72" src="lava-menu.svg" />
+  <SvgView id="layout" position="absolute" left="1372" top="32" width="146" height="33" src="lava-layout.svg" />
+  <SvgView id="window" position="absolute" left="45" top="43" width="48" height="10" src="lava-window.svg" />
+</Flex>

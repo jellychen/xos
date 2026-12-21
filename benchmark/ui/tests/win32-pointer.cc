@@ -3,11 +3,11 @@
  * @brief Verifies wheel messages, capture cancellation and caption handoff.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/backend/windows/win32-wheel-settings.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/platform/windows/win32-wheel-settings.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/container/list-view.h"
+#include "ui/view/controller/container/list-view.h"
 #include "ui/view/controller/basic/label.h"
 
 #include "../../../common/functional/scope-exit.h"

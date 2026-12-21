@@ -5,6 +5,7 @@
 
 #include "net/socket.h"
 
+#include "net/socket-options.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
 
@@ -47,68 +48,6 @@ SocketDescription* FindSocket(Process& process, uint64_t fd) noexcept {
         return static_cast<SocketDescription*>(process.descriptors_[fd].Get());
     default: return nullptr;
     }
-}
-
-/**
- * @brief Validates a complete interval before publishing changes to all aliases.
- * @param process Owner of the socket and user buffers.
- * @param args Borrowed socket option arguments including user addresses.
- * @param setting True for an update, false for a capacity-limited query.
- * @return Zero on success or a negative error without changing the interval.
- */
-int TimeoutOption(Process& process, const uint64_t* args, bool setting) noexcept {
-    static_assert(sizeof(timeval) == 16);
-    auto* socket = FindSocket(process, args[0]);
-    if (!socket) {
-        return -kBadDescriptor;
-    }
-
-    auto& duration = args[2] == kReceiveTimeout ? socket->receive_timeout_ : socket->send_timeout_;
-    auto& space    = process.space_;
-    if (setting) {
-        timeval value;
-        if (args[4] < sizeof(value)) {
-            return -kInvalid;
-        }
-        if (!space.Read(&value, args[3], sizeof(value))) {
-            return -kFault;
-        }
-        if (value.tv_usec < 0 || value.tv_usec >= 1000000) {
-            return -kDomainError;
-        }
-        if (value.tv_sec < 0) {
-            return -kInvalid;
-        }
-
-        const uint64_t seconds = value.tv_sec;
-        uint64_t       deadline;
-        if (seconds > (UINT64_MAX - value.tv_usec) / kMicros ||
-            !ClockDeadline({value.tv_sec, value.tv_usec * 1000}, false, deadline)) {
-            return -kOverflow;
-        }
-
-        duration = seconds * kMicros + value.tv_usec;
-        return 0;
-    }
-
-    const timeval value{
-        static_cast<time_t>(duration / kMicros), static_cast<suseconds_t>(duration % kMicros)};
-    uint32_t capacity;
-    if (!space.Read(&capacity, args[4], sizeof(capacity))) {
-        return -kFault;
-    }
-
-    const uint32_t copied = capacity < sizeof(value) ? capacity : sizeof(value);
-    if (!space.PrepareWrite(args[4], sizeof(copied)) ||
-        (copied && !space.PrepareWrite(args[3], copied))) {
-        return -kFault;
-    }
-
-    if (copied) {
-        static_cast<void>(space.WriteDirect(args[3], &value, copied));
-    }
-    static_cast<void>(space.WriteDirect(args[4], &copied, sizeof(copied)));
-    return 0;
 }
 
 /*
@@ -271,8 +210,7 @@ int Open(Process& process, const uint64_t* args) noexcept {
     socket->kind_    = DescriptorKind::SOCKET;
     socket->release_ = ReleaseSocket;
     socket->status_  = kReadWrite | (args[1] & kOpenNonblock);
-    const int fd =
-        ClaimDescriptor(process, *socket, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
+    const int fd     = ClaimDescriptor(process, *socket, InheritanceFlags(args[1]));
     if (fd < 0) {
         g_sockets.Destroy(*socket);
     }
@@ -578,23 +516,45 @@ int SocketWait(Thread& thread, Syscall call, uint64_t fd) noexcept {
  */
 int64_t
 DispatchSocket(Process& process, Syscall call, const uint64_t* args, size_t* progress) noexcept {
+    OpenDescription* file = nullptr;
+    if (call == Syscall::SOCKET) {
+#if MINIOS_MODULE_local_sockets
+        if (args[0] == kUnix) {
+            return OpenLocalSocket(process, args);
+        }
+#endif
+        if (args[0] != kInet && args[0] != kInet6) {
+            return -kFamilyUnsupported;
+        }
+    } else {
+        auto* slot = ResolveDescriptor(process, args[0]);
+        if (!slot) {
+            return -kBadDescriptor;
+        }
+        file = slot->Get();
+        if (file->kind_ != DescriptorKind::STREAM && file->kind_ != DescriptorKind::SOCKET &&
+            file->kind_ != DescriptorKind::LOCAL_SOCKET) {
+            return -kNotSocket;
+        }
+    }
     if ((call == Syscall::SETSOCKOPT || call == Syscall::GETSOCKOPT) && args[1] == kSocketLevel &&
         (args[2] == kReceiveTimeout || args[2] == kSendTimeout)) {
-        return TimeoutOption(process, args, call == Syscall::SETSOCKOPT);
+        return TimeoutOption(
+            process.space_,
+            static_cast<SocketDescription&>(*file),
+            args,
+            call == Syscall::SETSOCKOPT);
     }
-    if (call == Syscall::SOCKET && args[0] == kUnix) {
-        return OpenLocalSocket(process, args);
+#if MINIOS_MODULE_local_sockets
+    if (file && file->kind_ == DescriptorKind::LOCAL_SOCKET) {
+        return DispatchLocalSocket(process, *file, call, args, progress);
     }
-    if (call != Syscall::SOCKET &&
-        GetDescriptor(process, args[0]) == DescriptorKind::LOCAL_SOCKET) {
-        return DispatchLocalSocket(
-            process, *process.descriptors_[args[0]].Get(), call, args, progress);
-    }
+#endif
 #if defined(MINIOS_CONFIGURED) && !MINIOS_MODULE_network
     return -kUnsupported;
 #endif
     if ((call == Syscall::SOCKET && (args[1] & ~kSocketCreationFlags) == kStream) ||
-        (call != Syscall::SOCKET && GetDescriptor(process, args[0]) == DescriptorKind::STREAM)) {
+        (file && file->kind_ == DescriptorKind::STREAM)) {
         int64_t result;
 
         /*
@@ -605,22 +565,19 @@ DispatchSocket(Process& process, Syscall call, const uint64_t* args, size_t* pro
             before = progress ? *progress : 0;
             result = DispatchTcpSocket(process, call, args, progress);
         } while (result == kWaitForIo && progress && *progress != before);
-        if (call != Syscall::SOCKET) {
-            auto& file = *process.descriptors_[args[0]].Get();
-            if (file.Watched()) {
-                NotifyReadiness(file, 0);
-            }
+        if (file && file->Watched()) {
+            NotifyReadiness(*file, 0);
         }
         return result;
     }
     if (call == Syscall::SOCKET) {
         return Open(process, args);
     }
-    if (GetDescriptor(process, args[0]) != DescriptorKind::SOCKET) {
+    if (file->kind_ != DescriptorKind::SOCKET) {
         return -kBadDescriptor;
     }
 
-    auto* socket = static_cast<Socket*>(process.descriptors_[args[0]].Get());
+    auto* socket = static_cast<Socket*>(file);
     switch (call) {
     case Syscall::BIND:    return Bind(*socket, process, args);
     case Syscall::SENDTO:  return Send(*socket, process, args);
@@ -704,15 +661,22 @@ DispatchSocket(Process& process, Syscall call, const uint64_t* args, size_t* pro
         socket->budget_ = bytes < kPacketCharge ? kPacketCharge : bytes;
         return 0;
     }
-    case Syscall::GETSOCKOPT:
-        if (args[1] == kSocketLevel && args[2] == kReceiveBuffer) {
-            return WriteSocketOption(process.space_, socket->budget_, args[3], args[4]);
+    case Syscall::GETSOCKOPT: {
+        if (args[1] != kSocketLevel) {
+            return -kNoProtocolOption;
         }
-        if (args[1] == kSocketLevel && (args[2] == kSocketType || args[2] == kSocketError)) {
-            return WriteSocketOption(
-                process.space_, args[2] == kSocketType ? kDatagram : 0, args[3], args[4]);
+        int value;
+        switch (args[2]) {
+        case kReceiveBuffer:     value = socket->budget_; break;
+        case kSocketType:        value = kDatagram; break;
+        case kSocketDomain:      value = socket->ipv6_ ? kInet6 : kInet; break;
+        case kSocketProtocol:    value = kUdp; break;
+        case kAcceptConnections:
+        case kSocketError:       value = 0; break;
+        default:                 return -kNoProtocolOption;
         }
-        return -kNoProtocolOption;
+        return WriteSocketOption(process.space_, value, args[3], args[4]);
+    }
     default: return -kUnsupported;
     }
 }

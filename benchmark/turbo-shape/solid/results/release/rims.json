@@ -1,0 +1,106 @@
+{
+  "cases": 4096,
+  "comparisons": 5113,
+  "differences": [],
+  "grouped": {
+    "fitted/budget_limit": {
+      "certified": 163,
+      "too_large": 163
+    },
+    "fitted/displaced": {
+      "certified": 171
+    },
+    "fitted/exact": {
+      "certified": 171
+    },
+    "fitted/gap_limit": {
+      "certified": 31,
+      "too_large": 1,
+      "unresolved": 131
+    },
+    "fitted/interior": {
+      "certified": 112,
+      "unresolved": 59
+    },
+    "fitted/invalid": {
+      "invalid": 171
+    },
+    "fitted/mismatched_breaks": {
+      "certified": 171
+    },
+    "fitted/mixed_degree": {
+      "certified": 170
+    },
+    "fitted/narrow": {
+      "certified": 12,
+      "unresolved": 159
+    },
+    "fitted/opposed": {
+      "unresolved": 170
+    },
+    "fitted/polynomial": {
+      "certified": 171
+    },
+    "fitted/rescaled": {
+      "certified": 170
+    },
+    "fitted/separated": {
+      "unresolved": 171
+    },
+    "fitted/work": {
+      "certified": 15,
+      "too_large": 155
+    },
+    "native/budget_limit": {
+      "certified": 176,
+      "too_large": 176
+    },
+    "native/displaced": {
+      "certified": 171
+    },
+    "native/exact": {
+      "certified": 171
+    },
+    "native/gap_limit": {
+      "certified": 31,
+      "too_large": 2,
+      "unresolved": 143
+    },
+    "native/interior": {
+      "certified": 112,
+      "unresolved": 59
+    },
+    "native/invalid": {
+      "invalid": 171
+    },
+    "native/mismatched_breaks": {
+      "certified": 171
+    },
+    "native/mixed_degree": {
+      "certified": 170
+    },
+    "native/narrow": {
+      "certified": 71,
+      "unresolved": 100
+    },
+    "native/opposed": {
+      "unresolved": 170
+    },
+    "native/polynomial": {
+      "certified": 171
+    },
+    "native/rescaled": {
+      "certified": 170
+    },
+    "native/separated": {
+      "unresolved": 171
+    },
+    "native/work": {
+      "certified": 21,
+      "too_large": 149
+    }
+  },
+  "mismatches": {},
+  "sampled_pairs": 75438,
+  "seed": 318761
+}

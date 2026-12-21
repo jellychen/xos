@@ -102,6 +102,15 @@ if [ -n "$x11_high_resolution_wheel" ]; then
         python3 "$sources/x11-scroll-uinput.py" "$tests" --touchpad
 fi
 run "X11 and Wayland native keyboard input" sh "$sources/linux-native-input.sh" "$tests"
+check_wayland_background() (
+    work=$(mktemp -d) || return 1
+    trap 'rm -f "$work/blur-test"; rmdir "$work"' EXIT
+    ui="$sources/../../../components/ui"
+    "${CXX:-c++}" -std=c++20 -I "$ui" $(pkg-config --cflags wayland-client) \
+        "$sources/wayland-background.cc" "$ui/backend/platform/linux/wayland/background-effect.cc" \
+        -o "$work/blur-test" && "$work/blur-test"
+)
+run "Wayland blur negotiation and fallback" check_wayland_background
 run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "$text_input"
 run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu
 run "Wayland transparent CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu --layered

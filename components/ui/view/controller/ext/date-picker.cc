@@ -7,11 +7,11 @@
 
 #include "view/controller/basic/button.h"
 #include "date-picker-editor.h"
-#include "attr/attributes.h"
-#include "i18n/localization-manager.h"
+#include "view/attr/attributes.h"
+#include "intl/localization-manager.h"
 #include "renderer/control-glyph.h"
 #include "renderer/paint-border-style.h"
-#include "view/interaction/popup.h"
+#include "view/x/popup.h"
 
 #include "include/core/SkCanvas.h"
 

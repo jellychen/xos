@@ -16,7 +16,8 @@ import time
 
 SOURCES = Path(__file__).resolve().parent
 PROJECT = SOURCES.parents[2]
-TARGETS = ("ui_tests", "ui_gallery", "ui_chat_demo")
+TARGETS = ("ui_tests", "ui_gallery", "ui_chat_demo", "ui_motion_tests", "ui_layout_tests",
+           "ui_update_tests", "ui_stability_tests", "ui_quick_start", "ui_studio")
 MANIFEST = "candidate.json"
 
 
@@ -62,7 +63,7 @@ def hash_payload(stage):
 
 
 def build_stage(stage, results):
-    """Build the three fixtures and install them without inheriting an older payload."""
+    """Build the fixtures and install them without inheriting an older payload."""
     stage.mkdir(parents=True, exist_ok=True)
     if any(stage.iterdir()):
         raise ValueError(f"Build requires an empty stage: {stage}")
@@ -85,7 +86,7 @@ def build_stage(stage, results):
     return True
 
 
-def native_cases(backend, tests, gallery, chat, verify_performance):
+def native_cases(backend, tests, gallery, chat, motion, layout, updates, stability, verify_performance):
     """Use the existing window, input, rendering and offline browser fixtures."""
     linux = backend in ("x11", "wayland")
     arguments = [backend] if linux else []
@@ -93,6 +94,7 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
         "appkit": (
             ("AppKit modals", "--native-appkit-modals"),
             ("AppKit resize", "--native-appkit-resize"),
+            ("AppKit maximize and restore", "--native-appkit-maximize"),
             ("AppKit input method", "--native-appkit-ime-sessions"),
             ("AppKit transparent windows and first frame", "--native-appkit-layered"),
             ("AppKit native window backgrounds", "--native-appkit-visual-effects"),
@@ -105,7 +107,9 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
             ("Win32 GPU tiles", "--native-gpu"),
             ("Win32 accessibility", "--native-win32-accessibility"),
         ),
-        "x11": (("X11 window management", "--native-x11-window"),),
+        "x11": (("X11 window management", "--native-x11-window"),
+                ("X11 resize bursts", "--native-x11-resize-burst"),
+                ("X11 live DPI", "--native-x11-dpi")),
         "wayland": (),
     }
     yield "Native window and modality", [tests, "--native-window-checks", *arguments]
@@ -121,7 +125,18 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
     if backend == "win32":
         yield "Layered WebView2 with CPU rendering", [*browser, "--layered"]
         yield "Layered WebView2 with GPU rendering", [*browser, "--layered-gpu"]
+    selector = ["--" + backend] if linux else []
+    yield "Native GPU compositing parity", [updates, "--parity", *selector]
+    if linux:
+        for phase in ("swap-initial", "swap-mapped", "bind-mapped"):
+            yield f"EGL recovery ({phase})", [tests, "--native-egl-recovery", backend, phase]
     for renderer in ("cpu", "gpu"):
+        args = ["--native", renderer, *selector]
+        yield f"C++ and XML ({renderer})", [layout, *args]
+        yield f"Animated reflow ({renderer})", [motion, *args]
+        yield f"Idle, resizing and memory ({renderer})", [
+            stability, *args, *(["--strict"] if verify_performance else []),
+        ]
         yield f"Native charts ({renderer})", [tests, "--native-charts", renderer, *arguments]
         yield f"Million-node tree ({renderer})", [tests, "--native-tree-view", renderer, *arguments]
         yield f"Workbench startup ({renderer})", [
@@ -151,7 +166,7 @@ def check_stage(stage, arguments, results, report):
     for file in binaries:
         if not file.is_file():
             raise ValueError(f"Missing installed binary: {file}")
-    tests, gallery, chat = map(str, binaries)
+    tests, gallery, chat, motion, layout, updates, stability, quick, studio = map(str, binaries)
     environment = {**os.environ, "NXR_UI_SAMPLE_ROOT": str(stage / "share/nxr-ui")}
     backends = {
         "darwin": ("appkit",), "win32": ("win32",), "linux": ("x11", "wayland"),
@@ -163,6 +178,12 @@ def check_stage(stage, arguments, results, report):
     with TemporaryDirectory(prefix="nxr-ui-candidate-") as scratch:
         for name, command in (
             ("Shared UI checks", [tests]),
+            ("Installed C++ sample", [quick, "--check"]),
+            ("Installed XML sample", [quick, "--check", "--xml"]),
+            ("Studio layout and error recovery", [studio, "--check"]),
+            ("Animation clock and alignment", [motion]),
+            ("C++ and XML layout parity", [layout]),
+            ("Properties, events, allocation and virtualization", [updates, "--benchmark"]),
             ("Installed workbench assets and themes", [gallery, "--check"]),
             ("Installed chat assets and interactions", [chat, "--check"]),
         ):
@@ -176,9 +197,20 @@ def check_stage(stage, arguments, results, report):
                 print(f"BLOCKED {backend} ({reason})", flush=True)
             else:
                 for name, command in native_cases(
-                    backend, tests, gallery, chat, arguments.verify_performance,
+                    backend, tests, gallery, chat, motion, layout, updates, stability,
+                    arguments.verify_performance,
                 ):
                     run_check(results, f"{backend}: {name}", command, scratch, environment, 120)
+                if arguments.soak_seconds:
+                    modes = ("cpu", "gpu") if arguments.soak_renderer == "both" else (arguments.soak_renderer,)
+                    for mode in modes:
+                        command = [stability, "--native", mode, "--seconds", str(arguments.soak_seconds)]
+                        if backend in displays:
+                            command.append("--" + backend)
+                        if arguments.verify_performance:
+                            command.append("--strict")
+                        run_check(results, f"{backend}: endurance ({mode})", command, scratch,
+                                  environment, arguments.soak_seconds + 120)
 
 
 def main():
@@ -189,6 +221,8 @@ def main():
     parser.add_argument("--native", action="store_true", help="Run the current desktop's native checks")
     parser.add_argument("--backend", choices=("x11", "wayland"), help="Check only this Linux session")
     parser.add_argument("--verify-performance", action="store_true", help="Enforce native frame budgets")
+    parser.add_argument("--soak-seconds", type=int, default=0, help="Native stress duration per renderer")
+    parser.add_argument("--soak-renderer", choices=("cpu", "gpu", "both"), default="both")
     parser.add_argument("--report", type=Path, help="Write a JSON report at this path")
     arguments = parser.parse_args()
     if sys.platform not in ("darwin", "win32", "linux"):
@@ -202,9 +236,12 @@ def main():
         parser.error("--backend requires Linux and --native")
     if arguments.verify_performance and not arguments.native:
         parser.error("--verify-performance requires --native")
+    if not 0 <= arguments.soak_seconds <= 31536000 or (arguments.soak_seconds and not arguments.native):
+        parser.error("--soak-seconds requires --native and 1 to 31536000 seconds")
     stage = (arguments.stage or Path(scratch) / "ui-release").resolve()
     results = []
-    report = {"host": platform.platform(), "checks": results}
+    report = {"host": platform.platform(), "checks": results, "soak_seconds": arguments.soak_seconds,
+              "soak_renderer": arguments.soak_renderer if arguments.soak_seconds else None}
     try:
         if not arguments.build or build_stage(stage, results):
             check_stage(stage, arguments, results, report)

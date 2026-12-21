@@ -5,7 +5,7 @@
 
 #include "switch.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -128,7 +128,7 @@ void Switch::Activate() {
  * @return Current presentation fraction.
  */
 float Switch::GetThumbPosition() const noexcept {
-    if (toggle_animation_ != 0 && animation_target_ == IsChecked() && IsEnabled()) {
+    if (HasAnimation(toggle_animation_) && animation_target_ == IsChecked() && IsEnabled()) {
         return thumb_position_;
     }
     return IsChecked() ? 1.f : 0.f;

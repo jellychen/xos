@@ -1,0 +1,25 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "method": "SmSurface::LocalPointSolve",
+  "mode": "--point-local",
+  "seed": 37269,
+  "count": 100000,
+  "categories": {
+    "exact": 10000,
+    "offset": 10000,
+    "far": 10000,
+    "outside": 10000,
+    "edge": 10000,
+    "corner": 10000,
+    "subdomain": 10000,
+    "narrow": 10000,
+    "cell": 10000,
+    "clamped": 10000
+  },
+  "counts": {
+    "hit": 100000
+  },
+  "different": {},
+  "witnesses": {},
+  "sha256": "c46f5a42a30a8d39cecdb15df20113494ba9ebfb2477313f417d9c590577b858"
+}

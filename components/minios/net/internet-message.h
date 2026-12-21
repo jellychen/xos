@@ -42,7 +42,7 @@ struct InternetMessage {
         if (!space.Read(&header_, address, sizeof(header_))) {
             return -Abi::kFault;
         }
-        if (header_.msg_iovlen > IoVectors::kLimit) {
+        if (static_cast<unsigned>(header_.msg_iovlen) > IoVectors::kLimit) {
             return -Abi::kMessageSize;
         }
         if (!reading && header_.msg_controllen) {
@@ -57,7 +57,7 @@ struct InternetMessage {
                 return error;
             }
         }
-        for (unsigned i = 0; i < header_.msg_iovlen; ++i) {
+        for (int i = 0; i < header_.msg_iovlen; ++i) {
             if (vectors_[i].size_ > INT64_MAX - length_) {
                 return -Abi::kInvalid;
             }
@@ -70,7 +70,7 @@ struct InternetMessage {
      * @brief Copy a prefix into transport storage. Empty spans never dereference their base.
      */
     bool Gather(const AddressSpace& space, uint8_t* bytes, size_t count) const noexcept {
-        for (unsigned i = 0; i < header_.msg_iovlen && count; ++i) {
+        for (int i = 0; i < header_.msg_iovlen && count; ++i) {
             const auto&  span = vectors_[i];
             const size_t part = span.size_ < count ? span.size_ : count;
             if (part && !space.Read(bytes, span.address_, part)) {

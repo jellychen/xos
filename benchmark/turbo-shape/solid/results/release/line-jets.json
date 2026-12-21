@@ -1,0 +1,329 @@
+{
+  "seed": 94041,
+  "pairs": {
+    "1x1": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 125.0,
+          "smlib": 125.0
+        },
+        {
+          "samples": 2500,
+          "native": 125.0,
+          "smlib": 167.0
+        }
+      ]
+    },
+    "2x2": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 125.0,
+          "smlib": 209.0
+        },
+        {
+          "samples": 2500,
+          "native": 125.0,
+          "smlib": 292.0
+        }
+      ]
+    },
+    "3x3": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 125.0,
+          "smlib": 250.0
+        },
+        {
+          "samples": 2500,
+          "native": 208.0,
+          "smlib": 375.0
+        }
+      ]
+    },
+    "4x4": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 167.0,
+          "smlib": 292.0
+        },
+        {
+          "samples": 2500,
+          "native": 250.0,
+          "smlib": 541.0
+        }
+      ]
+    },
+    "5x5": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 250.0,
+          "smlib": 792.0
+        },
+        {
+          "samples": 2500,
+          "native": 333.0,
+          "smlib": 1500.0
+        }
+      ]
+    },
+    "6x6": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 333.0,
+          "smlib": 542.0
+        },
+        {
+          "samples": 2500,
+          "native": 458.0,
+          "smlib": 958.0
+        }
+      ]
+    },
+    "7x7": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 375.0,
+          "smlib": 625.0
+        },
+        {
+          "samples": 2500,
+          "native": 541.0,
+          "smlib": 1250.0
+        }
+      ]
+    },
+    "8x8": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 917.0,
+          "smlib": 791.0
+        },
+        {
+          "samples": 2500,
+          "native": 1458.0,
+          "smlib": 1459.0
+        }
+      ]
+    },
+    "9x9": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 500.0,
+          "smlib": 917.0
+        },
+        {
+          "samples": 2500,
+          "native": 750.0,
+          "smlib": 1667.0
+        }
+      ]
+    },
+    "10x10": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 583.0,
+          "smlib": 1042.0
+        },
+        {
+          "samples": 2500,
+          "native": 834.0,
+          "smlib": 2000.0
+        }
+      ]
+    },
+    "11x11": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 667.0,
+          "smlib": 1250.0
+        },
+        {
+          "samples": 2500,
+          "native": 1000.0,
+          "smlib": 2375.0
+        }
+      ]
+    },
+    "12x12": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 750.0,
+          "smlib": 1417.0
+        },
+        {
+          "samples": 2500,
+          "native": 1208.0,
+          "smlib": 2750.0
+        }
+      ]
+    },
+    "13x13": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 875.0,
+          "smlib": 1625.0
+        },
+        {
+          "samples": 2500,
+          "native": 1333.0,
+          "smlib": 3167.0
+        }
+      ]
+    },
+    "14x14": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 958.0,
+          "smlib": 2000.0
+        },
+        {
+          "samples": 2500,
+          "native": 1458.0,
+          "smlib": 3625.0
+        }
+      ]
+    },
+    "15x15": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 1084.0,
+          "smlib": 2167.0
+        },
+        {
+          "samples": 2500,
+          "native": 1667.0,
+          "smlib": 4042.0
+        }
+      ]
+    },
+    "16x16": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 1291.0,
+          "smlib": 2375.0
+        },
+        {
+          "samples": 2500,
+          "native": 1959.0,
+          "smlib": 4500.0
+        }
+      ]
+    },
+    "1x3": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 166.0,
+          "smlib": 167.0
+        },
+        {
+          "samples": 2500,
+          "native": 208.0,
+          "smlib": 250.0
+        }
+      ]
+    },
+    "2x5": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 167.0,
+          "smlib": 250.0
+        },
+        {
+          "samples": 2500,
+          "native": 209.0,
+          "smlib": 417.0
+        }
+      ]
+    },
+    "7x2": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 208.0,
+          "smlib": 334.0
+        },
+        {
+          "samples": 2500,
+          "native": 250.0,
+          "smlib": 542.0
+        }
+      ]
+    },
+    "16x1": {
+      "unequal": 0,
+      "max_error": 0.0,
+      "matched_median_ns": [
+        {
+          "samples": 2500,
+          "native": 333.0,
+          "smlib": 459.0
+        },
+        {
+          "samples": 2500,
+          "native": 417.0,
+          "smlib": 792.0
+        }
+      ]
+    }
+  },
+  "probes": 100000,
+  "unequal": 0,
+  "scalars": 1350000,
+  "max_error": 0.0
+}

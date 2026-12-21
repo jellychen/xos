@@ -6,6 +6,7 @@
 #include "kernel/shell.h"
 
 #include "compat/driver/platform.h"
+#include "compat/driver/include/driver/channel.h"
 #if defined(__i386__) || defined(__x86_64__)
 #include "arch/pc-common/pci.h"
 #endif
@@ -26,6 +27,7 @@
 #endif
 #if defined(MINIOS_HAS_POSIX)
 #include "graphics/session.h"
+#include "arch/arm64/physical-pages.h"
 #include "drivers/virtio-block.h"
 #include "process/profile.h"
 #include "process/process.h"
@@ -83,6 +85,39 @@ char* TakeWord(char*& remainder) noexcept {
     }
     remainder = SkipSpaces(remainder);
     return word;
+}
+
+/**
+ * @brief Parses one unsigned command word without truncating invalid input.
+ */
+bool ParseWord(const char* text, u32& value) noexcept {
+    value = 0;
+    if (!*text) {
+        return false;
+    }
+    for (; *text; ++text) {
+        const unsigned digit = static_cast<unsigned>(*text - '0');
+        if (digit > 9 || value > (UINT32_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    return true;
+}
+
+/**
+ * @brief Dispatches a request only to a unique active instance.
+ */
+void CallDriver(char* line) noexcept {
+    const auto* name = TakeWord(line);
+    u32         operation, value, reply;
+    if (ParseWord(TakeWord(line), operation) && ParseWord(TakeWord(line), value) && !*line &&
+        !minios_driver_call(name, nullptr, operation, value, &reply)) {
+        WriteNumber(reply);
+        WriteCharacter('\n');
+    } else {
+        WriteText("driver error\n");
+    }
 }
 
 /**
@@ -182,6 +217,10 @@ void RunCommand(char* line) noexcept {
     }
     if (MatchesText(command, "help")) {
         WriteText("devices, drivers, driver load NAME, driver unload NAME, driver retry\n");
+        WriteText("driver call NAME OP VALUE\n");
+#if MINIOS_MODULE_driver_modules && defined(__aarch64__)
+        WriteText("driver insert FILE.drv\n");
+#endif
 #if defined(__i386__) || defined(__x86_64__)
 #if MINIOS_MODULE_entropy
         WriteText("aux TEXT, aux-read, pci, pci-rng\n");
@@ -195,6 +234,15 @@ void RunCommand(char* line) noexcept {
             "help, info, mem, stats, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat "
             "NAME, "
             "rm NAME, halt\n");
+#if MINIOS_MODULE_cp
+        WriteText("cp SOURCE TARGET\n");
+#endif
+#if MINIOS_MODULE_mv
+        WriteText("mv SOURCE TARGET\n");
+#endif
+#if MINIOS_MODULE_wc
+        WriteText("wc -c NAME\n");
+#endif
 #if defined(MINIOS_EMBEDDED_SYSTEM)
         WriteText("romls, romcat NAME\n");
 #endif
@@ -278,7 +326,11 @@ void RunCommand(char* line) noexcept {
         ListCompatDrivers();
     } else if (MatchesText(command, "driver")) {
         const char* operation = TakeWord(line);
-        WriteText(ControlCompatDriver(operation, line) ? "ok\n" : "driver error\n");
+        if (MatchesText(operation, "call")) {
+            CallDriver(line);
+        } else {
+            WriteText(ControlCompatDriver(operation, line) ? "ok\n" : "driver error\n");
+        }
 #if defined(__i386__) || defined(__x86_64__)
     } else if (MatchesText(command, "pci") && !*line) {
         ListPci();
@@ -327,17 +379,53 @@ void RunCommand(char* line) noexcept {
         RunSleep(line);
     } else if (MatchesText(command, "stats")) {
         PrintStatistics();
+#if defined(MINIOS_HAS_POSIX)
+    } else if (MatchesText(command, "ram") && !*line) {
+        ReportPhysicalMemory();
+#endif
     } else if (MatchesText(command, "mem")) {
         WriteText("free pages ");
         WriteNumber(CountFreePages());
         WriteCharacter('/');
-        WriteNumber(kPageCount);
+        WriteNumber(PageCapacity());
         WriteCharacter('\n');
     } else if (MatchesText(command, "echo")) {
         WriteText(line);
         WriteCharacter('\n');
     } else if (MatchesText(command, "ls")) {
         ListFiles();
+#if MINIOS_MODULE_cp || MINIOS_MODULE_mv
+    } else if (
+#if MINIOS_MODULE_cp
+        MatchesText(command, "cp") ||
+#endif
+#if MINIOS_MODULE_mv
+        MatchesText(command, "mv") ||
+#endif
+        false) {
+        const char* source = TakeWord(line);
+        const char* target = TakeWord(line);
+        if (!*source || !*target || *line) {
+            WriteText("expected SOURCE TARGET\n");
+        } else {
+            WriteText(CopyRamFile(source, target, command[0] == 'm'));
+        }
+#endif
+#if MINIOS_MODULE_wc
+    } else if (MatchesText(command, "wc")) {
+        const char* option = TakeWord(line);
+        const char* name   = TakeWord(line);
+        if (!MatchesText(option, "-c") || !*name || *line) {
+            WriteText("usage: wc -c NAME\n");
+        } else if (const int size = RamFileSize(name); size >= 0) {
+            WriteNumber(size);
+            WriteCharacter(' ');
+            WriteText(name);
+            WriteCharacter('\n');
+        } else {
+            WriteText("file not found\n");
+        }
+#endif
     } else if (MatchesText(command, "write")) {
         RunWrite(line);
     } else if (MatchesText(command, "cat") || MatchesText(command, "rm")) {

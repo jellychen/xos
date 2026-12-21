@@ -9,12 +9,12 @@
 #include "text-block-layout.h"
 #include "text-word-navigation.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "view/interaction/menu-window.h"
+#include "view/x/menu-window.h"
 #endif
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "renderer/text/text-layout.h"
 #include "renderer/paint-border-style.h"
-#include "platform/unicode.h"
+#include "backend/unicode.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -245,8 +245,9 @@ TextField::~TextField() = default;
  * @return True when applied successfully.
  */
 bool TextField::SetAttribute(std::string_view name, std::string_view value) {
-    if (const auto applied = Detail::SetTextAppearance(appearance_, name, value)) {
-        if (*applied) {
+    bool changed = false;
+    if (const auto applied = Detail::SetTextAppearance(appearance_, name, value, &changed)) {
+        if (changed) {
             cap_height_.reset();
             InvalidateText();
             InvalidateMeasurement();
@@ -271,7 +272,10 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kPlaceholderAttribute) {
-        placeholder_ = Detail::ToUtf16(value);
+        if (Detail::EqualsUtf8(placeholder_, value)) return true;
+        auto placeholder = Detail::ToUtf16(value);
+        if (placeholder.empty() && !value.empty()) return false;
+        placeholder_ = std::move(placeholder);
         InvalidateText();
         return true;
     }
@@ -342,8 +346,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         if (!color) {
             return false;
         }
-        (name == kScrollbarTrackColorAttribute ? scrollbar_track_color_ : scrollbar_thumb_color_) =
-            *color;
+        auto& current = name == kScrollbarTrackColorAttribute ? scrollbar_track_color_ : scrollbar_thumb_color_;
+        if (current == *color) return true;
+        current = *color;
         Invalidate();
         return true;
     }
@@ -358,6 +363,7 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
             edit_.text_.size() > size) {
             return false;
         }
+        if (has_explicit_limit_ && max_length_ == size) return true;
         max_length_         = size;
         has_explicit_limit_ = true;
         undo_.clear();
@@ -372,13 +378,17 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         if (value != kTop && value != kCenter && value != kBottom) {
             return false;
         }
-        vertical_alignment_ = value == kTop ? 0.f : value == kCenter ? 0.5f : 1.f;
+        const float alignment = value == kTop ? 0.f : value == kCenter ? 0.5f : 1.f;
+        if (vertical_alignment_ == alignment) return true;
+        vertical_alignment_ = alignment;
         Invalidate();
         return true;
     }
     if (name == kTextColorAttribute || name == kAccentColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == kTextColorAttribute ? text_color_ : accent_) = *color;
+            auto& current = name == kTextColorAttribute ? text_color_ : accent_;
+            if (current == *color) return true;
+            current = *color;
             InvalidateText();
             return true;
         }
@@ -386,6 +396,7 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kOutlineColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
+            if (outline_color_ == *color) return true;
             outline_color_ = *color;
             Invalidate();
             return true;
@@ -394,6 +405,7 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kOutlineWidthAttribute) {
         if (const auto width = Detail::ParseNumber(value); width && *width >= 0) {
+            if (outline_width_ == *width) return true;
             outline_width_ = *width;
             Invalidate();
             return true;
@@ -409,6 +421,8 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
  * @return True when valid for the current input mode.
  */
 bool TextField::SetText(std::string_view text) {
+    // Structured editor replacements still go through SetCommittedText to reset their formatting.
+    if (Detail::EqualsUtf8(edit_.text_, text)) return true;
     auto value = Detail::ToUtf16(text);
     return (text.empty() || !value.empty()) && SetCommittedText(std::move(value));
 }
@@ -448,6 +462,7 @@ std::string TextField::GetText() const {
  * @return True when the new mode was installed.
  */
 bool TextField::SetInputType(InputType type) {
+    if (type == input_type_) return true;
     const auto previous = input_type_;
     input_type_         = type;
     if (!IsValid(edit_.text_) || (multiline_ && type != InputType::TEXT)) {
@@ -471,6 +486,7 @@ bool TextField::SetInputType(InputType type) {
  * @return True after applying a compatible mode.
  */
 bool TextField::SetMultiline(bool multiline) {
+    if (multiline == multiline_) return true;
     const auto previous = multiline_;
     multiline_          = multiline;
     if (!IsValid(edit_.text_) || (multiline && input_type_ != InputType::TEXT)) {

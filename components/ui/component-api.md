@@ -1,8 +1,151 @@
 # 组件开发接口与事件
 
+## 用 C++ 或 XML 声明界面
+
+两种写法都生成 `LayoutNode`，再由 `BuildLayout` 构建组件树。以下程序点击按钮后会更新同一个窗口里的文字。
+
+```cpp
+#include <ui/ui.h>
+#include <ui/view/controller/basic/label.h>
+
+namespace UI = XOS::UI::Builder;
+
+int main() {
+    UI::Window window("示例", 360, 180);
+    window.Content(UI::Column().Padding(20).Gap(12).Children(
+        UI::Text("准备好了").Id("status").Height(28),
+        UI::Button("预览").Height(40).Primary().OnClick("preview")
+    ));
+    return window.Action("preview", [](XOS::UI::ViewEvent& event) {
+        if (auto status = UI::Find<XOS::UI::Label>(event, "status")) {
+            status->SetText("正在预览");
+        }
+    }).Show();
+}
+```
+
+将 `window.Content(...)` 替换为 `window.File("preview.xml")` 即可加载下面的文件。保留相同的 `Action` 和 `Show`。相对资源路径默认从 XML 文件所在目录解析。
+
+```xml
+<Column padding="20" gap="12">
+  <Text id="status" text="准备好了" height="28"/>
+  <Button text="预览" height="40" button-color="#2563eb"
+          text-color="#ffffff" on-click="preview"/>
+</Column>
+```
+
+- `UI::View("标签名")` 适用于当前工厂注册的所有标签。`.Attr("名称", 值)` 与同名 XML 属性使用相同的校验。`.Primary()` 写入上例的按钮色和文字色。`UI::Fill` 对应 `100%`，`UI::Auto` 对应 `auto`。
+- `.On("click", "preview")` 和 `.OnClick("preview")` 对应 `on-click="preview"`。C++ 还可以直接传入回调。XML 用名字引用应用注册的动作，或通过 `LayoutOptions::on_event_` 分发。缺少动作且没有分发器时，构建失败。控制器和模型通过 `.Controller("名字")` 或 `bind-controller` 接入。
+- `.Show()` 启动单窗口事件循环。有现成的 `Application` 时调用 `.Open(app, error)`。嵌入其他界面或做离屏测试时调用 `.Build(error)`。用 `.Options(options)` 设置主题、资源目录和工厂。借用的对象应在每次构建期间保持有效。
+
+### 重复使用布局
+
+`window.Xml(xml)` 在设置时解析一次，后续调用 `Build` 会复用声明。`window.File(path)` 每次构建都会重新读取文件。列表项或复用的弹窗也能单独保存模板。
+
+```cpp
+using namespace XOS::UI;
+std::string error;
+auto row = ParseLayoutXml("<Input placeholder='名称'/>", error);
+if (!row) return;
+auto first = BuildLayout(*row, {}, error);
+if (!first) return;
+auto second = BuildLayout(*row, {}, error);
+if (!second) return;
+```
+
+解析只检查 XML 语法和解析限制。组件、属性、主题、重复 ID 和绑定在构建时校验。每次构建创建独立的控件和输入状态。应用回调捕获的外部对象仍由应用管理。
+
+### 动画与生命周期
+
+对已经由 `std::shared_ptr` 管理的组件，可以直接调用 `panel->FadeIn(180)`、`panel->MoveTo(32, 8)` 和 `panel->ScaleTo(1.1f)`。多个属性一起变化时可以共用一个句柄。
+
+```cpp
+auto motion = panel->Animate().X(60).Opacity(.6f).Ease("out")
+    .OnState([](XOS::UI::AnimationState state) {
+        // RUNNING、PAUSED、COMPLETED 或 CANCELLED
+    })
+    .Play(200);
+
+// 以下操作按交互需要分别调用
+motion.Pause();
+motion.Resume();
+motion.Stop();
+```
+
+`OnState` 注册时立即报告当前状态。延迟期间属于 `RUNNING`。调用 `Stop()` 保留当前画面并通知取消，调用 `Complete()` 应用终值并触发完成回调。调用 `panel->StopAnimations()` 可以终止该组件的全部轨道和帧循环。组件从树上移除、组件或祖先隐藏、页面退出展示、窗口关闭时，相关动画自动取消。重新显示不会重放旧动画。时间轴移除单个目标后可以继续驱动其他目标。透明度为零仍可用于淡入。
+
+下列 XML 与 `panel->Animate("x(60) opacity(0.6) duration(200) ease(out)")` 使用同一个解析器。事件通过布局的 `on_event_` 接收，值为 `running`、`paused`、`completed` 或 `cancelled`。
+
+```xml
+<Column animate="x(60) opacity(0.6) duration(200) ease(out)" on-animation-state="watch"/>
+```
+
+### 填充、描边和蒙版
+
+四个圆角的顺序是左上、右上、右下、左下。直接调用 `SetCornerRadii({24, 8, 16, 0})`，使用构建器 `.Radius(24, 8, 16, 0)` 或 XML `corner-radii="24 8 16 0"` 都可以。
+
+将 `Paint` 放在组件的第一个子节点位置，后面可接普通子节点。若工厂注册了名为 `Paint` 的组件，优先按组件处理。C++ 用 `UI::View("Paint").Children(...)` 构造相同的层级，可参考[逐像素对照测试](../../benchmark/ui/tests/layout-parity.cc)。
+
+```xml
+<View height="96" corner-radius="12">
+  <Paint>
+    <Fill color="#111827"/>
+    <Fill kind="linear" from="0 0" to="100% 0" opacity="0.8">
+      <Stop offset="0" color="#2563eb"/>
+      <Stop offset="1" color="#38bdf8"/>
+    </Fill>
+    <Stroke width="2" align="inside" color="#ffffff" dashes="6 4"/>
+    <Mask kind="linear" from="0 0" to="0 1">
+      <Stop offset="0" color="#ffffff"/>
+      <Stop offset="1" color="#80ffffff"/>
+    </Mask>
+  </Paint>
+</View>
+```
+
+- `Fill` 和 `Stroke` 可重复，支持 `opacity` 和 `blend`。纯色使用 `color`，渐变使用 `kind="linear|radial|angular|diamond"` 和按位置递增或相等的 `Stop`。色标位置为 0 到 1。起点 `from`、终点 `to` 和第二轴端点 `axis` 使用相对坐标。画笔内的主题色在构建时解析，切换主题后需要重新构建或更新画笔。
+- `Stroke` 接受 `inside`、`center`、`outside` 对齐方式。虚线 `dashes` 是成对的正数，`phase` 调整起点。一个组件最多使用一个 `Mask`，按透明度遮罩，不改变命中范围。
+- 组件属性 `layer-blend-mode` 设置图层混合模式，`clip-path` 接受 SVG 路径数据或 `none`。图片可用 `object-position="25% 50%"` 调整焦点，用 `image-tint` 着色，传 `none` 清除。
+
+### 自动绘制优化
+
+`SvgView` 默认采用 `layer-cache="auto"`。有固有尺寸且源数据至少 8 KiB 的文档，从第二次绘制开始尝试复用本设备上的图层。内容更新会清空旧缓存，颜色空间、设备或分辨率变化时重新检查。单层最多 8 百万像素，宽高各不超过 8192 像素。自动缩放图层共用 64 MiB 的像素预算，超出时直接画矢量。这个预算不包含驱动开销或其他对象持有的快照。
+
+可以用 `SetLayerCachingEnabled(false)` 保持矢量直绘，用 `true` 从首次绘制开始尝试缓存，省略参数恢复自动策略。XML 使用 `false`、`true` 或 `auto`。自定义画布和依赖背景的玻璃效果保留各自的更新规则。
+
+## 高频更新与订阅
+
+动态写入不可信的属性值时可调用 `element.TrySetAttribute(name, value, error)`。失败时检查诊断，再决定是否修正输入。用 `GetPaintRevision()` 比较子树绘制失效次数，已提交帧数由窗口的提交回调提供。布局声明可以通过 `SerializeLayoutXml(node, error)` 导出。具名动作可序列化，含 C++ 闭包的声明会得到明确诊断。
+
+`clip-path` 接受 SVG 路径，可加 `evenodd ` 前缀实现空洞。`layer-color-matrix` 接受按行排列的 4 × 5 颜色矩阵，使用 `none` 清除。示例将红蓝通道对调。
+
+```xml
+<View width="64" height="64" background="#007aff"
+      clip-path="evenodd M0 0H64V64H0Z M12 12H32V32H12Z"
+      layer-color-matrix="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+```
+
+
+数值已知时直接调用 `SetWidth(240)`、`SetHeight(48)` 或 `SetSize({240, 48})`。这三个接口使用逻辑像素，拒绝负数和非有限值。需要百分比、自动尺寸或多个相关属性时，可以一次提交布局。整批先解析，任何一项无效都会保留原布局。重复属性按输入顺序生效。向 `SetLayout(properties, error)` 传入错误字符串，可取得首个无效属性的序号（从 1 开始）、名称和原因。
+
+```cpp
+auto card = std::make_shared<ElementGroup>();
+if (!card->SetLayout({{"width", "100%"}, {"padding", "12"},
+                      {"gap", "2%"}, {"align-content", "center"}})) {
+    return;
+}
+auto token = card->Subscribe("selection-changed", [](ViewEvent& event) {
+    // 在此同步读取事件参数。
+}, EventPhase::BUBBLE);
+```
+
+将 `token` 保存在控制器里可以持续接收通知。它在析构或调用 `Reset()` 时自动解除订阅，组件销毁后安全失效。该接口依赖 `shared_ptr` 所有权。栈上的组件仍可使用 `AddEventListener` 和 `RemoveEventListener`。没有捕获和冒泡订阅时，语义事件仅在目标上派发。回调可以解除自己或下一项，在当前阶段中新加的回调从后续阶段或下一次派发开始生效。
+
+使用 `xmake run ui_update_tests --benchmark` 测量更新开销。计数只覆盖当前线程上的普通 C++ `new` 与 `new[]`，不包括直接调用 `malloc`、对齐分配、系统及 GPU 内存。
+
 ## 从 XML 接入 C++
 
-每个已注册的标签都可用 `ViewFactory::Create(tag)` 创建，也可写在 XML 中。用 `ViewFactory::GetRegisteredTags()` 可以取得当前构建实际启用的标签，包括别名和自定义注册。两种入口使用同一个 C++ 类型。XML 的普通组件属性最终交给该类型的 `SetAttribute(name, value)`。XML 加载器还负责主题、国际化、相对资源路径和部分属性的初始化顺序。
+每个已注册的标签都可用 `ViewFactory::Create(tag)` 创建，也可写在 XML 中。用 `ViewFactory::GetRegisteredTags()` 可以取得当前构建实际启用的标签，包括别名和自定义注册。两种入口使用同一个 C++ 类型。XML 的普通组件属性最终交给该类型的 `SetAttribute(name, value)`。两个入口共用的构建器还负责主题、国际化、相对资源路径和部分属性的初始化顺序。
 
 ```xml
 <Flex on-bubble-selection-changed="updateDetails">
@@ -45,14 +188,14 @@ auto root = BuildLayoutXml(layoutXml, options, error);
 
 | 组件及 XML 别名 | XML 配置示例 | C++ 操作或运行时资源 | 可监听的特有事件示例 |
 | --- | --- | --- | --- |
-| Element / View | opacity、width | SetOpacity、RequestFocus | 通用事件；自定义 EmitEvent |
-| ElementGroup / ViewGroup / Flex / LinearLayout / RadioGroup | 子节点、gap、padding | AddChild、InsertChild、RemoveChild、FindViewById | 捕获和冒泡后代事件 |
-| Label / TextView | text、text-overflow、link-target | SetText、设置字体及链接 | link-activated、link-open-failed |
+| Element / View | opacity、width、height、layer-blur、layer-blend-mode、clip-path | SetLayout、SetSize、SetBackgroundFills、SetOutlineStrokes、RequestFocus | Subscribe、EmitEvent |
+| ElementGroup / ViewGroup / Flex / Column / Row / LinearLayout / RadioGroup | 子节点、gap、padding | AddChild、InsertChild、RemoveChild、FindViewById | 捕获和冒泡后代事件 |
+| Label / TextView / Text | text、text-overflow、link-target | SetText、设置字体及链接 | link-activated、link-open-failed |
 | Button / ImageButton | text、svg-icon-src、icon-size | SetIconView、SetOnClick | click |
 | CheckBox | checked | SetChecked、SetOnCheckedChanged | checked-changed |
 | RadioButton | group、checked | SetChecked、切换同组选择 | checked-changed |
 | Switch | checked | SetChecked、SetToggleAnimationEnabled | checked-changed |
-| TextField / EditText | text、placeholder、input-type、multiline | SetText、SetCaretWidth、SetSelection | text-changed、submit |
+| TextField / EditText / Input / Password | text、placeholder、input-type、multiline | SetText、SetCaretWidth、SetSelection | text-changed、submit |
 | Slider / SeekBar | value | SetValue、SetOnValueChanged | drag-started、value-changed、drag-ended |
 | ProgressBar | value | SetValue、GetValue | value-changed |
 | ActivityIndicator | running、color | SetRunning、IsRunning | running-changed |
@@ -61,8 +204,8 @@ auto root = BuildLayoutXml(layoutXml, options, error);
 | ComboBox | items、selected-index、popup-row-height | SetItems、SetSelectedIndex、OpenOptions | selection-changed |
 | CalendarView | date、minimum-date、disabled-dates | SetDate、SetRange、SetDisabledDates | date-changed、date-selected |
 | DatePicker / DateRangePicker | date 或 date-range、placeholder | 设置选择，打开或关闭日历 | click、clear、date-changed、date-input-invalid；区间模式使用 date-range-changed、date-range-input-invalid |
-| ImageView | src、object-fit | LoadFile、SetImage | 通用事件；加载结果由调用方检查 |
-| SvgView | src、svg、content-fit | LoadFile、SetSvg | 通用事件；加载结果由调用方检查 |
+| ImageView | src、object-fit、object-position、image-tint | LoadFile、SetImage | 通用事件；加载结果由调用方检查 |
+| SvgView | src、svg、content-fit、layer-cache | LoadFile、SetSvg、SetLayerCachingEnabled | 通用事件；加载结果由调用方检查 |
 | GifView / gif-view | src、autoplay、loop、speed | LoadMemory、播放和定位 | finished、playback-error |
 | LottieView | src、json、progress、loop、speed | Play、Pause、Seek | finished |
 | CanvasView | layer-cache | SetPaintCallback、GetCanvasMetrics | 绘制通过 C++ 回调；输入走通用事件 |
@@ -121,6 +264,9 @@ pane->Show(expanded, allowMotion);
 `xmake build ui_motion_tests` 和 `xmake run ui_motion_tests` 验证不同刷新率、额外绘制、反向切换、缩放比例和分隔线。
 
 ## 原生窗口与弹层
+
+使用 `UI::Window("工具").Glass()` 请求平台原生材质。根节点上的 `window-backdrop="window"` 等价。`GetBackdropState()` 可检查请求、提供者、透明通道和回退状态。详见[系统窗体材质](README.md#系统窗体材质)。
+
 
 | 服务 | 打开与控制 | XML 如何参与 |
 | --- | --- | --- |

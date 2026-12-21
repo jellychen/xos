@@ -111,12 +111,23 @@ struct WaitQueue;
  */
 [[nodiscard]] size_t LocalAvailable(OpenDescription& file, bool reading) noexcept;
 
+#if MINIOS_MODULE_local_sockets
 /**
  * @brief Looks up the direct wait queue for a local socket.
  * @param file Borrowed open description.
  * @return Socket wait queue or null for unrelated descriptors.
  */
 [[nodiscard]] WaitQueue* LocalWaitQueue(OpenDescription& file) noexcept;
+
+#else
+/**
+ * @brief No descriptor has a local wait list when the transport is absent.
+ * @return Null so the caller can test other descriptor kinds.
+ */
+[[nodiscard]] inline WaitQueue* LocalWaitQueue(OpenDescription&) noexcept {
+    return nullptr;
+}
+#endif
 
 }  // namespace XOS::MiniOS::Detail
 

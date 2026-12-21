@@ -1,0 +1,12 @@
+{
+  "boundary": {
+    "samples": 50000,
+    "native_ns": 125.0,
+    "reference_ns": 583.0
+  },
+  "interior": {
+    "samples": 50000,
+    "native_ns": 459.0,
+    "reference_ns": 583.0
+  }
+}

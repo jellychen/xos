@@ -4,7 +4,7 @@
  */
 
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
+#include "ui/backend/application.h"
 #include "ui/view/views.h"
 
 #include <cmath>

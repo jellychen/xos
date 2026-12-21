@@ -6,8 +6,8 @@
 #include "sublime-editor-theme.h"
 
 #include "sublime-editor.h"
-#include "attr/attributes.h"
-#include "platform/unicode.h"
+#include "view/attr/attributes.h"
+#include "backend/unicode.h"
 #include "common/files/util.h"
 #include "common/json/codec.h"
 

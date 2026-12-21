@@ -1,0 +1,58 @@
+{
+  "seed": 812649,
+  "limit": 1e-08,
+  "cases": 107702,
+  "passed": 107702,
+  "stats": {
+    "frustum": {
+      "pass": 7693
+    },
+    "bore": {
+      "pass": 7693
+    },
+    "pyramid": {
+      "pass": 7693
+    },
+    "cone": {
+      "pass": 7693
+    },
+    "dome": {
+      "pass": 7693
+    },
+    "ellipsoid": {
+      "pass": 7693
+    },
+    "circle": {
+      "pass": 7693
+    },
+    "tube": {
+      "pass": 7693
+    },
+    "hyperboloid": {
+      "pass": 7693
+    },
+    "parabolic": {
+      "pass": 7693
+    },
+    "barrel": {
+      "pass": 7693
+    },
+    "cubic": {
+      "pass": 7693
+    },
+    "linear": {
+      "pass": 7693
+    },
+    "through": {
+      "pass": 7693
+    }
+  },
+  "failures": [],
+  "worst": {
+    "cpp_area": 2.4108456775768334e-11,
+    "cpp_volume": 6.0199398983630684e-15,
+    "cpp_centroid": 3.3306690738754696e-14,
+    "cpp_inertia": 5.05008452775064e-13
+  },
+  "different_counts": 0
+}

@@ -1,0 +1,124 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 805347,
+  "bodies": 4096,
+  "caps": 8192,
+  "chart_fields": 61,
+  "bit_differences": {
+    "chart_cylinder_base": 791,
+    "native_cylinder_base": 782,
+    "chart_cylinder_top": 1026,
+    "native_cylinder_top": 1022,
+    "chart_frustum_base": 728,
+    "native_frustum_base": 717,
+    "chart_frustum_top": 791,
+    "native_frustum_top": 780
+  },
+  "outside": {},
+  "maximum": {
+    "native_area_relative": 1.5547071027817168e-10,
+    "native_center": 2.6456630456734533e-08,
+    "smlib_area_relative": 1.5547071027817168e-10,
+    "smlib_center": 2.6456294479108056e-08,
+    "replay_area_relative": 1.5547071027817168e-10,
+    "replay_center": 2.6456294479108056e-08,
+    "area_relative": 2.0812297402238664e-12,
+    "center": 2.612324645514504e-12
+  },
+  "examples": {
+    "chart_cylinder_base": {
+      "index": 0,
+      "field": 1,
+      "actual": -30.68045567738151,
+      "smlib": -30.680455677381516
+    },
+    "native_cylinder_base": {
+      "index": 0,
+      "actual": [
+        1063.2925740173775,
+        2.9001933734898675e-10,
+        -6.162871231578124e-10,
+        -5.159278605041764e-10
+      ],
+      "smlib": [
+        1063.2925740173766,
+        2.9001430367162245e-10,
+        -6.162692919475371e-10,
+        -5.159073319371803e-10
+      ]
+    },
+    "chart_cylinder_top": {
+      "index": 0,
+      "field": 0,
+      "actual": 14.923173449126924,
+      "smlib": 14.923173449126923
+    },
+    "native_cylinder_top": {
+      "index": 0,
+      "actual": [
+        1063.2925740250728,
+        0.3964835855627307,
+        0.18287642231576798,
+        0.004426949483747944
+      ],
+      "smlib": [
+        1063.2925740250735,
+        0.3964835855627358,
+        0.1828764223157543,
+        0.004426949483740245
+      ]
+    },
+    "chart_frustum_base": {
+      "index": 1,
+      "field": 0,
+      "actual": 0.5876329799209832,
+      "smlib": 0.5876329799209835
+    },
+    "native_frustum_base": {
+      "index": 1,
+      "actual": [
+        2.2113301621548924,
+        -1.0704993323616294e-11,
+        -1.546689827705003e-11,
+        1.4635624975716435e-11
+      ],
+      "smlib": [
+        2.2113301621548933,
+        -1.0705249659238443e-11,
+        -1.5467083186420446e-11,
+        1.4636087440843006e-11
+      ]
+    },
+    "chart_frustum_top": {
+      "index": 1,
+      "field": 0,
+      "actual": 14.669914978751223,
+      "smlib": 14.669914978751237
+    },
+    "native_frustum_top": {
+      "index": 1,
+      "actual": [
+        13921.58630609872,
+        -31.95560938878812,
+        64.40262508492972,
+        44.68651369123527
+      ],
+      "smlib": [
+        13921.586306098718,
+        -31.955609388788144,
+        64.4026250849297,
+        44.6865136912352
+      ]
+    }
+  },
+  "sha256": {
+    "input": "b844a2dd71a0f4f278e5c53a2050a030b13ccd10561f5e7df0121cb081a67bc1",
+    "uv": "4a7fa1bf17545647051ee08a874da017b7f1e4feedbe42541b58d42bfb13118c",
+    "native": "463fa4542fa639da00dd310dff34ecbc9446dff733df730b165a701132752040",
+    "smlib": "a2afba5ecff762fa7e3669394aa43f8c0f948a5bdad50edfe562bf8f3e078e72",
+    "replay": "a2afba5ecff762fa7e3669394aa43f8c0f948a5bdad50edfe562bf8f3e078e72",
+    "local_chart": "a8a341cb1658ba0c9740c37ab420f648474bfafae615374f12ae936ef10048ab",
+    "smlib_chart": "51044837cd00ffeb847b32a6492ff0317a25230f4c825453ce1cc2a52f0d0b7e"
+  },
+  "distribution": "uniform rotation axis and seam angle"
+}

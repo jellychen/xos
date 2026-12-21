@@ -35,6 +35,13 @@ inline intptr_t InvokeForeground(
     register uintptr_t number asm("r12") = result;
     asm volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(number) : "memory");
     result = r0;
+#elif defined(__riscv)
+    register uintptr_t a0 asm("a0") = first;
+    register uintptr_t a1 asm("a1") = second;
+    register uintptr_t a2 asm("a2") = third;
+    register uintptr_t a7 asm("a7") = result;
+    asm volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory");
+    result = a0;
 #elif defined(__mips__)
     register uintptr_t a0 asm("$4") = first;
     register uintptr_t a1 asm("$5") = second;
@@ -56,6 +63,10 @@ inline intptr_t InvokeForeground(
     unsigned leaf = 1, id, ecx, edx;
     asm volatile("cpuid" : "+a"(leaf), "=b"(id), "=c"(ecx), "=d"(edx));
     return id >> 24;
+#elif defined(__riscv)
+    uintptr_t cpu;
+    asm volatile("mv %0, tp" : "=r"(cpu));
+    return static_cast<unsigned>(cpu);
 #elif defined(__mips__)
     unsigned cpu;
     asm volatile("rdhwr %0, $0" : "=r"(cpu));

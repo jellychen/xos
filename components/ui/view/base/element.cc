@@ -5,9 +5,9 @@
 
 #include "element.h"
 
-#include "animation/animation-tracks.h"
-#include "../../animation/element-animation-loop.h"
-#include "animation/state-transition.h"
+#include "view/animation/animation-tracks.h"
+#include "view/animation/element-animation-loop.h"
+#include "view/animation/state-transition.h"
 #include "element-children.h"
 #include "element-spatial-index.h"
 #include "element-transform.h"
@@ -100,12 +100,16 @@ Element::Element(bool measure, bool automaticFrame)
  * @brief Detach Yoga nodes before releasing child references.
  */
 Element::~Element() {
+    stopping_animations_ = true;
+    if (animations_ || timeline_entry_ || animation_loop_) RetireAnimations();
     YGNodeRemoveAllChildren(node_);
-    for (const auto& child : ReadChildren()) {
+    const auto snapshot = children_;
+    if (snapshot) for (const auto& child : snapshot->order_) {
         child->parent_ = nullptr;
         child->RefreshEnabled(true);
         child->available_.reset();
         child->SetPresented(true);
+        if (child.use_count() > 1) child->StopAnimationTree();
     }
     YGNodeFree(node_);
 }
@@ -117,10 +121,33 @@ Element::~Element() {
 void Element::EditLayout(const std::function<void(YGNodeRef)>& edit) {
     if (edit) {
         edit(node_);
-        if (YGNodeIsDirty(node_)) {
-            InvalidateAppearance();
-        }
+        RequestLayoutIfDirty();
     }
+}
+
+void Element::RequestLayoutIfDirty() noexcept {
+    if (!layout_pending_ && YGNodeIsDirty(node_)) {
+        layout_pending_ = true;
+        InvalidateAppearance();
+    }
+}
+
+bool Element::SetWidth(float width) noexcept {
+    if (!std::isfinite(width) || width < 0) {
+        return false;
+    }
+    YGNodeStyleSetWidth(node_, width);
+    RequestLayoutIfDirty();
+    return true;
+}
+
+bool Element::SetHeight(float height) noexcept {
+    if (!std::isfinite(height) || height < 0) {
+        return false;
+    }
+    YGNodeStyleSetHeight(node_, height);
+    RequestLayoutIfDirty();
+    return true;
 }
 
 /**
@@ -135,9 +162,7 @@ bool Element::SetSize(SkSize size) {
     }
     YGNodeStyleSetWidth(node_, size.width());
     YGNodeStyleSetHeight(node_, size.height());
-    if (YGNodeIsDirty(node_)) {
-        InvalidateAppearance();
-    }
+    RequestLayoutIfDirty();
     return true;
 }
 
@@ -160,13 +185,18 @@ void Element::Layout(SkSize available, YGDirection direction) {
     if (!NeedsLayout(available, direction)) {
         return;
     }
+    const bool resnap = !available_ || direction_ != direction;
     available_ = available;
     direction_ = direction;
     // A virtualized container may reconcile newly visible children in its layout callback.
     constexpr int kMaxPasses = 2;
     for (int pass = 0; pass < kMaxPasses; ++pass) {
+#if defined(YG_HAS_HOST_PIXEL_ALIGNMENT)
+        YGNodeCalculateLayoutUnrounded(node_, available.width(), available.height(), direction);
+#else
         YGNodeCalculateLayout(node_, available.width(), available.height(), direction);
-        UpdateBounds(GetLayoutScale(), {0, 0});
+#endif
+        UpdateBounds(GetLayoutScale(), {0, 0}, resnap && pass == 0);
         if (!YGNodeIsDirty(node_)) {
             break;
         }
@@ -309,15 +339,16 @@ void Element::SetPresented(bool presented) noexcept {
  * @brief Apply effective visibility to the Yoga node and schedule a frame.
  */
 void Element::UpdateVisibility() noexcept {
-    if (subtree_has_backdrop_ && parent_) {
+    if (parent_ && NeedsParentBackdrop()) {
         parent_->RefreshBackdropInSubtree();
     }
     YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
     InvalidateAccessibilityTree();
     InvalidateAppearance();
     if (!IsPresented()) {
-        if (const auto host = GetElementHost()) {
-            const auto keepAlive = weak_from_this().lock();
+        const auto keepAlive = weak_from_this().lock();
+        StopAnimationTree();
+        if (const auto host = GetElementHost(); host && !IsPresented()) {
             host->RetireSubtreeInput(*this);
         }
     }
@@ -371,50 +402,111 @@ Element::AddEventListener(std::string type, EventPhase phase, EventHandler handl
     if (type.empty() || !handler) {
         return 0;
     }
+    if (!listeners_) {
+        listeners_ = std::make_unique<ListenerMap>();
+    }
     const auto id = next_listener_++;
-    listeners_.emplace(
-        id, Listener{std::move(type), phase, std::make_shared<EventHandler>(std::move(handler))});
+    auto callback = std::make_shared<EventHandler>(std::move(handler));
+    (*listeners_)[std::move(type)].push_back({id, phase, std::move(callback)});
     return id;
 }
 
-/**
- * @brief Remove a registered event listener.
- * @param id Listener identity.
- */
 void Element::RemoveEventListener(ListenerId id) noexcept {
-    listeners_.erase(id);
+    if (!listeners_ || !id) {
+        return;
+    }
+    for (auto it = listeners_->begin(); it != listeners_->end(); ++it) {
+        auto& entries = it->second;
+        auto found = std::ranges::lower_bound(entries, id, {}, &Listener::id_);
+        if (found == entries.end() || found->id_ != id) {
+            continue;
+        }
+        // Destruct captures only after the index is consistent. A capture may own another token.
+        auto retired = std::move(found->handler_);
+        entries.erase(found);
+        if (entries.empty()) {
+            listeners_->erase(it);
+            if (listeners_->empty()) {
+                listeners_.reset();
+            }
+        }
+        return;
+    }
 }
 
-/**
- * @brief Deliver a semantic event using a snapshot of the target and its current ancestors.
- * @param type Case-sensitive event name.
- * @param value Optional owned payload.
- * @return True if the default action is still permitted.
- */
+Element::Subscription::Subscription(Subscription&& other) noexcept
+    : owner_(std::move(other.owner_)), id_(std::exchange(other.id_, 0)) {}
+
+Element::Subscription& Element::Subscription::operator=(Subscription&& other) noexcept {
+    if (this != &other) {
+        Reset();
+        owner_ = std::move(other.owner_);
+        id_ = std::exchange(other.id_, 0);
+    }
+    return *this;
+}
+
+void Element::Subscription::Reset() noexcept {
+    const auto id = std::exchange(id_, 0);
+    if (auto owner = owner_.lock()) {
+        owner_.reset();
+        owner->RemoveEventListener(id);
+    }
+}
+
+Element::Subscription Element::Subscribe(std::string type, EventHandler handler, EventPhase phase) {
+    auto owner = weak_from_this();
+    if (owner.expired()) {
+        return {};
+    }
+    return {std::move(owner), AddEventListener(std::move(type), phase, std::move(handler))};
+}
+
 bool Element::EmitEvent(std::string_view type, ViewEvent::Value value) {
-    ViewEvent event(type, *this, std::move(value));
-    ElementHost::DispatchEvent(event);
-    if (!event.IsDefaultPrevented() && type == kClick && frame_action_) {
-        auto* root = this;
-        while (root->parent_) {
-            root = root->parent_;
+    return EmitSemanticEvent(type, &value, {});
+}
+
+bool Element::EmitSemanticEvent(
+    std::string_view type, ViewEvent::Value* value, std::string_view text) {
+    const bool click = type == kClick;
+    std::shared_ptr<Element> retained;
+    const bool routed = HasAncestorSubscriber(type);
+    if (routed || (listeners_ && listeners_->contains(type))) {
+        // Keep the target alive through default actions even if a callback detaches it.
+        retained = weak_from_this().lock();
+        ViewEvent event(type, *this, value ? std::move(*value) : ViewEvent::Value(std::string(text)));
+        // Freeze the route before the first callback. A local notification needs
+        // no path storage, coordinate snapshots, or per-ancestor reference counts.
+        if (routed) {
+            ElementHost::DispatchEvent(event, nullptr, {}, true);
+        } else {
+            NotifyTarget(event);
         }
-        if (root->host_) {
-            static_cast<void>(root->host_->window_->PerformFrameAction(*frame_action_));
+        if (event.IsDefaultPrevented()) {
+            return false;
         }
     }
-    return !event.IsDefaultPrevented();
+    if (click && frame_action_) {
+        if (auto host = GetElementHost()) {
+            static_cast<void>(host->window_->PerformFrameAction(*frame_action_));
+        }
+    }
+    return true;
 }
 
-/**
- * @brief Check the target and ancestors before creating an event payload.
- * @param type Case-sensitive event name.
- * @return True when at least one live listener subscribes to the event.
- */
 bool Element::HasEventSubscriber(std::string_view type) const noexcept {
-    for (const auto* view = this; view; view = view->parent_) {
-        if (std::ranges::any_of(view->listeners_, [&](const auto& entry) {
-                return entry.second.type_ == type;
+    return (listeners_ && listeners_->contains(type)) || HasAncestorSubscriber(type);
+}
+
+bool Element::HasAncestorSubscriber(std::string_view type) const noexcept {
+    for (const auto* view = parent_; view; view = view->parent_) {
+        if (!view->listeners_) {
+            continue;
+        }
+        const auto it = view->listeners_->find(type);
+        if (it != view->listeners_->end() &&
+            std::ranges::any_of(it->second, [](const Listener& listener) {
+                return listener.phase_ != EventPhase::TARGET;
             })) {
             return true;
         }
@@ -422,24 +514,38 @@ bool Element::HasEventSubscriber(std::string_view type) const noexcept {
     return false;
 }
 
-/**
- * @brief Deliver matching listeners in registration order while honoring removal.
- * @param event Dispatch-local event.
- * @param phase Phase for matching listener registration.
- */
+void Element::NotifyTarget(ViewEvent& event) {
+    event.phase_ = EventPhase::TARGET;
+    Notify(event, EventPhase::CAPTURE);
+    Notify(event, EventPhase::TARGET);
+    Notify(event, EventPhase::BUBBLE);
+}
+
 void Element::Notify(ViewEvent& event, EventPhase phase) {
-    // IDs are monotonic. Re-find after every callback so additions and removals are safe.
-    const auto end     = next_listener_;
-    auto       current = listeners_.begin();
-    while (!event.immediate_stopped_ && current != listeners_.end() && current->first < end) {
-        if (current->second.type_ != event.GetType() || current->second.phase_ != phase) {
-            ++current;
-            continue;
+    // Do not keep map/vector iterators across user code. New registrations start next phase.
+    const auto end = next_listener_;
+    ListenerId last = 0;
+    while (listeners_ && !event.immediate_stopped_) {
+        const auto found = listeners_->find(event.GetType());
+        if (found == listeners_->end()) {
+            return;
         }
-        const auto id      = current->first;
-        const auto handler = current->second.handler_;
-        (*handler)(event);
-        current = listeners_.upper_bound(id);
+        const auto& entries = found->second;
+        auto it = last ? std::ranges::upper_bound(entries, last, {}, &Listener::id_)
+                       : entries.begin();
+        while (it != entries.end() && it->phase_ != phase) {
+            ++it;
+        }
+        if (it == entries.end() || it->id_ >= end) {
+            return;
+        }
+        last = it->id_;
+        const bool done = last == entries.back().id_;
+        auto callback = it->handler_;
+        (*callback)(event);
+        if (done) {
+            return;
+        }
     }
 }
 
@@ -476,6 +582,7 @@ Element* Element::GetParent() const noexcept {
 void Element::SetAnimationLoop(std::function<void(double)> update) {
     const bool active = static_cast<bool>(animation_loop_);
     if (update) {
+        if (!CanStartAnimation()) return;
         auto next = std::make_shared<Detail::ElementAnimationLoop>();
         next->update_ = std::move(update);
         animation_loop_ = std::move(next);
@@ -656,6 +763,12 @@ YGDirection Element::GetWritingDirection() const noexcept {
         }
     }
     return YGDirectionLTR;
+}
+
+bool Element::HasFixedLayoutSize() const noexcept {
+    return layout_valid_ && !YGNodeIsDirty(node_) &&
+           YGNodeStyleGetWidth(node_).unit == YGUnitPoint &&
+           YGNodeStyleGetHeight(node_).unit == YGUnitPoint;
 }
 
 /**
@@ -940,6 +1053,7 @@ Element::Children& Element::EditChildren() {
  */
 void Element::ClearLayoutBounds() noexcept {
     bounds_.setEmpty();
+    layout_valid_ = false;
     ++paint_revision_;
     InvalidateChildSpatialIndex();
     if (const auto children = ReadLayoutChildren()) {
@@ -953,7 +1067,21 @@ void Element::ClearLayoutBounds() noexcept {
  * @brief Copy Yoga rectangles and refresh cached content when local geometry changes.
  * @return True if the subtree's geometry changed in its parent's coordinates.
  */
-bool Element::UpdateBounds(SkSize scale, SkPoint remainder) {
+bool Element::UpdateBounds(SkSize scale, SkPoint remainder, bool force) {
+    // Yoga reuses whole subtrees. A changed pixel grid or fractional ancestor
+    // translation still requires new device edges even if Yoga reused every size.
+    force = force || !layout_valid_;
+    if (!force && !YGNodeGetHasNewLayout(node_)) {
+        return false;
+    }
+    layout_valid_ = true;
+    layout_pending_ = false;
+#if defined(YG_HAS_HOST_PIXEL_ALIGNMENT)
+    const bool childLayout = YGNodeGetHasNewChildLayout(node_);
+#else
+    constexpr bool childLayout = true;
+#endif
+    YGNodeSetHasNewLayout(node_, false);
     const auto previous = bounds_;
     // Round shared edges in window pixels. Passing the residual down the tree is
     // equivalent to snapping absolute origins and subtracting the snapped parent.
@@ -980,11 +1108,17 @@ bool Element::UpdateBounds(SkSize scale, SkPoint remainder) {
         InvalidateChildSpatialIndex();
     }
     bool changed = resized;
-    if (const auto children = ReadLayoutChildren()) {
+    if (children_) {
         const auto next = SkPoint::Make(x - left, y - top);
-        for (const auto& child : *children) {
-            if (child->parent_ == this) {
-                changed = child->UpdateBounds(scale, next) || changed;
+        const bool resnap = force || children_->layout_remainder_ != next;
+        if (resnap || childLayout) {
+            children_->layout_remainder_ = next;
+            if (const auto children = ReadLayoutChildren()) {
+                for (const auto& child : *children) {
+                    if (child->parent_ == this) {
+                        changed = child->UpdateBounds(scale, next, resnap) || changed;
+                    }
+                }
             }
         }
     }
@@ -1012,8 +1146,13 @@ bool Element::DispatchPointer(const PointerEvent& event) {
  * @return True if another native frame is requested.
  */
 bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool displayTick) {
-    if (frame_sources_ == 0 || !IsPresented() || bounds_.isEmpty()) {
+    if (frame_sources_ == 0 || !IsPresented()) {
         return false;
+    }
+    // A collapsed element can own the animation that reopens it. Leave drawing
+    // callbacks dormant until it has a drawable area again.
+    if (bounds_.isEmpty()) {
+        return animations_ && animations_->active_ != 0 && AdvanceAnimations(timestamp, paced);
     }
     const bool properties =
         animations_ && animations_->active_ != 0 && AdvanceAnimations(timestamp, paced);

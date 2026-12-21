@@ -1,0 +1,168 @@
+{
+  "cases": {
+    "enclosed_void": {
+      "single_shell_exclusion": true,
+      "cpp": "refused1",
+      "rust": [
+        984.0,
+        488.0,
+        5.0,
+        5.0,
+        5.0
+      ]
+    },
+    "separate_slabs_23": {
+      "single_shell_exclusion": true,
+      "cpp": "refused8",
+      "rust": [
+        480.0,
+        200.00000000000006,
+        5.000000000000001,
+        5.0,
+        5.000000000000001
+      ]
+    },
+    "separate_slabs_43": {
+      "single_shell_exclusion": true,
+      "cpp": "refused8",
+      "rust": [
+        480.0,
+        200.0,
+        5.0,
+        5.0,
+        5.0
+      ]
+    },
+    "separate_slabs_60": {
+      "single_shell_exclusion": true,
+      "cpp": "refused8",
+      "rust": [
+        480.0,
+        200.0,
+        5.0,
+        5.0,
+        5.0
+      ]
+    },
+    "no_wall": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "touching_walls": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "overlapping_walls": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "zero_wall": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "touching_planes": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "flipped_planes": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "no_selection": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "zero_offset": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "translation_past_stock": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "zero_angle": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "draft_through_axis": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "draft_across_pull": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "zero_sheet": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "excessive_sheet": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "vanishing_cavity": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "negative_top_radius": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "vanishing_radius": {
+      "single_shell_exclusion": false,
+      "cpp": "refused1",
+      "rust": "refused"
+    },
+    "thin_wall": {
+      "single_shell_exclusion": false,
+      "cpp": [
+        999.9880000800002,
+        0.049999200003934284,
+        4.999999999997747,
+        4.999999999999464,
+        4.0000339998213805
+      ],
+      "rust": [
+        999.9880000799999,
+        0.04999920000386737,
+        5.000000000000837,
+        4.9999999999925295,
+        4.000033999820633
+      ]
+    },
+    "identity": {
+      "single_shell_exclusion": false,
+      "cpp": [
+        600.0,
+        1000.0,
+        5.0,
+        5.0,
+        5.0
+      ],
+      "rust": [
+        600.0,
+        1000.0,
+        5.0,
+        5.0,
+        5.0
+      ]
+    }
+  },
+  "failures": []
+}

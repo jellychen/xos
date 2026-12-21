@@ -8,9 +8,9 @@
 #include "dashboard/dashboard.h"
 
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
-#include "ui/platform/unicode.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/unicode.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/views.h"
 
 #include <charconv>

@@ -1,0 +1,145 @@
+{
+  "groups": {
+    "linear": {
+      "calls": 6144,
+      "excess_multiplicity": 1579,
+      "descending": 196,
+      "constructed": 4369,
+      "unsafe": 1775
+    },
+    "derivatives": {
+      "calls": 6144,
+      "stations": 125155,
+      "endpoints": 12288,
+      "derivative_failed": 0,
+      "checked": 6144,
+      "estimated": 6144
+    },
+    "tangents": {
+      "calls": 6144,
+      "stations": 124869,
+      "endpoints": 12288,
+      "derivative_failed": 0,
+      "checked": 6144,
+      "estimated": 6144
+    },
+    "both": {
+      "calls": 6144,
+      "stations": 125236,
+      "endpoints": 12288,
+      "derivative_failed": 0,
+      "checked": 6144
+    },
+    "start": {
+      "calls": 6144,
+      "stations": 125397,
+      "endpoints": 6144,
+      "derivative_failed": 0,
+      "checked": 6144
+    },
+    "end": {
+      "calls": 6144,
+      "stations": 125773,
+      "endpoints": 6144,
+      "derivative_failed": 0,
+      "checked": 6144
+    },
+    "weighted_both": {
+      "calls": 6144,
+      "stations": 125923,
+      "endpoints": 12288,
+      "derivative_failed": 0,
+      "checked": 1953,
+      "nonpositive": 4191,
+      "unsafe": 4191
+    },
+    "weighted_start": {
+      "calls": 6144,
+      "stations": 124233,
+      "endpoints": 6144,
+      "derivative_failed": 0,
+      "checked": 1805,
+      "nonpositive": 4339,
+      "unsafe": 4339
+    },
+    "weighted_end": {
+      "calls": 6144,
+      "nonpositive": 4319,
+      "stations": 126125,
+      "endpoints": 6144,
+      "derivative_failed": 0,
+      "unsafe": 4319,
+      "checked": 1825
+    },
+    "exact": {
+      "calls": 6144,
+      "stations": 33780,
+      "checked": 3072,
+      "rejected": 3072
+    },
+    "weighted_exact": {
+      "calls": 6144,
+      "stations": 33780,
+      "checked": 1662,
+      "rejected": 3072,
+      "nonpositive": 1410,
+      "unsafe": 1410
+    }
+  },
+  "worst": {
+    "linear": {
+      "index": 0,
+      "error": 0.0
+    },
+    "derivatives": {
+      "index": 37885,
+      "error": 3.61488764762675e-13
+    },
+    "tangents": {
+      "index": 59391,
+      "error": 6.323544831913267e-14
+    },
+    "both": {
+      "index": 60371,
+      "error": 5.333152178360435e-12
+    },
+    "start": {
+      "index": 44708,
+      "error": 1.8075838648100359e-13
+    },
+    "end": {
+      "index": 2634,
+      "error": 3.648296301907675e-12
+    },
+    "weighted_both": {
+      "index": 35569,
+      "error": 3.789267720453539e-12
+    },
+    "weighted_start": {
+      "index": 5771,
+      "error": 3.4164920622101722e-12
+    },
+    "weighted_end": {
+      "index": 62983,
+      "error": 4.6243107649151284e-12
+    },
+    "exact": {
+      "index": 35803,
+      "error": 1.4773620709803821e-12
+    },
+    "weighted_exact": {
+      "index": 36794,
+      "error": 2.4638152745846154e-11
+    }
+  },
+  "examples": [],
+  "checked_sha256": "9bdd41a7c6d029f7dafe517dc4c6430e7403f9d85212de605fdebb21397c473c",
+  "seed": 68941,
+  "count": 67584,
+  "stress": false,
+  "modeling": false,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "2483342f87844d81283eb9d163e50265592ee2e3f76bbd03e8a14cc79ac8acb8",
+  "native_sha256": "a5cdb2ff1866f51a48e8e99df66de849b2cf18e1c59b18eefcfd144b512e259f",
+  "reference_sha256": "a5cdb2ff1866f51a48e8e99df66de849b2cf18e1c59b18eefcfd144b512e259f"
+}

@@ -3,7 +3,7 @@
  * @brief Checks and measures bulk updates to a virtual list's geometry index.
  */
 
-#include "ui/view/container/list-row-heights.h"
+#include "ui/view/controller/container/list-row-heights.h"
 
 #include <algorithm>
 #include <array>

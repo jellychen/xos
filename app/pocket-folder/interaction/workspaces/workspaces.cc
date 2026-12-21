@@ -12,11 +12,11 @@
 #include "order.h"
 #include "../shared/motion.h"
 #include "../shared/browser.h"
-#include <components/ui/view/container/scroll-view.h>
+#include <components/ui/view/controller/container/scroll-view.h>
 #include "../shared/hairline.h"
-#include <components/ui/view/interaction/menu-window.h>
-#include <components/ui/view/interaction/menu-style.h>
-#include <components/ui/view/interaction/menu-item.h>
+#include <components/ui/view/x/menu-window.h>
+#include <components/ui/view/x/menu-style.h>
+#include <components/ui/view/x/menu-item.h>
 #include <algorithm>
 #include <limits>
 #include "../../biz/settings/files.h"

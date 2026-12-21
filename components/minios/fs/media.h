@@ -66,7 +66,7 @@ struct MediaFile : OpenDescription {
 [[nodiscard]] bool ExFatSector(const MediaEntry& entry, uint32_t index, uint32_t& sector) noexcept;
 
 /**
- * @brief Resolves a FAT32 directory path from a validated boot sector.
+ * @brief Resolves a FAT12, FAT16 or FAT32 directory path from a validated boot sector.
  */
 [[nodiscard]] int FindFatFile(const char* path, MediaEntry& entry) noexcept;
 
@@ -76,7 +76,7 @@ struct MediaFile : OpenDescription {
 [[nodiscard]] int FindExtFile(const char* path, MediaEntry& entry) noexcept;
 
 /**
- * @brief Resolves an allocated FAT32 file sector.
+ * @brief Resolves an allocated FAT12, FAT16 or FAT32 file sector.
  */
 [[nodiscard]] bool FatSector(uint32_t first, uint32_t index, uint32_t& sector) noexcept;
 

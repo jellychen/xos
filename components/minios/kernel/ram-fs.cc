@@ -54,9 +54,33 @@ struct File {
     unsigned volume_;
 
     /**
-     * @brief Permission bits preserved across later opens of the same entry.
+     * @brief Permission bits and optional link or socket type, retained across renames.
      */
     unsigned mode_;
+
+    /**
+     * @brief Tests the socket type independently of the permission bits.
+     * @return True when the slot holds a bound or stale socket name.
+     */
+    [[nodiscard]] bool IsSocket() const noexcept {
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_local_sockets
+        return (mode_ & 0170000) == Abi::kModeSocket;
+#else
+        return false;
+#endif
+    }
+
+    /**
+     * @brief Distinguishes literal link bytes from writable file data.
+     * @return True when this entry requires pathname substitution.
+     */
+    [[nodiscard]] bool IsLink() const noexcept {
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_symlinks
+        return (mode_ & Abi::kModeSymbolicLink) == Abi::kModeSymbolicLink;
+#else
+        return false;
+#endif
+    }
 };
 
 /*
@@ -214,7 +238,7 @@ bool NextRamChild(const VfsNode& directory, size_t& cursor, dirent& entry) noexc
         const auto&  file  = g_files[index];
         if (file.volume_ == volume && file.page_ && file.name_[0]) {
             entry.d_ino  = index + 2;
-            entry.d_type = DT_REG;
+            entry.d_type = file.IsSocket() ? DT_SOCK : file.IsLink() ? DT_LNK : DT_REG;
             CopyText(entry.d_name, file.name_);
             return true;
         }
@@ -255,6 +279,13 @@ FileWriteResult WriteFile(const char* name, const char* text) noexcept {
     if (file == nullptr) {
         return FileWriteResult::FULL;
     }
+    /*
+     * Console writes bypass the user path walker. Never turn a bounded
+     * link target into mutable file data through this shortcut.
+     */
+    if (file->IsLink() || file->IsSocket()) {
+        return FileWriteResult::INVALID_NAME;
+    }
     CopyText(file->page_->bytes_, text);
     file->size_ = length;
     return FileWriteResult::WRITTEN;
@@ -267,7 +298,7 @@ FileWriteResult WriteFile(const char* name, const char* text) noexcept {
  */
 const char* FindFile(const char* name) noexcept {
     const File* file = FindEntry(name);
-    return file != nullptr ? file->page_->bytes_ : nullptr;
+    return file && !file->IsSocket() ? file->page_->bytes_ : nullptr;
 }
 
 /**
@@ -343,6 +374,81 @@ bool ReservedPath(const char* name) noexcept {
 }
 
 }  // namespace
+
+#if MINIOS_MODULE_symlinks
+/**
+ * @brief Borrows the target of a resident link without following it.
+ * @param name Canonical root-relative name.
+ * @param node Optional metadata valid under the foreground syscall gate.
+ * @return Literal NUL-terminated bytes or null for any other node.
+ */
+const char* RamLinkTarget(const char* name, VfsNode* node) noexcept {
+    const int   volume = SelectVolume(name);
+    const File* file   = volume < 0 ? nullptr : FindEntry(name, volume);
+    if (!file || !file->IsLink()) {
+        return nullptr;
+    }
+
+    /*
+     * An lstat snapshot does not acquire an open description. The caller
+     * must finish copying the result before dropping the syscall gate.
+     */
+    if (node) {
+        *node         = {};
+        node->object_ = file;
+        node->size_   = [](const void* object) noexcept {
+            return static_cast<const File*>(object)->size_;
+        };
+        node->mode_   = file->mode_;
+        node->inode_  = static_cast<unsigned>(file - g_files) + 2;
+        node->device_ = MountId(volume) ? volume + 2 : 1;
+    }
+    return file->page_->bytes_;
+}
+
+/**
+ * @brief Creates a resident symbolic link without opening its target.
+ * @param name Canonical root-relative name with a resolved parent.
+ * @param target Literal NUL-terminated text shorter than one page.
+ * @return Zero on publication or negative errno without a new directory entry.
+ */
+int CreateRamLink(const char* name, const char* target) noexcept {
+    using namespace Abi;
+    if (!*name || DirectorySlot(name) || MatchesText(name, "bin") || MatchesText(name, "media")) {
+        return -kExists;
+    }
+    if (ReservedPath(name)) {
+        return -kReadOnlyFs;
+    }
+    const int volume = SelectVolume(name);
+    if (volume < 0 || !IsValidName(name)) {
+        return -kInvalid;
+    }
+    if (FindEntry(name, volume)) {
+        return -kExists;
+    }
+
+    /*
+     * Finish validation before claiming either resource. A zero-length
+     * target is stored verbatim and fails only when it is followed.
+     */
+    size_t length = 0;
+    while (length < kPageSize && target[length]) {
+        ++length;
+    }
+    if (length == kPageSize) {
+        return -kNameTooLong;
+    }
+    File* file = CreateEntry(name, volume);
+    if (!file) {
+        return -kNoSpace;
+    }
+    __builtin_memcpy(file->page_->bytes_, target, length + 1);
+    file->size_ = length;
+    file->mode_ = kModeSymbolicLink | 0777;
+    return 0;
+}
+#endif
 
 /**
  * @brief Moves a resident name under the foreground syscall gate.
@@ -450,6 +556,59 @@ bool RemoveFile(const char* name) noexcept {
     return RemoveEntry(name, 0);
 }
 
+#if MINIOS_MODULE_cp || MINIOS_MODULE_mv
+const char* CopyRamFile(const char* source, const char* target, bool move) noexcept {
+    File* file = FindEntry(source);
+    if (!file) {
+        return "file not found\n";
+    }
+    if (!IsValidName(target) || SelectVolume(target)) {
+        return "invalid name\n";
+    }
+    auto* dest = FindEntry(target);
+    if (file == dest) {
+        return "same file\n";
+    }
+#if MINIOS_MODULE_mv
+    if (move) {
+        if (dest) {
+            static_cast<void>(RemoveFile(target));
+        }
+        CopyText(file->name_, target);
+        return "ok\n";
+    }
+#else
+    static_cast<void>(move);
+#endif
+#if MINIOS_MODULE_cp
+    if (file->IsSocket() || (dest && (dest->IsLink() || dest->IsSocket()))) {
+        return "invalid name\n";
+    }
+    if (!dest) {
+        dest = CreateEntry(target);
+    }
+    if (!dest) {
+        return "filesystem full\n";
+    }
+    __builtin_memcpy(dest->page_->bytes_, file->page_->bytes_, file->size_);
+    if (file->size_ < kPageSize) {
+        dest->page_->bytes_[file->size_] = 0;
+    }
+    dest->size_ = file->size_;
+    return "ok\n";
+#else
+    return "unknown command\n";
+#endif
+}
+#endif
+
+#if MINIOS_MODULE_wc
+int RamFileSize(const char* name) noexcept {
+    const File* file = FindEntry(name);
+    return file ? static_cast<int>(file->size_) : -1;
+}
+#endif
+
 #if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_tmpfs
 /**
  * @brief Reclaims a complete mount only after every open description closes.
@@ -552,6 +711,58 @@ static int ResizeRamFile(const void* object, size_t length) noexcept {
     return 0;
 }
 
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_local_sockets
+/**
+ * @brief Publishes a new socket inode or looks up a live pathname.
+ * @param name Validated root-relative path.
+ * @param bind Create a new pinned socket node when true.
+ * @return Slot plus two or negative errno.
+ */
+int RamSocketNode(const char* name, bool bind) noexcept {
+    using namespace Abi;
+    if (DirectorySlot(name)) {
+        return bind ? -kAddressInUse : -kConnectionRefused;
+    }
+    const int volume = SelectVolume(name);
+    if (volume < 0) {
+        return volume;
+    }
+    if (!IsValidName(name)) {
+        return -kNameTooLong;
+    }
+    auto* file = FindEntry(name, volume);
+    if (!bind) {
+        if (!file) {
+            return -kNoEntry;
+        }
+        return file->IsSocket() ? static_cast<int>(file - g_files) + 2 : -kConnectionRefused;
+    }
+
+    if (file) {
+        return -kAddressInUse;
+    }
+    file = CreateEntry(name, volume);
+    if (!file) {
+        return -kNoSpace;
+    }
+    file->mode_ = kModeSocket | 0777;
+    ++file->opens_;
+    return static_cast<int>(file - g_files) + 2;
+}
+
+/**
+ * @brief Drops a binding pin while leaving the pathname until explicit unlink.
+ * @param inode Slot identity returned to the binding endpoint.
+ */
+void ReleaseSocketNode(unsigned inode) noexcept {
+    auto& file = g_files[inode - 2];
+    if (!--file.opens_ && !file.name_[0]) {
+        ReleasePage(*file.page_);
+        file = {};
+    }
+}
+#endif
+
 /**
  * @brief Prints names in directory slot order, skipping unused entries.
  */
@@ -596,6 +807,9 @@ int OpenRamNode(const char* name, unsigned flags, VfsNode& node, unsigned mode) 
         return -kInvalid;
     }
     File* file = FindEntry(name, volume);
+    if (file && file->IsLink()) {
+        return (flags & kCreate) && (flags & kExclusive) ? -kExists : -kLinkLoop;
+    }
     if (flags & kOpenDirectory) {
         return file ? -kNotDirectory : -kNoEntry;
     }
@@ -611,6 +825,9 @@ int OpenRamNode(const char* name, unsigned flags, VfsNode& node, unsigned mode) 
             return -kNoSpace;
         }
         file->mode_ = mode & 0777;
+    }
+    if (file->IsSocket() && (flags & (kAccessMask | kTruncate))) {
+        return -kInvalid;
     }
     if (flags & kTruncate) {
         static_cast<void>(ResizeRamFile(file, 0));
@@ -658,7 +875,7 @@ int OpenRamNode(const char* name, unsigned flags, VfsNode& node, unsigned mode) 
     node.device_ = volume && g_mounted[volume - 1] ? volume + 2 : 1;
 #endif
     node.inode_ = static_cast<unsigned>(file - g_files) + 2;
-    node.mode_  = kModeRegular | file->mode_;
+    node.mode_  = file->IsSocket() ? file->mode_ : kModeRegular | file->mode_;
     return 0;
 }
 

@@ -7,7 +7,7 @@
 
 #include "native-window.h"
 #include "window-placement.h"
-#include "../../../ui/platform/application.h"
+#include "../../../ui/backend/application.h"
 
 #include "../../../../common/functional/scope-exit.h"
 

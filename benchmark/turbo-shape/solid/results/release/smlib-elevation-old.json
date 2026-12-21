@@ -1,0 +1,65 @@
+{
+  "groups": {
+    "curve": {
+      "cases": 10080,
+      "different": 7308,
+      "samples": 83736,
+      "nonpositive": 0,
+      "singular": 0,
+      "shape_failed": 118,
+      "rejected": 1008
+    }
+  },
+  "worst": {
+    "curve": {
+      "index": 5534,
+      "distance": 1.214586407702297e-07,
+      "degree": 16
+    }
+  },
+  "different_examples": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    16,
+    17
+  ],
+  "shape_examples": [
+    29,
+    93,
+    94,
+    190,
+    252,
+    254,
+    350,
+    509,
+    510,
+    574,
+    669,
+    829,
+    894,
+    989,
+    1147,
+    1374
+  ],
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 71843,
+  "count": 10080,
+  "stress": false,
+  "curves": true,
+  "modeling": false,
+  "input_sha256": "a2b6c7bdce920ee1b3f9c456c9a59b302ce9b93d033aa575cf0dd5649b42792f",
+  "native_sha256": "c4f16e7b1ffecd1643f4320db8c50a931c31db9602ba4912886316062f7fb1b5",
+  "reference_sha256": "626ef392173b3681871423203595076fea24285a49d795fcc061db398a175800"
+}

@@ -5,8 +5,8 @@
 
 #include "wayland-ime-scenario.h"
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/text-field.h"

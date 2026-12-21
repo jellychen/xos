@@ -43,7 +43,10 @@ def main() -> int:
     if sys.platform != "win32":
         parser.error("the suite requires a Windows desktop session")
 
-    if not run("Build Windows UI suite", ["build", "ui_tests", "ui_motion_tests", "ui_chat_demo"]):
+    if not run("Build Windows UI suite", [
+        "build", "ui_tests", "ui_motion_tests", "ui_chat_demo", "ui_layout_tests",
+        "ui_update_tests", "ui_stability_tests",
+    ]):
         return 1
 
     checks = [
@@ -60,6 +63,18 @@ def main() -> int:
         ("Native charts (cpu)", ["run", "ui_tests", "--native-charts", "cpu"]),
         ("Native charts (gpu)", ["run", "ui_tests", "--native-charts", "gpu"]),
     ]
+    checks.extend([
+        ("Declarative layout parity", ["run", "ui_layout_tests"]),
+        ("Property, event and allocation limits", ["run", "ui_update_tests"]),
+        ("GPU compositing parity", ["run", "ui_update_tests", "--parity"]),
+    ])
+    for mode in ("cpu", "gpu"):
+        checks.extend([
+            (f"Win32 code/XML ({mode})", ["run", "ui_layout_tests", "--native", mode]),
+            (f"Win32 animated reflow ({mode})", ["run", "ui_motion_tests", "--native", mode]),
+            (f"Win32 idle and resize ({mode})", ["run", "ui_stability_tests", "--native", mode,
+                                                 *(["--strict"] if options.verify_performance else [])]),
+        ])
     if options.webview2:
         browser = ["run", "ui_tests", "--native-web-view"]
         checks.extend([

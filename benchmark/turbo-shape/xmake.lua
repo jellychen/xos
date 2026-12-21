@@ -1,6 +1,6 @@
 local active = TURBO_SHAPE_ENABLED
 
-local function register(name, requirements, test)
+local function register(name, requirements, test, source)
     if test and not has_config("turbo_shape_tests") then
         return
     end
@@ -19,11 +19,15 @@ local function register(name, requirements, test)
         set_languages("cxx20")
         set_exceptions("cxx")
         add_deps(requirements[1] == "uv_unfold" and "ts-uv-unfold" or "turbo-shape")
-        add_files(name .. ".cc")
+        add_files(source or name .. ".cc")
+        if name == "solid-io-test" then
+            local fixtures = path.join(os.scriptdir(), "solid"):gsub("\\", "/")
+            add_defines('TS_SOLID_FIXTURES="' .. fixtures .. '"')
+        end
         if name == "scripter-test" then
             local packages = {}
             for key, value in pairs(active) do
-                if value and key ~= "scripter" then
+                if value and key ~= "scripter" and key ~= "solid" and key ~= "occlusion" then
                     local module = key == "uv_unfold" and "unfold" or key
                     table.insert(packages, module == "modifier" and "surface.modifier" or module)
                 end
@@ -39,6 +43,37 @@ local function register(name, requirements, test)
 end
 
 register("parallel-test", {"base"}, true)
+register("solid-test", {"solid"}, true)
+register("solid-body-test", {"solid"}, true)
+register("solid-step-test", {"solid"}, true)
+register("solid-patch-test", {"solid"}, true)
+register("solid-io-test", {"solid"}, true)
+register("solid-scan-test", {"solid"}, true)
+register("solid-mesh-io-test", {"solid"}, true)
+register("solid-body-compare", {"solid"}, false, "solid/body-compare.cc")
+register("solid-fit-time", {"solid"}, false, "solid/fit-time.cc")
+register("solid-query-scale", {"solid"}, false, "solid/query-scale.cc")
+register("solid-region-stress", {"solid"}, false, "solid/region-stress.cc")
+register("solid-io-stress", {"solid"}, false, "solid/io-stress.cc")
+register("solid-allocations", {"solid"}, false)
+register("solid-compare", {"solid"}, false)
+register("solid-curve-compare", {"solid"}, false)
+register("solid-edge-compare", {"solid"}, false)
+register("solid-plane-compare", {"solid"}, false)
+register("solid-closest-compare", {"solid"}, false)
+register("solid-flush-compare", {"solid"}, false)
+register("solid-segment-compare", {"solid"}, false)
+register("solid-pick-compare", {"solid"}, false)
+register("solid-point-set-compare", {"solid"}, false)
+register("solid-topology-compare", {"solid"}, false)
+register("solid-cubic-compare", {"solid"}, false)
+register("solid-property-compare", {"solid"}, false)
+register("solid-elevation-compare", {"solid"}, false)
+register("solid-knot-compare", {"solid"}, false)
+register("solid-interpolation-compare", {"solid"}, false)
+register("solid-end-fit-compare", {"solid"}, false)
+register("solid-length-compare", {"solid"}, false)
+register("solid-projection-compare", {"solid"}, false)
 register("scripter-test", {"scripter"}, true)
 register("script", {"scripter"}, false)
 register("mesh-3d-test", {"base"}, true)
@@ -97,6 +132,9 @@ register("tube-perf", {"lathe"}, false)
 register("cube-edit", {"soup", "surface", "convert"}, true)
 register("storage-test", {"soup", "surface"}, true)
 register("spatial-test", {"bvh"}, true)
+register("occlusion-test", {"occlusion"}, true, "occlusion/test.cc")
+register("occlusion-allocations", {"occlusion"}, false, "occlusion/allocations.cc")
+register("occlusion-perf", {"occlusion"}, false, "occlusion/perf.cc")
 register("boolean-test", {"boolean"}, true)
 register("boolean-generator-test", {"surface", "boolean"}, true)
 register("boolean-generator-stress", {"surface", "boolean", "convert"}, true)

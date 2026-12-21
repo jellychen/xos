@@ -1,0 +1,221 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 725103,
+  "count": 100000,
+  "totals": {
+    "queries": 104096,
+    "identical": 104096,
+    "native_shape": 3,
+    "reference_shape": 3
+  },
+  "by_kind": {
+    "uv": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "outside": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "ray": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "segment": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "backward": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "endpoint": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "left": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "right": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "both": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "first": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "second": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "interval": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "tangent": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "overlap": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "trim-edge": {
+      "queries": 6250,
+      "identical": 6250
+    },
+    "reverse": {
+      "queries": 6250,
+      "identical": 6250,
+      "native_shape": 1,
+      "reference_shape": 1
+    },
+    "roof-left": {
+      "queries": 1024,
+      "identical": 1024,
+      "native_shape": 1,
+      "reference_shape": 1
+    },
+    "roof-right": {
+      "queries": 1024,
+      "identical": 1024,
+      "native_shape": 1,
+      "reference_shape": 1
+    },
+    "segment-left": {
+      "queries": 1024,
+      "identical": 1024
+    },
+    "segment-right": {
+      "queries": 1024,
+      "identical": 1024
+    }
+  },
+  "roof_misses": {
+    "roof-left": [
+      553
+    ],
+    "roof-right": [
+      553
+    ],
+    "segment-left": [],
+    "segment-right": []
+  },
+  "original_misses": 126,
+  "recovered_uv": 125,
+  "recovered_segment": 126,
+  "examples": {},
+  "shape_examples": {
+    "roof-left": [
+      553,
+      [
+        0.5040452680328107,
+        -20.794120206289065,
+        4.363285506297434,
+        -2.999151952830154,
+        0.07132716057068075,
+        0.0,
+        0.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        [
+          0.87625,
+          0.25,
+          0.5
+        ]
+      ],
+      [],
+      []
+    ],
+    "roof-right": [
+      553,
+      [
+        0.5040452680328107,
+        -20.794120206289065,
+        4.363285506297434,
+        -2.999151952830154,
+        0.07132716057068075,
+        0.0,
+        0.5,
+        0.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        [
+          2.62875,
+          0.75,
+          0.5
+        ]
+      ],
+      [],
+      []
+    ],
+    "reverse": [
+      51359,
+      [
+        4.0,
+        2.525914303243071,
+        2.199596149776558,
+        -8.958754933295817,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.0,
+        2.0,
+        1.0
+      ],
+      [
+        [
+          1.000096526080192,
+          0.749975868479952,
+          0.841971434414357
+        ]
+      ],
+      [
+        [
+          0.0,
+          1.00004,
+          2.9999599999999997,
+          2.525914303243071,
+          2.199596149776558,
+          0.7499897795317285,
+          0.8419706788549718
+        ]
+      ],
+      [
+        [
+          0.0,
+          1.00004,
+          2.9999599999999997,
+          2.525914303243071,
+          2.199596149776558,
+          0.7499897795317285,
+          0.8419706788549718
+        ]
+      ]
+    ]
+  },
+  "sha256": {
+    "input": "b8a0dc3d8725481a52a04b5c8434044adb5ca09b99c7da276d6e995357f3219d",
+    "native": "3db426bed3f7c060c8daf71adf1788150a1a04f571d522f2287db358fbc73289",
+    "smlib": "3db426bed3f7c060c8daf71adf1788150a1a04f571d522f2287db358fbc73289"
+  }
+}

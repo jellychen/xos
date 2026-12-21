@@ -39,10 +39,12 @@ struct Process {
      */
     unsigned mount_root_;
 
+#if MINIOS_MODULE_named_semaphore
     /**
      * @brief Named semaphore mappings held by this address space.
      */
     struct SemaphoreMapping* semaphores_;
+#endif
 
     /**
      * @brief Converts global process and group IDs to this namespace's numbering.

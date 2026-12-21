@@ -10,6 +10,9 @@ PYTHON ?= python3
 BUILD ?= build
 UDP_PORT ?= 17000
 TCP_PORT ?= 17002
+USB_DISK ?=
+NFS_PORT ?= 12049
+NFS_BIND ?= 127.0.0.1
 WEBDAV_PORT ?= 18080
 WEBDAV_BIND ?= 127.0.0.1
 NETWORK_CIDR ?= 10.0.2.0/24
@@ -19,25 +22,48 @@ NETWORK_LEASE ?= 10.0.2.15
 DISK ?= $(BUILD)/minios-data.raw
 ARCH ?= arm64
 
-arches := armv6 armv7 armv7-thumb arm64 x86 x64 mips mipsel
+arches := armv6 armv7 armv7-thumb arm64 x86 x64 mips mipsel riscv64
+foreground_smp_arches := armv7 armv7-thumb x86 x64 mips mipsel riscv64
 ifeq ($(filter $(ARCH),$(arches)),)
 $(error Unsupported ARCH "$(ARCH)". Choose one of $(arches))
 endif
 
 MODULE_CONFIG ?= xmake.config.lua
+DRIVER_SOURCE ?=
+DRIVER_PREFIX ?= driver
+DRIVER_MODULE ?= drivers/examples/clock.cc
 modules := $(shell $(PYTHON) tools/modules.py "$(MODULE_CONFIG)")
 ifneq ($(firstword $(modules)),valid)
 $(error Invalid MiniOS module configuration)
 endif
 enabled := $(filter-out valid,$(modules))
-.PHONY: list-modules list-module-groups
+.PHONY: list-modules list-module-groups list-programs
+list-programs:
+	@echo $(user_programs) $(if $(foreground_program),hello)
 list-module-groups:
-	@$(PYTHON) tools/modules.py "$(MODULE_CONFIG)" --groups
+	@$(PYTHON) tools/modules.py "$(MODULE_CONFIG)" --groups $(profile_disabled)
 
 list-modules:
 	@echo $(enabled)
 
 include arch/$(ARCH)/config.mk
+# On the smallest board keep the raw UART and reserve memory for user pages.
+# An explicit board file can select the full line discipline in adaptive builds.
+ifeq ($(RAM_PROFILE):$(origin MODULE_CONFIG),adaptive:file)
+profile_disabled := desktop pty
+enabled := $(filter-out $(profile_disabled),$(enabled))
+endif
+ifneq ($(USB_DISK),)
+ifneq ($(board),pc)
+$(error USB_DISK requires ARCH=x86 or ARCH=x64)
+endif
+endif
+RAM_PROFILE ?= default
+ifneq ($(RAM_PROFILE),default)
+ifneq ($(ARCH):$(RAM_PROFILE),armv6:adaptive)
+$(error Unsupported RAM_PROFILE=$(RAM_PROFILE) for $(ARCH))
+endif
+endif
 ifeq ($(ARCH),arm64)
 # Read the host's physical count when available, otherwise use the online host CPUs.
 SMP ?= $(shell sysctl -n hw.physicalcpu 2>/dev/null || \
@@ -55,7 +81,7 @@ MEMORY ?= $(shell bytes=$$(( $(SMP) * $(cpu_state_bytes) )); \
 else
 MEMORY ?= 8M
 SMP ?= 1
-ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+ifneq ($(filter $(foreground_smp_arches),$(ARCH)),)
 ifeq ($(filter 1 2 3 4 5 6 7 8,$(SMP)),)
 $(error This target requires between one and eight CPUs)
 endif
@@ -69,7 +95,7 @@ module_stamp := $(out)/.modules
 PYTHON_ELF ?= $(out)/python.elf
 MICROPYTHON_ELF ?= $(out)/micropython.elf
 runtime_files := $(if $(filter python,$(enabled)),$(PYTHON_ELF)) $(if $(filter micropython,$(enabled)),$(MICROPYTHON_ELF))
-module_key := valid $(enabled) $(system_capacity) $(USER_SYMBOLS) $(runtime_files)
+module_key := valid $(DRIVER_SOURCE) $(if $(DRIVER_SOURCE),$(DRIVER_PREFIX)) $(if $(filter driver_modules,$(enabled)),$(DRIVER_MODULE)) $(RAM_PROFILE) $(STRIP_KERNEL) $(enabled) $(system_capacity) $(USER_SYMBOLS) $(runtime_files)
 ifneq ($(strip $(shell cat "$(module_stamp)" 2>/dev/null)),$(strip $(module_key)))
 .PHONY: $(module_stamp)
 endif
@@ -80,11 +106,27 @@ config_files := $(MAKEFILE_LIST) $(module_stamp)
 
 objects := $(patsubst %.cc,$(out)/%.o,$(wildcard kernel/*.cc))
 objects += $(out)/arch/$(ARCH)/boot.o
+ifneq ($(filter arm64 riscv64,$(ARCH)),)
+objects += $(out)/arch/device-tree.o
+endif
+ifeq ($(ARCH),riscv64)
+objects += $(out)/arch/riscv64/topology.o
+endif
+ifeq ($(RAM_PROFILE),adaptive)
+objects := $(filter-out $(out)/kernel/page-pool.o,$(objects))
+objects += $(out)/arch/armv6/adaptive-pages.o
+endif
 objects += $(out)/drivers/device.o $(out)/drivers/dma.o $(out)/drivers/driver-bus.o $(out)/drivers/platform-bus.o
 objects += $(out)/compat/driver/platform.o $(out)/compat/driver/io.o $(out)/compat/driver/builtins.o
 objects += $(out)/arch/$(platform)/driver-board.o
 ported_drivers := $(if $(filter pc,$(board)),pci-uart,board-reg)
 objects += $(addprefix $(out)/drivers/ported/,$(addsuffix .o,$(ported_drivers)))
+ifneq ($(strip $(DRIVER_SOURCE)),)
+ifeq ($(filter .c .cc,$(suffix $(DRIVER_SOURCE))),)
+$(error DRIVER_SOURCE must be one .cc or .c file)
+endif
+objects += $(out)/external/driver.o
+endif
 kernel := $(out)/minios.elf
 common_flags := --target=$(triple) -I"$(CURDIR)" $(cpu) $(defines) -DMINIOS_ARCH_NAME=\"$(ARCH)\"
 cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-exceptions \
@@ -92,10 +134,14 @@ cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-excepti
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections $(cxx_cpu)
 common_flags += $(foreach module,$(enabled),-DMINIOS_MODULE_$(module)=1)
 common_flags += -DMINIOS_CONFIGURED=1
+ifeq ($(RAM_PROFILE),adaptive)
+cxx_flags += -Os -flto
+$(out)/kernel/runtime.o: cxx_flags += -fno-lto
+endif
 link_defines := -DMINIOS_LINK_BASE=$(base)
 ifneq ($(filter $(board),virt versatile),)
 objects += $(out)/arch/$(platform)/platform.o $(out)/drivers/pl011.o
-boot := -device loader,file=$(kernel),cpu-num=0
+boot := -device loader,file=$(kernel),cpu-num=0 $(ram_tags)
 serial := -serial stdio
 else
 objects += $(out)/arch/$(platform)/platform.o $(out)/drivers/uart16550.o
@@ -114,6 +160,12 @@ objects += $(out)/arch/pc-common/user-entry.o $(out)/arch/pc-common/user.o
 objects += $(out)/arch/$(ARCH)/user-memory.o
 image := $(out)/minios.bin
 boot := -kernel $(image)
+ifneq ($(USB_DISK),)
+ifeq ($(filter usb_storage,$(enabled)),)
+$(error USB_DISK requires devices.usb_storage and a disk format)
+endif
+boot += -device piix3-usb-uhci,id=uhci -drive if=none,id=stick,format=raw,file=$(USB_DISK) -device usb-storage,bus=uhci.0,drive=stick
+endif
 else
 image := $(kernel)
 endif
@@ -126,21 +178,40 @@ embedded_relink := FORCE_EMBEDDED_SYSTEM
 objects += $(out)/fs/rom.o $(out)/fs/vfs.o $(out)/fs/embedded-rom.o
 ifneq ($(user_machine),)
 common_flags += -DMINIOS_FOREGROUND_USER -DMINIOS_USER_MACHINE=$(user_machine)
-objects += $(out)/process/foreground.o $(out)/process/foreground/memory.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
+ifneq ($(filter local_sockets,$(enabled)),)
+objects += $(out)/net/local-socket.o $(out)/net/local-message.o $(out)/net/socket-options.o
+objects += $(out)/process/pipe-buffer.o
+endif
+ifneq ($(RAM_PROFILE):$(filter pty,$(enabled)),adaptive:)
+common_flags += -DMINIOS_LINE_DISCIPLINE
+objects += $(out)/process/terminal.o $(if $(filter pty,$(enabled)),$(out)/process/pty.o)
+terminal_object := $(out)/user/terminal.o
+endif
+ifneq ($(strip $(terminal_object) $(filter local_sockets,$(enabled))),)
+objects += $(out)/process/foreground/caller.o $(out)/process/io-vector.o
+endif
+objects += $(if $(filter mqueue,$(enabled)),$(out)/process/message-queue.o)
+objects += $(out)/process/foreground.o $(out)/process/foreground/memory.o $(out)/process/foreground/signals.o $(out)/process/foreground/disposition.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
 objects += $(out)/arch/$(platform)/foreground-clock.o $(out)/process/foreground-clock.o
-ifneq ($(filter $(board),virt versatile malta),)
+ifneq ($(filter $(board),virt versatile malta riscv-virt),)
 objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
 endif
-ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+ifneq ($(filter $(foreground_smp_arches),$(ARCH)),)
 objects += $(out)/arch/$(platform)/foreground-smp.o
 common_flags += -DMINIOS_FOREGROUND_SMP
 endif
-user_common := $(out)/user/foreground-posix.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/foreground-thread.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o \
+user_common := $(terminal_object) $(out)/user/foreground-posix.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/foreground-thread.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o \
                $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o \
                $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
-user_common += $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
-user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o
+user_common += $(if $(filter named_semaphore,$(enabled)),$(out)/user/named-semaphore.o)
+user_common += $(if $(filter mqueue,$(enabled)),$(out)/user/mqueue.o)
+user_common += $(if $(filter select,$(enabled)),$(out)/user/select.o)
+user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob,$(enabled))))
+user_common += $(if $(filter stdio,$(enabled)),$(out)/user/stream.o $(out)/user/format.o $(out)/user/format-output.o $(out)/user/format-float.o)
+user_common += $(out)/user/resource.o $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
+user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o $(out)/user/signal-set.o $(out)/user/wait.o
 user_common += $(out)/user/heap.o $(out)/user/environment.o
+user_common += $(if $(filter local_sockets,$(enabled)),$(out)/user/socket.o)
 user_common += $(if $(filter network,$(enabled)),$(out)/user/inet.o $(out)/user/network-service.o $(out)/user/netdb.o $(out)/user/name-info.o)
 user_library := $(out)/user/libminios-posix.a
 user_objects := $(user_common) $(out)/user/hello.o
@@ -150,15 +221,18 @@ $(out)/user/hello.o: user/programs/foreground-hello.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
 
-$(out)/user/hello.elf: $(out)/user/hello.o $(user_library) user/foreground.ld
+$(out)/user/hello.elf: $(out)/user/hello.o $(user_library) user/foreground.ld $(module_stamp)
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
 	    -T user/foreground.ld $(filter %.o %.a,$^) -o "$@"
 
 ifneq ($(FOREGROUND_TEST_SOURCE),)
 .PHONY: foreground-probes
 foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf WAIT.elf THREADS.elf FORK.elf)
-ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+ifneq ($(filter $(foreground_smp_arches),$(ARCH)),)
 foreground-probes: $(out)/user/probe-PARALLEL.elf $(out)/user/probe-COMPUTE.elf $(out)/user/probe-REMOTE.elf $(out)/user/probe-MIGRATE.elf
+endif
+ifeq ($(ARCH),riscv64)
+foreground-probes: $(out)/user/probe-PRIVILEGED.elf
 endif
 ifneq ($(board),malta)
 foreground-probes: $(out)/user/probe-NOEXEC.elf
@@ -169,7 +243,7 @@ $(out)/user/probe-%.o: $(FOREGROUND_TEST_SOURCE) ../../benchmark/minios/descript
 	$(CLANGXX) $(common_flags) $(cxx_flags) -DMINIOS_PROBE_$*=1 -DMINIOS_PROBE_KERNEL=$(base) \
 	    -c "$<" -o "$@"
 
-$(out)/user/probe-%.elf: $(out)/user/probe-%.o $(user_library) user/foreground.ld
+$(out)/user/probe-%.elf: $(out)/user/probe-%.o $(user_library) user/foreground.ld $(module_stamp)
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
 	    -T user/foreground.ld $(filter %.o %.a,$^) -o "$@"
 endif
@@ -189,8 +263,9 @@ endif
 ifeq ($(ARCH),arm64)
 objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(filter-out fs/media.cc fs/ext.cc fs/ext2.cc fs/ext4.cc fs/fat32.cc fs/exfat.cc,$(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc)) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
-user_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv,$(enabled)))
+user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/terminal.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
+user_common += $(if $(filter network local_sockets,$(enabled)),$(out)/user/socket.o)
+user_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv cp rm rmdir head tail tee printf,$(enabled)))
 user_programs += $(if $(filter network,$(enabled)),$(filter host,$(enabled))) $(if $(filter desktop,$(enabled)),desktop)
 user_programs += $(if $(filter utilities,$(enabled)),$(filter box,$(enabled))) $(if $(filter loader,$(enabled)),ld-mini)
 # Optional implementations leave the link entirely when deselected.
@@ -203,7 +278,9 @@ optional_desktop := graphics/session drivers/virtio-input drivers/ramfb
 optional_entropy := drivers/virtio-rng
 optional_snapshot := fs/disk
 optional_minivol := fs/volume
-optional_modules := epoll io_uring kqueue profile file_locks desktop entropy snapshot minivol
+optional_local_sockets := net/local-socket net/local-message
+optional_pty := process/pty
+optional_modules := pty local_sockets epoll io_uring kqueue profile file_locks desktop entropy snapshot minivol
 disabled_sources := $(foreach key,$(filter-out $(enabled),$(optional_modules)),$(optional_$(key)))
 objects := $(filter-out $(addprefix $(out)/,$(addsuffix .o,$(disabled_sources))),$(objects))
 ifeq ($(filter network,$(enabled)),)
@@ -211,11 +288,16 @@ objects := $(filter-out $(out)/drivers/virtio-net.o $(out)/net/dhcp.o $(out)/net
 user_common := $(filter-out $(out)/user/dns-%.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o,$(user_common))
 endif
 runtime_args := $(if $(filter python,$(enabled)),--compat-elf python "$(PYTHON_ELF)") $(if $(filter micropython,$(enabled)),--compat-elf micropython "$(MICROPYTHON_ELF)")
-user_programs += $(filter webdav,$(enabled))
+user_programs += $(filter webdav nfs,$(enabled))
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
 user_check := $(if $(filter diagnostics,$(enabled)),$(out)/user/check.elf)
-user_common += $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
-user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o
+user_common += $(if $(filter named_semaphore,$(enabled)),$(out)/user/named-semaphore.o)
+user_common += $(if $(filter mqueue,$(enabled)),$(out)/user/mqueue.o)
+user_common += $(if $(filter select,$(enabled)),$(out)/user/select.o)
+user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob,$(enabled))))
+user_common += $(if $(filter stdio,$(enabled)),$(out)/user/stream.o $(out)/user/format.o $(out)/user/format-output.o $(out)/user/format-float.o)
+user_common += $(out)/user/resource.o $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
+user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o $(out)/user/signal-set.o $(out)/user/wait.o
 user_library := $(out)/user/libminios-posix.a
 micropython_image := $(out)/micropython-system.img
 UEFI_FIRMWARE ?= edk2-aarch64-code.fd
@@ -243,9 +325,15 @@ user_objects += $(desktop_objects)
 
 endif
 
-ifneq ($(filter ext2 ext4 fat32 exfat,$(enabled)),)
+ifneq ($(filter ext2 ext4 fat12 fat16 fat32 exfat,$(enabled)),)
 objects += $(out)/drivers/media-device.o $(out)/fs/media.o
-objects += $(addprefix $(out)/fs/,$(addsuffix .o,$(filter ext2 ext4 fat32 exfat,$(enabled))))
+objects += $(addprefix $(out)/fs/,$(addsuffix .o,$(filter ext2 ext4 exfat,$(enabled))))
+ifneq ($(filter fat12 fat16 fat32,$(enabled)),)
+objects += $(out)/fs/fat32.o
+endif
+ifeq ($(board),pc)
+objects += $(if $(filter usb_storage,$(enabled)),$(out)/arch/pc-common/usb-storage.o)
+endif
 ifneq ($(filter ext2 ext4,$(enabled)),)
 objects += $(out)/fs/ext.o
 endif
@@ -264,6 +352,10 @@ all: $(image) $(boot_assets)
 .PHONY: network-queues-check
 network-queues-check:
 	$(PYTHON) ../../benchmark/minios/net-machine.py
+
+.PHONY: adaptive-memory-check
+adaptive-memory-check:
+	$(PYTHON) ../../benchmark/minios/adaptive-memory.py
 
 .PHONY: style-check
 style-check:
@@ -286,6 +378,9 @@ ifeq ($(ARCH),arm64)
 ifneq ($(filter network,$(enabled)),)
 network := -device virtio-net-device,netdev=net0
 network += -netdev user,id=net0,net=$(NETWORK_CIDR),host=$(NETWORK_GATEWAY),dns=$(NETWORK_DNS),dhcpstart=$(NETWORK_LEASE),hostfwd=udp:127.0.0.1:$(UDP_PORT)-$(NETWORK_LEASE):7000,hostfwd=tcp:127.0.0.1:$(TCP_PORT)-$(NETWORK_LEASE):7002
+ifneq ($(filter nfs,$(enabled)),)
+network := $(network),hostfwd=tcp:$(NFS_BIND):$(NFS_PORT)-$(NETWORK_LEASE):2049
+endif
 ifneq ($(filter webdav,$(enabled)),)
 network := $(network),hostfwd=tcp:$(WEBDAV_BIND):$(WEBDAV_PORT)-$(NETWORK_LEASE):8080
 endif
@@ -411,10 +506,29 @@ list-archs:
 run-command:
 	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(serial) -no-reboot $(boot)"
 
+ifneq ($(strip $(DRIVER_SOURCE)),)
+$(out)/external/overlay.json: tools/driver-headers.py $(wildcard compat/driver/include/driver/*.h) $(config_files)
+	@mkdir -p "$(@D)"
+	$(PYTHON) "$<" "$(DRIVER_PREFIX)" "$@"
+
+driver_flags := $(if $(filter .c,$(suffix $(DRIVER_SOURCE))),-x c -std=gnu11 $(filter-out -std=c++20 -fno-rtti,$(cxx_flags)),$(cxx_flags))
+$(out)/external/driver.o: $(DRIVER_SOURCE) $(out)/external/overlay.json $(config_files)
+	$(CLANGXX) $(common_flags) -I"$(CURDIR)/compat/driver/include" -I"$(abspath $(@D))/headers" \
+	    -ivfsoverlay "$(@D)/overlay.json" $(driver_flags) -MMD -MP -c "$<" -o "$@"
+endif
+
 $(out)/drivers/ported/%.o: drivers/ported/%.c $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) -I"$(CURDIR)/compat/driver/include" -x c -std=gnu11 \
 	    $(filter-out -std=c++20 -fno-rtti,$(cxx_flags)) -MMD -MP -c "$<" -o "$@"
+
+# Older make versions take the first matching pattern. User varargs need the
+# full AArch64 ABI, while the kernel deliberately avoids SIMD registers.
+ifeq ($(ARCH),arm64)
+$(out)/user/%.o: user/%.cc $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(filter-out -mgeneral-regs-only,$(common_flags)) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
+endif
 
 $(out)/%.o: %.cc $(config_files)
 	@mkdir -p "$(@D)"
@@ -429,10 +543,6 @@ $(out)/layout.ld: arch/layout.ld.S $(config_files)
 	$(CLANGXX) $(common_flags) $(link_defines) -E -P -x assembler-with-cpp "$<" -o "$@"
 
 ifeq ($(ARCH),arm64)
-$(out)/user/%.o: user/%.cc $(config_files)
-	@mkdir -p "$(@D)"
-	$(CLANGXX) $(filter-out -mgeneral-regs-only,$(common_flags)) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
-
 # Keep non-loadable symbol tables out of the resident system volume.
 user_strip := $(if $(filter 1,$(USER_SYMBOLS)),--strip-debug,--strip-all)
 
@@ -444,19 +554,39 @@ $(out)/user/ld-mini.elf: $(out)/user/programs/ld-mini.o $(user_common) user/user
 	$(LD_LLD) --gc-sections $(user_strip) --build-id=none -z max-page-size=4096 \
 	    -T user/user.ld "$<" $(user_common) -o "$@"
 
-$(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_common) user/user.ld $(module_stamp)
+$(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_library) user/user.ld $(module_stamp)
 	$(LD_LLD) --gc-sections $(user_strip) --build-id=none -z max-page-size=4096 \
-	    -T user/user.ld "$<" $(out)/user/crt.o $(user_common) $(if $(filter desktop,$*),$(desktop_objects)) \
+	    -T user/user.ld "$<" $(out)/user/crt.o $(user_library) $(if $(filter desktop,$*),$(desktop_objects)) \
 	    $(if $(filter sh,$*),$(shell_objects)) -o "$@"
 
 .SECONDARY: $(user_objects)
 
-$(out)/system.img: tools/pack-system.py $(user_images) $(user_check) $(runtime_files) $(config_files)
+ifneq ($(filter driver_modules,$(enabled)),)
+objects += $(out)/drivers/module.o
+driver_file := $(out)/$(basename $(notdir $(DRIVER_MODULE))).drv
+driver_args := --file "$(notdir $(driver_file))" "$(driver_file)"
+$(out)/external/module.o: $(DRIVER_MODULE) $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) $(cxx_flags) -fPIC -fvisibility=hidden -DMINIOS_LOADABLE_DRIVER \
+	    -MMD -MP -c "$<" -o "$@"
+
+$(driver_file): $(out)/external/module.o drivers/module.ld
+	$(LD_LLD) -T drivers/module.ld --gc-sections --no-undefined --oformat=binary "$<" -o "$@"
+
+-include $(out)/external/module.d
+endif
+
+$(out)/system.img: tools/pack-system.py $(user_images) $(user_check) $(runtime_files) $(driver_file) $(config_files)
 	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) \
 	    $(foreach program,$(user_programs),--elf $(program) "$(out)/user/$(program).elf") \
-	    $(if $(user_check),--diagnostics "$(user_check)") $(runtime_args)
+	    $(if $(user_check),--diagnostics "$(user_check)") $(runtime_args) $(driver_args)
 
 endif
+
+# Preserve the exact compiler arguments for SDK probes without parsing a shell command.
+.PHONY: sdk-compiler
+sdk-compiler:
+	@printf '%s\n' $(CLANGXX) $(common_flags)
 
 user-sdk: $(user_library)
 
@@ -464,7 +594,7 @@ $(user_library): $(user_common) $(config_files)
 	$(LLVM_AR) rcs "$@.$$$$" $(user_common) && mv "$@.$$$$" "$@"
 
 $(kernel): $(objects) $(out)/layout.ld $(module_stamp) $(embedded_relink)
-	$(LD_LLD) --gc-sections --build-id=none -z max-page-size=4096 \
+	$(LD_LLD) --gc-sections $(if $(filter 1,$(STRIP_KERNEL)),--strip-all) --build-id=none -z max-page-size=4096 \
 	    -T "$(out)/layout.ld" $(objects) -o "$@"
 
 $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
@@ -475,11 +605,18 @@ $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
 .PHONY: media-probe
 media-probe: $(out)/media-file.elf $(if $(filter tmpfs,$(enabled)),$(out)/tmp-volume.elf)
 
-thread_probes := life sync keys sem clock fork cancel policy pipe heap shared residency exec
+thread_probes := life sync keys sem clock fork cancel policy resources pipe heap shared residency sigmask sigwait jobs handlers interrupt sigstack exec mux muxwait
+thread_probes += $(if $(filter glob,$(enabled)),paths)
+thread_probes += $(if $(filter pty,$(enabled)),terminal)
+thread_probes += $(if $(filter local_sockets,$(enabled)),sockets)
+thread_probes += $(if $(filter mqueue,$(enabled)),messages)
+thread_probes += $(if $(filter symlinks,$(enabled)),links)
+thread_probes += $(if $(filter stdio,$(enabled)),streams format)
+thread_probes += $(if $(filter named_semaphore,$(enabled)),gate)
 thread_probes += $(if $(filter named_memory,$(enabled)),named truncate)
 thread_probes += $(if $(filter network,$(enabled)),inet)
 thread_programs := $(addprefix $(out)/thread-,$(thread_probes))
-probe_programs := $(out)/media-file $(out)/tmp-volume $(out)/string-check $(thread_programs)
+probe_programs := $(out)/thread-reserve $(out)/thread-bank $(out)/thread-budget $(out)/media-file $(out)/tmp-volume $(out)/string-check $(thread_programs)
 probe_sources := $(probe_programs) $(out)/exec-receiver $(out)/directory-threads
 -include $(addsuffix .d,$(probe_sources))
 
@@ -499,6 +636,8 @@ string-probe: $(out)/string-check.elf
 	    -include user/include/string.h -include user/include/strings.h \
 	    -include user/include/ctype.h -include user/include/stdlib.h /dev/null
 
+$(out)/thread-format.o: common_flags := $(filter-out -mgeneral-regs-only,$(common_flags))
+
 $(addsuffix .o,$(probe_sources)): $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
@@ -506,11 +645,11 @@ $(addsuffix .o,$(probe_sources)): $(out)/%.o: ../../benchmark/minios/%.cc $(conf
 $(out)/thread-life.elf: $(out)/directory-threads.o
 
 media_linker := $(if $(filter arm64,$(ARCH)),user/user.ld,user/foreground.ld)
-$(out)/exec-receiver.elf: $(out)/exec-receiver.o $(out)/user/crt.o $(user_library) $(media_linker)
+$(out)/exec-receiver.elf: $(out)/exec-receiver.o $(out)/user/crt.o $(user_library) $(media_linker) $(module_stamp)
 	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
 	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
 
-$(addsuffix .elf,$(probe_programs)): $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
+$(addsuffix .elf,$(probe_programs)): $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker) $(module_stamp)
 	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
 	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
 
@@ -521,7 +660,7 @@ media-check:
 
 .PHONY: run-media
 run-media: all
-	@test -f "$(DISK)" && test -n "$(filter ext2 ext4 fat32 exfat,$(enabled))" || \
+	@test -f "$(DISK)" && test -n "$(filter ext2 ext4 fat12 fat16 fat32 exfat,$(enabled))" || \
 	    { echo "Provide an existing raw image and enable its format"; exit 1; }
 ifeq ($(ARCH),arm64)
 	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(storage) \
@@ -534,6 +673,10 @@ endif
 .PHONY: module-check
 module-check:
 	$(PYTHON) ../../benchmark/minios/module-check.py
+
+.PHONY: nfs-check
+nfs-check:
+	$(PYTHON) ../../benchmark/minios/nfs.py
 
 .PHONY: webdav-check
 webdav-check:

@@ -4,11 +4,11 @@
  */
 
 #include "common/functional/scope-exit.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/container/list-view.h"
+#include "ui/view/controller/container/list-view.h"
 #include "ui/view/controller/basic/label.h"
 
 #import <AppKit/AppKit.h>

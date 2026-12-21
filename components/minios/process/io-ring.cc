@@ -471,10 +471,12 @@ int Transfer(Process& process, OpenDescription& file, const io_uring_sqe& op) no
     if (op.off && op.off != UINT64_MAX) {
         return -kIllegalSeek;
     }
+#if MINIOS_MODULE_local_sockets
     if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
         const IoVectors vector{op.addr, op.len};
         return TransferLocal(process, file, vector, 1, op.len, read);
     }
+#endif
     if (file.kind_ == DescriptorKind::PIPE_READ || file.kind_ == DescriptorKind::PIPE_WRITE) {
         if (read != (file.kind_ == DescriptorKind::PIPE_READ)) {
             return -kBadDescriptor;

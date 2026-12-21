@@ -6,8 +6,8 @@
 #include "calendar.h"
 
 #include "view/controller/basic/label.h"
-#include "attr/attributes.h"
-#include "i18n/localization-manager.h"
+#include "view/attr/attributes.h"
+#include "intl/localization-manager.h"
 #include "renderer/text/text-layout.h"
 
 #include "include/core/SkCanvas.h"

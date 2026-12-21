@@ -1,0 +1,2599 @@
+{
+  "seed": 19031,
+  "count": 5000,
+  "stats": {
+    "point": {
+      "cases": 500,
+      "both_certified": 454,
+      "matched_success": 452,
+      "both_empty": 46,
+      "different": 2,
+      "witness": 2
+    },
+    "segment": {
+      "cases": 500,
+      "both_certified": 454,
+      "different": 98,
+      "witness": 92,
+      "parameter": 27,
+      "matched_success": 356,
+      "both_empty": 46
+    },
+    "plane": {
+      "cases": 500,
+      "both_certified": 454,
+      "matched_success": 454,
+      "both_empty": 46
+    },
+    "arc": {
+      "cases": 500,
+      "both_certified": 454,
+      "matched_success": 323,
+      "different": 131,
+      "witness": 120,
+      "both_empty": 46,
+      "parameter": 66
+    },
+    "ellipse": {
+      "cases": 500,
+      "both_certified": 454,
+      "different": 138,
+      "witness": 128,
+      "matched_success": 316,
+      "both_empty": 46,
+      "parameter": 61
+    },
+    "line": {
+      "cases": 500,
+      "matched_success": 500
+    },
+    "circular": {
+      "cases": 500,
+      "matched_success": 454,
+      "both_empty": 46
+    },
+    "cubic": {
+      "cases": 500,
+      "matched_success": 500
+    },
+    "conic": {
+      "cases": 500,
+      "matched_success": 454,
+      "both_empty": 46
+    },
+    "bezier": {
+      "cases": 500,
+      "matched_success": 439,
+      "both_empty": 61
+    }
+  },
+  "max_deltas": {
+    "witness": 9.764964801204133e-08,
+    "parameter": 3.2892627288561016e-08,
+    "distance": 3.216511649461702e-15,
+    "gap": 5.5413149624428115e-09
+  },
+  "stationarity": {
+    "reference": {
+      "maximum": 0.9716823605208149,
+      "median": 2.8575649249465485e-16,
+      "over_1e_8": 248
+    },
+    "candidate": {
+      "maximum": 8.777700788442644e-14,
+      "median": 1.0483669357254697e-16,
+      "over_1e_8": 0
+    }
+  },
+  "differences": [
+    {
+      "id": 1,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 23,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 61,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 64,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 73,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 93,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 114,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 124,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 133,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 153,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 171,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 184,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 191,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 213,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 214,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 234,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 243,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 244,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 261,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 271,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 273,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 304,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 311,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 333,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 351,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 354,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 373,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 374,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 391,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 401,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 441,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 451,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 453,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 463,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 464,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 481,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 511,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 513,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 553,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 561,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 563,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 571,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 574,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 591,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 603,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 604,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 623,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 631,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 643,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 663,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 664,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 703,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 723,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 724,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 731,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 744,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 751,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 753,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 754,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 763,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 774,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 783,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 811,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 813,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 853,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 864,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 883,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 893,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 894,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 901,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 904,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 923,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 924,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 931,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 933,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 963,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 971,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 991,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1001,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1004,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1041,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1053,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1054,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1063,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1071,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1143,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1144,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1151,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1154,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1171,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1173,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1181,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1183,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1203,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1211,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1233,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1253,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1261,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1263,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1264,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1281,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1294,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1304,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1324,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1333,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1361,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1371,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1374,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1381,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1383,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1384,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1403,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1414,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1421,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1443,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1444,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1454,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1471,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1491,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1494,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1501,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1503,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1513,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1553,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1563,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1583,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1633,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1653,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1654,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1663,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1673,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1690,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1711,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1714,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1721,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1723,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1731,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1741,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1743,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 1744,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1753,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1754,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1771,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1773,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1784,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1803,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1804,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1814,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1833,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1834,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1844,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1863,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1881,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1883,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1884,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1893,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1894,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1914,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1921,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1924,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1951,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1953,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1954,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 1983,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 1984,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2001,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2004,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2031,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2051,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2074,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2091,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2094,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2103,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2131,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2133,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2153,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2154,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2174,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2193,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2194,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2211,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2224,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2241,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2253,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2264,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2283,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2284,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2314,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2321,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2324,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2331,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2371,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2374,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2391,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2394,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2403,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2411,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2414,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2431,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2434,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2464,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2493,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2504,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2511,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2523,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2531,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2543,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2581,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2583,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2594,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2604,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2611,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2614,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2641,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2643,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2654,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2681,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2703,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2704,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2713,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2714,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2723,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2724,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2744,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2751,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2753,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2754,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2791,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2801,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2803,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2804,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2813,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2823,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2824,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2831,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2844,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2851,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2854,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2863,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2864,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2883,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2884,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2904,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2914,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 2923,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2943,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 2981,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 2983,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3014,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3034,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3061,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3064,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3104,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3133,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3163,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3171,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3181,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3184,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3273,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3274,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3281,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3303,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3314,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3354,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3363,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3393,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3453,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 3454,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3484,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3494,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3501,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3513,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3524,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3564,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3573,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3574,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3641,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3654,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3671,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3703,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3721,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3723,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3743,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3744,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3763,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3781,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3783,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3784,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3793,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3794,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3820,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3823,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3834,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3843,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3874,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3893,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3903,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3904,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3913,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 3924,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3933,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3934,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3963,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3964,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 3983,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4011,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4013,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4023,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4041,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4051,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4054,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4083,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4114,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4121,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4131,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4141,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4181,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4183,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4234,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4263,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4291,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4294,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4303,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4313,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4334,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4354,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4364,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4383,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4394,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4413,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4414,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4473,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4474,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4484,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4494,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4523,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4584,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4614,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4631,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4683,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4684,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4691,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4693,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4704,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4713,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4724,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4733,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4734,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4741,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4774,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4784,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4794,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4803,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4823,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4824,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4834,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4843,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4861,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4864,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4884,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4914,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4921,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4923,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4924,
+      "fields": [
+        "witness"
+      ]
+    },
+    {
+      "id": 4951,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4954,
+      "fields": [
+        "parameter"
+      ]
+    },
+    {
+      "id": 4963,
+      "fields": [
+        "witness",
+        "parameter"
+      ]
+    },
+    {
+      "id": 4991,
+      "fields": [
+        "witness"
+      ]
+    }
+  ],
+  "examples": {
+    "witness": [
+      {
+        "id": 1,
+        "reference": [
+          7.640724020602138,
+          0.9682971796206287,
+          0.0,
+          1.0,
+          -1.9886447753101653,
+          -0.5630262131650858,
+          1.8187937217186334,
+          -2.465320579555777,
+          0.22928957265636002,
+          1.5313649457649925
+        ],
+        "candidate": [
+          7.640724032161199,
+          0.9682971796206289,
+          8.272984519663851e-10,
+          1.0,
+          -1.988644788837946,
+          -0.5630262211066643,
+          1.8187937222618205,
+          -2.465320588741469,
+          0.22928956990052685,
+          1.531364953402039
+        ]
+      },
+      {
+        "id": 4,
+        "reference": [
+          6.117947006578109,
+          1.5907814742830342,
+          0.0,
+          1.0,
+          1.0505330658771312,
+          1.3347716539033718,
+          0.12291585417629214,
+          2.5527970894149066,
+          1.24119894214911,
+          0.6377290728499707
+        ],
+        "candidate": [
+          6.117947016386381,
+          1.5907814742830346,
+          2.3419368666566243e-09,
+          1.0,
+          1.0505330638171686,
+          1.334771675096079,
+          0.1229158640394164,
+          2.552797088246011,
+          1.2411989416837168,
+          0.6377290761763071
+        ]
+      },
+      {
+        "id": 23,
+        "reference": [
+          -3.1608094330187733,
+          2.997750392582607,
+          0.0,
+          1.0,
+          -1.6840104788911094,
+          -1.1422856026492172,
+          1.039531520804425,
+          -3.6217433501843184,
+          0.7991599850511606,
+          2.2488651247936984
+        ],
+        "candidate": [
+          -3.160809426621694,
+          2.997750392582607,
+          7.843317106903669e-10,
+          1.0,
+          -1.6840104875283641,
+          -1.142285614599493,
+          1.0395315261496152,
+          -3.6217433501843184,
+          0.7991599850511606,
+          2.2488651247936984
+        ]
+      }
+    ],
+    "parameter": [
+      {
+        "id": 1,
+        "reference": [
+          7.640724020602138,
+          0.9682971796206287,
+          0.0,
+          1.0,
+          -1.9886447753101653,
+          -0.5630262131650858,
+          1.8187937217186334,
+          -2.465320579555777,
+          0.22928957265636002,
+          1.5313649457649925
+        ],
+        "candidate": [
+          7.640724032161199,
+          0.9682971796206289,
+          8.272984519663851e-10,
+          1.0,
+          -1.988644788837946,
+          -0.5630262211066643,
+          1.8187937222618205,
+          -2.465320588741469,
+          0.22928956990052685,
+          1.531364953402039
+        ]
+      },
+      {
+        "id": 114,
+        "reference": [
+          2.826602676879795,
+          5.011167673871645,
+          0.0,
+          1.0,
+          -3.2936255538868355,
+          1.1839060827871493,
+          -0.5838080624611516,
+          -3.695554097572534,
+          0.9266715961742904,
+          4.404587002118625
+        ],
+        "candidate": [
+          2.826602687819645,
+          5.011167673871646,
+          1.8040671179164747e-09,
+          1.0,
+          -3.2936255767848133,
+          1.183906056188877,
+          -0.5838080656776856,
+          -3.695554096809753,
+          0.9266715954092808,
+          4.4045870021406355
+        ]
+      },
+      {
+        "id": 124,
+        "reference": [
+          1.0325829204295687,
+          3.012775197549212,
+          0.0,
+          1.0,
+          -0.139062817527543,
+          0.4575338165811842,
+          0.13013471914356767,
+          -0.05482986633807002,
+          -0.28816541850052235,
+          -2.787681562204551
+        ],
+        "candidate": [
+          1.032582905232439,
+          3.012775197549212,
+          9.096825515086948e-10,
+          1.0,
+          -0.1390628268128497,
+          0.45753379594296806,
+          0.1301347241499735,
+          -0.054829870367834765,
+          -0.2881654185963085,
+          -2.7876815622964046
+        ]
+      }
+    ]
+  }
+}

@@ -61,8 +61,7 @@ int OpenStream(Process& process, const uint64_t* args) noexcept {
 
     const unsigned status                      = kReadWrite | (args[1] & kOpenNonblock);
     static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, ReleaseStream, status};
-    const int fd =
-        ClaimDescriptor(process, *descriptor, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
+    const int fd = ClaimDescriptor(process, *descriptor, InheritanceFlags(args[1]));
     if (fd < 0) {
         g_descriptors.Destroy(*descriptor);
         return fd;
@@ -112,9 +111,18 @@ int AddressOperation(
  * @param listener Listening stream.
  * @param args Accept arguments, including the optional peer address.
  * @param nonblocking True to return EAGAIN when no child is ready.
+ * @param flags Requested status and inheritance flags for the new descriptor.
  * @return Accepted descriptor, wait marker or negative error.
  */
-int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool nonblocking) noexcept {
+int Accept(
+    Process&        process,
+    TcpStream&      listener,
+    const uint64_t* args,
+    bool            nonblocking,
+    uint64_t        flags) noexcept {
+    if (flags & ~kSocketCreationFlags) {
+        return -kInvalid;
+    }
     TcpStream* child  = nullptr;
     const int  status = PeekTcpAccept(listener, child);
     if (status != 0) {
@@ -125,8 +133,11 @@ int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool non
         return -kNoMemory;
     }
     static_cast<OpenDescription&>(*descriptor) = {
-        DescriptorKind::STREAM, 0, ReleaseStream, kReadWrite};
-    const int fd = ClaimDescriptor(process, *descriptor);
+        DescriptorKind::STREAM,
+        0,
+        ReleaseStream,
+        static_cast<unsigned>(kReadWrite | (flags & kOpenNonblock))};
+    const int fd = ClaimDescriptor(process, *descriptor, InheritanceFlags(flags));
     if (fd < 0) {
         g_descriptors.Destroy(*descriptor);
         return fd;
@@ -275,10 +286,13 @@ int GetOption(Process& process, TcpStream& stream, const uint64_t* args) noexcep
 
     int value;
     switch (args[2]) {
-    case kSocketError:  value = PendingTcpError(stream); break;
-    case kSocketType:   value = kStream; break;
-    case kReuseAddress: value = TcpReuseAddress(stream) ? 1 : 0; break;
-    default:            return -kNoProtocolOption;
+    case kSocketDomain:      value = GetTcpLocal(stream).ipv6_ ? kInet6 : kInet; break;
+    case kSocketProtocol:    value = kTcp; break;
+    case kAcceptConnections: value = IsTcpListener(stream); break;
+    case kSocketError:       value = PendingTcpError(stream); break;
+    case kSocketType:        value = kStream; break;
+    case kReuseAddress:      value = TcpReuseAddress(stream) ? 1 : 0; break;
+    default:                 return -kNoProtocolOption;
     }
     const int result = WriteSocketOption(process.space_, value, args[3], args[4]);
     if (result == 0 && args[2] == kSocketError) {
@@ -314,7 +328,9 @@ DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args, size_t* 
     case Syscall::BIND:    return AddressOperation(process, stream, args, false, nonblocking);
     case Syscall::CONNECT: return AddressOperation(process, stream, args, true, nonblocking);
     case Syscall::LISTEN:  return ListenTcp(stream, static_cast<int>(args[1]));
-    case Syscall::ACCEPT:  return Accept(process, stream, args, nonblocking);
+    case Syscall::ACCEPT:
+    case Syscall::ACCEPT4:
+        return Accept(process, stream, args, nonblocking, call == Syscall::ACCEPT4 ? args[3] : 0);
     case Syscall::SENDMSG:
     case Syscall::RECVMSG: {
         const bool      reading = call == Syscall::RECVMSG;

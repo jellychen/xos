@@ -9,6 +9,9 @@
 #include "arch/foreground.h"
 #endif
 
+#if defined(MINIOS_COMPACT_ARM)
+#include "arch/armv6/adaptive-pages.h"
+#endif
 #include "arch/alarm.h"
 #include "arch/entry.h"
 #include "arch/arm-common/virt-interrupt.h"
@@ -74,6 +77,9 @@ void InitializePlatform() noexcept {
     constexpr unsigned uartIrq = 12;
 #else
     constexpr unsigned uartIrq = kVirtConsoleInterrupt;
+#endif
+#if defined(MINIOS_COMPACT_ARM)
+    InitializeAdaptivePages();
 #endif
     BindConsole(kPl011Driver, {kPlatformPl011, uartIrq, kUartBase, 0x1000, kBaudDivisor});
 
@@ -199,14 +205,14 @@ void DisarmForegroundTimer() noexcept {
     }
 }
 
-#if !defined(MINIOS_ARM_VERSATILE)
-
 /**
  * @brief Completes bounded serial transmissions for tcdrain and TCSADRAIN.
  */
-void DrainVirtConsole() noexcept {
+void DrainConsoleOutput() noexcept {
     DrainPl011(kUartBase);
 }
+
+#if !defined(MINIOS_ARM_VERSATILE)
 
 /**
  * @brief Routes an Arm virt IRQ to the boot CPU and enables its GIC entry.

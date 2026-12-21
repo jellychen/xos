@@ -22,6 +22,8 @@ constinit volatile uint32_t g_initial = 42;
 #if defined(MINIOS_PROBE_NOEXEC)
 #if defined(__thumb__)
 [[gnu::section(".data.probe")]] constinit volatile uint16_t g_instruction = 0x4770;  // bx lr
+#elif defined(__riscv)
+[[gnu::section(".data.probe")]] constinit volatile uint32_t g_instruction = 0x00008067;
 #elif defined(__arm__)
 [[gnu::section(".data.probe")]] constinit volatile uint32_t g_instruction = 0xe12fff1e;  // bx lr
 #else
@@ -207,6 +209,9 @@ extern "C" [[noreturn]] void _start() noexcept {
     Exit(
         InvokeForeground(Syscall::WRITE, 2, address, sizeof(report) - 1) == sizeof(report) - 1 ? 0
                                                                                                : 8);
+#elif defined(MINIOS_PROBE_PRIVILEGED)
+    asm volatile("csrw satp, zero" ::: "memory");
+    Exit(6);
 #elif defined(MINIOS_PROBE_FAULT)
     const uint8_t byte = *reinterpret_cast<const volatile uint8_t*>(MINIOS_PROBE_KERNEL);
     Exit(byte == 0 ? 1 : 2);

@@ -16,6 +16,11 @@ namespace XOS::MiniOS::Detail::ForegroundFrame {
 constexpr unsigned kWords = 33, kNumber = 2, kFirst = 4, kSecond = 5, kThird = 6, kResult = 2;
 
 /**
+ * @brief Saved user stack pointer in a complete native trap frame.
+ */
+constexpr unsigned kStackPointer = 0;
+
+/**
  * @brief Builds an initial user return frame from zeroed storage.
  * @param frame Private kernel register buffer.
  * @param entry Validated user code address.

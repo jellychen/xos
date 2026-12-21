@@ -1,0 +1,38 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 34447,
+  "count": 4096,
+  "replay_differences": {},
+  "bit_differences": {
+    "cylinder": 1365,
+    "frustum": 1365
+  },
+  "outside": {},
+  "maximum": {
+    "replay_area_relative": 0.0,
+    "replay_center": 0.0,
+    "area_relative": 7.604565076179636e-11,
+    "center": 6.080321843260722e-09,
+    "native_area_relative": 1.375894599976198e-11,
+    "native_center": 2.7533360246676375e-09,
+    "smlib_area_relative": 6.761604064447408e-11,
+    "smlib_center": 4.604730184694985e-09
+  },
+  "worst": {
+    "replay_area_relative": 0,
+    "replay_center": 0,
+    "area_relative": 1060,
+    "center": 3068,
+    "native_area_relative": 1340,
+    "native_center": 3068,
+    "smlib_area_relative": 2626,
+    "smlib_center": 3068
+  },
+  "sha256": {
+    "input": "64241d68514db7cec041e80b306890f2bd45741d2bc0e713c858ea44b82bf462",
+    "uv": "ad22ed00f0b3a51f275a03e3d27831381e8183d9cc093da6fad033827a69d79d",
+    "replay": "026920097dcf38c93cfb8a0cff4ed1c2072fd08b20ac6c2c06a92c7ad66d4899",
+    "native": "b4ffb4c523614d9579f11f9e8f9cdd27e0da6b5359edac2fb6c9d2fc8bdcd8e7",
+    "smlib": "026920097dcf38c93cfb8a0cff4ed1c2072fd08b20ac6c2c06a92c7ad66d4899"
+  }
+}

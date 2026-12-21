@@ -21,6 +21,8 @@ def initramfs(program):
     data = bytearray()
     for inode, (name, mode, minor, payload) in enumerate((
         ("dev", 0o40755, 0, b""),
+        ("dev/pts", 0o40755, 0, b""),
+        ("dev/ptmx", 0o120777, 0, b"pts/ptmx"),
         ("dev/console", 0o20600, 1, b""),
         ("bin", 0o40755, 0, b""),
         ("bin/benchmark", 0o100755, 0, program),
@@ -49,7 +51,7 @@ def prepare(args, build):
         raise RuntimeError(f"Expected one AArch64 musl target, got {sorted(triples)}")
     triple = triples.pop()
     objects = []
-    for name in ("timed-queue", "network-cycle", "resource-cycle"):
+    for name in ("timed-queue", "network-cycle", "terminal-cycle", "resource-cycle"):
         output = build / (name + ".o")
         subprocess.run([*shlex.split(args.zig), "cc", "-target", triple, "-mcpu=cortex_a53",
                         "-O2", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-fno-pie",

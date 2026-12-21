@@ -53,6 +53,10 @@ private:
  */
 class CanvasLayer final {
 public:
+    CanvasLayer() = default;
+    ~CanvasLayer();
+    CanvasLayer(const CanvasLayer&) = delete;
+    CanvasLayer& operator=(const CanvasLayer&) = delete;
 
     /**
      * @brief Result of matching the surface to the live paint target.
@@ -82,6 +86,9 @@ public:
      */
     [[nodiscard]] Status Prepare(SkCanvas& drawing, const SkRect& bounds);
 
+    /** Match immutable vector content to a reusable resolution within the shared byte budget. */
+    [[nodiscard]] Status PrepareScaled(SkCanvas& drawing, SkSize logicalSize);
+
     /**
      * @brief Release the old snapshot and expose the surface in physical pixels.
      * @return Borrowed surface canvas, valid until the layer is recreated or reset.
@@ -109,9 +116,12 @@ public:
 
 private:
 
-    /**
-     * @brief Surface allocated by the window's rendering backend.
-     */
+    Status PrepareMetrics(SkCanvas& drawing, const CanvasMetrics& metrics, std::size_t bytes = 0);
+
+    /** Only scalable, opportunistic layers participate in the shared budget. */
+    std::size_t scaled_bytes_ = 0;
+
+    /** Surface allocated by the window's rendering backend. */
     sk_sp<SkSurface> surface_;
 
     /**

@@ -7,7 +7,7 @@
 #define NXR_BENCHMARK_UI_GALLERY_GALLERY_H
 
 #include "ui/view/views.h"
-#include "ui/platform/window-appearance.h"
+#include "ui/backend/window-appearance.h"
 
 #include <deque>
 #include <filesystem>

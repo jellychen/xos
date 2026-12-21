@@ -8,7 +8,7 @@
 #include "markdown-parser.h"
 #include "markdown-preview-job.h"
 #include "rich-text-layout-request.h"
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "common/functional/scope-exit.h"
 
 #include "include/core/SkString.h"

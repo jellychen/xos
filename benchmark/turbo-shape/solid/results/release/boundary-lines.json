@@ -1,0 +1,26 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "method": "SmSurface::GlobalLineIntersect",
+  "seed": 25013,
+  "count": 40000,
+  "--line-trial": {
+    "bit_equal": {
+      "u_min": 10000,
+      "v_min": 10000,
+      "u_max": 10000,
+      "v_max": 10000
+    },
+    "different": [],
+    "first": {}
+  },
+  "--line-ranges": {
+    "bit_equal": {
+      "u_min": 10000,
+      "v_min": 10000,
+      "u_max": 10000,
+      "v_max": 10000
+    },
+    "different": [],
+    "first": {}
+  }
+}

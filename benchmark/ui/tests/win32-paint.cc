@@ -3,9 +3,9 @@
  * @brief Verifies native layout and presentation in the Win32 paint procedure.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/backend/windows/vertical-blank.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/platform/windows/vertical-blank.h"
+#include "ui/backend/window-options.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
@@ -68,7 +68,11 @@ bool CheckWin32Backdrops(Application& app) {
         DWORD actual = 0;
         const bool supportsMaterial = SUCCEEDED(
             DwmGetWindowAttribute(native, kSystemBackdrop, &actual, sizeof(actual)));
-        if ((style & WS_CAPTION) != WS_CAPTION || (extended & WS_EX_LAYERED) ||
+        const auto state = window->GetBackdropState();
+        if (state.requested_ != options.backdrop_ || state.effective_ != window->GetBackdrop() ||
+            state.provider_ != (supportsMaterial ? WindowBackdropProvider::DWM : WindowBackdropProvider::NONE) ||
+            state.transparent_ != supportsMaterial || state.IsFallback() == supportsMaterial ||
+            (style & WS_CAPTION) != WS_CAPTION || (extended & WS_EX_LAYERED) ||
             (supportsMaterial ? (actual != material || window->GetBackdrop() != options.backdrop_) :
                                 window->GetBackdrop() != WindowBackdrop::NONE)) {
             return false;
@@ -77,6 +81,9 @@ bool CheckWin32Backdrops(Application& app) {
         bool correctMode = true;
         window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
             rendered = frame.metrics_;
+            RECT client{};
+            correctMode &= GetClientRect(native, &client) && rendered.pixel_width_ == client.right &&
+                           rendered.pixel_height_ == client.bottom && rendered.MatchesFrame(window->GetMetrics());
             correctMode &= frame.gpu_readback_ == Window::Clock::duration::zero() &&
                            (options.render_mode_ != RenderMode::CPU || frame.render_mode_ == RenderMode::CPU);
         });
@@ -95,7 +102,10 @@ bool CheckWin32Backdrops(Application& app) {
             return false;
         }
         const auto width = rendered.pixel_width_;
-        return window->Maximize() && waitForResize(width) && correctMode;
+        if (!window->Maximize() || !waitForResize(width)) return false;
+        const auto maximizedWidth = rendered.pixel_width_;
+        return window->Restore() && waitForResize(maximizedWidth) &&
+               rendered.pixel_width_ == width && correctMode;
     };
     return verify({.title_ = "NXR Win32 Mica", .width_ = 250, .height_ = 150,
                    .render_mode_ = RenderMode::CPU, .backdrop_ = WindowBackdrop::WINDOW},

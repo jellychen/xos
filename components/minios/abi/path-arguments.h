@@ -15,12 +15,12 @@ namespace XOS::MiniOS::Abi {
  */
 struct PathArguments {
     /**
-     * @brief Open flags, native stat destination or rename destination pathname.
+     * @brief Open flags, stat or link output pointer, or rename destination pathname.
      */
     uintptr_t value_;
 
     /**
-     * @brief Creation permissions, lookup flags or destination directory descriptor.
+     * @brief Permissions, lookup flags, link buffer size or destination directory descriptor.
      */
     unsigned options_;
 };

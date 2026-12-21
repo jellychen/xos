@@ -1,0 +1,28 @@
+id,label,extensions,upstream_read,upstream_write,solid_read,solid_write,soup_separately,solid_status,line
+design,SolidCraft design,sc scprt scasm solidcraft json,Design,Save,,,,pending,287
+drawing,SolidCraft drawing,scdwg,Drawing,Save,,,,pending,295
+step,STEP,step stp,Brep,Bodies,"spline geometry, sphere, torus, circular sheets, planar advanced and faceted solids, tensor patch solids with spline edges, cylinder and frustum walls with monotone side trims or paired full rims, nested product placements and mapped items","spline geometry, sphere, torus, circular sheets, planar advanced solids, tensor patch solids with spline edges, cylinder and frustum walls with monotone side trims or paired full rims, nested product placements",,partial,303
+iges,IGES,igs iges,Brep,Bodies,100 110 126 128,126 128,,partial,311
+fcstd,FreeCAD,fcstd,Brep,,,,,pending,319
+3dm,Rhino,3dm,Brep,Bodies,,,,pending,327
+kicad,KiCad PCB,kicad_pcb kicad_pro,Kicad,,,,,pending,337
+stl,STL,stl,Mesh,Bodies,ASCII and binary,ASCII and binary,ASCII and binary,partial,345
+3mf,3MF,3mf,Mesh,Bodies,one model part with instances,one object,single model part,partial,353
+3mf-tagged,3MF with face tags,3mf,,Bodies,,f64 positions and supplied face IDs,,partial,361
+obj,OBJ,obj,Mesh,Bodies,indexed polygons and lines,indexed polygons and lines,indexed polygon mesh,partial,369
+gltf,glTF,glb gltf,Mesh,,embedded glTF and GLB,embedded glTF,embedded static geometry,partial,377
+glb,GLB (glTF binary),glb,,Bodies,,static mesh,single mesh,partial,387
+usd,OpenUSD,usd usda usdc usdz,Mesh,Bodies,,,,pending,399
+ply,PLY point cloud,ply,PointCloud,,"point data ASCII, LE and BE",point data LE binary,mesh,partial,407
+pcd,PCD point cloud,pcd,PointCloud,,"ASCII, binary, LZF",little-endian binary,,partial,416
+e57,E57 point cloud,e57,PointCloud,,,,,pending,425
+xyz,XYZ point cloud,xyz,PointCloud,,"XYZ, RGB, intensity","XYZ, RGB, intensity",,partial,433
+pts,PTS point cloud,pts,PointCloud,,"XYZ, RGB, intensity","XYZ, RGB, intensity",,partial,441
+asc,ASC point cloud,asc,PointCloud,,"XYZ, RGB, intensity","XYZ, RGB, intensity",,partial,450
+urdf,URDF robot,urdf,,Design,,,,pending,458
+sdf,Gazebo model (SDF),sdf,,Design,,,,pending,466
+mjcf,MuJoCo model (MJCF),xml,,Design,,,,pending,474
+design-json,Design as JSON,json,,Design,,,,pending,482
+dxf-sketch,DXF drawing,dxf,Sketch,,model space curves,,,partial,490
+view-dxf,DXF of the current view,dxf,,View,,,,pending,498
+svg-sketch,SVG drawing,svg,Sketch,,,,,pending,512

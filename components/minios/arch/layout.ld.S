@@ -8,6 +8,17 @@ PHDRS
     data PT_LOAD FLAGS(6);
 }
 
+/*
+ * The compact ARM1136 maps the supervisor as one 1 MiB section. Align its
+ * load segments to cache lines and retain the full 16 KiB translation-table
+ * alignment. Other targets can protect text and data on separate pages.
+ */
+#ifdef MINIOS_COMPACT_ARM
+#define MINIOS_SEGMENT_ALIGNMENT 32
+#else
+#define MINIOS_SEGMENT_ALIGNMENT 4096
+#endif
+
 SECTIONS
 {
     . = MINIOS_LINK_BASE;
@@ -22,7 +33,7 @@ SECTIONS
         *(.text .text.*)
     } :text
 
-    .rodata ALIGN(4096) : {
+    .rodata ALIGN(MINIOS_SEGMENT_ALIGNMENT) : {
         __rodata_start = .;
         *(.rodata .rodata.*)
         . = ALIGN(8);
@@ -31,7 +42,7 @@ SECTIONS
         __platform_drivers_end = .;
     } :rodata
 
-    .data ALIGN(4096) : {
+    .data ALIGN(MINIOS_SEGMENT_ALIGNMENT) : {
         __data_start = .;
         *(.data .data.* .sdata .sdata.* .got)
         /* Keep the Multiboot flat image's file extent explicit even with no initialized data. */
@@ -49,6 +60,10 @@ SECTIONS
     .bss ALIGN(4096) (NOLOAD) : {
 #endif
         __bss_start = .;
+#ifdef MINIOS_COMPACT_ARM
+        /* Place the 16 KiB translation table first to avoid a second alignment gap. */
+        *(SORT_BY_ALIGNMENT(.bss*))
+#endif
         *(.bss .bss.* .sbss .sbss.* COMMON)
         . = ALIGN(16);
         __bss_end = .;
@@ -79,6 +94,9 @@ SECTIONS
 #if defined(__arm__) && defined(MINIOS_FOREGROUND_USER)
     ASSERT(__image_end <= ((MINIOS_LINK_BASE & ~0xfffff) + 0x100000),
            "ARM32 kernel and embedded system must fit in the supervisor section")
+#endif
+#ifdef MINIOS_COMPACT_ARM
+    ASSERT(__image_end <= 0x30000 - 4 * 4096, "Keep four launch pages within 192 KiB")
 #endif
     ASSERT(SIZEOF(.init_array) == 0, "Kernel cannot run global constructors")
 }

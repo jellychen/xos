@@ -1,0 +1,109 @@
+{
+  "original": {
+    "analytic_volume_mm3": 9.094947017729282e-13,
+    "rim_mm": 7.549516567451064e-15,
+    "checked_gap_mm": 7.577940827323055e-12,
+    "sampled_gap_mm": 7.577940827323055e-12,
+    "area_mm2": 4.547473508864641e-13,
+    "volume_mm3": 9.094947017729282e-13,
+    "centroid_mm": 1.9860273225978185e-15,
+    "inertia_mm5": 2.9103830456733704e-10,
+    "bounds_mm": 8.881784197001252e-16,
+    "face_mm2": 8.526512829121202e-14
+  },
+  "meshes": [
+    {
+      "tolerance_mm": 0.125,
+      "triangles": 140,
+      "sampled_mm": 0.06531420615382101,
+      "volume_mm3": 3769.8575356105757
+    },
+    {
+      "tolerance_mm": 0.01,
+      "triangles": 748,
+      "sampled_mm": 0.00979342584649677,
+      "volume_mm3": 3767.0794643803965
+    },
+    {
+      "tolerance_mm": 0.002,
+      "triangles": 3352,
+      "sampled_mm": 0.0019391195934236852,
+      "volume_mm3": 3766.8011488067064
+    },
+    {
+      "tolerance_mm": 0.001,
+      "triangles": 7560,
+      "sampled_mm": 0.0009994375315356553,
+      "volume_mm3": 3766.793252087865
+    },
+    {
+      "tolerance_mm": 0.0005,
+      "triangles": 11268,
+      "sampled_mm": 0.0004909868626738816,
+      "volume_mm3": 3766.763118472359
+    },
+    {
+      "tolerance_mm": 0.00025,
+      "triangles": 29960,
+      "sampled_mm": 0.00024981530114317807,
+      "volume_mm3": 3766.761101551421
+    }
+  ],
+  "variants": {
+    "accepted": [
+      "degrees",
+      "loop_start_1",
+      "loop_start_2",
+      "loop_start_3"
+    ],
+    "rejected": [
+      "zero_taper",
+      "excess_taper",
+      "wrong_taper",
+      "negative_radius",
+      "lost_seam",
+      "duplicated_seam",
+      "wrong_direction",
+      "wrong_rim",
+      "wrong_cap",
+      "reversed_wall",
+      "missing_floor",
+      "incorrect_diameter",
+      "open_spline",
+      "dangling_spline",
+      "invalid_angle_unit"
+    ]
+  },
+  "rotations": 536,
+  "seed": 192011,
+  "max_errors": {
+    "analytic_volume_mm3": 5.9117155615240335e-12,
+    "rim_mm": 1.7319479184152442e-14,
+    "checked_gap_mm": 7.583132399473301e-12,
+    "sampled_gap_mm": 7.583132399473301e-12,
+    "area_mm2": 1.5916157281026244e-12,
+    "volume_mm3": 6.366462912410498e-12,
+    "centroid_mm": 1.4541802722008283e-14,
+    "inertia_mm5": 1.1641532182693481e-09,
+    "bounds_mm": 8.881784197001252e-16,
+    "face_mm2": 6.252776074688882e-13
+  },
+  "timing": {
+    "iterations": 12,
+    "rust_ms": [
+      9.032576416666666,
+      9.254263833333335,
+      9.45635075,
+      9.267986083333334,
+      9.18809025
+    ],
+    "cpp_ms": [
+      0.364632,
+      0.38161808333333336,
+      0.38046874999999997,
+      0.36474999999999996,
+      0.36264925000000003
+    ],
+    "ratio": 25.371525245602015
+  }
+}

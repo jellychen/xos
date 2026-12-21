@@ -1,0 +1,42 @@
+{
+  "roof-left": {
+    "samples": 1024,
+    "native_ns": 10542.0,
+    "reference_ns": 30541.0
+  },
+  "roof-right": {
+    "samples": 1024,
+    "native_ns": 3625.0,
+    "reference_ns": 21417.0
+  },
+  "segment-left": {
+    "samples": 1024,
+    "native_ns": 13020.5,
+    "reference_ns": 66124.5
+  },
+  "segment-right": {
+    "samples": 1024,
+    "native_ns": 13291.5,
+    "reference_ns": 66791.5
+  },
+  "u-min": {
+    "samples": 25000,
+    "native_ns": 8709.0,
+    "reference_ns": 126875.0
+  },
+  "v-min": {
+    "samples": 25000,
+    "native_ns": 14625.0,
+    "reference_ns": 139375.0
+  },
+  "u-max": {
+    "samples": 25000,
+    "native_ns": 11750.0,
+    "reference_ns": 130875.0
+  },
+  "v-max": {
+    "samples": 25000,
+    "native_ns": 17042.0,
+    "reference_ns": 145417.0
+  }
+}

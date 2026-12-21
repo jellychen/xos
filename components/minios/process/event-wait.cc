@@ -5,11 +5,12 @@
 
 #include "process/event-wait.h"
 
+#include "process/descriptor-selection.h"
 #include "process/epoll.h"
 #include "process/kqueue.h"
 #include "process/io-ring.h"
 #include "process/event-fd.h"
-#include "process/named-ipc.h"
+#include "process/message-queue.h"
 #include "process/wait-deadline.h"
 
 #include "abi/poll.h"
@@ -80,24 +81,37 @@ DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armCon
     uint16_t events = 0;
     switch (description.kind_) {
     case DescriptorKind::CONSOLE_IN:
-        if ((requested & kPollReadMask) != 0) {
+    case DescriptorKind::CONSOLE_OUT:
+        if ((description.status_ & kAccessMask) != kWriteOnly && (requested & kPollReadMask) != 0) {
             if (TerminalReadable()) {
                 events = kPollReadMask;
             } else {
                 armConsole = true;
             }
         }
+        if ((description.status_ & kAccessMask) != kReadOnly && TerminalWritable()) {
+            events |= kPollWriteMask;
+        }
         break;
-    case DescriptorKind::CONSOLE_OUT:  events = kPollWriteMask; break;
     case DescriptorKind::MEDIA:
-    case DescriptorKind::FILE:         events = kPollReadMask | kPollWriteMask; break;
+    case DescriptorKind::FILE:  events = kPollReadMask | kPollWriteMask; break;
     case DescriptorKind::PTY_MASTER:
-    case DescriptorKind::PTY_SLAVE:    events = PtyEvents(description); break;
+    case DescriptorKind::PTY_SLAVE:
+#if MINIOS_MODULE_pty
+        events = PtyEvents(description);
+        break;
+#else
+        return kPollInvalid;
+#endif
     case DescriptorKind::PIPE_READ:
-    case DescriptorKind::PIPE_WRITE:   events = PipeEvents(description); break;
+    case DescriptorKind::PIPE_WRITE: events = PipeEvents(description); break;
+#if MINIOS_MODULE_local_sockets
     case DescriptorKind::LOCAL_SOCKET: events = LocalSocketEvents(description); break;
+#else
+    case DescriptorKind::LOCAL_SOCKET: return kPollInvalid;
+#endif
     case DescriptorKind::SOCKET:
-    case DescriptorKind::STREAM:       events = SocketEvents(description, requested); break;
+    case DescriptorKind::STREAM: events = SocketEvents(description, requested); break;
 #if MINIOS_MODULE_kqueue
     case DescriptorKind::KQUEUE: events = KqueueEvents(description, armConsole); break;
 #else
@@ -114,9 +128,13 @@ DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armCon
     case DescriptorKind::EPOLL: return kPollInvalid;
 #endif
     case DescriptorKind::EVENT:
-    case DescriptorKind::TIMER:         events = EventFdEvents(description); break;
+    case DescriptorKind::TIMER: events = EventFdEvents(description); break;
+#if MINIOS_MODULE_mqueue
     case DescriptorKind::MESSAGE_QUEUE: events = MessageEvents(description); break;
-    case DescriptorKind::FREE:          events = kPollInvalid; break;
+#else
+    case DescriptorKind::MESSAGE_QUEUE: return kPollInvalid;
+#endif
+    case DescriptorKind::FREE: events = kPollInvalid; break;
     }
     return static_cast<uint16_t>(events & (requested | kPollAlways));
 }
@@ -140,7 +158,10 @@ int ReadWaitDeadline(Thread& thread, uintptr_t address) noexcept {
         return -kInvalid;
     }
 
-    return ClockDeadline(interval, false, thread.deadline_) ? 0 : -kOverflow;
+    if (!ClockDeadline(interval, false, thread.deadline_)) {
+        thread.deadline_ = UINT64_MAX - 1;
+    }
+    return 0;
 }
 
 /**
@@ -299,6 +320,7 @@ int PollSignalDescriptors(Thread& thread, const uint64_t* args) noexcept {
     return maskStatus != 0 ? maskStatus : ScanPoll(thread, args[0], args[1]);
 }
 
+#if MINIOS_MODULE_select
 /**
  * @brief Scans readable, writable and exceptional sets with select-specific result semantics.
  * @param thread Caller whose mask and deadline persist across block and retry.
@@ -327,53 +349,45 @@ int SelectDescriptors(
         return maskStatus;
     }
 
-    constexpr unsigned sets  = 3;
-    constexpr unsigned words = kSelectSetSize / kSelectWordBits;
-    const size_t       bytes = ((count + kSelectWordBits - 1) / kSelectWordBits) * sizeof(uint64_t);
-    uint64_t           requested[sets][words]{};
-    uint64_t           selected[sets][words]{};
-    Process&           process = *thread.process_;
-    AddressSpace&      space   = process.space_;
+    Process&            process = *thread.process_;
+    AddressSpace&       space   = process.space_;
+    DescriptorSelection selection{};
+    constexpr unsigned  sets = DescriptorSelection::kSets;
+    const size_t readBytes   = ((count + kSelectWordBits - 1) / kSelectWordBits) * sizeof(uint64_t);
+    /*
+     * Compatibility callers can supply a short bitmap. Native fd_set objects
+     * have fixed size, and a timeout must clear every output bit.
+     */
+    const size_t bytes = process.compat_abi_ ? readBytes : sizeof(selection.bits_[0]);
     for (unsigned set = 0; set < sets; ++set) {
         const uintptr_t address = args[set + 1];
-        if (address != 0 && (!space.Allows(address, bytes, MemoryAccess::READ_WRITE) ||
-                             !space.Read(requested[set], address, bytes))) {
+        if (address && (!space.Allows(address, bytes, MemoryAccess::READ_WRITE) ||
+                        !space.Read(selection.bits_[set], address, readBytes))) {
             return -kFault;
         }
     }
-
-    /*
-     * EOF is readable and stream errors unblock both readers and writers. Exceptional
-     * conditions represent priority data, not ordinary descriptor errors or EOF.
-     */
-    constexpr uint16_t request[]  = {kPollRead, kPollWrite, kPollPriority};
-    constexpr uint16_t response[] = {
-        kPollRead | kPollHangup | kPollError, kPollWrite | kPollError, kPollPriority};
-    int  ready      = 0;
-    bool armConsole = false;
-    for (unsigned fd = 0; fd < count; ++fd) {
-        const unsigned word   = fd / kSelectWordBits;
-        const uint64_t bit    = uint64_t{1} << (fd % kSelectWordBits);
-        uint16_t       events = 0;
-        for (unsigned set = 0; set < sets; ++set) {
-            if ((requested[set][word] & bit) != 0) {
-                events |= request[set];
-            }
+    bool      armConsole = false;
+    const int ready      = selection.Scan(count, [&](unsigned fd, uint16_t interest) -> uint16_t {
+        const auto* slot = ResolveDescriptor(process, fd);
+        if (!slot) {
+            return kPollInvalid;
         }
-        if (events == 0) {
-            continue;
+        auto& description = *slot->Get();
+        if (!process.compat_abi_ && (description.kind_ == DescriptorKind::FILE ||
+                                     description.kind_ == DescriptorKind::MEDIA)) {
+            return interest;
         }
-
-        const uint16_t status = Readiness(process, {static_cast<int>(fd), events, 0}, armConsole);
-        if ((status & kPollInvalid) != 0) {
-            return -kBadDescriptor;
+        auto       events = DescriptionEvents(description, interest, armConsole);
+        const auto kind   = description.kind_;
+        if (!process.compat_abi_ && (events & kPollError) &&
+            (kind == DescriptorKind::SOCKET || kind == DescriptorKind::STREAM ||
+             kind == DescriptorKind::LOCAL_SOCKET)) {
+            events |= kPollPriority;
         }
-        for (unsigned set = 0; set < sets; ++set) {
-            if ((requested[set][word] & bit) != 0 && (status & response[set]) != 0) {
-                selected[set][word] |= bit;
-                ++ready;
-            }
-        }
+        return events;
+    });
+    if (ready < 0) {
+        return ready;
     }
     if (ready == 0 && WaitForReadiness(thread, armConsole)) {
         return kWaitForIo;
@@ -386,10 +400,11 @@ int SelectDescriptors(
     for (unsigned set = 0; set < sets; ++set) {
         const uintptr_t address = args[set + 1];
         if (address != 0) {
-            static_cast<void>(space.WriteDirect(address, selected[set], bytes));
+            static_cast<void>(space.WriteDirect(address, selection.bits_[set], bytes));
         }
     }
     return ready;
 }
+#endif
 
 }  // namespace XOS::MiniOS::Detail

@@ -6,8 +6,8 @@
 #include "../sublime-editor-document.h"
 
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/controller/ext/sublime-editor-theme.h"
 #include "ui/view/views.h"
 

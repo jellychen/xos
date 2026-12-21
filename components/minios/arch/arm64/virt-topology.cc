@@ -6,7 +6,7 @@
 #include "arch/arm64/virt-topology.h"
 
 #include "arch/arm64/boot-info.h"
-#include "arch/arm64/device-tree.h"
+#include "arch/device-tree.h"
 #include "kernel/text.h"
 
 namespace XOS::MiniOS::Detail {
@@ -16,10 +16,10 @@ namespace {
 /*
  * Bare-metal QEMU virt places the FDT at the start of RAM and reserves the first MiB.
  */
-constexpr uintptr_t kVirtRam      = 0x40000000;
-constexpr size_t    kFdtReserve   = 1024 * 1024;
-constexpr uintptr_t kMappedRamEnd = 0x80000000;
-constexpr uint64_t  kAffinity     = 0xff00ffffffull;
+constexpr uintptr_t kVirtRam       = 0x40000000;
+constexpr size_t    kFdtReserve    = 1024 * 1024;
+constexpr uintptr_t kBootWindowEnd = 0x80000000;
+constexpr uint64_t  kAffinity      = 0xff00ffffffull;
 
 /*
  * Node and bus metadata are read once before any secondary CPU can run.
@@ -137,7 +137,9 @@ void ReadRootChild(const char* name, DeviceTree::Node node, void* context) noexc
         g_gic = node;
     } else if (MatchesText(name, "reserved-memory")) {
         g_reservedMemory = node;
-    } else if (g_tree.HasString(node, "device_type", "memory")) {
+    } else if (
+        g_tree.HasString(node, "device_type", "memory") &&
+        !g_tree.HasString(node, "status", "disabled")) {
         uintptr_t base;
         size_t    size;
         if (ReadRegion(node, 0, base, size) && base == kVirtRam) {
@@ -267,17 +269,38 @@ uintptr_t VirtRamEnd() noexcept {
 }
 
 /**
+ * @brief Reads all root memory tuples without treating gaps as usable RAM.
+ * @param visit Callback receiving each enabled RAM range.
+ */
+void VisitVirtRam(void (*visit)(uintptr_t, uintptr_t) noexcept) noexcept {
+    g_tree.VisitChildren(
+        g_tree.Root(),
+        [](const char*, DeviceTree::Node node, void* context) noexcept {
+            if (!g_tree.HasString(node, "device_type", "memory") ||
+                g_tree.HasString(node, "status", "disabled")) {
+                return;
+            }
+            auto      notify = *static_cast<decltype(visit)*>(context);
+            uintptr_t base;
+            size_t    bytes;
+            for (unsigned i = 0; ReadRegion(node, i, base, bytes); ++i) {
+                if (base >= kVirtRam) {
+                    notify(base, base + bytes);
+                }
+            }
+        },
+        &visit);
+}
+
+/**
  * @brief Finds contiguous mapped memory below any preserved firmware regions.
- * @param first First free byte after the kernel's own boot reservations.
+ * @param first First candidate byte within a firmware RAM range.
+ * @param limit Exclusive end within that range.
  * @return Exclusive physical bound.
  */
-uintptr_t VirtAllocationEnd(uintptr_t first) noexcept {
-    const uintptr_t mapped = g_ramEnd < kMappedRamEnd ? g_ramEnd : kMappedRamEnd;
+uintptr_t VirtAllocationEnd(uintptr_t first, uintptr_t limit) noexcept {
     AllocationRange range{
-        first,
-        g_uefiBoot && g_bootTree < mapped ? g_bootTree : mapped,
-        g_addressCells,
-        g_sizeCells};
+        first, g_uefiBoot && g_bootTree < limit ? g_bootTree : limit, g_addressCells, g_sizeCells};
     if (first >= range.end_) {
         return first;
     }
@@ -425,8 +448,8 @@ bool IsUefiBoot() noexcept {
  */
 extern "C" void MiniOSArm64BootInfo(uintptr_t tree, uint64_t tag, size_t bytes) noexcept {
     using namespace XOS::MiniOS::Detail;
-    if (tag != MINIOS_UEFI_BOOT_TAG || tree < kVirtRam || tree >= kMappedRamEnd || tree % 8 != 0 ||
-        bytes < 40 || bytes > kFdtReserve || bytes > kMappedRamEnd - tree) {
+    if (tag != MINIOS_UEFI_BOOT_TAG || tree < kVirtRam || tree >= kBootWindowEnd || tree % 8 != 0 ||
+        bytes < 40 || bytes > kFdtReserve || bytes > kBootWindowEnd - tree) {
         return;
     }
     g_bootTree      = tree;

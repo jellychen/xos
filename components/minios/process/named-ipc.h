@@ -1,6 +1,6 @@
 /**
  * @file named-ipc.h
- * @brief CPU 0 owns name publication, unlink and message transfers.
+ * @brief Named shared memory and semaphore lifetimes in each mount view.
  */
 
 #ifndef MINIOS_PROCESS_NAMED_IPC_H
@@ -12,9 +12,8 @@ namespace XOS::MiniOS::Detail {
 
 struct Process;
 struct Thread;
-struct OpenDescription;
-struct WaitQueue;
 
+#if MINIOS_MODULE_named_semaphore
 /**
  * @brief One semaphore mapping per process, with a local sem_open reference count.
  */
@@ -40,15 +39,12 @@ struct SemaphoreMapping {
     SemaphoreMapping* next_;
 };
 
-int64_t  DispatchNamedIpc(Thread& thread, Abi::Syscall call, const uint64_t* args) noexcept;
-bool     CopySemaphoreMappings(Process& child, const Process& source) noexcept;
-void     ForgetSemaphoreMappings(Process& process) noexcept;
-void     RemoveNamedIpc(unsigned root) noexcept;
-uint16_t MessageEvents(const OpenDescription& description) noexcept;
-void SignalMessageArrival(Thread& sender, Process& owner, unsigned number, uint64_t value) noexcept;
-void CloseMessageDescriptor(Process& process, unsigned fd, OpenDescription& file) noexcept;
-WaitQueue& MessageWaiters(OpenDescription& description) noexcept;
+bool CopySemaphoreMappings(Process& child, const Process& source) noexcept;
+void ForgetSemaphoreMappings(Process& process) noexcept;
+#endif
 
+int64_t DispatchNamedIpc(Thread& thread, Abi::Syscall call, const uint64_t* args) noexcept;
+void    RemoveNamedIpc(unsigned root) noexcept;
 }  // namespace XOS::MiniOS::Detail
 
 #endif

@@ -7,7 +7,7 @@
 #define APP_POCKET_FOLDER_INTERACTION_DIALOG_MODAL_H
 
 #include "../main/desktop.h"
-#include <components/ui/view/interaction/file-picker-options.h>
+#include <components/ui/view/x/file-picker-options.h>
 
 namespace XOS::PocketFolder {
 

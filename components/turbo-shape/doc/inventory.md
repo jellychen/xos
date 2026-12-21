@@ -6,9 +6,10 @@
 
 | 模块 | 头文件接口 | 内部函数 | 真实调用 | 签名片段与约束 | 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| [solid](solid/README.md) | 576 | 1219 | 1701 | 94 | 1795 |
 | [scripter](scripter/README.md) | 1 | 51 | 46 | 6 | 52 |
-| [base](base/README.md) | 778 | 81 | 333 | 526 | 859 |
-| [soup](soup/README.md) | 433 | 141 | 351 | 223 | 574 |
+| [base](base/README.md) | 779 | 122 | 373 | 528 | 901 |
+| [soup](soup/README.md) | 433 | 104 | 315 | 222 | 537 |
 | [surface](surface/README.md) | 1120 | 539 | 1227 | 432 | 1659 |
 | [tris](tris/README.md) | 52 | 214 | 246 | 20 | 266 |
 | [bvh](bvh/README.md) | 27 | 11 | 33 | 5 | 38 |
@@ -20,5 +21,6 @@
 | [lathe](lathe/README.md) | 35 | 17 | 40 | 12 | 52 |
 | [voxels](voxels/README.md) | 52 | 33 | 57 | 28 | 85 |
 | [unfold](unfold/README.md) | 18 | 39 | 50 | 7 | 57 |
+| [occlusion](occlusion/api.md) | 16 | 63 | 56 | 23 | 79 |
 
-按 Clang 语义合并声明和定义后共 3,957 个具名函数或重载。详见[可检索的逐函数清单](functions.csv)。每个条目都包含代码。表中计数衡量文档覆盖，不代表执行覆盖率。
+按 Clang 语义合并声明和定义后共 5,836 个具名函数或重载。详见[可检索的逐函数清单](functions.csv)。每个条目都包含代码。表中计数衡量文档覆盖，不代表执行覆盖率。

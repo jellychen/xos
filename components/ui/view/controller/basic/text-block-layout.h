@@ -9,7 +9,7 @@
 #include "text-block-preedit.h"
 
 #include "renderer/text/text-paragraph.h"
-#include "view/container/list-row-heights.h"
+#include "view/controller/container/list-row-heights.h"
 
 #include "modules/skparagraph/include/ParagraphStyle.h"
 

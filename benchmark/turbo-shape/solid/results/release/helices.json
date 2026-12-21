@@ -1,0 +1,42 @@
+{
+  "seed": 443191,
+  "operations": 4096,
+  "families": {
+    "square": 512,
+    "triangle": 512,
+    "circle": 512,
+    "hole": 512,
+    "joined": 512,
+    "offset": 512,
+    "law": 512,
+    "step": 512
+  },
+  "failures": {},
+  "expected_counts_checked": true,
+  "topology_count_differences": {
+    "joined": 410
+  },
+  "maximum_error": {
+    "cpp": [
+      5.0073010228190995e-06,
+      6.5503158452884236e-15,
+      3.289292509478514e-05
+    ],
+    "rust": [
+      5.007301022597055e-06,
+      5.10702591327572e-15,
+      3.289292509478514e-05
+    ]
+  },
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": [],
+  "maximum_pair_difference": [
+    1.4432899320127035e-15,
+    5.662137425588298e-15,
+    9.187407491635816e-14
+  ]
+}

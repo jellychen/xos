@@ -21,6 +21,11 @@ constexpr unsigned kWords = 17, kNumber = 9, kFirst = 6, kSecond = 8, kThird = 7
 constexpr unsigned kResult = kNumber;
 
 /**
+ * @brief Saved user stack pointer in a complete native trap frame.
+ */
+constexpr unsigned kStackPointer = sizeof(uintptr_t) == 8 ? 18 : 15;
+
+/**
  * @brief Builds an initial user return frame from zeroed storage.
  * @param frame Private kernel register buffer.
  * @param entry Validated user code address.

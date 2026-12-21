@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_WEB_H
 
 #include "view/base/element.h"
-#include "platform/native-web-view.h"
+#include "backend/native-web-view.h"
 #include "web-navigation-delegate.h"
 
 #include "include/core/SkImage.h"

@@ -1,0 +1,45 @@
+{
+  "count": 100000,
+  "groups": {
+    "box": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "bracket": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "one-bore": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "two-bores": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "concave": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "star-bore": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "four-bores": {
+      "cases": 12500,
+      "pass": 12500
+    },
+    "skew": {
+      "cases": 12500,
+      "pass": 12500
+    }
+  },
+  "max_absolute_error": {
+    "area": 1.5279510989785194e-10,
+    "volume": 1.5133991837501526e-09,
+    "x": 4.490630090003833e-12,
+    "y": 1.1937117960769683e-12,
+    "z": 9.094947017729282e-13
+  },
+  "first_failure": {}
+}

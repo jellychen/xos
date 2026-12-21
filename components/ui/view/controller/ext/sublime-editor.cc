@@ -8,9 +8,9 @@
 #include "common/container/inlined-vector.h"
 
 #include "sublime-editor-theme.h"
-#include "attr/attributes.h"
-#include "platform/system-fonts.h"
-#include "platform/unicode.h"
+#include "view/attr/attributes.h"
+#include "backend/system-fonts.h"
+#include "backend/unicode.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFont.h"

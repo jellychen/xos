@@ -1,0 +1,41 @@
+{
+  "reference": "SolidCraft 2e34587e1c246dbce92b509ae07a7022344798c8 kernel-api canonical",
+  "count": 2200,
+  "seed": 71977,
+  "groups": {
+    "solid": 100,
+    "hole": 100,
+    "reversed": 100,
+    "seam": 100,
+    "pole": 100,
+    "wire": 100,
+    "nested": 100,
+    "sheet": 100,
+    "junction": 100,
+    "multiple": 100,
+    "mixed": 100,
+    "identifiers": 100,
+    "empty": 100,
+    "shared": 100,
+    "disconnected": 100,
+    "repeat": 100,
+    "duplicate-face": 100,
+    "duplicate-edge": 100,
+    "missing-face": 100,
+    "unused-face": 100,
+    "missing-edge": 100,
+    "unused-edge": 100
+  },
+  "statuses": {
+    "0": 1600,
+    "1": 100,
+    "2": 100,
+    "3": 100,
+    "4": 100,
+    "5": 100,
+    "6": 100
+  },
+  "input_sha256": "0d7120a5587b38af32a53c8232085cf364af65718faa3c8bd334ccd96ef98ba7",
+  "reference_sha256": "9080b11bbb374eca9f2452021bfbdd27428ba109fc537c009b8257234c4ee51d",
+  "native_sha256": "9080b11bbb374eca9f2452021bfbdd27428ba109fc537c009b8257234c4ee51d"
+}

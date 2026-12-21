@@ -1,14 +1,15 @@
 /**
  * @file layout-builder.h
- * @brief Builds a themed desktop view tree from XML.
+ * @brief Builds themed desktop view trees from C++ or XML.
  */
 
 #ifndef NXR_UI_BUILDER_LAYOUT_BUILDER_H
 #define NXR_UI_BUILDER_LAYOUT_BUILDER_H
 
-#include "i18n/localization-manager.h"
-#include "attr/theme.h"
-#include "attr/theme-package.h"
+#include "layout-node.h"
+#include "intl/localization-manager.h"
+#include "view/attr/theme.h"
+#include "view/attr/theme-package.h"
 
 #include <filesystem>
 #include <functional>
@@ -71,6 +72,9 @@ struct LayoutOptions {
      * false to reject an unknown name or component type. Both arguments are borrowed for the call.
      */
     std::function<bool(std::string_view, Element&)> bind_controller_;
+
+    /** Optional named actions borrowed during construction. Installed handlers are owned by views. */
+    const LayoutActions* actions_ = nullptr;
 };
 
 /**
@@ -99,6 +103,17 @@ struct LayoutOptions {
  */
 [[nodiscard]] std::shared_ptr<const ThemePackage>
 LoadThemePackage(const std::filesystem::path& path, std::string& error);
+
+/** Parse UTF-8 once for reuse. Components, attributes and bindings are checked by BuildLayout. */
+[[nodiscard]] std::optional<LayoutNode> ParseLayoutXml(std::string_view xml, std::string& error);
+
+/** Export a portable declaration. Inline callbacks must first be replaced by named actions. */
+[[nodiscard]] std::optional<std::string> SerializeLayoutXml(
+    const LayoutNode& root, std::string& error);
+
+/** Build a detached tree with the same registry, themes and event stages as XML. */
+[[nodiscard]] std::shared_ptr<Element>
+BuildLayout(const LayoutNode& root, const LayoutOptions& options, std::string& error);
 
 /**
  * @brief Build a detached view tree from XML.

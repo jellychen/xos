@@ -1,0 +1,141 @@
+{
+  "seed": 928714,
+  "irregular": true,
+  "cases": 4096,
+  "comparisons": 49152,
+  "differences": 0,
+  "operations": {
+    "curve_distance": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 2.735096234841728e-13,
+      "examples": []
+    },
+    "spline_distance_bound": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 4.025324772111904e-13,
+      "examples": []
+    },
+    "without_smooth_joints": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 0.0,
+      "examples": []
+    },
+    "rational_joints": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 0.0,
+      "examples": []
+    },
+    "degree_reduced": {
+      "agree": 3517,
+      "both_empty": 579,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 0.0,
+      "examples": []
+    },
+    "set_degree": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 1.6893774290412004e-09,
+      "examples": []
+    },
+    "join_curves": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 0.0,
+      "examples": []
+    },
+    "fit_spline_bounds": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 1.927059817739404e-14,
+      "examples": []
+    },
+    "bezier_chains": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 0.0,
+      "examples": []
+    },
+    "rebuild_within": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 1.7975954058613297e-11,
+      "examples": []
+    },
+    "rational_join": {
+      "agree": 3724,
+      "both_empty": 372,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 3.947446169423917e-16,
+      "examples": []
+    },
+    "join_bezier_pieces": {
+      "agree": 4096,
+      "both_empty": 0,
+      "numeric": 0,
+      "refusal": 0,
+      "size": 0,
+      "largest": 1.1102230246251565e-16,
+      "examples": []
+    }
+  },
+  "independent": {
+    "checks": {
+      "fit_spline_bounds": 4096,
+      "chain_partition": 4096,
+      "curve_distance": 4096,
+      "spline_distance_bound": 4096,
+      "without_smooth_joints": 4096,
+      "rational_joints": 4096,
+      "set_degree": 4096,
+      "rebuild_within": 4096,
+      "fit_budget": 4096,
+      "reduced_ends": 3517,
+      "join_curves": 4096,
+      "join_bezier_pieces": 4096,
+      "rational_join": 3724,
+      "held_direction": 4096
+    },
+    "failures": {
+      "set_degree": [
+        253,
+        2916
+      ]
+    }
+  }
+}

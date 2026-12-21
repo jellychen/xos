@@ -1,0 +1,97 @@
+{
+  "parts": 9,
+  "uses": 10,
+  "shapes": 2,
+  "instances": 4,
+  "variants": [
+    "standard_items",
+    "reverse_representations",
+    "linked_shape",
+    "shared_identity",
+    "cycle_seam_order",
+    "seam_first",
+    "parent_metres",
+    "mapped_frame",
+    "mapped_uniform",
+    "mapped_reflection",
+    "mapped_shear"
+  ],
+  "rejected": [
+    "dangling_child",
+    "dangling_placement",
+    "cycle",
+    "missing_shape",
+    "missing_product",
+    "missing_cdsr",
+    "wrong_context",
+    "missing_rep",
+    "bad_axes",
+    "off_rim",
+    "open_seam",
+    "repeated_arc",
+    "wrong_sense",
+    "orphan_transform"
+  ],
+  "maxima": {
+    "local_volume_mm3": 3.637978807091713e-10,
+    "local_center_mm": 5.684341886080801e-13,
+    "local_inertia_mm5": 1.9073486328125e-05,
+    "axis": 7.771561172376096e-16,
+    "translation_mm": 1.1368683772161603e-13,
+    "volume_mm3": 5.9371814131736755e-09,
+    "mass_kg": 5.995204332975845e-15,
+    "center_mm": 1.0913936421275139e-11,
+    "inertia_kg_mm2": 6.984919309616089e-09
+  },
+  "original": [
+    242461.8338823074,
+    0.2424618338823074,
+    357.51667008600003,
+    62.726244919991075,
+    -738.2903644747577,
+    13445.678467013526,
+    -3.083755473198835e-12,
+    2.2737367544323206e-13,
+    -3.076650045841234e-12,
+    46301.842521681014,
+    -76.97545866969304,
+    6.821210263296962e-13,
+    -76.97545866969304,
+    32909.339722285746
+  ],
+  "frames": 536,
+  "rim_angles": 359,
+  "seam_angles": 359,
+  "circle_axes": 359,
+  "wall_axes": 359,
+  "large": {
+    "instances": 32768,
+    "visits": 98303,
+    "rejected_visits": 196607,
+    "bytes": 43007,
+    "matrix_error": 0.0,
+    "volume_mm3": 0.00018477439880371094,
+    "mass_kg": 4.229150363244116e-11,
+    "center_mm": 1.964508555829525e-10,
+    "inertia_max_abs_kg_mm2": 0.0031823888421058655,
+    "inertia_normalized": 3.759375221484315e-15
+  },
+  "timing": {
+    "iterations": 24,
+    "rust_ms": [
+      9.045291666666666,
+      8.678286458333334,
+      8.724633666666668,
+      8.948637166666666,
+      9.351225708333333
+    ],
+    "cpp_ms": [
+      0.3404027916666667,
+      0.3421666666666667,
+      0.36246700000000004,
+      0.3519427083333333,
+      0.39552604166666666
+    ],
+    "ratio": 25.426403089991567
+  }
+}

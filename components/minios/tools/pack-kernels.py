@@ -25,11 +25,17 @@ def bundle(build):
     commands = []
     sizes = []
     arches = make("list-archs").split()
-    for arch in arches:
-        settings = (f"ARCH={arch}", f"BUILD={build}", "SMP=4" if arch == "arm64" else "SMP=1")
+    arches.append("armv6-192k")
+    for target in arches:
+        compact = target == "armv6-192k"
+        arch = "armv6" if compact else target
+        directory = build / "adaptive" if compact else build
+        settings = (f"ARCH={arch}", f"BUILD={directory}", "SMP=4" if arch == "arm64" else "SMP=1")
+        if compact:
+            settings += ("RAM_PROFILE=adaptive", "MEMORY=192K", "STRIP_KERNEL=1")
         make(*settings, "all", "user-sdk")
         command = shlex.split(make(*settings, "run-command"))
-        folder = build / arch
+        folder = directory / arch
 
         # Only AArch64 loads its system volume separately. PC boards boot
         # the flat multiboot image, while the remaining ports use ELF.
@@ -39,7 +45,7 @@ def bundle(build):
         size = 0
         for filename in assets:
             asset = folder / filename
-            name = f"images/{arch}/{filename}"
+            name = f"images/{target}/{filename}"
             data = asset.read_bytes()
             if not data or not any(str(asset) in argument for argument in command):
                 raise ValueError(f"boot arguments do not reference a valid {asset}")
@@ -48,8 +54,8 @@ def bundle(build):
             size += len(data)
         if size >= 10_000_000:
             raise ValueError(f"{arch} boot files exceed the image budget")
-        commands.append(f"    {arch}) exec {shlex.join(command)} ;;")
-        sizes.append(f"{arch:<14} {size:>9} bytes")
+        commands.append(f"    {target}) exec {shlex.join(command)} ;;")
+        sizes.append(f"{target:<14} {size:>9} bytes")
         print(sizes[-1], flush=True)
 
     files["run.sh"] = ("#!/bin/sh\nset -eu\n"
@@ -63,6 +69,7 @@ def bundle(build):
         "From this directory run sh run.sh arm64 or substitute a target listed below.\n"
         "The monitor accepts info, mem and halt. On arm64 enter sh for the user shell,\n"
         "then try echo hello | wc -c and exit. Other targets can use run hello.\n"
+        "Use sh run.sh armv6-192k for the compact profile with 192 KiB of RAM.\n"
         "Networking is disconnected. Changes to the RAM filesystem are temporary.\n"
         "The emulator and compilers are not bundled. Use Ctrl-C to stop QEMU from the terminal.\n\n"
         "Boot files by target\n" + "\n".join(sizes) + "\n").encode()

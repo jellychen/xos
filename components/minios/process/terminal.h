@@ -6,6 +6,7 @@
 #ifndef MINIOS_PROCESS_TERMINAL_H
 #define MINIOS_PROCESS_TERMINAL_H
 
+#include "abi/file.h"
 #include "process/io-vector.h"
 
 #include <stddef.h>
@@ -15,6 +16,33 @@ namespace XOS::MiniOS::Detail {
 
 struct Process;
 struct Thread;
+
+/**
+ * @brief Resolves the serial console and the controlling terminal alias.
+ * @param session Calling session.
+ * @param path Checked device path.
+ * @param output Metadata describing the serial device.
+ * @return True if the path names this console.
+ */
+[[nodiscard]] bool
+InspectSerialDevice(unsigned session, const char* path, Abi::FileInfo& output) noexcept;
+
+/**
+ * @brief Opens an independent serial description if the path selects the UART.
+ * @param process Active descriptor owner.
+ * @param path Checked absolute device path.
+ * @param flags Open flags.
+ * @param result New descriptor or a negative error for a matching name.
+ * @return True if this path was handled.
+ */
+[[nodiscard]] bool
+OpenSerialDevice(Process& process, const char* path, unsigned flags, int& result) noexcept;
+
+/**
+ * @brief Checks whether flow control allows serial output.
+ * @return True if a write can transmit bytes.
+ */
+[[nodiscard]] bool TerminalWritable() noexcept;
 
 /**
  * @brief Attaches the UART to an initial user process and its foreground group.
@@ -67,9 +95,11 @@ void ReceiveTerminalInterrupt() noexcept;
  * @param thread Calling thread.
  * @param input Source user buffer.
  * @param size Number of bytes to send.
+ * @param nonblocking Return EAGAIN if transmission has been suspended.
  * @return Bytes consumed, an error or the internal I/O wait marker.
  */
-[[nodiscard]] int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept;
+[[nodiscard]] int64_t
+WriteTerminal(Thread& thread, uintptr_t input, size_t size, bool nonblocking) noexcept;
 
 /**
  * @brief Handles native and compatible serial terminal requests.

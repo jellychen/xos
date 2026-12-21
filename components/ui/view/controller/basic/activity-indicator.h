@@ -37,6 +37,14 @@ public:
     [[nodiscard]] bool IsRunning() const noexcept;
 
 private:
+    void OnAnimationsStopped() noexcept override {
+        if (running_) {
+            running_ = false;
+            start_.reset();
+            SetFrameUpdatesEnabled(false);
+        }
+    }
+
 
     /**
      * @brief Compute the next native-clock animation angle.

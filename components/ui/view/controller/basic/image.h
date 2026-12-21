@@ -8,7 +8,10 @@
 
 #include "view/base/element.h"
 
+#include <optional>
+
 class SkImage;
+class SkColorFilter;
 
 namespace XOS::UI {
 
@@ -41,6 +44,13 @@ public:
      * @param cover True to cover, false to contain the whole image.
      */
     void SetCover(bool cover) noexcept;
+
+    enum class Fit { CONTAIN, COVER, FILL, TILE };
+    void SetFit(Fit mode) noexcept;
+    /** @brief Set the normalized focal position for contain and cover, centered by default. */
+    bool SetObjectPosition(SkPoint position) noexcept;
+    /** @brief Retain a filter for all image modes, or clear it with nullptr. */
+    void SetColorFilter(sk_sp<SkColorFilter> filter);
 
     /**
      * @brief Replace the display image.
@@ -75,10 +85,11 @@ private:
      */
     sk_sp<SkImage> image_;
 
-    /**
-     * @brief True when the drawable should cover the viewport.
-     */
-    bool cover_ = false;
+    Fit fit_ = Fit::CONTAIN;
+    SkPoint position_{0.5f, 0.5f};
+    sk_sp<SkShader> tile_;
+    sk_sp<SkColorFilter> filter_;
+    std::optional<SkColor> tint_;
 };
 
 }

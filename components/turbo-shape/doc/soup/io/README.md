@@ -12,16 +12,10 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [codec](codec.md) | `Geometry` | 23 |
+| [codec](codec.md) | `SoupGeometry` | 7 |
 | [format](format.md) | `SoupFormat` | 0 |
-| [gltf](gltf.md) | `Accessor` | 5 |
 | [indexed](indexed.md) | `Item`、`Array`、`Vtk` | 3 |
-| [inflate](inflate.md) | `Bits`、`Codes` | 5 |
-| [io](io.md) | `SoupIO` | 9 |
-| [json](json.md) | `Json` | 4 |
+| [io](io.md) | `SoupIO` | 11 |
 | [load-options](load-options.md) | `SoupLoadOptions` | 0 |
-| [manufacturing](manufacturing.md) | `Object` | 2 |
-| [package](package.md) | `Unpack`、`Pack`、`Checksum` | 3 |
 | [ply](ply.md) | `Field` | 1 |
 | [step](step.md) | `Entity`、`Reader` | 17 |
-| [text](text.md) | `Line`、`Reference`、`Off`、`Triple` | 4 |

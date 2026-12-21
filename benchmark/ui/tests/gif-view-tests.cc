@@ -3,7 +3,7 @@
  * @brief Checks GIF input ownership, frame disposal and native playback.
  */
 
-#include "ui/platform/application.h"
+#include "ui/backend/application.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/view/views.h"
 #include "common/files/tempfile/tempfile.h"

@@ -28,6 +28,11 @@ void WriteConsoleByte(uint8_t byte) noexcept;
 [[nodiscard]] int TryReadConsoleByte() noexcept;
 
 /**
+ * @brief Waits until the serial transmitter and its FIFO are both idle.
+ */
+void DrainConsoleOutput() noexcept;
+
+/**
  * @brief Arms the UART to wake the CPU when input arrives.
  */
 void ArmConsoleInterrupt() noexcept;

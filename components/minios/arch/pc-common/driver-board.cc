@@ -168,6 +168,23 @@ void EnumeratePci(void (*visit)(uint16_t, uint32_t) noexcept) noexcept {
     }
 }
 
+#if MINIOS_MODULE_usb_storage
+uint16_t FindUhciPort() noexcept {
+    static uint16_t port{};
+    EnumeratePci([](uint16_t bdf, uint32_t) noexcept {
+        if (port || (ReadConfig(bdf, 8) >> 8) != 0x0c0300) {
+            return;
+        }
+        const auto bar = ReadConfig(bdf, 0x20);
+        if ((bar & 1) && bar >= 0x21 && bar < 0x10000) {
+            Command(bdf, static_cast<uint16_t>(ReadConfig(bdf, 4)) | 5);
+            port = bar & 0xffe0;
+        }
+    });
+    return port;
+}
+#endif
+
 void ListPci() noexcept {
     EnumeratePci([](uint16_t bdf, uint32_t id) noexcept {
         WriteNumber(bdf >> 8);

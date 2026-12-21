@@ -6,21 +6,21 @@
 #include "../rich-editor-document.h"
 
 #include "common/files/temporary-directory.h"
-#include "ui/animation/affine-interpolation.h"
-#include "ui/animation/animation-timeline.h"
-#include "ui/animation/frame-clock.h"
-#include "ui/attr/desktop-theme.h"
-#include "ui/attr/theme-bindings.h"
+#include "ui/view/animation/affine-interpolation.h"
+#include "ui/view/animation/animation-timeline.h"
+#include "ui/view/animation/frame-clock.h"
+#include "ui/view/attr/desktop-theme.h"
+#include "ui/view/attr/theme-bindings.h"
 #include "ui/view/controller/ext/sublime-editor-theme.h"
-#include "ui/builder/layout-builder.h"
+#include "ui/ui.h"
 #include "ui/builder/view-factory.h"
-#include "ui/platform/application.h"
-#include "ui/platform/key-event.h"
-#include "ui/platform/unicode.h"
-#include "ui/platform/backend/linux/wayland/frame-timestamp.h"
-#include "ui/platform/backend/linux/wayland/key-repeat.h"
-#include "ui/platform/utf8-surrounding-text.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/key-event.h"
+#include "ui/backend/unicode.h"
+#include "ui/backend/platform/linux/wayland/frame-timestamp.h"
+#include "ui/backend/platform/linux/wayland/key-repeat.h"
+#include "ui/backend/utf8-surrounding-text.h"
+#include "ui/backend/window-options.h"
 #include "ui/renderer/text/text-layout.h"
 #include "ui/renderer/text/text-paragraph.h"
 #include "ui/view/controller/basic/text-block-layout.h"
@@ -1749,6 +1749,18 @@ void CheckBuilder() {
             Require(fromCode && fromXml && typeid(*fromCode) == typeid(*fromXml) &&
                         item->GetOpacity() == 0.75f && item->EmitEvent("probe") && route == "CTB",
                     tag + " failed the shared C++/XML control and event contract");
+            route.clear();
+            const auto spec = Builder::View("Flex").On("capture-probe", "C").On("bubble-probe", "B")
+                .Children(Builder::View(tag).Id("item").Opacity(0.5f).Controller("install")
+                              .On("probe", "T"));
+            const auto coded = std::dynamic_pointer_cast<ElementGroup>(BuildLayout(spec, contract, error));
+            Require(coded != nullptr, tag + " failed C++ construction: " + error);
+            const auto peer = coded->FindViewById("item");
+            const auto* fromNode = peer.get();
+            Require(fromNode && typeid(*fromNode) == typeid(*fromXml) &&
+                        peer->GetOpacity() == item->GetOpacity() && peer->EmitEvent("probe") &&
+                        route == "CTB",
+                    tag + " failed C++/XML layout and event parity");
             const auto listener = item->AddEventListener("probe", [&](ViewEvent&) { route += 'L'; });
             route.clear();
             Require(listener && item->EmitEvent("probe") && route == "CTLB", tag + " target listener");
@@ -1756,6 +1768,7 @@ void CheckBuilder() {
             route.clear();
             Require(item->EmitEvent("probe") && route == "CTB", tag + " listener removal");
         }
+        std::cout << "C++/XML component and event parity: " << tags.size() << " tags\n";
         int calls = 0;
         LayoutOptions bindings;
         bindings.bind_controller_ = [&](std::string_view name, Element& element) {
@@ -4287,6 +4300,35 @@ void CheckAccessibilityUpdates() {
  * @brief Reject a backing overtaken by a native resize, scale change or close during allocation.
  */
 void CheckGeometryDuringSurfaceAllocation() {
+    constexpr WindowMetrics size{700, 400, 2, 60, 350, 200};
+    Require(size.IsDrawable() && size.MatchesFrame({700, 400, 2, 144, 350, 200}) &&
+                !size.MatchesFrame({700, 400, 2, 60, 351, 200}) &&
+                !size.MatchesFrame({700, 400, 1.5f, 60, 350, 200}) &&
+                !WindowMetrics{700, 400, 0}.IsDrawable() &&
+                !WindowMetrics{700, 400, NAN}.IsDrawable() &&
+                !WindowMetrics{700, 400, 1, 60, -1, 200}.IsDrawable(),
+            "match both pixel dimensions and logical layout, ignoring changes in refresh rate");
+
+    class ChangedDuringSwap final : public TestWindow {
+        bool PresentFrameSurface(SkSurface& surface) override {
+            if (std::exchange(change_, false)) SetTestGeometry({510, 306, 1.5f, 60}, false);
+            return true;
+        }
+        bool change_ = true;
+    };
+    const auto swapped = std::make_shared<ChangedDuringSwap>();
+    const auto swappedRoot = std::make_shared<CanvasView>();
+    const auto swappedHost = ElementHost::Attach(swapped, swappedRoot);
+    int deliveries = 0;
+    swapped->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++deliveries;
+        Require(frame.metrics_.MatchesFrame(swapped->GetMetrics()), "report only matching geometry");
+    });
+    swapped->PaintForTest();
+    Require(swappedHost && deliveries == 0, "do not confirm a frame superseded during native swap");
+    swapped->PaintForTest();
+    Require(deliveries == 1, "submit the current viewport after a nested configure");
+
     class DelayedBacking final : public TestWindow {
         sk_sp<SkSurface> AcquireFrameSurface(WindowMetrics metrics) override {
             if (std::exchange(stale_, false)) {
@@ -4353,11 +4395,23 @@ void CheckGeometryDuringSurfaceAllocation() {
     window->PaintForTest();
     Require(submissions == 2 && submitted.scale_ == 2, "submit the corrected logical viewport");
 
+    // Fractional scaling can change the logical viewport without changing the physical buffer.
+    window->SetTestGeometry(size);
+    window->OnNextSurfaceAllocation([&] {
+        window->SetTestGeometry({700, 400, 2, 60, 351, 200}, false);
+    });
+    window->PaintForTest();
+    Require(draws == 3 && submissions == 2, "reject an obsolete viewport before drawing");
+    root->SetDrawHandler([&](SkCanvas&, const SkRect&) { ++draws; });
+    window->PaintForTest();
+    Require(draws == 4 && submissions == 3 && submitted.logical_width_ == 351,
+            "paint the corrected logical width on the same physical buffer");
+
     window->SetTestGeometry({800, 600, 2, 60});
     window->OnNextSurfaceAllocation([&] { window->Close(); });
     window->PaintForTest();
     Require(
-        window->IsClosed() && draws == 3 && submissions == 2,
+        window->IsClosed() && draws == 4 && submissions == 3,
         "skip painting after a close during backing allocation");
 }
 
@@ -5952,7 +6006,10 @@ void CheckViewAnimations() {
     host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
     Require(passiveUpdates == 1 && group->AddChild(passive), "skip the detached animation");
     host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
-    Require(passiveUpdates == 2, "resume the animation after reattaching its branch");
+    Require(passiveUpdates == 1, "retire animation on detach even when the branch is reused");
+    Require(passive->Animate(250ms, Easing{}, step) != 0, "explicitly start after reattachment");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 2, "advance the new track on a reattached branch");
 
     const auto retire = passive->Animate(250ms, Easing{}, step);
     Require(retire != 0 && passive->CancelAnimation(retire), "retire a canvas's last frame source");
@@ -6372,15 +6429,15 @@ void CheckAnimationFrameWork(std::ostream& output) {
         const auto window =
             std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
         const auto root    = std::make_shared<ElementGroup>();
-        const auto hidden  = std::make_shared<ElementGroup>();
+        const auto group   = std::make_shared<ElementGroup>();
         const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(8, 8));
-        hidden->SetVisible(false);
-        Require(root->AddChild(hidden), "mount a group with paint and layout excluded");
+        // Isolate timeline cost from painting while keeping the targets presented.
+        Require(group->SetOpacity(0) && root->AddChild(group), "mount transparent timeline targets");
         std::vector<Element*> targets;
         targets.reserve(count);
         for (std::size_t index = 0; index < count; ++index) {
             const auto element = std::make_shared<Element>();
-            Require(hidden->AddChild(element), "attach a timeline benchmark target");
+            Require(group->AddChild(element), "attach a timeline benchmark target");
             targets.push_back(element.get());
         }
         const auto host = ElementHost::Attach(window, root);

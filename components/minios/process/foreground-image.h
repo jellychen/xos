@@ -33,6 +33,11 @@ struct ForegroundImage {
     uint32_t locked_;
 
     /**
+     * @brief Private anonymous mappings counted against the data segment limit.
+     */
+    uint32_t anonymous_;
+
+    /**
      * @brief User-created mappings eligible for protection changes and removal.
      */
     bool mapped_[kForegroundPageCount];
@@ -46,6 +51,13 @@ struct ForegroundImage {
      * @brief Shared frame owner, null for private mappings and program storage.
      */
     ForegroundSharedPage* shared_[kForegroundPageCount];
+
+#if MINIOS_MODULE_named_semaphore
+    /**
+     * @brief Local named semaphore opens per shared slot, copied by fork and cleared on release.
+     */
+    unsigned semaphore_opens_[kForegroundPageCount];
+#endif
 
 #if MINIOS_MODULE_named_memory
     /**

@@ -1,0 +1,17 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 38111,
+  "count": 4096,
+  "stress": false,
+  "modeling": false,
+  "input_sha256": "c9e24abcaf52ee76a612795a3dd4bba4c110e51da73b951dc35f5a8cd5f8046a",
+  "native_sha256": "ec312d13d9f2c6d0b1887deae8e75804c4c7ff74a4f8ef9d6c02722ea56303a0",
+  "reference_sha256": "ec312d13d9f2c6d0b1887deae8e75804c4c7ff74a4f8ef9d6c02722ea56303a0",
+  "stats": {
+    "vectors": 4096,
+    "bases": 127567,
+    "spans": 1515575,
+    "fallback": 3
+  },
+  "examples": []
+}

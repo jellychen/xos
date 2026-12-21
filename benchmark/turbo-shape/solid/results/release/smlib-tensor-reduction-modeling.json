@@ -1,0 +1,124 @@
+{
+  "groups": {
+    "once_u": {
+      "calls": 4096,
+      "rejected": 2896,
+      "steps": 1200,
+      "samples": 54462,
+      "certified": 986,
+      "certified_changes": 986,
+      "nonpositive": 57,
+      "shape_failed": 67,
+      "over_budget": 10,
+      "zero_budget_miss": 1
+    },
+    "once_v": {
+      "calls": 4096,
+      "steps": 1158,
+      "samples": 52452,
+      "rejected": 2938,
+      "certified": 969,
+      "certified_changes": 969,
+      "nonpositive": 55,
+      "shape_failed": 62,
+      "over_budget": 7
+    },
+    "alternating": {
+      "calls": 4096,
+      "steps": 4611,
+      "samples": 72105,
+      "certified": 3729,
+      "unchanged": 2501,
+      "both": 679,
+      "certified_changes": 1228,
+      "nonpositive": 112,
+      "shape_failed": 128,
+      "over_budget": 16,
+      "zero_budget_miss": 1
+    }
+  },
+  "worst": {
+    "once_v": {
+      "index": 3655,
+      "distance": 38858.64557957621,
+      "tolerance": 35.0
+    },
+    "alternating": {
+      "index": 3656,
+      "distance": 41634.88738240598,
+      "tolerance": 35.0
+    },
+    "once_u": {
+      "index": 5754,
+      "distance": 3187.0758531162837,
+      "tolerance": 10000000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    55,
+    56,
+    204,
+    206,
+    207,
+    209,
+    262,
+    263,
+    334,
+    345,
+    347,
+    358,
+    359,
+    421,
+    422,
+    558,
+    560,
+    645,
+    647,
+    719,
+    913,
+    914,
+    942,
+    944
+  ],
+  "seed": 23267,
+  "count": 4096,
+  "stress": false,
+  "boundaries": false,
+  "modeling": true,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "32149914f57e004f6a6d4e7cc11d736f58045d41132366fb267458a1fceb0831",
+  "native_sha256": "a57e6b5848350ae1abef2bb8ec4317114078401718e407ace0ab8b4b124d2e97",
+  "reference_sha256": "a57e6b5848350ae1abef2bb8ec4317114078401718e407ace0ab8b4b124d2e97",
+  "checked_sha256": "a7750c99a64d1625b6b2b85d07570c7fde2671da0f87c3029afe53c5ae448d41",
+  "milliseconds": {
+    "native": [
+      10.530318,
+      10.653748,
+      10.379509,
+      10.289779,
+      10.676628,
+      10.19664,
+      10.277719,
+      10.805577,
+      10.680808,
+      10.249647
+    ],
+    "reference": [
+      97.565131,
+      98.204555,
+      106.140998,
+      95.967096,
+      106.871437,
+      98.176159,
+      99.716706,
+      98.831633,
+      96.602367,
+      95.899564
+    ]
+  },
+  "median_ms": {
+    "native": 10.379509,
+    "reference": 98.204555
+  }
+}

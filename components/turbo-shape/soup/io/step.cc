@@ -103,7 +103,7 @@ public:
      * @brief Borrows a private destination with validated tessellation settings.
      * @param mesh Output data.
      */
-    explicit Reader(Geometry& mesh) : mesh_(mesh) {
+    explicit Reader(SoupGeometry& mesh) : mesh_(mesh) {
     }
 
     /**
@@ -148,7 +148,7 @@ public:
             const auto left = record.find('(');
             Check(left != Text::npos);
             const auto type = Trim(record.substr(0, left));
-            Check(!entities_.contains(key) && entities_.size() < mesh_.limits_.max_elements_);
+            Check(!entities_.contains(key) && entities_.size() < mesh_.max_elements_);
             entities_.emplace(key, Entity{type, Fields(record.substr(left))});
         }
         bool faces = false;
@@ -252,7 +252,7 @@ private:
      * @return Required interval count without silently reducing precision.
      */
     size_t Segments(double radius, double arc) const {
-        const auto& options = mesh_.limits_;
+        const auto& options = mesh_.options_;
         Check(radius > 0 && arc > 0 && std::isfinite(radius));
         const auto step = std::min(
             options.angular_tolerance_,
@@ -273,7 +273,7 @@ private:
         if (ids.size() > 1 && ids.back() == ids.front()) {
             ids.pop_back();
         }
-        Check(ids.size() >= 3 && mesh_.indices_.size() + ids.size() <= mesh_.limits_.max_elements_);
+        Check(ids.size() >= 3 && mesh_.indices_.size() + ids.size() <= mesh_.max_elements_);
         if (!forward) {
             std::reverse(ids.begin(), ids.end());
         }
@@ -313,8 +313,8 @@ private:
             const auto angle = [&](const glm::dvec3& p) {
                 const auto d = p - glm::dvec3(frame[3]);
                 Check(
-                    std::abs(glm::length(d) - r) <= mesh_.limits_.chord_tolerance_ &&
-                    std::abs(glm::dot(d, glm::dvec3(frame[2]))) <= mesh_.limits_.chord_tolerance_);
+                    std::abs(glm::length(d) - r) <= mesh_.options_.chord_tolerance_ &&
+                    std::abs(glm::dot(d, glm::dvec3(frame[2]))) <= mesh_.options_.chord_tolerance_);
                 return std::atan2(
                     glm::dot(d, glm::dvec3(frame[1])), glm::dot(d, glm::dvec3(frame[0])));
             };
@@ -379,7 +379,7 @@ private:
                     Check(ids.back() == path.front(), "Disconnected STEP loop");
                     ids.pop_back();
                 }
-                Check(ids.size() + path.size() <= mesh_.limits_.max_elements_);
+                Check(ids.size() + path.size() <= mesh_.max_elements_);
                 ids.insert(ids.end(), path.begin(), path.end());
                 if (cylinder && path.size() > 2) {
                     if (!forward) {
@@ -408,8 +408,8 @@ private:
                            q      = glm::dvec3(mesh_.points_.at(b[i]));
                 const auto radial = glm::cross(p - glm::dvec3(frame[3]), axis);
                 Check(
-                    glm::length(glm::cross(q - p, axis)) <= mesh_.limits_.chord_tolerance_ &&
-                        std::abs(glm::length(radial) - radius) <= mesh_.limits_.chord_tolerance_,
+                    glm::length(glm::cross(q - p, axis)) <= mesh_.options_.chord_tolerance_ &&
+                        std::abs(glm::length(radial) - radius) <= mesh_.options_.chord_tolerance_,
                     "Incompatible STEP cylinder trims");
                 if (i) {
                     mesh_.Triangle(a[i - 1], a[i], b[i]);
@@ -433,7 +433,7 @@ private:
         }
         const size_t n    = Segments(sphere ? 2 * radius : radius, 2 * std::numbers::pi);
         const size_t rows = sphere ? Segments(2 * radius, std::numbers::pi) - 1 : 2;
-        Check(height > 0 && rows && n <= mesh_.limits_.max_elements_ / rows / 6);
+        Check(height > 0 && rows && n <= mesh_.max_elements_ / rows / 6);
         const auto point = [&](double x, double y, double z) {
             return Add(glm::dvec3(frame * glm::dvec4(x, y, z, 1)));
         };
@@ -497,7 +497,7 @@ private:
     /**
      * @brief Borrowed output and per-file forward reference tables.
      */
-    Geometry&                                 mesh_;
+    SoupGeometry&                             mesh_;
     std::map<uint32_t, Entity>                entities_;
     std::map<std::array<float, 3>, uint32_t>  ids_;
     std::map<uint32_t, std::vector<uint32_t>> paths_;
@@ -511,9 +511,9 @@ private:
  * @param format Read-only STEP selector.
  * @param mesh Private model destination and precision controls.
  */
-void LoadStep(Text bytes, SoupFormat format, Geometry& mesh) {
+void LoadStep(Text bytes, SoupFormat format, SoupGeometry& mesh) {
     static_cast<void>(format);
-    const auto& options = mesh.limits_;
+    const auto& options = mesh.options_;
     Check(
         std::isfinite(options.chord_tolerance_) && options.chord_tolerance_ > 0 &&
             std::isfinite(options.angular_tolerance_) && options.angular_tolerance_ > 0 &&

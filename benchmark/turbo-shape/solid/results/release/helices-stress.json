@@ -1,0 +1,30 @@
+{
+  "seed": 443191,
+  "operations": 100000,
+  "families": {
+    "square": 12500,
+    "triangle": 12500,
+    "circle": 12500,
+    "hole": 12500,
+    "joined": 12500,
+    "offset": 12500,
+    "law": 12500,
+    "step": 12500
+  },
+  "failures": {},
+  "expected_counts_checked": true,
+  "topology_count_differences": {},
+  "maximum_error": {
+    "cpp": [
+      8.098925350030761e-06,
+      1.7208456881689926e-14,
+      5.433959098732899e-05
+    ]
+  },
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": []
+}

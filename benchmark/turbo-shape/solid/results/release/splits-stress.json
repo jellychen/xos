@@ -1,0 +1,28 @@
+{
+  "seed": 910388,
+  "passed": 100000,
+  "kinds": [
+    "box_split",
+    "box_imprint",
+    "cylinder_split",
+    "sheet_split"
+  ],
+  "counts": [
+    37500,
+    37500,
+    12500,
+    12500
+  ],
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      2.4424906541753444e-15,
+      1.2212453270876722e-14,
+      1.3877787807814457e-13
+    ]
+  }
+}

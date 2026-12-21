@@ -2,14 +2,14 @@
 
 ## 长期验收目标
 
-八架构完整构建以 POSIX.1-2024 为基准，逐项核对标准必选要求和已声明支持的选项。各架构的配置、测试程序、结果和遗留限制都需要可复测记录。关闭模块的精简构建单独列出能力范围。
+九架构完整构建以 POSIX.1-2024 为基准，逐项核对标准必选要求和已声明支持的选项。各架构的配置、测试程序、结果和遗留限制都需要可复测记录。关闭模块的精简构建单独列出能力范围。
 
 | 验收范围 | 完成依据 | 当前证据 |
 |---|---|---|
-| 头文件、类型和接口 | 各架构的声明、类型、常量、宏与链接行为逐项验证 | 已有名称核对，签名和布局仍需系统检查 |
-| 系统接口和运行库 | 正常路径、错误码、边界条件与副作用符合要求 | AArch64 子集测试及八架构共享用例 |
+| 头文件、类型和接口 | 各架构的声明、类型、常量、宏与链接行为逐项验证 | [独立包含](#头文件独立编译)和部分签名、布局已检验，特性宏和接口语义仍需系统检查 |
+| 系统接口和运行库 | 正常路径、错误码、边界条件与副作用符合要求 | AArch64 子集测试及九架构共享用例 |
 | 进程、线程和信号 | 共享状态、阻塞、中断、取消与回收通过适用用例 | 部分行为已验证，跨架构覆盖不全 |
-| Shell 和实用程序 | 语法、选项、输入输出和退出状态通过标准行为用例 | AArch64 已验证部分退出状态与参数展开，尚缺完整标准用例 |
+| Shell 和实用程序 | 语法、选项、输入输出和退出状态通过标准行为用例 | AArch64 已验证部分退出状态、参数展开与路径展开，尚缺完整标准用例 |
 
 当前不报告整套标准的完成百分比。需要先完成要求分类，逐项关联行为证据，并说明排除项的依据。
 
@@ -39,15 +39,195 @@ python3 ../../benchmark/minios/posix-conformance.py
 
 [五类资源专项](../../benchmark/minios/ipc.cc)验证了 CORE、RSS、MEMLOCK、LOCKS、NICE 的拒绝路径、回收与跨进程设置，覆盖内存锁和注册缓冲区共用额度、文件区间冲突与异常退出。
 
+## 进程资源与优先级
+
+九个目标共用 [C++20 入口](user/resource.cc)和[优先级选择规则](process/priority.h)。按 Issue 8 的 [getrlimit、setrlimit](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getrlimit.html)、[getpriority、setpriority](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getpriority.html) 和 [nice](https://pubs.opengroup.org/onlinepubs/9799919799/functions/nice.html) 分别核对。优先级接口属于 XSI。`prlimit` 和部分资源编号属于系统扩展。
+
+```sh
+python3 ../../benchmark/minios/thread-life.py --program resources --repeat 5
+MODULE_CONFIG=/path/to/all-off.lua python3 ../../benchmark/minios/thread-life.py --program resources --repeat 2
+```
+
+第二条使用 [配置模板](xmake.config.lua)中九组 `enabled` 全部改为 `false` 的副本，保留基础 VFS。两次都向测试卷单独加入同一个[原生程序](../../benchmark/minios/thread-resources.cc)。ARMv6 测单核，另外八个目标各测 1、4、8 核，均用 8 MiB。默认配置通过 125 次，全裁剪通过 50 次。关闭本地套接字、消息队列后，相应分支不参与验收。[测试与计时记录](../../benchmark/minios/resource-samples.txt)包含编译器、镜像和原始数据。
+
+| 范围 | 已执行检查 | 尚待验证或实现 |
+|---|---|---|
+| 接口和交换 | [C17 签名](../../benchmark/minios/thread-headers.h)、C++20 类型、64 位软硬限制、16 类查询、同一地址交换、非法参数、写回失败及硬限制提升拒绝。跨进程修改 NOFILE 和 NICE，子进程退出后返回 ESRCH | 尚缺 getrusage。交换通过只覆盖读写限制值，不能证明各资源都按值执行 |
+| 文件描述符 | 编号 1025、降低限制后保留已有描述符、原位 dup2、单槽和双槽失败、失败不创建文件、回收复用、sysconf 动态读回 | 仍需交叉验证所有设备的分配失败及传递路径 |
+| 文件与内存 | 普通文件边界短写、pwrite、两种截断、忽略和默认 SIGXFSZ、私有映射的 AS 和 DATA、重复锁页计费和释放 | 尚缺所有持久介质、向量短写和共享空洞的组合验证。前台 RSS 按页预留，线程栈固定分配，未验证栈自动增长和溢出信号 |
+| 并发与替换 | 两个线程各增量两次、任务及线程栈配额失败后恢复、实时优先级拒绝、实时信号消费、已取消名称的队列最后关闭、exec 栈不足回滚、成功替换后保留两级限制和 nice | 前台仍用运行看门狗，CPU 和 RTTIME 未按进程和实时线程分别执行，缺少 CORE 转储及 LOCKS 区间锁 |
+| 进程选择 | 按 PID、组和当前用户选择。组查询返回最小 nice，组内拒绝时没有成员被部分修改。合法返回 -1 保留 errno，另测 EINVAL、ESRCH、EPERM、EACCES 和整数两端饱和 | 当前有效用户为 0。未验证多种长期负载下的调度权重或完整 XSI 一致性 |
+
+首次启用程序替换检查时，x86 直接启动读取 argc 触发越界。修正 [i386 入口](arch/pc-common/user-entry.S)的栈预留后，x86 和 x64 在三种核数下各复测四轮通过。AArch64 在替换映像前也检查初始栈限制，拒绝后保留原程序。
+
+## RISC-V
+
+RV64 完整构建运行与其他前台目标相同的 [32 个用户程序](../../benchmark/minios/thread-life.py)。单核、四核和八核每个程序各执行五轮，共 480 次通过。其余五种核数各追加五次线程生命周期测试。覆盖线程同步及取消、进程派生与替换、匿名和具名共享内存、截断、锁页、信号、文件、终端、消息队列和本地套接字。另测硬浮点 ABI 拒绝、用户特权指令触发 SIGILL、跨核访问保护和故障后回收。关闭 PTY 后验证描述符多路复用，精简配置保留 PTY 后验证终端。详见[原始记录](../../benchmark/minios/riscv64-samples.txt)。
+
+RV64 首次验收时，完整 SDK 在 452 个 AArch64 公开名中提供 417 个。当时差集含 9 个标准索引名。[最新差集](#八架构共同缺少的导出名)另行更新。C17 与 C++20 各有 44/86 个头文件可独立编译。原有 AArch64 专项和历史八目标数据保持各自范围。RV64 未验证完整 Shell、实用程序、动态链接和互联网传输。进程仍限直接子进程，硬件异常可以终止进程，尚不能通过用户处理器恢复同步故障。
+
+在本目录复测，文件系统测试需要 e2fsprogs 和 FATtools。
+
+```sh
+python3 ../../benchmark/minios/smoke.py --timeout 45 riscv64
+python3 ../../benchmark/minios/thread-life.py --repeat 5 riscv64
+for n in 2 3 5 6 7
+do
+    python3 ../../benchmark/minios/thread-life.py --cores "$n" --program lifecycle --repeat 5 riscv64
+done
+python3 ../../benchmark/minios/media.py riscv64
+```
+
 ## Shell 退出状态
 
 对照 [POSIX Shell 特殊参数](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_05_02) 和 [exit](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#exit)。[AArch64 测试](../../benchmark/minios/smoke.py)在交互式 Shell、脚本和 sh -c 验证初始状态、显式十进制退出码与无参数退出。$? 和 ${?} 展开上次管道的状态，双引号保留展开，单引号及转义美元符号保留原文。空行、注释行不改变状态。交互式测试中命令不存在返回 127，目标不可执行返回 126，打开重定向文件失败返回 1。超出 0 至 255 的操作数采用项目诊断策略，不作为标准要求计分。
 
 在仓库根目录执行 python3 benchmark/minios/posix-conformance.py 可复测[单核和四核结果](../../benchmark/minios/kernel-comparison.md#shell-退出状态)。未覆盖 trap、复合命令、通用参数展开、带重定向或管道的 exit 内建命令及全部非交互错误路径。其余七架构尚无等效 Shell。
 
+## 终端与伪终端
+
+[原生接口](user/terminal.cc)和[行规程](process/terminal.cc)由八个目标共用。七个前台目标新增原来仅 AArch64 支持的 14 个入口，包括 `ioctl`。八个目标另增 `ttyname`、`ttyname_r`、`cfgetispeed`、`cfgetospeed`、`cfsetispeed`、`cfsetospeed`、`tcflow`、`tcgetwinsize`、`tcsetwinsize`。本轮没有增加 Shell 语法或实用程序。
+
+| 对照条目 | 当前可复测的行为 | 留待验证或实现 |
+|---|---|---|
+| [termios.h](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/termios.h.html) 与 [ttyname](https://pubs.opengroup.org/onlinepubs/9799919799/functions/ttyname.html) | [C17 检查](../../benchmark/minios/thread-headers.h)覆盖函数类型、控制字符索引和布局。可识别串口、主端和编号从端，短缓冲区返回 ERANGE，管道返回 ENOTTY。独立打开串口时不共享 O_NONBLOCK | 头文件名称空间及特性测试宏的全部组合 |
+| [posix_openpt](https://pubs.opengroup.org/onlinepubs/9799919799/functions/posix_openpt.html)、[grantpt](https://pubs.opengroup.org/onlinepubs/9799919799/functions/grantpt.html) 与 [ptsname_r](https://pubs.opengroup.org/onlinepubs/9799919799/functions/ptsname.html) | 主端按需创建。从端权限从 0600 变为 0620，解锁后可打开。验证 CLOFORK、描述符耗尽回滚、最后关闭后的挂断与编号回收。名称查询直接返回错误号 | 权限只验证单用户模型。尚未验证异步信号与所有关闭顺序的组合 |
+| [tcsetattr](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetattr.html) 与 [tcflow](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcflow.html) | 支持部分设置生效，不修改调用者副本。串口保留固定速率，PTY 记录独立输入输出速率。仅请求不支持的改动时返回 EINVAL 并保留待处理输入。验证规范行边界、擦除、EOF、OCRNL 与 ONLCR、超时、向量读取失败回滚、读取消、停止和恢复写入、VSTART 与 VSTOP | 尚缺 [tcsendbreak](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsendbreak.html)、硬件变速、B0 调制解调器控制、奇偶校验、自动 IXOFF 和输出延时。尚未完整验证暂停期间的回显、硬件队列与并发取消 |
+| [tcgetsid](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcgetsid.html)、[tcsetpgrp](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetpgrp.html) 与 [tcsetwinsize](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetwinsize.html) | 控制终端按会话查找。主端可用 TIOCGSID 查询对端，不能用作调用者的控制终端。验证后台改窗口收到 SIGTTOU，恢复后移交前台组，后台读收到 SIGTTIN，屏蔽时返回 EIO。窗口尺寸改变通知一次，输入中断交给前台进程组 | 七个前台目标仅覆盖初始进程与直接子进程，嵌套进程组和全部孤儿组转换仍待验证 |
+
+从本目录运行下列命令。[C++20 专项](../../benchmark/minios/thread-terminal.cc)使用 8 MiB，ARMv6 测单核，其余七个目标各测单核、四核和八核。[耗尽测试](../../benchmark/minios/thread-reserve.cc)在 ARMv6 的仅 PTY 配置与 AArch64 的完整配置中检查主端和从端分配失败、重试、数据内容及回收。[测试记录](../../benchmark/minios/terminal-samples.txt)保留各项原始结果和早期失败。
+
+```sh
+python3 ../../benchmark/minios/sdk-parity.py --check-pty --group-missing
+python3 ../../benchmark/minios/thread-life.py --program terminal --repeat 5
+python3 ../../benchmark/minios/adaptive-memory.py
+```
+
+`io.pty` 关闭时同时移除 `posix_openpt`、`grantpt`、`unlockpt`、`ptsname`、`ptsname_r` 和依赖 PTY 的桌面。标准内存配置仍有串口行规程。ARMv6 默认小内存配置保留原始串口，不能按完整终端功能计分。
+
+## 本地套接字
+
+八个目标通过 `io.local_sockets` 共用[用户入口](user/socket.cc)和[本地传输](net/local-socket.cc)。对照 [Issue 8 套接字头文件](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/sys_socket.h.html)、[socketpair](https://pubs.opengroup.org/onlinepubs/9799919799/functions/socketpair.html)、[accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html) 和 [recvmsg](https://pubs.opengroup.org/onlinepubs/9799919799/functions/recvmsg.html)，将接口存在、类型和行为分别核对。
+
+| 范围 | 八架构证据 |
+|---|---|
+| [C17 头文件检查](../../benchmark/minios/thread-headers.h) | 18 个函数指针签名，`sockaddr_storage` 容量、对齐和地址族偏移，`linger` 的时长类型，创建标志互斥，控制消息常量表达式。`msg_iovlen` 为 int，`msg_controllen` 与 `cmsg_len` 为 socklen_t。64 位保留原始控制头和消息头布局 |
+| socket、socketpair、shutdown | 流、数据报和有序报文的无名端点，非阻塞、半关闭、EOF、MSG_NOSIGNAL 抑制信号及 EPIPE。子进程无法使用标记 SOCK_CLOFORK 的两端。仅余一个描述符槽时 EMFILE，调用方数组保持原值且该槽可立即重用 |
+| bind、listen、connect、accept、accept4、getsockname、getpeername | 流与有序报文的路径监听，stat 套接字类型、空队列 EAGAIN、错误地址长度指针 EFAULT 后原连接仍可接受、原子标志及普通 accept 的独立标志、名称长度、残留节点拒绝连接和删除后重绑 |
+| send、recv、sendto、recvfrom | 连接两端的数据和返回值、文件向量读写、poll 和 select、预读、截断、空报文、无效缓冲区重试、分段 MSG_WAITALL 和超时后的部分接收、阻塞接收取消与复用。sendto 和 recvfrom 仅在已连接的端点上测试空地址 |
+| [sendmsg、recvmsg](net/local-message.cc) | 子进程在 fork 后创建管道并发送读端，退出后父进程仍能读到原数据。验证无效附件 EBADF、无效接收控制区 EFAULT 后重试、MSG_CTRUNC、MSG_CMSG_CLOEXEC 和 MSG_CMSG_CLOFORK、CMSG_NXTHDR 空起点与末尾、负向量计数及有序报文结束标记 |
+| getsockopt、setsockopt | SO_TYPE、SO_DOMAIN、SO_PROTOCOL、监听前后的 SO_ACCEPTCONN、别名共享 SO_RCVTIMEO、超时 EAGAIN 和未知选项 ENOPROTOOPT |
+
+[同一 C++20 用例](../../benchmark/minios/thread-sockets.cc)在 8 MiB 下覆盖 22 种架构和核心数组合，每种五次。AArch64 的[网络用例](../../benchmark/minios/net-posix.cc)另测 IPv4 TCP 的 accept4、继承标志与无效标志回滚，以及 IPv4 和 IPv6 UDP 选项。详见[原始结果](../../benchmark/minios/socket-samples.txt)及[独立性能对照](../../benchmark/minios/kernel-comparison.md#本地套接字)。
+
+```sh
+python3 ../../benchmark/minios/thread-life.py --program sockets --repeat 5
+python3 ../../benchmark/minios/sdk-parity.py --check-local-sockets --check-network --group-missing
+python3 ../../benchmark/minios/posix-conformance.py
+python3 ../../benchmark/minios/module-check.py
+```
+
+[低内存用例](../../benchmark/minios/thread-budget.cc)在 ARMv6 仅启用 `io.local_sockets` 的裁剪配置上逐页耗尽内存。验证 socketpair 返回 ENOMEM 后输出保持不变，释放一页后能建立连接。进一步扩展接收队列失败时原字节仍可预读，再释放一页后可原序读回全部 161 个字节。关闭后重新耗尽内存得到相同页数，继续验证线程创建失败、重试、回收。用 `python3 ../../benchmark/minios/adaptive-memory.py` 复测。192 KiB 和 200 KiB 各执行十次，完整套接字专项另用 8 MiB。测试会同时构建内核与程序，核对分派目标文件中的本地套接字入口，避免切换配置时混入旧内核。
+
+当前仅支持无名数据报对。路径数据报、抽象地址、传递本地套接字本身、带外数据和 SO_LINGER 等选项的运行语义仍有缺口。控制数据最多传递 253 个描述符。新增常量和结构声明不代表所有选项可用。七个前台目标使用 RAM 文件系统和 64 字节路径缓冲区，仍无 IPv4、IPv6 传输及 `minios_sendfileto`。未逐项验证多等待者竞争、信号与超时竞态、所有地址截断规则、完整报文分段和全部取消点。Shell 与实用程序本轮仅回归已有的 AArch64 子集。
+
+## 优先级消息队列
+
+八架构完整构建共用 [C++20 用户入口](user/mqueue.cc)和[内核队列](process/message-queue.cc)。`io.mqueue` 默认开启，可独立关闭。关闭时静态库移除十个入口，专项按配置排除。[裁剪测试](../../benchmark/minios/thread-mux.cc)验证关闭后的两个上限查询均返回 -1 且保留 errno。单独关闭 io.select 时，队列专项保留 poll 路径并排除 select。两种配置分别在八架构单核通过 16 次。对照 Issue 8 的 [mq_open](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mq_open.html)、[mq_send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mq_send.html)、[mq_receive](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mq_receive.html) 和 [mq_notify](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mq_notify.html) 检查下列行为。
+
+| 范围 | 八架构已测行为 |
+|---|---|
+| 头文件与限制 | [C17 类型检查](../../benchmark/minios/thread-headers.h)覆盖十个签名、mq_attr 布局和最小限值。C++20 调用 sysconf 验证 _SC_MQ_PRIO_MAX 为 32768，_SC_MQ_OPEN_MAX 与进程描述符上限一致 |
+| mq_open、mq_close、mq_unlink | 两个线程竞争独占创建，错误属性回滚，按所有者位限制重开，拒绝非队列描述符，删除后同名重建与旧队列互不影响。耗尽描述符返回 EMFILE，释放后可立即独占创建 |
+| mq_getattr、mq_setattr | 独立打开的阻塞标志互不影响，复制描述符共享标志。旧属性输出地址错误时不改变标志，修改标志不改变容量 |
+| mq_send、mq_receive | 优先级降序、同级先进先出、零长度和优先级边界，满与空时的 EAGAIN，方向错误 EBADF，长度错误 EMSGSIZE，拷贝失败 EFAULT 后仍可接收原消息。poll 和 select 观察空、部分占用与满队列 |
+| mq_timedsend、mq_timedreceive | 立即可用时接受已过期的绝对时间，阻塞时检查纳秒字段和超时。另测阻塞发送与接收唤醒、信号中断 EINTR、延迟取消及其后续收发 |
+| mq_notify | SIGEV_SIGNAL 和 SIGEV_NONE，重复注册 EBUSY，关闭注册描述符释放订阅，子进程发送后父进程收到 SI_MESGQ、发送者编号和载荷。空转非空时触发一次，已有阻塞接收者优先 |
+| 内存回收 | 8 MiB 系统中连续发送 4080 字节消息直到 ENOMEM，核对队列长度，释放一个记录后重新发送，再排空并关闭 |
+
+[专项程序](../../benchmark/minios/thread-messages.cc)以相同源码覆盖 22 种配置，每种执行五次。[原始结果](../../benchmark/minios/message-samples.txt)与[性能对照](../../benchmark/minios/kernel-comparison.md#优先级消息队列)分开记录。可在当前目录复测。
+
+```sh
+python3 ../../benchmark/minios/thread-life.py --program messages --repeat 5
+python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --check-mqueue --group-missing
+```
+
+当前名称限单组件和 63 字节，单条上限 4080 字节，每队列最多 65536 条，实际可用容量还受内存限制。SIGEV_THREAD 返回 ENOTSUP。未实现完整创建掩码及多用户权限处理。未验证多个等待者间的调度优先级、信号队列耗尽时的通知和全套中断重启语义。AArch64 之外未实现按进程的消息队列字节额度。以上限制继续保留，未声明整个消息传递选项符合标准。
+
+## 符号链接
+
+八架构默认开启 `storage.symlinks`。七个前台目标新增四个公开接口并在内存根和 tmpfs 中实现符号链接。AArch64 改为保存空目标，并修正已有文件名带尾随斜杠时的创建错误。共用的[用户字符串读取](kernel/user-text.h)按页核对映射，避免逐字节查询页表。各架构保留独立的内存访问和路径解析方式。
+
+| 核对依据 | 已有行为证据 | 尚未验证或缺失 |
+|---|---|---|
+| [symlink、symlinkat](https://pubs.opengroup.org/onlinepubs/9799919799/functions/symlink.html) | 从 AT_FDCWD、目录描述符或绝对路径创建。原样保存空字符串、相对目标和 255 字节目标。四线程争用同名对象只有一个成功。EBADF、EEXIST、ELOOP、ENAMETOOLONG、ENOENT、ENOSPC、ENOTDIR 和 EROFS，耗尽后原名可重试 | O_SEARCH、搜索与写入权限、属主和时间戳更新。未注入底层 EIO，未验证字符集和 EILSEQ |
+| [readlink、readlinkat](https://pubs.opengroup.org/onlinepubs/9799919799/functions/readlink.html) | 绝对路径忽略无效目录描述符，按可用字节截断，未追加终止符。验证 EBADF、非链接 EINVAL，跨页 EFAULT 时不写入前缀。空目标读取返回零，跟随返回 ENOENT | 访问时间、全部目录权限组合和大于 SSIZE_MAX 的缓冲区。零容量选择返回 EINVAL |
+| [open 和 openat](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html) | 普通创建跟随悬空链接，O_CREAT 与 O_EXCL 合用返回 EEXIST，O_NOFOLLOW 返回 ELOOP。链接目录用作路径前缀，从链接所在目录处理相对目标和上级目录 | 未覆盖所有创建标志、权限和挂载点交错。七架构路径缓冲区含终止符共 64 字节，AArch64 为 256 字节 |
+| [limits.h](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/limits.h.html) | [C17 编译](../../benchmark/minios/thread-headers.h)核对函数指针、SYMLINK_MAX 和 SYMLOOP_MAX。第 40 次替换成功，第 41 次返回 ELOOP。最后一段不跟随时仍可获取链接属性 | 目标存储长度和展开后路径长度分别受限。尚缺 pathconf 和 sysconf 查询的完整核对 |
+| [原生目录、挂载与进程](../../benchmark/minios/thread-links.cc) | lstat、fstatat 和 DT_LNK 的节点号一致。子进程通过继承的描述符删除改名后的链接，目标保留。tmpfs 跨卷改名返回 EXDEV，卸载后原卷目标仍可访问 | 前台目标限根及一级内存目录。外置介质不能创建链接。仅 AArch64 验证[重启后读取空目标与普通链接](../../benchmark/minios/symlink-check.c) |
+
+[逐次记录与复测](../../benchmark/minios/kernel-comparison.md#符号链接)区分完整构建、关闭 symlinks 和关闭 tmpfs。关闭 symlinks 移除四个静态库导出及创建、读取和替换路径。旧配置缺失该选项时默认开启，仍受 storage 总开关控制。仅关闭 tmpfs 时保留根上的链接。Shell 和实用程序未增加 ln 或 readlink 命令。
+
+## 格式化输出
+
+八架构默认构建在 `runtime.stdio` 下增加 12 个 [stdio.h](user/include/stdio.h) 入口。[C17 类型检查](../../benchmark/minios/thread-headers.h)覆盖普通和 va_list 签名。[八架构程序](../../benchmark/minios/thread-format.cc)检查内容、返回值、错误、资源不足和并发行为。对照规范见 [fprintf 系列](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fprintf.html)和 [vfprintf 系列](https://pubs.opengroup.org/onlinepubs/9799919799/functions/vfprintf.html)。
+
+| 目的地 | 普通与可变参数入口 | 已验证的行为 |
+|---|---|---|
+| 标准输出与文件流 | printf、vprintf、fprintf、vfprintf | 三个写入者，7 字节缓冲区跨记录刷新，读端写入失败后的 EBADF、流错误标志及重新加锁 |
+| 借用的描述符 | dprintf、vdprintf | 写后保留所有权，关闭后写入有内容的请求返回 EBADF |
+| 调用方的数组 | snprintf、vsnprintf、sprintf、vsprintf | 零容量计数、单字节缓冲、截断、嵌入零字节、终止符、%n 与返回长度 |
+| 库分配的数组 | asprintf、vasprintf | 空结果、增长、失败释放、ENOMEM、重新申请和调用方释放 |
+
+[格式解析器](user/format.cc)支持顺序参数、1 到 `NL_ARGMAX`（32）的编号参数、编号宽度和精度、整数长度修饰符、字节串、单个字符、指针与计数回写。已测重复使用、缺号和混用拒绝、动态负宽度与负精度、符号及补零。`snprintf` 依据完整输出长度返回计数，超过 INT_MAX 返回 EOVERFLOW。计数模式下的超大填充不会逐字节循环。格式非法时的拒绝是本实现的保护行为，未将标准未定义的输入计作符合性要求。
+
+[浮点转换](user/format-float.cc)按 binary64 位模式展开十进制有效数字，采用最接近且中点取偶的舍入。覆盖 f、e、g、a 及大写，测试包含负零、最小正次正规数、最大有限值、无穷、NaN、进位和溢出到栈的参数。限定 C 区域，`%lc` 和 `%ls` 仅支持 ASCII，其他码点返回 EILSEQ。仅在 long double 与 binary64 精度相同的目标支持 `%L` 浮点格式，对其他精度返回 ENOTSUP。尚未完成扩展精度、其他舍入模式、区域分组、完整字符集和所有 I/O 取消路径验收。
+
+AArch64 [printf 命令](user/programs/printf.cc)支持 d、i、u、o、x、X、c、s、b、百分号、反斜杠转义、位置参数和格式复用。已验证八进制和十六进制常量、引号字符值、缺省参数、`\c`、二进制管道、遇到非法数字仍输出已转换部分并继续处理、最终非零状态。按[实用程序规范](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/printf.html)单独跟踪，命令未实现可选浮点操作数，仍缺完整选项与非 C 区域验证。其余七架构没有相同的 Shell 执行环境。关闭 `commands.printf` 或 `commands.utilities` 可独立移除命令，关闭 `runtime.stdio` 同时移除命令及库。详见[复测命令和失败记录](../../benchmark/minios/kernel-comparison.md#格式化输出)。
+
+## 文件流与控制台
+
+八架构默认开启 `runtime.stdio`，增加 [stdio.h](user/include/stdio.h) 和 [C++20 实现](user/stream.cc) 的 39 个公共名字。关闭后不链接文件流实现，tail 和 printf 命令一并关闭。标准签名用 [C17 编译测试](../../benchmark/minios/thread-headers.h) 核对，行为由 [streams](../../benchmark/minios/thread-streams.cc) 在原生程序中验证。
+
+| 范围 | 接口 | 已验证的代表行为 |
+|---|---|---|
+| [打开文件](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fopen.html)与[绑定描述符](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fdopen.html) | fopen、fdopen、freopen、fclose、fileno | 排他创建、模式冲突、保留原内容、失败时描述符所有权与重试 |
+| [缓冲与刷新](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fflush.html) | fflush、setbuf、setvbuf、feof、ferror、clearerr | 全部输出流刷新，非阻塞管道写满后重试，区分 EOF 与错误 |
+| [定位](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fseek.html) | fseek、fseeko、ftell、ftello、fgetpos、fsetpos、rewind | 读取预取数据后定位，管道 ESPIPE |
+| [流互斥](https://pubs.opengroup.org/onlinepubs/9799919799/functions/flockfile.html) | flockfile、ftrylockfile、funlockfile | 递归持锁、竞争、三个写入者和阻塞读取取消后的锁释放 |
+| [二进制与字符读写](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fread.html) | fgetc、getc、getchar、getc_unlocked、getchar_unlocked、ungetc、fputc、putc、putchar、putc_unlocked、putchar_unlocked、fread、fwrite | 读写包含零字节的数据、回推 255、完整元素计数 |
+| [行与分隔符](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getdelim.html) | fgets、fputs、puts、getline、getdelim | 缓冲扩容、行结束与最后一条不完整记录 |
+
+这张表按行为归类，未覆盖每种接口的所有组合。七个前台目标另测内存耗尽时 fdopen 失败的回滚。只保证单字节回推，freopen 空路径不支持更改模式，格式化输入、完整宽字符支持、内存流、完整的退出处理器和取消点语义仍开放。用户入口正常返回时刷新输出，直接退出路径独立处理。
+
+八架构串口的 cp、mv 和 wc -c 只操作内存根文件。AArch64 Shell 增加 cp、rm、rmdir、head、tail 和 tee，并扩展 wc、mkdir 和 ls。验收覆盖同文件保护、管道、目录、末行无换行、追加和多文件计数。尚缺递归复制删除、完整选项、非 C 区域多字节字符及其他七个目标的通用 Shell。详见[命令与复测结果](../../benchmark/minios/kernel-comparison.md#文件流控制台与存储)。驱动加载与通信属内核扩展，不计入标准接口数量。
+
+## 文件名匹配和路径展开
+
+八架构默认构建提供 [fnmatch.h](user/include/fnmatch.h) 和 [glob.h](user/include/glob.h)。关闭 runtime 组会移除两者，关闭 fnmatch 会同时关闭 glob。[C17 头文件检查](../../benchmark/minios/thread-headers.h)核对函数指针签名、`glob_t` 的三个公开字段类型和大小写标志别名。[C++20 原生用例](../../benchmark/minios/thread-paths.cc)检查返回值、内容、并发和错误回滚。
+
+| 依据 | 已验证 | 未覆盖和实现选择 |
+|---|---|---|
+| [fnmatch](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fnmatch.html) | 整串匹配、连续星号、问号、分隔符、首点、转义、范围、否定、字符类、单字节等价与排序元素、FNM_CASEFOLD 和 FNM_IGNORECASE | 仅单字节 C locale。首点要求模式中有显式点，未验证多字节字符、多字符排序元素和其他 locale |
+| [glob 和 globfree](https://pubs.opengroup.org/onlinepubs/9799919799/functions/glob.html) | 绝对和相对路径、多级展开、目录标记、无匹配、保留原模式、转义、按批排序和不排序、前置空槽、追加、向量终止、回调中止、过长路径及释放时保留 errno | ENOENT 和 ENOTDIR 视为无匹配。八架构验证目录链接和悬空链接。七个前台目标验证页耗尽时保留旧批次并可重试。未穷举同批次部分失败、访问权限和并发重命名 |
+| [Shell 路径展开](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_06_06) | AArch64 交互、脚本、sh -c、命令名、混合引号、反斜杠、含空格名称、隐藏项、未匹配保留、管道、参数溢出恢复和 noglob 开关 | 暂限既有词法与 12 项参数预算，尚未实现完整字段拆分、set 的其他选项、复合命令和其他七架构的 Shell |
+
+[独立模型](../../benchmark/minios/pattern-model.cc)枚举短输入和所有 16 种标志组合，对照所有可行的星号分割。模型仅覆盖固定词表内至多三个模式单元与三个输入字节。[复测命令与逐次记录](../../benchmark/minios/kernel-comparison.md#文件名匹配和路径展开)另列运行环境、早期失败和后续复测。新增三个共享接口未缩小目标间的导出差距。
+
+## 头文件独立编译
+
+以 [Issue 8 头文件索引](https://pubs.opengroup.org/onlinepubs/9799919799/idx/head.html) 的 86 个路径为基准。使用目标编译器、独立环境和 `_POSIX_C_SOURCE=202405L`，每个头文件在独立翻译单元内包含两次，分别验证 C17 与 C++20。检查脚本对项目提供的头文件要求全部通过，对工具链只提供转发层的文件记录缺失依赖。未声明宏可见性、接口语义或所有选项均符合标准。
+
+```sh
+python3 ../../benchmark/minios/sdk-parity.py --header-index /path/to/head.html
+python3 ../../benchmark/minios/sdk-parity.py --header-index /path/to/head.html --require-headers
+```
+
+九个目标的两种语言均为 44 个可编译路径。项目提供 35 个，工具链另提供 9 个。40 个查找失败。`inttypes.h` 和 `tgmath.h` 可以查到工具链包装文件，但底层的 `inttypes.h` 和 `math.h` 不存在，因此另有 2 个编译失败。严格检查返回 1。[原始报告](../../benchmark/minios/resource-samples.txt)列出每组路径、工具链依赖及源页面摘要。列表含可选项，尚需按选项分类检验声明与功能。
+
 ## 标准索引核对
 
-下载 [The Open Group Issue 8 系统接口索引](https://pubs.opengroup.org/onlinepubs/9799919799/idx/functions.html)后，在本目录执行以下命令。第一条检查已承诺的共享接口，并列出各目标未匹配的名字。第二条额外要求八架构导出集合一致且索引名称全部匹配，目前预期失败。
+下载 [The Open Group Issue 8 系统接口索引](https://pubs.opengroup.org/onlinepubs/9799919799/idx/functions.html)后，在本目录执行以下命令。第一条检查已承诺的共享接口，并列出各目标未匹配的名字。第二条额外要求九架构导出集合一致且索引名称全部匹配，目前预期失败。
 
 ```sh
 python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --list-missing
@@ -58,43 +238,82 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 | 目标 | 匹配的函数式名称 | 静态库未匹配 |
 |---|---:|---:|
-| AArch64 | 356 | 871 |
-| 其余七架构各自 | 271 | 956 |
+| AArch64 | 421 | 806 |
+| 其余八架构各自 | 416 | 811 |
 
 名称可能属于宏、内联接口、可选组或独立的 C 运行库。匹配不会验证签名、结构布局、错误码、取消点或并发行为。未匹配项也不能直接等同于缺少的必选功能。尚需按标准选项分类，验证各架构的头文件和运行行为，以及 Shell 和实用程序。未完成完整符合性认证。
 
-## 八架构公开接口
+## 九架构公开接口
 
-在本目录执行 `make ARCH=x86 user-sdk` 可生成目标对应的 `user/libminios-posix.a`。运行 `python3 ../../benchmark/minios/sdk-parity.py --list-missing` 逐目标构建静态库并列出缺项。加 `--strict` 时，只要八个库导出集合存在差异就返回失败。
+在本目录执行 `make ARCH=x86 user-sdk` 可生成目标对应的 `user/libminios-posix.a`。运行 `python3 ../../benchmark/minios/sdk-parity.py --list-missing` 逐目标构建静态库并列出缺项。加 `--strict` 时，只要九个库导出集合存在差异就返回失败。
 
-[检查脚本](../../benchmark/minios/sdk-parity.py)统计用户头文件中出现的函数名与静态库外部 T、W 符号的交集，排除 MiniOS 前缀和双下划线开头的内部名字。AArch64 匹配 388 个，ARMv6、ARMv7、ARMv7 Thumb、x86、x64、MIPS、MIPSel 各匹配 276 个，各缺 112 个。计数包含扩展，无法判断签名、宏、内联函数和错误语义是否符合标准。
+[检查脚本](../../benchmark/minios/sdk-parity.py)统计用户头文件中出现的函数名与静态库外部 T、W 符号的交集，排除 MiniOS 前缀和双下划线开头的内部名字。AArch64 匹配 453 个，ARMv6、ARMv7、ARMv7 Thumb、x86、x64、MIPS、MIPSel、RV64 各匹配 423 个，相对 AArch64 各缺 30 个。计数包含扩展，无法判断签名、宏、内联函数和错误语义是否符合标准。
 
-### 七架构共同缺少的导出名
+### 八架构共同缺少的导出名
 
-运行 `python3 ../../benchmark/minios/sdk-parity.py --group-missing --strict` 可复测。当前严格核对返回 1。七个前台目标缺少相同的 112 个名字，分布在 20 个公开头文件。按声明所在文件列出，多个头文件同时声明的名字只计一次。这里包括系统扩展，未包含八个目标都缺少的标准接口。
+运行 `python3 ../../benchmark/minios/sdk-parity.py --group-missing --strict` 可复测。当前严格核对返回 1。八个前台目标缺少相同的 30 个名字，分布在 11 个公开头文件。按声明所在文件列出，多个头文件同时声明的名字只计一次。这里包括系统扩展，未包含九个目标都缺少的标准接口。
+
+将差集与 Issue 8 索引取交集得到 5 个名称，包括动态装载的 `dlopen`、`dlsym`、`dlerror`、`dlclose` 及 `getentropy`。其余 25 个名字不在该索引的函数式名称中。九架构共同未匹配的 806 个名称另计。使用 `--index /path/to/functions.html --group-missing` 可复查交集。
 
 | 头文件 | 数量 | 相对 AArch64 缺少的名字 |
 |---|---:|---|
-| sys/socket.h | 19 | accept, accept4, bind, connect, getpeername, getsockname, getsockopt, listen, minios_sendfileto, recv, recvfrom, recvmsg, send, sendmsg, sendto, setsockopt, shutdown, socket, socketpair |
-| signal.h | 19 | kill, pthread_kill, pthread_sigmask, raise, sigaction, sigaddset, sigaltstack, sigdelset, sigemptyset, sigfillset, sigismember, signal, sigpending, sigprocmask, sigqueue, sigsuspend, sigtimedwait, sigwait, sigwaitinfo |
-| unistd.h | 17 | close_range, getentropy, getpgid, getpgrp, getsid, isatty, minios_container_fork, minios_suspend, pause, readlink, readlinkat, setpgid, setsid, symlink, symlinkat, tcgetpgrp, tcsetpgrp |
-| mqueue.h | 10 | mq_close, mq_getattr, mq_notify, mq_open, mq_receive, mq_send, mq_setattr, mq_timedreceive, mq_timedsend, mq_unlink |
 | sys/epoll.h | 6 | epoll_create, epoll_create1, epoll_ctl, epoll_pwait, epoll_pwait2, epoll_wait |
-| sys/resource.h | 5 | getpriority, getrlimit, prlimit, setpriority, setrlimit |
-| stdlib.h | 5 | grantpt, posix_openpt, ptsname, ptsname_r, unlockpt |
-| termios.h | 5 | tcdrain, tcflush, tcgetattr, tcgetsid, tcsetattr |
+| unistd.h | 4 | close_range, getentropy, minios_container_fork, minios_suspend |
 | dlfcn.h | 4 | dlclose, dlerror, dlopen, dlsym |
 | sys/eventfd.h | 3 | eventfd, eventfd_read, eventfd_write |
 | sys/io_uring.h | 3 | io_uring_enter, io_uring_register, io_uring_setup |
-| semaphore.h | 3 | sem_close, sem_open, sem_unlink |
 | sys/timerfd.h | 3 | timerfd_create, timerfd_gettime, timerfd_settime |
 | sys/event.h | 2 | kevent, kqueue |
-| sys/select.h | 2 | pselect, select |
 | fcntl.h | 2 | splice, tee |
-| sys/ioctl.h | 1 | ioctl |
 | sys/mman.h | 1 | madvise |
-| poll.h | 1 | ppoll |
+| sys/socket.h | 1 | minios_sendfileto |
 | sys/sysctl.h | 1 | sysctlbyname |
+
+### 具名信号量
+
+八个完整构建都提供 [sem_open](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_open.html)、[sem_close](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_close.html) 和 [sem_unlink](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_unlink.html)。`io.named_semaphore` 默认开启。名字以单个斜杠起始，含斜杠最长 63 字节。创建时检查 `SEM_VALUE_MAX`。同进程重复打开同一对象返回同一地址并分别计数，已有对象保留原计数。名称与各进程映射分别持有引用，删除名称不影响旧句柄，再次创建同名对象独立计数。
+
+[并发与错误测试](../../benchmark/minios/thread-gate.cc)覆盖四线程排他创建、不同地址的跨进程唤醒、子进程退出、超时、取消、关闭、删除重建和权限错误。七个前台目标另验证内存耗尽时创建失败不残留新名称。[复测记录](../../benchmark/minios/kernel-comparison.md#具名信号量与自适应内存)区分具名共享内存与信号量的独立裁剪。
+
+当前按单一身份检查再次打开所需的所有者读写位。未实现完整的 UID、GID 与 umask 语义。尚未专项验证 exec 后自动关闭、AArch64 创建时内存耗尽及所有信号中断路径。低内存构建的启动或高物理地址测试不代表 POSIX 全量通过。Shell 与实用程序的验收范围不变。
+
+### 描述符多路复用
+
+八个目标的完整构建均导出 [select 和 pselect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pselect.html) 及 [poll 和 ppoll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html)。七个前台目标新增 select、pselect 和 ppoll。关闭 `io.select` 后保留 poll 和 ppoll，移除两个集合接口以及 AArch64 兼容入口 pselect6。[复测步骤和逐次记录](../../benchmark/minios/kernel-comparison.md#描述符多路复用)区分默认构建、只关闭集合接口和关闭全部可选分组。
+
+| 用例 | 已验证行为 |
+|---|---|
+| [C 头文件](../../benchmark/minios/thread-headers.h) | 四个函数的指针类型、fd_set 容量、POLLRDBAND 和 POLLWRBAND 与普通读写事件的位值区分 |
+| [集合和数组](../../benchmark/minios/thread-mux.cc) | 编号 1023、同一普通文件的两个描述符同时置位读写和异常集合，返回 6。超时清空集合，EBADF、EFAULT 保留输入，非法范围和微秒值返回 EINVAL。覆盖跨页集合、跨页 pollfd、负数和重复项、POLLNVAL、读完前后挂断、EOF 和写端 POLLERR |
+| [等待和信号](../../benchmark/minios/thread-muxwait.cc) | 等待前已待决和等待中到达的信号、EINTR 保留输出、临时屏蔽及恢复、错误返回、延期递送一次、空集合取消、无限期等待由管道唤醒、2 毫秒下界和超长时限下立即就绪 |
+
+AArch64 原生接口修复了普通文件异常集合漏报。兼容入口保留可变位图长度和原有普通文件语义。七个前台目标能探测普通文件、媒体、控制台、管道和本地套接字，仍缺互联网套接字。未验证全部设备、带外及优先数据、事件与信号同时到达的所有竞态、长期等待和完整取消语义。头文件有事件常量不能证明设备能产生对应事件。Shell 与实用程序本轮没有新增覆盖。
+
+### 异步信号处理
+
+完整构建和关闭全部可选分组的八个目标均能执行 `sigaction`、`signal`、`sigaltstack`、`sigsuspend` 和 `pause`。七个前台目标新增这五个导出名。C 头文件签名检查和 SDK 共享导出检查覆盖这些入口以及 `posix_spawnattr_setsigdefault` 和 `posix_spawnattr_getsigdefault`。与标准的差距仍按行为单独记录。复测见[测试和性能记录](../../benchmark/minios/kernel-comparison.md#异步信号处理)。
+
+| 用例和标准条目 | 实际验证的行为 |
+|---|---|
+| [处理器](../../benchmark/minios/thread-handlers.cc)及 [sigaction](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html) | SIGKILL、SIGSTOP 和无效编号返回 EINVAL。检查 SA_SIGINFO 的发送者和载荷、SA_ONSTACK、SA_RESETHAND、处理器掩码、递归与延迟递送、SIG_IGN 清除待决信号和 fork 后修改隔离。SIGCHLD 覆盖停止和正常退出通知、SA_NOCLDSTOP、SA_NOCLDWAIT、waitpid 重启和 ECHILD |
+| [并发备用栈](../../benchmark/minios/thread-sigstack.cc)及 [sigaltstack](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaltstack.html) | 两个工作线程分别注册和释放栈，逐次检查栈范围和 errno 地址。检查过小的栈、栈上修改、不可写的旧值地址、临时掩码不可读、未知动作标志不覆盖旧设置，以及取消等待中的线程 |
+| [中断与恢复](../../benchmark/minios/thread-interrupt.cc)及 [sigsuspend](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigsuspend.html)、[pause](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pause.html) | 已待决信号在临时解除屏蔽时执行，返回 EINTR 后恢复原掩码。通过 pthread_kill 唤醒另一线程，验证无 SA_RESTART 的管道读取返回 EINTR，启用后读取到处理器执行完才写入的字节 |
+| [启动程序](../../benchmark/minios/thread-exec.cc)和[接收程序](../../benchmark/minios/exec-receiver.cc) | 检查捕获动作在 exec 和 spawn 后恢复默认，显式忽略的 SIGPIPE 在替换程序后保留，设置 POSIX_SPAWN_SETSIGDEF 时指定信号恢复默认，父进程设置不变 |
+
+七个前台目标的 SA_SIGINFO 第三个参数提供原生整数寄存器副本，尚缺标准 ucontext_t 布局、浮点上下文和同步访存故障的用户处理器。系统调用重启仅验证管道读取和等待子进程。控制终端、外部唤醒、所有中断与取消竞争、低内存时的通知保证及异步信号安全性均未完整验收。处理器仍受前台栈容量及看门狗约束。本轮未扩展 Shell 和实用程序的验证范围。
+
+### 信号与作业控制
+
+本轮在八架构 SDK 补上 `wait`，七个前台目标另增加 15 个信号接口和 5 个进程组与会话接口。已将这些名字纳入共享接口检查。以下仅记录[八架构复测](../../benchmark/minios/kernel-comparison.md#信号与作业控制)覆盖的行为。
+
+| 用例和标准条目 | 已验证的行为 |
+|---|---|
+| [信号集与屏蔽](../../benchmark/minios/thread-sigmask.cc)及 [pthread_sigmask](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_sigmask.html) | 检查信号编号边界、增删和查询、不可屏蔽的 SIGKILL 和 SIGSTOP、返回错误码与 errno、输出地址不可写时不修改掩码、fork 和线程继承及线程间隔离 |
+| [发送与等待](../../benchmark/minios/thread-sigwait.cc)及 [sigtimedwait](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigtimedwait.html) | 普通信号合并、实时信号编号顺序、同号先进先出、整数与指针载荷、队满 EAGAIN、无效输出重试、空队列轮询与超时、双接收者竞争、线程定向发送、等待取消、子进程通知父进程、解除屏蔽后的默认终止、断管产生 SIGPIPE |
+| [进程组和会话](../../benchmark/minios/thread-jobs.cc)及 [wait 和 waitpid](https://pubs.opengroup.org/onlinepubs/9799919799/functions/wait.html) | 组与会话继承、建立会话、组长限制、按组发送和等待、停止与继续只报告一次、WNOHANG、不消耗事件的 EFAULT、强制终止已停止子进程和无子进程时的 ECHILD |
+| [程序替换](../../benchmark/minios/thread-exec.cc)及 [posix_spawn](https://pubs.opengroup.org/onlinepubs/9799919799/functions/posix_spawn.html) | 派生时继承或显式设置屏蔽集、进程组或新会话。[接收程序](../../benchmark/minios/exec-receiver.cc)检查工作线程 exec 后的掩码、线程私有和进程待决信号及载荷 |
+
+后续新增的[异步信号处理](#异步信号处理)覆盖用户处理器、备用栈、暂停和部分重启路径。SIGCONT 恢复执行并清除停止请求。SIGCHLD、SIGURG 和 SIGWINCH 默认忽略。仍未穷举全部来源、信号投递顺序和屏蔽后排队情形。
 
 ### 映射截断与锁页
 
@@ -102,7 +321,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 | 测试与接口 | 已验证的行为 | 尚未验证或实现 |
 |---|---|---|
-| [截断与重新映射](../../benchmark/minios/thread-truncate.cc)涉及 [ftruncate](https://pubs.opengroup.org/onlinepubs/9799919799/functions/ftruncate.html)、mmap、shm_open | 零长度对象可先保留地址。截短移除的整页不可读写，重新扩展后读取零。父子进程的共享与私有映射均失效。每轮用 waitpid 核对五次 SIGBUS 和一次 PROT_NONE 引发的 SIGSEGV。覆盖 O_TRUNC、尾页清零、文件位置、失败回滚和两个线程交替读写 | 七个前台目标仅核对默认终止，尚缺用户信号处理器及 siginfo_t。屏障安排访问次序，不能覆盖无同步的并发访问与截断 |
+| [截断与重新映射](../../benchmark/minios/thread-truncate.cc)涉及 [ftruncate](https://pubs.opengroup.org/onlinepubs/9799919799/functions/ftruncate.html)、mmap、shm_open | 零长度对象可先保留地址。截短移除的整页不可读写，重新扩展后读取零。父子进程的共享与私有映射均失效。每轮用 waitpid 核对五次 SIGBUS 和一次 PROT_NONE 引发的 SIGSEGV。覆盖 O_TRUNC、尾页清零、文件位置、失败回滚和两个线程交替读写 | 七个前台目标仅核对默认终止，尚缺同步访存故障的用户态递送和 siginfo_t。屏障安排访问次序，不能覆盖无同步的并发访问与截断 |
 | [锁页和解除](../../benchmark/minios/thread-residency.cc)涉及 [mlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mlock.html) 和 [munlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/munlock.html) | 非对齐范围覆盖首尾页，重复锁页后一次解除生效。保护变更保留锁，fork 不继承锁，解除映射后锁不残留。跨空洞失败不改变已映射部分的锁，整页超出对象的锁定请求返回 EAGAIN | 七个前台目标的映射常驻内存，锁只跟踪进程虚拟页。尚缺 mlockall、munlockall 和跨架构锁页额度一致性验证 |
 | [同步与重启](../../benchmark/minios/mapping-writeback.cc)涉及 [msync](https://pubs.opengroup.org/onlinepubs/9799919799/functions/msync.html) | 原生接口校验地址、同步模式、未知标志和映射空洞。MS_INVALIDATE 遇到本进程锁定的目标虚拟页返回 EBUSY。AArch64 单核与四核 8 MiB 测到异步写回共享数据，重启后读回，私有修改未进入磁盘 | 共享视图使用同一缓存页。未验证外部修改后的缓存失效、异步持久化故障和所有信号中断情形。其他七架构未测磁盘写回 |
 
@@ -117,7 +336,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | [mmap](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mmap.html)、munmap、mprotect | 共享匿名页经 fork 保持别名，父进程只读不影响子进程写入。部分解除、重新申请、原对象最后引用回收。只读描述符不能建立可写共享映射，权限升级返回 EACCES | 七个前台目标仍用 128 KiB 用户窗口，不支持普通文件映射。已验证截断后整页失效和默认终止，尚缺可捕获的信号处理及全部截断竞争测试 |
 | [shm_open](https://pubs.opengroup.org/onlinepubs/9799919799/functions/shm_open.html)、[shm_unlink](https://pubs.opengroup.org/onlinepubs/9799919799/functions/shm_unlink.html) | 新对象长度为零，FD_CLOEXEC、独占创建、名称隔离、跨页读写、按偏移重开、关闭后保留映射、删除名称后重建不串数据。描述符满时创建及截断均不生效，前台物理页耗尽回滚后还能扩展 | 名称采用斜杠开头的单分量，含终止符最多 64 字节。未验证全部并发创建与删除交错、所有截断边界及权限组合 |
 | [互斥锁共享属性](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutexattr_getpshared.html)、[条件变量共享属性](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_condattr_getpshared.html) | getpshared 和 setpshared 共四个接口。默认私有，设置共享不改变互斥锁类型或条件时钟。无效值返回 EINVAL，原值和 errno 不变。父子进程使用单调时钟通知与广播，超时返回前重新持锁 | 未完成持锁进程异常退出恢复、优先级协议、跨进程取消及所有时钟边界验证 |
-| 共享读写锁、屏障与 [sem_init](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_init.html) | 写锁与读锁互斥、父子进程屏障、匿名页信号量、同一具名对象在不同虚拟地址的双向信号量唤醒 | 共享内存中的无名信号量与 sem_open 的具名信号量分别验收。后者在七个前台目标仍缺失 |
+| 共享读写锁、屏障与 [sem_init](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sem_init.html) | 写锁与读锁互斥、父子进程屏障、匿名页信号量、同一具名对象在不同虚拟地址的双向信号量唤醒 | 共享内存中的无名信号量与 sem_open 的具名信号量分别验收。后者见[具名信号量](#具名信号量) |
 
 `io.named_memory` 控制具名对象。关闭后八架构各少 shm_open 和 shm_unlink 两个导出，重新启用恢复原集合。仅关闭具名对象、关闭全部可选分组后，匿名共享用例分别通过 44 次。全裁剪 AArch64 使用临时测试镜像直接加载该程序，未验证 Shell。旧版平铺和分组配置若无此字段，默认开启，仍受 io 分组总开关控制。
 
@@ -130,7 +349,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | mmap、munmap、mprotect | 匿名私有页清零、非整页长度、部分解除、跨空洞回滚、只读及不可访问页、子进程越权读写终止、父进程恢复、内核拷贝失败保留管道数据 | 前台窗口 32 页，每页 4096 字节。代码、数据和带保护页的栈占用其中一部分。映射立即取得物理页，地址提示可忽略。仅接受无权限、只读、读写。缺普通文件映射、按需提交、固定地址及任意可执行权限 |
 | malloc、free、calloc、realloc、aligned_alloc、posix_memalign | 溢出、清零、扩容失败保留旧值、跨线程释放、工作线程退出后保留活动对象、对齐、错误码 | 线程缓存和栈竞争同一前台窗口。虚拟连续区耗尽时返回 ENOMEM。未系统验证所有边界尺寸及异步取消 |
 | strdup、strndup、setenv、putenv、unsetenv、clearenv | 长度截断、借用和复制、覆盖控制、非法键、派生隔离。七个前台目标另验耗尽时保留原值 | 环境并发修改需应用同步。执行新程序时仍受启动参数总量和单项长度限制 |
-| getaddrinfo、freeaddrinfo、getnameinfo、gai_strerror | 本机名、数字地址、IPv4 映射、IPv6 数字作用域、服务、短缓冲区及错误结果 | 七个前台目标仅有本地数据库，无外部 DNS 或套接字收发。未逐项验证所有标志组合 |
+| getaddrinfo、freeaddrinfo、getnameinfo、gai_strerror | 本机名、数字地址、IPv4 映射、IPv6 数字作用域、服务、短缓冲区及错误结果 | 七个前台目标仅有本地数据库，无外部 DNS 或互联网套接字收发。未逐项验证所有标志组合 |
 
 ### 网络地址与服务数据库
 
@@ -146,7 +365,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 [启动测试](../../benchmark/minios/thread-exec.cc)与[独立接收程序](../../benchmark/minios/exec-receiver.cc)核对 argc、argv、envp、环境查询、零初始化数据、工作线程替换整个进程、调度策略和 waitpid 状态。派生排除 FD_CLOFORK，然后按顺序执行 dup2、close、open，最后关闭仍带 FD_CLOEXEC 的描述符。失败检查包括查找失败、参数超长、打开失败、父进程内存和描述符保留以及 PID 输出未修改。复测命令为 `python3 ../../benchmark/minios/thread-life.py --program exec --repeat 20`。见[逐次记录](../../benchmark/minios/kernel-comparison.md#程序替换与派生启动)。
 
-七个前台目标只装载 /bin 中已登记的静态原生 ELF。启动时参数与环境各限 12 项，每项含终止符最多 96 字节。前台路径缓冲区 64 字节，派生文件操作最多 8 项。仅单线程初始进程可以创建直接子进程，尚不支持嵌套派生、解释器脚本、动态链接、信号及进程组属性生效。未实现的派生属性标志返回不支持。尚未逐一验收全部属性访问器、所有启动失败条件、信号继承和异步信号安全性。Shell 与实用程序范围未扩大。
+七个前台目标只装载 /bin 中已登记的静态原生 ELF。启动时参数与环境各限 12 项，每项含终止符最多 96 字节。前台路径缓冲区 64 字节，派生文件操作最多 8 项。仅单线程初始进程可以创建直接子进程，尚不支持嵌套派生、解释器脚本、动态链接及 POSIX_SPAWN_RESETIDS 等属性。未实现的派生属性标志返回不支持。尚未逐一验收全部属性访问器、所有启动失败条件、信号继承和异步信号安全性。Shell 与实用程序范围未扩大。
 
 ### 匿名管道
 
@@ -154,7 +373,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 [管道回归](../../benchmark/minios/thread-pipe.cc)检查仅余一个描述符时 EMFILE 不消耗槽位或修改输出、取消空管道读取后重新收发、无效标志保留输出、继承位、fork 排除、非阻塞读、不可定位、向量写入空间不足时不拆分、写满后阻塞和恢复、读端竞争、最后一个写端关闭、先读到 EOF 再 waitpid。复测命令为 `python3 ../../benchmark/minios/thread-life.py --program pipe --repeat 20`，见[逐次证据](../../benchmark/minios/kernel-comparison.md#匿名管道)。
 
-前台 sysconf(_SC_OPEN_MAX) 与分配器共用 1024 的当前上限。前台实现按首次写入分配 4096 字节环形页，数据和端点变化会触发等待者重新检查就绪条件。暂未实现前台 SIGPIPE 信号递送，失去读端的非空写返回 EPIPE。大于 PIPE_BUF 的阻塞写可能短写。前台等待受程序看门狗限制，尚缺中断重启、描述符并发替换、所有取消竞争及系统级 ENFILE 的验收。
+前台 sysconf(_SC_OPEN_MAX) 和描述符分配器共用 RLIMIT_NOFILE 软限制，初始为 1024。前台实现按首次写入分配 4096 字节环形页，数据和端点变化会触发等待者重新检查就绪条件。失去读端的非空写会向调用线程发送 SIGPIPE。屏蔽该信号时，写入返回 EPIPE，可用 sigwaitinfo 取出信号。大于 PIPE_BUF 的阻塞写可能短写。前台等待受程序看门狗限制，已验证读取时的信号中断与重启，尚缺阻塞写入重启、描述符并发替换、所有取消竞争及系统级 ENFILE 的验收。
 
 ### 线程调度策略
 
@@ -221,7 +440,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | [并发程序](../../benchmark/minios/thread-sem.cc) | 每轮先发一个令牌并核对成功次数，再发三个。四个工作线程重复八轮，检查负载可见性、返回值、errno、最终计数和回收 |
 | [limits.h](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/limits.h.html)与[头文件检查](../../benchmark/minios/thread-headers.h) | C17 编译核对整数范围、线程与信号量限值、向量容量、原生 sem_t 大小及 13 个函数签名。C++20 运行核对 sysconf(_SC_SEM_VALUE_MAX) 与 SEM_VALUE_MAX 一致 |
 
-七个前台目标仍缺有名信号量。取消已覆盖私有等待和令牌保留。32 位目标会唤醒所有竞争者重新争用令牌，尚未验证优先级唤醒、异步信号处理及全部中断路径。limits.h 仍缺完整的系统与路径相关限值，不能据此声明标准符合性。
+具名对象的覆盖范围见[具名信号量](#具名信号量)。取消已覆盖私有等待和令牌保留。32 位目标会唤醒所有竞争者重新争用令牌，尚未验证优先级唤醒、异步信号处理及全部中断路径。limits.h 仍缺完整的系统与路径相关限值，不能据此声明标准符合性。
 
 ### 线程特定数据与系统配置
 
@@ -279,7 +498,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 [并发用例](../../benchmark/minios/rename-parity.h)在七个前台目标使用三个参与线程，在 AArch64 单核与四核使用八个参与线程。一个线程替换目标，所有参与者循环检查目标长度与链接数，结束后核对内容。有限次运行未观察到名称缺失，不能据此排除所有并发交错。
 
-[挂载用例](../../benchmark/minios/tmp-volume.cc)验证普通目录间移动、目录替换、工作目录和打开描述符跟随改名、ENOTEMPTY、EISDIR、EINVAL、EBUSY 和 EXDEV。前台目标在文件页耗尽时额外检查无需新增页面即可改名。关闭全部分组时仅验证构建。七个前台目标尚不支持将目录移入另一子目录、符号链接和外置卷重命名。跨挂载点和只读卷上所有错误优先级尚未核对。[计时与复测](../../benchmark/minios/kernel-comparison.md#重命名与替换)。
+[挂载用例](../../benchmark/minios/tmp-volume.cc)验证普通目录间移动、目录替换、工作目录和打开描述符跟随改名、ENOTEMPTY、EISDIR、EINVAL、EBUSY 和 EXDEV。前台目标在文件页耗尽时额外检查无需新增页面即可改名。关闭全部分组时仅验证构建。七个前台目标尚不支持将目录移入另一子目录和外置卷重命名。跨挂载点和只读卷上所有错误优先级尚未核对。[计时与复测](../../benchmark/minios/kernel-comparison.md#重命名与替换)。
 
 ### 进程工作目录
 
@@ -289,7 +508,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 [前台线程](../../benchmark/minios/foreground.cc)先启动三个读取者，主线程切换至 /bin 后通知它们读取路径。[AArch64 线程](../../benchmark/minios/directory-threads.cc)在单核及四核 8 MiB 运行八个线程，验证子线程切换目录对主线程可见且不干扰已有目录流。已记录[专项数据](../../benchmark/minios/kernel-comparison.md#进程工作目录)。
 
-七个前台架构仍限根目录与一级子目录，路径缓冲区为 64 字节，外置卷不能作为工作目录。尚未验证所有路径长度边界、路径搜索权限、移动祖先目录及符号链接行为。
+七个前台架构仍限根目录与一级子目录，路径缓冲区为 64 字节，外置卷不能作为工作目录。尚未验证所有路径长度边界、路径搜索权限、移动祖先目录及符号链接与并发改名的交错。
 
 ### 目录流与游标
 
@@ -303,7 +522,7 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 
 [八架构专项](../../benchmark/minios/kernel-comparison.md#文件属性与目录描述符)覆盖 stat、fstat、lstat、fstatat、openat、mkdirat 和 unlinkat。默认构建在八个目标上以同一套用例验证设备号和节点号一致性、解除链接后继续访问、重建同名文件、相对路径的描述符校验和绝对路径忽略目录描述符。对临时卷还验证了目录引用阻止卸载、跨页写回和非空目录删除错误。
 
-七个前台目标按当前进程工作目录解析 AT_FDCWD。支持根目录、只读 /bin、一级内存目录和 tmpfs 根的目录描述符。创建目录需启用 tmpfs。普通文件记录创建权限，但没有实际的多用户授权、时间戳更新或完整的父目录链接数。尚未移植符号链接，lstat 只验证普通文件和目录。外置卷按绝对路径查询，不提供目录描述符。磁盘块数按逻辑长度折算，未实现稀疏文件的实际块数统计。文件长度不能由本机 off_t 表示时返回 EOVERFLOW。
+七个前台目标按当前进程工作目录解析 AT_FDCWD。支持根目录、只读 /bin、一级内存目录和 tmpfs 根的目录描述符。创建目录需启用 tmpfs。普通文件记录创建权限，但没有实际的多用户授权、时间戳更新或完整的父目录链接数。lstat 已覆盖普通文件、目录和符号链接。外置卷按绝对路径查询，不提供目录描述符。磁盘块数按逻辑长度折算，未实现稀疏文件的实际块数统计。文件长度不能由本机 off_t 表示时返回 EOVERFLOW。
 
 ## 已知缺口
 
@@ -312,9 +531,10 @@ python3 ../../benchmark/minios/sdk-parity.py --index /path/to/functions.html --r
 | 范围 | 缺失或部分支持 |
 |---|---|
 | 线程 | 兼容 ABI 的取消语义、读写锁的实时优先级排序、异步取消时一次初始化的完整性验证 |
-| 进程与资源 | 参数和环境各限 12 项，脚本回退仅支持现有 Shell 子集。16 类限制已验证跨进程交换。转储只含寄存器，驻留集按映射计数。尚缺 mlockall、阻塞式 F_SETLKW、非 SEEK_SET 区间和用户或进程组优先级选择器。NPROC 和消息队列按进程计费 |
+| 进程与资源 | 参数和环境各限 12 项，脚本回退仅支持现有 Shell 子集。[资源专项](#进程资源与优先级)已覆盖单用户及进程组选择。AArch64 的转储只含寄存器，驻留集按映射计数。前台 CPU 时间和转储等限制仍有缺口。尚缺 getrusage、mlockall、阻塞式 F_SETLKW 和非 SEEK_SET 区间 |
 | IPC | mq_notify 尚缺 SIGEV_THREAD。AArch64 具名共享内存受可写卷容量限制，七个前台目标受内核页池与用户窗口限制。有名 IPC 尚无多用户权限检查 |
 | 网络 | IPv6 DNS 服务器传输、跨响应 CNAME 追查、AI_ADDRCONFIG、完整服务和协议数据库、接口名作用域、本地域名配置、Unix 域地址的 getnameinfo、Unix 域抽象地址与路径数据报、凭据、本地套接字作为 SCM_RIGHTS 附件、网络辅助控制消息、套接字接收低水位、通用 IPv6 路由及 IPv6 TCP 回环 |
+| 终端 | [终端与伪终端](#终端与伪终端)的硬件控制、通信时序和嵌套作业控制仍有缺口 |
 | 运行库 | 进程环境并发修改需要应用同步。setlocale、完整区域设置及多字节字符处理 |
 
-Unix 域流和有序报文的路径监听、跨进程 SCM_RIGHTS、控制截断、有名信号量、消息队列和多实例回收另由[完整回归](../../benchmark/minios/smoke.py)覆盖。其余七架构还不能运行这套 AArch64 用户态测试。
+Unix 域流和有序报文的路径监听、跨进程 SCM_RIGHTS、控制截断、有名信号量、消息队列和多实例回收另由[完整回归](../../benchmark/minios/smoke.py)覆盖。其他架构的本地套接字由[共用原生程序](#本地套接字)另行验证。

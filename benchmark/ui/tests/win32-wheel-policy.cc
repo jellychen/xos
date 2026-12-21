@@ -3,7 +3,7 @@
  * @brief Verifies Win32 wheel units without changing the active desktop's settings.
  */
 
-#include "ui/platform/backend/windows/win32-wheel-settings.h"
+#include "ui/backend/platform/windows/win32-wheel-settings.h"
 
 namespace XOS::UI {
 

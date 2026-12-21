@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+struct TraceRay { vec4 origin; vec4 direction; };
+struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
+struct TracePrimitive { vec4 a; vec4 b; vec4 c; };
+struct TraceNode { vec4 low; vec4 high; };
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Input { TraceRay rays[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { TraceHit hits[]; };
+layout(push_constant) uniform QuerySize { uint rayCount; uint nodeCount; };
+
+layout(std430, set = 0, binding = 2) readonly buffer NodeBuffer { TraceNode nodes[]; };
+layout(std430, set = 0, binding = 3) readonly buffer TriangleBuffer { TracePrimitive primitives[]; };
+
+#include "trace-bvh.glsl"
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index < rayCount) {
+        hits[index] = QueryClosest(rays[index], nodeCount);
+    }
+}

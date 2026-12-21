@@ -20,9 +20,6 @@ namespace {
 
 using namespace Abi;
 
-constexpr unsigned kSigUrgent = 23;
-constexpr unsigned kSigWindow = 28;
-
 /**
  * @brief Tests whether a user stack pointer is within its enabled alternate stack.
  * @param thread Calling thread.
@@ -104,7 +101,7 @@ SignalInfo Dequeue(Thread& thread, uint64_t eligible) noexcept {
  * @return True for SIGSTOP, SIGTSTP, SIGTTIN or SIGTTOU.
  */
 bool IsStopSignal(unsigned number) noexcept {
-    return number >= kSigStop && number <= 22;
+    return number >= kSigStop && number <= kSigTerminalOutput;
 }
 
 /**
@@ -297,13 +294,8 @@ int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept {
         return -kFault;
     }
     if (args[1] != 0) {
-        if (args[0] == 0) {
-            incoming |= previous;
-        } else if (args[0] == 1) {
-            incoming = previous & ~incoming;
-        }
-        __atomic_store_n(
-            &thread.signal_mask_, incoming & ~Abi::kUnblockableSignals, __ATOMIC_RELEASE);
+        const auto updated = Abi::UpdatedSignalMask(args[0], previous, incoming);
+        __atomic_store_n(&thread.signal_mask_, updated, __ATOMIC_RELEASE);
     }
     return 0;
 }

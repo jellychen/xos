@@ -4,10 +4,15 @@
  */
 
 #ifdef MINIOS_NATIVE_POSIX
+#include "gate-cycle.h"
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
+#include "user/include/poll.h"
+#include "user/include/sys/select.h"
 #include "user/include/semaphore.h"
+#include "user/include/signal.h"
 #include "user/include/sys/resource.h"
 #include "user/include/sys/mman.h"
 #include "user/include/sys/wait.h"
@@ -17,7 +22,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <poll.h>
+#include <sys/select.h>
 #include <semaphore.h>
+#include <signal.h>
+#include <stdint.h>
 #include <sys/resource.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -62,6 +71,33 @@ void LockCycle() noexcept {
 void PriorityCycle() noexcept {
     if (setpriority(PRIO_PROCESS, 0, 0) || getpriority(PRIO_PROCESS, 0) != 0) {
         _exit(130);
+    }
+}
+
+/**
+ * @brief Checks relative and group priority queries without changing process priorities.
+ */
+void GroupPriorityCycle() noexcept {
+    errno = 0;
+    if (nice(0) != 0 || getpriority(PRIO_PGRP, 0) != 0 || errno) {
+        _exit(198);
+    }
+}
+
+/**
+ * @brief Reduces the descriptor limit, verifies both fields and restores the original pair.
+ */
+void LimitCycle() noexcept {
+    struct rlimit before{};
+    struct rlimit after{};
+    if (getrlimit(RLIMIT_NOFILE, &before) || before.rlim_cur <= 32) {
+        _exit(199);
+    }
+    const struct rlimit low{32, before.rlim_max};
+    if (setrlimit(RLIMIT_NOFILE, &low) || getrlimit(RLIMIT_NOFILE, &after) ||
+        after.rlim_cur != low.rlim_cur || after.rlim_max != low.rlim_max ||
+        setrlimit(RLIMIT_NOFILE, &before)) {
+        _exit(199);
     }
 }
 
@@ -120,6 +156,22 @@ extern "C" void MeasureDetach(
     }
     DetachCycle();
     measure("thread-detach", DetachCycle, 8, 8);
+}
+
+/**
+ * @brief Verifies set selection and a complete descriptor-limit update and restore cycle.
+ * @param measure Shared static benchmark harness.
+ */
+extern "C" void MeasureResourceUpdates(void (*measure)(const char*, void (*)())) noexcept {
+    /*
+     * Init may share group zero with unrelated system tasks. Measure the
+     * same single-member process group in both boots and check its identity.
+     */
+    if ((getpgrp() != getpid() && setpgid(0, 0)) || getpgrp() != getpid()) {
+        _exit(200);
+    }
+    measure("nice-group-query", GroupPriorityCycle);
+    measure("limit-read-write", LimitCycle);
 }
 
 /**
@@ -390,6 +442,20 @@ namespace {
 const char* g_executable;
 
 /**
+ * @brief Checks three distinct pages of the new stack after replacing the old image.
+ * @return True if stores at equal offsets never alias one another.
+ */
+[[gnu::noinline]] bool CheckStackPages() noexcept {
+    constexpr unsigned     page = 4096;
+    volatile unsigned char bytes[2 * page + 1];
+    for (unsigned i = 0; i < 3; ++i) {
+        bytes[i * page] = static_cast<unsigned char>(i + 1);
+    }
+    asm volatile("" : : "r"(bytes) : "memory");
+    return bytes[0] == 1 && bytes[page] == 2 && bytes[2 * page] == 3;
+}
+
+/**
  * @brief Replaces a forked child and checks its startup validation status.
  */
 void ForkExec() noexcept {
@@ -571,7 +637,7 @@ extern "C" void CheckReplacement(int argc, char** argv, char** envp) noexcept {
     if (argc == 2 && argv && Equals(argv[1], "exec-check")) {
         _exit(
             Equals(argv[0], "reloaded") && !argv[2] && envp && Equals(envp[0], "TOKEN=validated") &&
-                    !envp[1]
+                    !envp[1] && CheckStackPages()
                 ? 47
                 : 158);
     }
@@ -621,3 +687,264 @@ extern "C" void MeasureResize(
         _exit(177);
     }
 }
+
+namespace {
+
+sigset_t g_signals{};
+pid_t    g_sender;
+
+volatile sig_atomic_t g_observed;
+uintptr_t             g_stackBase;
+
+/**
+ * @brief Confirms that the callback runs on the installed signal stack.
+ * @param number Delivered signal.
+ * @param info Origin and identity published by the kernel.
+ * @param context Interrupted context.
+ */
+void Receive(int number, siginfo_t* info, void* context) noexcept {
+    const auto address = reinterpret_cast<uintptr_t>(&number);
+    g_observed         = number == SIGUSR1 && info && info->si_signo == number &&
+                                 info->si_pid == g_sender && context && address >= g_stackBase &&
+                                 address - g_stackBase < 16384
+                             ? number
+                             : -1;
+}
+
+/**
+ * @brief Measures signal dispatch through a three-argument callback and complete return.
+ */
+void CatchSignal() noexcept {
+    g_observed = 0;
+    if (raise(SIGUSR1) || g_observed != SIGUSR1) {
+        _exit(186);
+    }
+}
+
+/**
+ * @brief Measures temporary unblocking and verifies restoration after signal return.
+ */
+void SuspendSignal() noexcept {
+    g_observed = 0;
+    sigset_t mask{};
+    if (raise(SIGUSR1) || g_observed || sigsuspend(&g_signals) != -1 || errno != EINTR ||
+        g_observed != SIGUSR1 || pthread_sigmask(SIG_SETMASK, nullptr, &mask) ||
+        sigismember(&mask, SIGUSR1) != 1) {
+        _exit(187);
+    }
+}
+
+/**
+ * @brief Measures readback of the installed action without changing it.
+ */
+void QueryHandler() noexcept {
+    struct sigaction action{};
+    if (sigaction(SIGUSR1, nullptr, &action) || !(action.sa_flags & SA_ONSTACK) ||
+        !(action.sa_flags & SA_SIGINFO) || action.sa_sigaction != Receive) {
+        _exit(188);
+    }
+}
+
+/**
+ * @brief Installs a checked callback and restores both the disposition and stack after timing.
+ * @param measure Batch timing callback.
+ */
+void MeasureHandlers(void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    auto* memory = mmap(nullptr, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    g_stackBase  = reinterpret_cast<uintptr_t>(memory);
+    stack_t stack{};
+    stack.ss_sp   = memory;
+    stack.ss_size = 16384;
+    stack_t          previous{};
+    struct sigaction action{};
+    struct sigaction original{};
+    action.sa_sigaction = Receive;
+    action.sa_flags     = SA_ONSTACK | SA_SIGINFO;
+    if (memory == MAP_FAILED || sigaltstack(&stack, &previous) || sigemptyset(&action.sa_mask) ||
+        sigaction(SIGUSR1, &action, &original)) {
+        _exit(189);
+    }
+    measure("action-query", QueryHandler, 32, 32);
+    measure("handler-alt-return", CatchSignal, 16, 16);
+    sigset_t blocked{};
+    if (sigemptyset(&blocked) || sigaddset(&blocked, SIGUSR1) ||
+        pthread_sigmask(SIG_BLOCK, &blocked, &g_signals)) {
+        _exit(190);
+    }
+    measure("suspend-restore", SuspendSignal, 16, 16);
+    if (pthread_sigmask(SIG_SETMASK, &g_signals, nullptr) ||
+        sigaction(SIGUSR1, &original, nullptr) || sigaltstack(&previous, nullptr) ||
+        munmap(memory, 16384)) {
+        _exit(191);
+    }
+}
+
+/**
+ * @brief Queues one real-time signal, inspects pending state and verifies its origin and payload.
+ */
+void SendAndWait() noexcept {
+    siginfo_t          info{};
+    sigset_t           pending{};
+    const union sigval value{.sival_int = 593};
+    if (sigqueue(g_sender, SIGRTMAX, value) || sigpending(&pending) ||
+        sigismember(&pending, SIGRTMAX) != 1 || sigwaitinfo(&g_signals, &info) != SIGRTMAX ||
+        info.si_code != SI_QUEUE || info.si_pid != g_sender || info.si_value.sival_int != 593) {
+        _exit(180);
+    }
+}
+
+/**
+ * @brief Verifies both child transitions while a pipe keeps the resumed child alive.
+ */
+void StopAndContinue() noexcept {
+    int ends[2];
+    if (pipe(ends)) {
+        _exit(183);
+    }
+    const auto child = fork();
+    if (!child) {
+        char reply = 0;
+        if (close(ends[1]) || setpgid(0, 0) || getpgrp() != getpid() || raise(SIGSTOP) ||
+            read(ends[0], &reply, 1) != 1 || reply != 'x') {
+            _exit(184);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (child < 0 || close(ends[0]) || waitpid(child, &status, WUNTRACED) != child ||
+        !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP || getpgid(child) != child ||
+        kill(-child, SIGCONT) || waitpid(child, &status, WCONTINUED) != child ||
+        !WIFCONTINUED(status) || write(ends[1], "x", 1) != 1 || close(ends[1]) ||
+        waitpid(child, &status, 0) != child || status) {
+        _exit(185);
+    }
+}
+
+/**
+ * @brief Checks that polling the drained queue returns immediately with the expected error.
+ */
+void PollEmpty() noexcept {
+    constexpr timespec zero{};
+    if (sigtimedwait(&g_signals, nullptr, &zero) != -1 || errno != EAGAIN) {
+        _exit(181);
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Blocks the same high signal outside both timed batches and restores the caller's mask.
+ * @param measure Batch timing callback.
+ */
+extern "C" void MeasureSignals(
+    void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    sigset_t previous{};
+    g_sender = getpid();
+    if (sigemptyset(&g_signals) || sigaddset(&g_signals, SIGRTMAX) ||
+        pthread_sigmask(SIG_BLOCK, &g_signals, &previous)) {
+        _exit(179);
+    }
+    measure("signal-queue-wait", SendAndWait, 32, 32);
+    measure("signal-poll-empty", PollEmpty, 64, 64);
+    if (pthread_sigmask(SIG_SETMASK, &previous, nullptr)) {
+        _exit(182);
+    }
+    measure("child-stop-continue", StopAndContinue, 4, 4);
+    MeasureHandlers(measure);
+}
+
+namespace {
+
+int      g_high;
+int      g_output;
+sigset_t g_waitMask{};
+
+/**
+ * @brief Checks one sparse readable descriptor near the top of the public set.
+ */
+void SparseSelect() noexcept {
+    fd_set input{};
+    FD_SET(g_high, &input);
+    timeval snapshot{};
+    if (select(g_high + 1, &input, nullptr, nullptr, &snapshot) != 1 || !FD_ISSET(g_high, &input)) {
+        _exit(192);
+    }
+}
+
+/**
+ * @brief Verifies two independent ready bits and restoration of the caller's mask.
+ */
+void MaskedSelect() noexcept {
+    fd_set input{};
+    fd_set output{};
+    FD_SET(g_high, &input);
+    FD_SET(g_output, &output);
+    const timespec snapshot{};
+    if (pselect(g_high + 1, &input, &output, nullptr, &snapshot, &g_waitMask) != 2 ||
+        !FD_ISSET(g_high, &input) || !FD_ISSET(g_output, &output)) {
+        _exit(193);
+    }
+}
+
+/**
+ * @brief Measures masked polling with duplicate, ignored and writable entries.
+ */
+void MaskedPoll() noexcept {
+    pollfd entries[] = {
+        {  g_high,  POLLIN, 0},
+        {      -1,  POLLIN, 5},
+        {  g_high,  POLLIN, 0},
+        {g_output, POLLOUT, 0}
+    };
+    const timespec snapshot{};
+    if (ppoll(entries, 4, &snapshot, &g_waitMask) != 3 || entries[0].revents != POLLIN ||
+        entries[1].revents || entries[2].revents != POLLIN || entries[3].revents != POLLOUT) {
+        _exit(194);
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Times readiness scans against separate pipes so capacity semantics agree.
+ * @param measure Batch timing callback shared by both systems.
+ */
+extern "C" void MeasureReadiness(
+    void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    int      input[2];
+    int      output[2];
+    sigset_t previous{};
+    if (pipe(input) || pipe(output) || write(input[1], "v", 1) != 1 ||
+        pthread_sigmask(SIG_SETMASK, nullptr, &previous) || sigemptyset(&g_waitMask) ||
+        sigaddset(&g_waitMask, SIGUSR2)) {
+        _exit(195);
+    }
+    g_output = output[1];
+    g_high   = fcntl(input[0], F_DUPFD, FD_SETSIZE - 1);
+    if (g_high != FD_SETSIZE - 1) {
+        _exit(196);
+    }
+    measure("select-sparse-1024", SparseSelect, 64, 64);
+    measure("pselect-ready-mask", MaskedSelect, 64, 64);
+    measure("ppoll-ready-mask", MaskedPoll, 64, 64);
+    char     value = 0;
+    sigset_t restored{};
+    if (pthread_sigmask(SIG_SETMASK, nullptr, &restored) ||
+        sigismember(&restored, SIGUSR2) != sigismember(&previous, SIGUSR2) ||
+        read(g_high, &value, 1) != 1 || value != 'v' || close(g_high) || close(input[0]) ||
+        close(input[1]) || close(output[0]) || close(output[1])) {
+        _exit(197);
+    }
+}
+
+#ifdef MINIOS_NATIVE_POSIX
+/**
+ * @brief Runs the native namespace workload outside the shared binary comparison.
+ * @param measure Shared timing harness for checked batches.
+ */
+extern "C" void MeasureNamedSemaphore(
+    void (*measure)(const char*, void (*)(), unsigned, unsigned)) noexcept {
+    NamedSemaphoreCycle();
+    measure("named-semaphore-cycle", NamedSemaphoreCycle, 32, 32);
+}
+#endif

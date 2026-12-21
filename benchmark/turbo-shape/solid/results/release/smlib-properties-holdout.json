@@ -1,0 +1,197 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 100096,
+  "seed": 21773,
+  "input_sha256": "d5209b5ca9b782e402fb3aef5c8e33c93619420d339d44ada03e2fbf01eab346",
+  "reference_sha256": "62b2cdda445a4ffb7130a786c0ad6e7efb1749bb920ae38c296783be8f3f677c",
+  "native_sha256": "62b2cdda445a4ffb7130a786c0ad6e7efb1749bb920ae38c296783be8f3f677c",
+  "groups": {
+    "cubic_speed": {
+      "calls": 12512,
+      "stale": 2059,
+      "evaluation_miss": 0,
+      "lower_probe": 1142
+    },
+    "cubic_radius": {
+      "calls": 12512,
+      "stale": 2759,
+      "evaluation_miss": 0,
+      "lower_probe": 3089
+    },
+    "fold_speed": {
+      "calls": 12512,
+      "stale": 3224,
+      "evaluation_miss": 0,
+      "lower_probe": 2345
+    },
+    "fold_radius": {
+      "calls": 12512,
+      "stale": 5774,
+      "evaluation_miss": 0,
+      "lower_probe": 83,
+      "failed": 1709
+    },
+    "line_speed": {
+      "calls": 12512,
+      "stale": 0,
+      "evaluation_miss": 0,
+      "lower_probe": 0
+    },
+    "line_radius": {
+      "calls": 12512,
+      "failed": 12512
+    },
+    "coincident_speed": {
+      "calls": 12512,
+      "stale": 628,
+      "evaluation_miss": 0,
+      "lower_probe": 4269
+    },
+    "coincident_radius": {
+      "calls": 12512,
+      "stale": 1281,
+      "evaluation_miss": 8,
+      "lower_probe": 1349,
+      "failed": 2978
+    },
+    "tiny_speed": {
+      "calls": 12512,
+      "stale": 905,
+      "evaluation_miss": 0,
+      "lower_probe": 717
+    },
+    "tiny_radius": {
+      "calls": 12512,
+      "stale": 1129,
+      "evaluation_miss": 0,
+      "lower_probe": 2466,
+      "failed": 5471
+    },
+    "rational_speed": {
+      "calls": 12512,
+      "stale": 6254
+    },
+    "rational_radius": {
+      "calls": 12512,
+      "failed": 663,
+      "stale": 7168
+    },
+    "multiple_speed": {
+      "calls": 12512,
+      "stale": 6213
+    },
+    "multiple_radius": {
+      "calls": 12512,
+      "failed": 690,
+      "stale": 7071
+    },
+    "distant_speed": {
+      "calls": 12512,
+      "stale": 6322
+    },
+    "distant_radius": {
+      "calls": 12512,
+      "stale": 7291,
+      "failed": 4
+    }
+  },
+  "examples": {},
+  "evaluation_examples": [
+    {
+      "group": "coincident_radius",
+      "index": 31801,
+      "parameter": 2.738087217050605e-13,
+      "value": 5.982908732415471e-19,
+      "independent": null,
+      "decimal": {
+        "speed": 3.474824343690648e-10,
+        "cross_length": 2.1402860759190992e-19,
+        "radius": 1.9603189587392088e-10
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 37558,
+      "parameter": 0.9999999999999937,
+      "value": 6.316622279790403e-25,
+      "independent": null,
+      "decimal": {
+        "speed": 4.144686687379963e-12,
+        "cross_length": 1.1873935616727865e-22,
+        "radius": 5.996259626797272e-13
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 50749,
+      "parameter": 7.48050231248141e-13,
+      "value": 1.545487703262471e-17,
+      "independent": null,
+      "decimal": {
+        "speed": 4.79739581737321e-10,
+        "cross_length": 1.148144146200764e-19,
+        "radius": 9.61657095948958e-10
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 56888,
+      "parameter": 0.9999999999994025,
+      "value": 2.3465978731228273e-18,
+      "independent": null,
+      "decimal": {
+        "speed": 2.2439602548748488e-10,
+        "cross_length": 1.2956306227741606e-19,
+        "radius": 8.720959648526518e-11
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 79037,
+      "parameter": 6.314816389429663e-13,
+      "value": 1.3804754417762074e-18,
+      "independent": null,
+      "decimal": {
+        "speed": 2.7064817912959517e-10,
+        "cross_length": 2.8363193739368615e-19,
+        "radius": 6.989726735447801e-11
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 79166,
+      "parameter": 0.9999999999986179,
+      "value": 5.4214922400885585e-17,
+      "independent": null,
+      "decimal": {
+        "speed": 9.017768099077283e-10,
+        "cross_length": 1.0240426145533062e-18,
+        "radius": 7.161090440063916e-10
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 80699,
+      "parameter": 1.5743670697125076e-13,
+      "value": 1.0701465811856067e-20,
+      "independent": null,
+      "decimal": {
+        "speed": 3.696823971163873e-11,
+        "cross_length": 4.156024684384424e-21,
+        "radius": 1.2156489979705971e-11
+      }
+    },
+    {
+      "group": "coincident_radius",
+      "index": 88498,
+      "parameter": 0.9999999999988691,
+      "value": 4.426785403399145e-17,
+      "independent": null,
+      "decimal": {
+        "speed": 1.45075233357401e-09,
+        "cross_length": 2.3386720835737847e-18,
+        "radius": 1.3056010836299952e-09
+      }
+    }
+  ]
+}

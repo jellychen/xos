@@ -31,6 +31,8 @@ typedef uint64_t rlim_t;
 #define RLIMIT_RTTIME 15
 #define RLIMIT_NLIMITS 16
 #define RLIM_INFINITY UINT64_MAX
+#define RLIM_SAVED_CUR RLIM_INFINITY
+#define RLIM_SAVED_MAX RLIM_INFINITY
 
 /**
  * @brief Soft and hard bounds in bytes or descriptor slots, depending on the resource.
@@ -48,25 +50,27 @@ struct rlimit {
 };
 
 #define PRIO_PROCESS 0
+#define PRIO_PGRP 1
+#define PRIO_USER 2
 
 MINIOS_POSIX_BEGIN
 
 /**
- * @brief Reads a process scheduling adjustment.
- * @param which PRIO_PROCESS.
- * @param who Process identifier or zero for the caller.
+ * @brief Returns the lowest nice value among the selected processes.
+ * @param which Select a single process, a process group or an effective user.
+ * @param who Matching ID or zero for the caller, its group or its effective user.
  * @return Adjustment between -20 and 19, or -1 with errno set on failure.
  */
-int getpriority(int which, int who) MINIOS_POSIX_NOEXCEPT;
+int getpriority(int which, id_t who) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Adjusts the weight of normal threads in a process.
- * @param which PRIO_PROCESS.
- * @param who Process identifier or zero for the caller.
+ * @brief Adjusts the weight of ordinary threads in the selected processes.
+ * @param which Select a single process, a process group or an effective user.
+ * @param who Matching ID or zero for the caller, its group or its effective user.
  * @param value Requested adjustment, clamped to the scheduling range.
  * @return Zero on success or -1 with errno set.
  */
-int setpriority(int which, int who, int value) MINIOS_POSIX_NOEXCEPT;
+int setpriority(int which, id_t who, int value) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Queries the calling process's current limits.

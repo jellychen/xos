@@ -24,10 +24,11 @@
 #endif
 
 enum {
-    PAGE_BYTES    = 4096,
-    MAPPING_BYTES = 4 * 1024 * 1024,
-    CHILDREN      = 4,
-    CHUNK         = 64 * PAGE_BYTES
+    PAGE_BYTES     = 4096,
+    MAPPING_BYTES  = 4 * 1024 * 1024,
+    CHILDREN       = 4,
+    SNAPSHOT_BYTES = 3 * PAGE_BYTES,
+    CHUNK          = 64 * PAGE_BYTES
 };
 
 static unsigned phase;
@@ -146,7 +147,11 @@ static int CheckForkMemory(void) {
     return close(gate[0]) == 0 && close(gate[1]) == 0 && munmap(memory, MAPPING_BYTES) == 0 ? 0 : 8;
 }
 
-static void ExhaustFrames(void) {
+/**
+ * @brief Exhausts mappings, then spends any remaining table budget on private writes.
+ * @param snapshot Three shared pages, with the first reserved for the failure check.
+ */
+static void ExhaustFrames(void* snapshot) {
     /*
      * The first failed mmap must be able to store errno even with no frames left.
      */
@@ -156,10 +161,28 @@ static void ExhaustFrames(void) {
     for (;;) {
         if (mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) ==
             MAP_FAILED) {
+            if (errno != ENOMEM) {
+                _exit(91);
+            }
             if (bytes == PAGE_BYTES) {
-                return;
+                break;
             }
             bytes = PAGE_BYTES;
+        }
+    }
+
+    /*
+     * At a sparse boundary mmap may need two table frames before the data
+     * frame. A failed mapping returns those frames. Existing copy-on-write
+     * leaves need just one each and leave the first page shared for the test.
+     */
+    for (size_t offset = PAGE_BYTES; offset < SNAPSHOT_BYTES; offset += PAGE_BYTES) {
+        struct timespec* clock = (struct timespec*)((unsigned char*)snapshot + offset);
+        if (clock_gettime(CLOCK_MONOTONIC, clock) != 0) {
+            if (errno != EFAULT) {
+                _exit(92);
+            }
+            break;
         }
     }
 }
@@ -172,7 +195,7 @@ static void* WaitForExit(void* argument) {
 }
 
 static int CheckThreadExit(void) {
-    int* tid = mmap(0, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    int* tid = mmap(0, SNAPSHOT_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     int  gate[2];
     if (tid == MAP_FAILED || pipe(gate) != 0) {
         return 1;
@@ -189,7 +212,7 @@ static int CheckThreadExit(void) {
             pthread_create(&sibling, 0, WaitForExit, &gate[0]) != 0) {
             _exit(1);
         }
-        ExhaustFrames();
+        ExhaustFrames(tid);
         syscall(SYS_exit, 0);
         _exit(2);
     }
@@ -203,13 +226,13 @@ static int CheckThreadExit(void) {
         !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL || *tid != 420) {
         return 3;
     }
-    return close(gate[0]) == 0 && close(gate[1]) == 0 && munmap(tid, PAGE_BYTES) == 0 ? 0 : 4;
+    return close(gate[0]) == 0 && close(gate[1]) == 0 && munmap(tid, SNAPSHOT_BYTES) == 0 ? 0 : 4;
 }
 #endif
 
 static int CheckFailedCopyOut(void) {
     unsigned char* page =
-        mmap(0, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        mmap(0, SNAPSHOT_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     int data[2];
     int notice[2];
     int release[2];
@@ -235,9 +258,9 @@ static int CheckFailedCopyOut(void) {
 
     void* reserve = mmap(0, CHUNK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (reserve == MAP_FAILED) {
-        return 4;
+        return 9;
     }
-    ExhaustFrames();
+    ExhaustFrames(page);
     if (read(data[0], page, 1) != -1 || errno != EFAULT || *page != 51) {
         return 4;
     }

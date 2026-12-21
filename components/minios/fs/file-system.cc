@@ -25,6 +25,7 @@
 #include "kernel/text.h"
 #include "net/ipv4-config.h"
 #include "process/process.h"
+#include "process/terminal.h"
 #include "process/pty.h"
 #include "process/kqueue.h"
 #include "user/include/sys/event.h"
@@ -323,15 +324,7 @@ const uint8_t* FileData(unsigned inode, size_t& size) noexcept {
  * @return Zero, EFAULT for inaccessible user memory, or ENAMETOOLONG.
  */
 int ReadPath(const AddressSpace& space, uintptr_t address, char (&output)[kPathBytes]) noexcept {
-    for (unsigned index = 0; index < sizeof(output); ++index) {
-        if (!space.Read(output + index, address + index, 1)) {
-            return -kFault;
-        }
-        if (output[index] == '\0') {
-            return 0;
-        }
-    }
-    return -kNameTooLong;
+    return space.ReadString(address, output, sizeof(output), kNameTooLong);
 }
 
 /**
@@ -401,8 +394,10 @@ int Resolve(
     }
 
     unsigned directory = origin;
-    unsigned links     = 0;
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
+    unsigned links = 0;
     char     pending[kPathBytes];
+#endif
     for (;;) {
         if (*path == '/') {
             directory = g_root;
@@ -453,6 +448,7 @@ int Resolve(
                 return child;
             }
             if (NodeKind(child) == kSymbolicLink && (!final || slash || followFinal)) {
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
                 if (++links > 40) {
                     return -kLinkLoop;
                 }
@@ -462,7 +458,10 @@ int Resolve(
                  * starts in this link's parent, and a leading slash resets the walk to root.
                  */
                 const Inode& link = g_nodes[child];
-                char         expanded[kPathBytes];
+                if (!link.size_) {
+                    return -kNoEntry;
+                }
+                char expanded[kPathBytes];
                 for (unsigned index = 0; index < link.size_; ++index) {
                     expanded[index] = static_cast<char>(InodeData(link)[index]);
                 }
@@ -477,6 +476,13 @@ int Resolve(
                 CopyText(pending, expanded);
                 path = pending;
                 continue;
+#else
+                /*
+                 * A trimmed build can still mount a volume containing links.
+                 * Never reinterpret a stored target as ordinary file data.
+                 */
+                return -kUnsupported;
+#endif
             }
             directory = static_cast<unsigned>(child);
         }
@@ -557,7 +563,7 @@ int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexc
         return parent;
     }
     if (kind != kDirectory && HasTrailingSlash(path)) {
-        return -kNoEntry;
+        return FindChild(parent, name) >= 0 ? -kNotDirectory : -kNoEntry;
     }
 
     return CreateIn(parent, name, kind, mode);
@@ -819,9 +825,14 @@ int Open(
     }
 #endif
     int device;
+    if (OpenSerialDevice(process, path, flags, device)) {
+        return device;
+    }
+#if MINIOS_MODULE_pty
     if (OpenPtyDevice(process, path, flags, device)) {
         return device;
     }
+#endif
 
     constexpr unsigned allowed = kOpenNoCtty | kAccessMask | kCreate | kExclusive | kTruncate |
                                  kAppend | kOpenDirectory | kOpenCloseOnExec | kOpenCloseOnFork |
@@ -1210,6 +1221,7 @@ int DispatchRename(Process& process, const uint64_t* args) noexcept {
     return newOrigin < 0 ? newOrigin : Rename(oldOrigin, oldPath, newOrigin, newPath);
 }
 
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
 /**
  * @brief Creates a symbolic link with a fully copied target and checked directory path.
  * @param process Caller and user-memory owner.
@@ -1220,8 +1232,8 @@ int MakeSymbolicLink(Process& process, const uint64_t* args) noexcept {
     char      target[kPathBytes];
     char      path[kPathBytes];
     const int targetStatus = ReadPath(process.space_, args[0], target);
-    if (targetStatus < 0 || target[0] == '\0') {
-        return targetStatus < 0 ? targetStatus : -kNoEntry;
+    if (targetStatus < 0) {
+        return targetStatus;
     }
 
     const int pathStatus = ReadPath(process.space_, args[2], path);
@@ -1285,6 +1297,7 @@ int64_t ReadSymbolicLink(
     const size_t count = capacity < link.size_ ? capacity : link.size_;
     return space.Write(address, InodeData(link), count) ? static_cast<int64_t>(count) : -kFault;
 }
+#endif
 
 /**
  * @brief Handles filesystem syscalls that address an object by one pathname.
@@ -1342,11 +1355,27 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
             return process.space_.Write(args[1], &info, sizeof(info)) ? 0 : -kFault;
         }
 #endif
+        FileInfo device{};
+        int      found = InspectSerialDevice(process.session_, path, device);
+#if MINIOS_MODULE_pty
+        if (!found) {
+            found = InspectPtyDevice(process.session_, path, device);
+            if (found < 0) {
+                return found;
+            }
+        }
+#endif
+        if (found) {
+            return process.space_.Write(args[1], &device, sizeof(device)) ? 0 : -kFault;
+        }
         const int inode = Resolve(origin, path, nullptr, flags == 0);
         return inode < 0 ? inode : Stat(process.space_, inode, args[1]);
     }
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
     case Syscall::READLINKAT:
         return ReadSymbolicLink(process.space_, origin, path, args[1], args[2]);
+#endif
+
     case Syscall::CHDIR:    return SetWorkingDirectory(process, Resolve(origin, path));
     case Syscall::TRUNCATE: {
         const int inode = Resolve(origin, path);
@@ -2317,6 +2346,14 @@ int InspectPath(
         return 0;
     }
 #endif
+    if (InspectSerialDevice(process.session_, path, output)) {
+        return 0;
+    }
+#if MINIOS_MODULE_pty
+    if (const int found = InspectPtyDevice(process.session_, path, output)) {
+        return found < 0 ? found : 0;
+    }
+#endif
     const int inode = Resolve(origin, path, nullptr, (flags & kAtNoFollow) == 0);
     if (inode < 0) {
         return inode;
@@ -2350,10 +2387,14 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
     case DescriptorKind::FILE:
         output = InspectInode(static_cast<const FileHandle&>(description).inode_);
         return 0;
+#if MINIOS_MODULE_pty
     case DescriptorKind::PTY_MASTER:
-    case DescriptorKind::PTY_SLAVE:
+    case DescriptorKind::PTY_SLAVE:  output = DescribePty(description); return 0;
+#endif
     case DescriptorKind::CONSOLE_IN:
-    case DescriptorKind::CONSOLE_OUT:  mode = 0020000; break;
+    case DescriptorKind::CONSOLE_OUT:
+        static_cast<void>(InspectSerialDevice(process.session_, "/dev/console", output));
+        return 0;
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE:   mode = 0010000; break;
     case DescriptorKind::LOCAL_SOCKET:
@@ -2525,9 +2566,11 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::UNLINKAT:
     case Syscall::FSTATAT:
     case Syscall::TRUNCATE:
-    case Syscall::READLINKAT:
-    case Syscall::CHDIR:      return DispatchPath(process, call, args);
+    case Syscall::CHDIR:    return DispatchPath(process, call, args);
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
+    case Syscall::READLINKAT: return DispatchPath(process, call, args);
     case Syscall::SYMLINKAT:  return MakeSymbolicLink(process, args);
+#endif
     case Syscall::FCHDIR:
         return SetWorkingDirectory(process, DirectoryFromDescriptor(process, args[0]));
     case Syscall::GETCWD: {

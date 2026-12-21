@@ -7,8 +7,8 @@
 #define APP_POCKET_FOLDER_PLATFORM_DESKTOP_H
 
 #include <components/strata/fs/dev.h>
-#include <components/ui/platform/window.h>
-#include <components/ui/platform/window-options.h>
+#include <components/ui/backend/window.h>
+#include <components/ui/backend/window-options.h>
 #include <components/ui/view/base/element-group.h>
 #include <cstdint>
 

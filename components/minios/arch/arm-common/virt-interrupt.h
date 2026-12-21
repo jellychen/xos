@@ -56,11 +56,6 @@ void EndVirtInterrupt(unsigned token) noexcept;
  */
 [[nodiscard]] unsigned DispatchVirtInterrupt() noexcept;
 
-/**
- * @brief Waits for the serial transmitter to finish its already queued bytes.
- */
-void DrainVirtConsole() noexcept;
-
 }  // namespace XOS::MiniOS::Detail
 
 #endif

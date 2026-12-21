@@ -57,7 +57,7 @@ void Vtk(Text bytes, Geometry& mesh) {
         "Expected ASCII VTK POLYDATA");
     const auto n      = Number<uint32_t>(Word(bytes));
     const auto scalar = Word(bytes);
-    Check((scalar == "float" || scalar == "double") && n <= mesh.limits_.max_elements_);
+    Check((scalar == "float" || scalar == "double") && n <= mesh.max_elements_);
     for (size_t i = 0; i < n; ++i) {
         mesh.Add(Vector(bytes));
     }
@@ -65,7 +65,7 @@ void Vtk(Text bytes, Geometry& mesh) {
     const auto faces = Number<uint32_t>(Word(bytes)), total = Number<uint32_t>(Word(bytes));
     for (size_t i = 0; i < faces; ++i) {
         const auto size = Number<uint32_t>(Word(bytes));
-        Check(size >= 3 && mesh.indices_.size() + size <= mesh.limits_.max_elements_);
+        Check(size >= 3 && mesh.indices_.size() + size <= mesh.max_elements_);
         mesh.sizes_.push_back(size);
         for (size_t j = 0; j < size; ++j) {
             mesh.indices_.push_back(Number<uint32_t>(Word(bytes)));
@@ -169,9 +169,7 @@ void LoadIndexed(Text bytes, SoupFormat format, Geometry& mesh) {
                 continue;
             }
             const auto id = Number<uint32_t>(token);
-            Check(
-                base + id < mesh.points_.size() &&
-                mesh.indices_.size() < mesh.limits_.max_elements_);
+            Check(base + id < mesh.points_.size() && mesh.indices_.size() < mesh.max_elements_);
             mesh.indices_.push_back(base + id);
         }
     }

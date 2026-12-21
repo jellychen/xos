@@ -10,11 +10,11 @@
 
 #include "common/format/format.h"
 #include "common/strings/ascii.h"
-#include "ui/attr/attributes.h"
-#include "ui/attr/desktop-theme.h"
-#include "ui/i18n/localization-manager.h"
+#include "ui/view/attr/attributes.h"
+#include "ui/view/attr/desktop-theme.h"
+#include "ui/intl/localization-manager.h"
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
+#include "ui/backend/application.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

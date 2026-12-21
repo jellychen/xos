@@ -1,0 +1,119 @@
+{
+  "seed": 593502,
+  "count": 12000,
+  "stats": {
+    "surface_eval": {
+      "cases": 12000,
+      "matched": 12000
+    },
+    "surface_derivs": {
+      "cases": 12000,
+      "matched": 12000
+    },
+    "surface_project": {
+      "cases": 12000,
+      "difference": 286,
+      "plane_out_of_band": 286,
+      "both_empty": 1430,
+      "matched": 10284
+    },
+    "surface_net": {
+      "cases": 12000,
+      "both_empty": 10000,
+      "matched": 2000
+    },
+    "smlib_surface_derivs": {
+      "cases": 2000,
+      "matched": 2000
+    }
+  },
+  "independent": {
+    "probe_checks": 12000,
+    "max_smlib_delta": 2.32314167902814e-14
+  },
+  "rechecked": {},
+  "differences": {
+    "surface_project": [
+      {
+        "id": 0,
+        "rust": [
+          62.74213692923655,
+          57.42091848437224
+        ],
+        "solid": null
+      },
+      {
+        "id": 42,
+        "rust": [
+          61.68190471096157,
+          57.41729634525958
+        ],
+        "solid": null
+      },
+      {
+        "id": 84,
+        "rust": [
+          60.85895252449442,
+          57.77946261984708
+        ],
+        "solid": null
+      },
+      {
+        "id": 126,
+        "rust": [
+          60.93281370143034,
+          57.64987801482427
+        ],
+        "solid": null
+      },
+      {
+        "id": 168,
+        "rust": [
+          59.753841706469586,
+          57.47418450691998
+        ],
+        "solid": null
+      },
+      {
+        "id": 210,
+        "rust": [
+          59.831270735091955,
+          57.5507517877193
+        ],
+        "solid": null
+      },
+      {
+        "id": 252,
+        "rust": [
+          62.64907864393772,
+          58.07433516984159
+        ],
+        "solid": null
+      },
+      {
+        "id": 294,
+        "rust": [
+          63.24403713525885,
+          57.35234315177662
+        ],
+        "solid": null
+      },
+      {
+        "id": 336,
+        "rust": [
+          58.645522269625445,
+          57.742724641930664
+        ],
+        "solid": null
+      },
+      {
+        "id": 378,
+        "rust": [
+          61.92248795907214,
+          57.295779299290835
+        ],
+        "solid": null
+      }
+    ]
+  }
+}

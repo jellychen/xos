@@ -1,0 +1,115 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 100000,
+  "seed": 514807,
+  "groups": {
+    "bilinear": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 5055,
+      "differences": 0
+    },
+    "tilted": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4996,
+      "differences": 0
+    },
+    "reverse": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4948,
+      "differences": 0
+    },
+    "shifted": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4990,
+      "differences": 0
+    },
+    "cubic": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4965,
+      "differences": 0
+    },
+    "high": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 5031,
+      "differences": 0
+    },
+    "nonuniform": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4989,
+      "differences": 0
+    },
+    "repeated": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 4948,
+      "differences": 0
+    },
+    "far": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 3389,
+      "differences": 0
+    },
+    "small": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 5083,
+      "differences": 0
+    },
+    "constant-weight": {
+      "patches": 6250,
+      "planes": 6250,
+      "planar": 5046,
+      "differences": 0
+    },
+    "rational": {
+      "patches": 6250,
+      "planes": 0,
+      "planar": 5060,
+      "differences": 0
+    },
+    "shear": {
+      "patches": 6250,
+      "planes": 2397,
+      "planar": 4967,
+      "differences": 0
+    },
+    "twist": {
+      "patches": 6250,
+      "planes": 2866,
+      "planar": 1698,
+      "differences": 0
+    },
+    "bubble": {
+      "patches": 6250,
+      "planes": 4465,
+      "planar": 1521,
+      "differences": 0
+    },
+    "fold": {
+      "patches": 6250,
+      "planes": 0,
+      "planar": 5014,
+      "differences": 0
+    }
+  },
+  "totals": {
+    "patches": 100000,
+    "planes": 78478,
+    "planar": 71700,
+    "differences": 0
+  },
+  "examples": [],
+  "sha256": {
+    "input": "031e69cd9914e7cc9626aacb32c3ad47f29ebfdad8af2b267938a5604dab01cd",
+    "native": "33094e302abaccea9f46a25e207963fde19e9b7ac560d03b7f35b6b185ea9118",
+    "smlib": "33094e302abaccea9f46a25e207963fde19e9b7ac560d03b7f35b6b185ea9118"
+  }
+}

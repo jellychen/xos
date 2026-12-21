@@ -1,0 +1,59 @@
+{
+  "seed": 704325,
+  "pairs": 1152,
+  "operations": 3456,
+  "operations_by_family": {
+    "corner": 192,
+    "flush": 192,
+    "through": 192,
+    "slot": 192,
+    "blind": 192,
+    "touch": 192,
+    "apart": 192,
+    "equal": 192,
+    "rotated": 192,
+    "tilted": 192,
+    "bore": 192,
+    "boss": 192,
+    "taper": 192,
+    "plugs": 192,
+    "turned": 192,
+    "step": 192,
+    "skew": 192,
+    "comb": 192
+  },
+  "expected_empty": 192,
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      1.5543122344752192e-15,
+      1.5543122344752192e-15,
+      1.3322676295501878e-14
+    ],
+    "rust": [
+      2.55351295663786e-15,
+      3.1086244689504383e-15,
+      1.0658141036401503e-14
+    ],
+    "pair": [
+      2.7755575615628914e-15,
+      3.552713678800501e-15,
+      1.509903313490213e-14
+    ]
+  },
+  "failures": {},
+  "witnesses": [],
+  "rust_contract": "Proved",
+  "topology_count_differences": {
+    "bore": 192,
+    "boss": 192,
+    "taper": 192,
+    "plugs": 192,
+    "turned": 192,
+    "step": 192
+  }
+}

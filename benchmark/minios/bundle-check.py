@@ -7,7 +7,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-from smoke import Console, MINIOS, check_console, make
+from smoke import Console, MINIOS, PROMPT, check_console, make
 
 
 def verify(build):
@@ -28,11 +28,16 @@ def verify(build):
     if expected:
         raise AssertionError(expected)
 
-    for arch in make("list-archs", capture=True).split():
+    for arch in [*make("list-archs", capture=True).split(), "armv6-192k"]:
         with subprocess.Popen(["sh", root / "run.sh", arch], cwd=build,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
             try:
-                check_console(Console(process, 30), arch, build)
+                console = Console(process, 30)
+                if arch == "armv6-192k":
+                    console.expect(b"MiniOS armv6\r\n" + PROMPT)
+                    console.command(b"run hello", b"hello from armv6 user mode\r\nuser: status 0\r\n")
+                else:
+                    check_console(console, arch, build)
             finally:
                 process.terminate()
                 process.wait(timeout=5)

@@ -1,0 +1,40 @@
+{
+  "seed": 704325,
+  "pairs": 100008,
+  "operations": 300024,
+  "operations_by_family": {
+    "corner": 16668,
+    "flush": 16668,
+    "through": 16668,
+    "slot": 16668,
+    "blind": 16668,
+    "touch": 16668,
+    "apart": 16668,
+    "equal": 16668,
+    "rotated": 16668,
+    "tilted": 16668,
+    "bore": 16668,
+    "boss": 16668,
+    "taper": 16668,
+    "plugs": 16668,
+    "turned": 16668,
+    "step": 16668,
+    "skew": 16668,
+    "comb": 16668
+  },
+  "expected_empty": 16668,
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      3.1086244689504383e-15,
+      3.1086244689504383e-15,
+      1.9539925233402755e-14
+    ]
+  },
+  "failures": {},
+  "witnesses": []
+}

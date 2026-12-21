@@ -31,7 +31,7 @@ struct msghdr {
     /**
      * @brief Number of payload vectors supplied.
      */
-    size_t msg_iovlen;
+    int msg_iovlen;
 
     /**
      * @brief Ancillary data, capacity on entry and actual length on return.
@@ -41,7 +41,14 @@ struct msghdr {
     /**
      * @brief Ancillary capacity or returned control length in bytes.
      */
-    size_t msg_controllen;
+    socklen_t msg_controllen;
+
+#if __SIZEOF_POINTER__ == 8
+    /**
+     * @brief Retain the upper word reserved by the 64-bit compatibility ABI.
+     */
+    unsigned : 32;
+#endif
 
     /**
      * @brief Receive status including payload or control truncation.
@@ -55,11 +62,13 @@ struct msghdr {
  * @param current Current header inside the buffer.
  * @return Next header or null at the end.
  */
-static inline struct cmsghdr* CMSG_NXTHDR(
+static inline struct cmsghdr* MiniOSNextHeader(
     const struct msghdr*  message,
     const struct cmsghdr* current) {
-    const size_t offset =
-        (const unsigned char*)current - (const unsigned char*)message->msg_control;
+    if (!current) {
+        return CMSG_FIRSTHDR(message);
+    }
+    const size_t offset = (size_t)current - (size_t)message->msg_control;
     if (offset > message->msg_controllen) {
         return NULL;
     }
@@ -73,5 +82,7 @@ static inline struct cmsghdr* CMSG_NXTHDR(
 
     return (struct cmsghdr*)((unsigned char*)current + CMSG_ALIGN(current->cmsg_len));
 }
+
+#define CMSG_NXTHDR(message, current) MiniOSNextHeader((message), (current))
 
 #endif

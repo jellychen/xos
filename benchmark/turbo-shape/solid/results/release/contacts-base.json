@@ -1,0 +1,39 @@
+{
+  "reference": "SolidCraft 2e34587e cad-values Brep::region_contacts",
+  "seed": 49811,
+  "records": 2000,
+  "families": {
+    "apart": 100,
+    "vertex": 100,
+    "edge": 100,
+    "shared-edge": 100,
+    "shared-face": 100,
+    "reverse": 100,
+    "interval": 100,
+    "signed-point": 100,
+    "signed-range": 100,
+    "curve": 100,
+    "nurbs": 100,
+    "pole": 100,
+    "embedded": 100,
+    "void": 100,
+    "wire": 100,
+    "one-ulp": 100,
+    "repeated": 100,
+    "mixed": 100,
+    "junction": 100,
+    "empty": 100
+  },
+  "pairs": {
+    "vertex": 1007,
+    "edge": 1779,
+    "face": 1139
+  },
+  "sha256": {
+    "input": "5bdbe3c77d45623d1664a4046e7f42f528823503ae30fe0897a43691a3478dfc",
+    "expected": "b8aca3b8216b5da7654fd212b262d21a42b30c1e3a0f49ed4fa44883c3c01307",
+    "native": "b8aca3b8216b5da7654fd212b262d21a42b30c1e3a0f49ed4fa44883c3c01307",
+    "reference": "b8aca3b8216b5da7654fd212b262d21a42b30c1e3a0f49ed4fa44883c3c01307"
+  },
+  "mismatches": 0
+}

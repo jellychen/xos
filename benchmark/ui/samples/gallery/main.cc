@@ -9,8 +9,8 @@
 #include "../design/png-proof.h"
 #include "../sample-assets.h"
 
-#include "ui/platform/application.h"
-#include "ui/i18n/localization-manager.h"
+#include "ui/backend/application.h"
+#include "ui/intl/localization-manager.h"
 
 #include "include/core/SkSurface.h"
 
@@ -70,27 +70,6 @@ private:
 };
 
 /**
- * @brief Read a material role accepted by the native workbench.
- * @param name CLI role name.
- * @return Material role, or no value for an unknown name.
- */
-std::optional<WindowBackdrop> ParseBackdrop(std::string_view name) {
-    if (name == "window") {
-        return WindowBackdrop::WINDOW;
-    }
-    if (name == "sidebar") {
-        return WindowBackdrop::SIDEBAR;
-    }
-    if (name == "transient") {
-        return WindowBackdrop::TRANSIENT;
-    }
-    if (name == "tabbed") {
-        return WindowBackdrop::TABBED;
-    }
-    return {};
-}
-
-/**
  * @brief Build the workbench and run it on the requested desktop backend.
  * @param argc Number of process arguments.
  * @param argv Process arguments.
@@ -123,9 +102,9 @@ int Run(int argc, char** argv) {
         } else if (flag == "--dark") {
             dark = true;
         } else if (flag == "--backdrop" && index + 1 < argc) {
-            const auto role = ParseBackdrop(argv[++index]);
+            const auto role = ParseWindowBackdrop(argv[++index]);
             if (!role) {
-                std::cerr << "Expected --backdrop window|sidebar|transient|tabbed\n";
+                std::cerr << "Expected --backdrop none|window|sidebar|transient|tabbed\n";
                 return 1;
             }
             backdrop = *role;
@@ -141,7 +120,7 @@ int Run(int argc, char** argv) {
             themeVariant = argv[++index];
         } else {
             std::cerr << "Usage: ui_gallery [--x11|--wayland] [--cpu] [--dark] [--open] "
-                         "[--backdrop window|sidebar|transient|tabbed] "
+                         "[--backdrop none|window|sidebar|transient|tabbed] "
                          "[--component NAME] [--theme-variant paper|ink] [--locale en|zh-CN] "
                          "[--smoke|--check|--png FILE]\n";
             return 1;

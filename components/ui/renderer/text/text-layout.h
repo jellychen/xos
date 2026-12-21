@@ -43,6 +43,9 @@ struct TextAppearance {
      * @brief Upright, italic or oblique face preference.
      */
     SkFontStyle::Slant slant_ = SkFontStyle::kUpright_Slant;
+    float letter_spacing_ = 0;
+    float line_height_ = 0; // 0 follows font metrics.
+    bool relative_height_ = false;
 };
 
 /**
@@ -55,7 +58,8 @@ struct TextAppearance {
 [[nodiscard]] std::optional<bool> SetTextAppearance(
     std::unique_ptr<TextAppearance>& appearance,
     std::string_view                 name,
-    std::string_view                 value);
+    std::string_view                 value,
+    bool* changed = nullptr);
 
 /**
  * @brief Apply configured typography while retaining system font fallback.

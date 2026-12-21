@@ -1,0 +1,150 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 29549,
+  "count": 1024,
+  "input_sha256": "64088ac9202bce77eb77135a5f723e2444d29d8781e6aa24569602c8843cc95d",
+  "smlib_sha256": "0a8ce8c9eef87f5a226330cf5576b0446bb46bd9265e5de8ecc3d9bc495fa17e",
+  "native_sha256": "0a8ce8c9eef87f5a226330cf5576b0446bb46bd9265e5de8ecc3d9bc495fa17e",
+  "checked_sha256": "1e2d9d1020b76f2212b09bdf83f06527b55fca4c8a901c7e2e76ae50d3fb0cb6",
+  "rust_sha256": "7f50d74ff9d2033a709d78f393ab4ebe03201518a417764b145387eddf2d9572",
+  "groups": {
+    "fixture": {
+      "calls": 9,
+      "native_pieces": 10,
+      "native_split": 1,
+      "native_refused": 2,
+      "checked_pieces": 19,
+      "checked_split": 2,
+      "checked_refused": 3,
+      "rust_different": 3
+    },
+    "overshoot": {
+      "calls": 85,
+      "native_pieces": 258,
+      "native_split": 12,
+      "native_refused": 73,
+      "checked_pieces": 258,
+      "checked_split": 12,
+      "checked_refused": 73
+    },
+    "boundary": {
+      "calls": 85,
+      "native_pieces": 85,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 85,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "planar": {
+      "calls": 85,
+      "native_pieces": 85,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 92,
+      "checked_split": 3,
+      "checked_refused": 0,
+      "rust_different": 3
+    },
+    "general": {
+      "calls": 85,
+      "native_pieces": 85,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 85,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "fold": {
+      "calls": 85,
+      "native_pieces": 238,
+      "native_split": 35,
+      "native_refused": 0,
+      "checked_pieces": 400,
+      "checked_split": 55,
+      "checked_refused": 0,
+      "rust_different": 38
+    },
+    "line": {
+      "calls": 85,
+      "native_pieces": 85,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 85,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "stationary": {
+      "calls": 85,
+      "native_pieces": 85,
+      "native_split": 0,
+      "native_refused": 43,
+      "checked_pieces": 85,
+      "checked_split": 0,
+      "checked_refused": 85,
+      "rust_different": 42
+    },
+    "tiny": {
+      "calls": 84,
+      "native_pieces": 84,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 84,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "slow": {
+      "calls": 84,
+      "native_pieces": 119,
+      "native_split": 23,
+      "native_refused": 0,
+      "checked_pieces": 185,
+      "checked_split": 40,
+      "checked_refused": 0,
+      "rust_different": 40
+    },
+    "closed": {
+      "calls": 84,
+      "native_pieces": 84,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 84,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "distant": {
+      "calls": 84,
+      "native_pieces": 84,
+      "native_split": 0,
+      "native_refused": 0,
+      "checked_pieces": 84,
+      "checked_split": 0,
+      "checked_refused": 0
+    },
+    "cusp": {
+      "calls": 84,
+      "native_pieces": 84,
+      "native_split": 0,
+      "native_refused": 84,
+      "checked_pieces": 84,
+      "checked_split": 0,
+      "checked_refused": 84
+    }
+  },
+  "examples": {
+    "rust": [
+      0,
+      1,
+      3,
+      27,
+      37,
+      41,
+      47,
+      49,
+      51,
+      53,
+      71,
+      73
+    ]
+  }
+}

@@ -7,8 +7,8 @@
 #define NXR_UI_SAMPLES_CHAT_CHAT_DEMO_H
 
 #include "conversation.h"
-#include "ui/i18n/localization-manager.h"
-#include "ui/attr/theme.h"
+#include "ui/intl/localization-manager.h"
+#include "ui/view/attr/theme.h"
 #include "ui/view/views.h"
 
 #include "include/core/SkImage.h"

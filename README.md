@@ -50,7 +50,7 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
-- UI 通过独立的 `flexbox-layouter` 库使用 Yoga 3.2.1。构建前将完整工作副本中包含本项目布局优化的源码复制到 `components/flexbox-layouter/yoga/`。[单独构建布局库](components/flexbox-layouter/README.md)
+- UI 通过独立的 `flexbox-layouter` 库使用 Yoga 3.2.1。包含本项目布局优化的源码位于 `components/css-flexbox/yoga/`。[单独构建布局库](components/css-flexbox/README.md)
 - Interpreter 的内置后端使用 QuickJS-NG v0.15.1。构建前将完整工作副本中包含本项目修改的引擎源码复制到 `components/interpreter/quickjs/upstream/`。也可按模块说明配置外部 SDK。[Interpreter 构建说明](components/interpreter/README.md)
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)

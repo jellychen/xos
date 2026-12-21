@@ -1,0 +1,160 @@
+{
+  "groups": {
+    "linear": {
+      "calls": 1024,
+      "excess_multiplicity": 261,
+      "descending": 34,
+      "constructed": 729,
+      "unsafe": 295
+    },
+    "derivatives": {
+      "calls": 1024,
+      "stations": 20761,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024,
+      "estimated": 1021
+    },
+    "tangents": {
+      "calls": 1024,
+      "stations": 20891,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024,
+      "estimated": 1021
+    },
+    "both": {
+      "calls": 1024,
+      "rejected": 749,
+      "stations": 5145,
+      "position_failed": 192,
+      "endpoints": 550,
+      "derivative_failed": 0,
+      "unsafe": 192,
+      "checked": 77
+    },
+    "start": {
+      "calls": 1024,
+      "stations": 5380,
+      "position_failed": 214,
+      "endpoints": 294,
+      "derivative_failed": 0,
+      "unsafe": 214,
+      "rejected": 730,
+      "checked": 75
+    },
+    "end": {
+      "calls": 1024,
+      "stations": 5343,
+      "position_failed": 190,
+      "endpoints": 289,
+      "derivative_failed": 0,
+      "unsafe": 190,
+      "rejected": 735,
+      "checked": 89
+    },
+    "weighted_both": {
+      "calls": 1024,
+      "rejected": 746,
+      "nonpositive": 248,
+      "stations": 5195,
+      "position_failed": 191,
+      "endpoints": 556,
+      "derivative_failed": 0,
+      "unsafe": 248,
+      "checked": 30
+    },
+    "weighted_start": {
+      "calls": 1024,
+      "stations": 5283,
+      "position_failed": 212,
+      "endpoints": 287,
+      "derivative_failed": 0,
+      "unsafe": 268,
+      "rejected": 737,
+      "nonpositive": 262,
+      "checked": 19
+    },
+    "weighted_end": {
+      "calls": 1024,
+      "nonpositive": 258,
+      "stations": 5580,
+      "position_failed": 188,
+      "endpoints": 291,
+      "derivative_failed": 0,
+      "unsafe": 268,
+      "rejected": 733,
+      "checked": 23
+    },
+    "exact": {
+      "calls": 1024,
+      "stations": 5620,
+      "checked": 512,
+      "rejected": 512
+    },
+    "weighted_exact": {
+      "calls": 1024,
+      "nonpositive": 235,
+      "stations": 5620,
+      "unsafe": 235,
+      "rejected": 512,
+      "checked": 277
+    }
+  },
+  "worst": {
+    "linear": {
+      "index": 0,
+      "error": 0.0
+    },
+    "derivatives": {
+      "index": 5963,
+      "error": 3.47548556377796e-13
+    },
+    "tangents": {
+      "index": 8571,
+      "error": 3.6740055259142845e-14
+    },
+    "start": {
+      "index": 5933,
+      "error": 2.0482976151396742e+23
+    },
+    "end": {
+      "index": 1314,
+      "error": 4.1148547705549754e+17
+    },
+    "weighted_start": {
+      "index": 1976,
+      "error": 3.404552508456487e+23
+    },
+    "weighted_end": {
+      "index": 2637,
+      "error": 5.3931376356483034e+17
+    },
+    "exact": {
+      "index": 6763,
+      "error": 8.93586611429372e-13
+    },
+    "weighted_exact": {
+      "index": 5114,
+      "error": 1.3811502222332578e-11
+    },
+    "both": {
+      "index": 7252,
+      "error": 5.847995068691917e+21
+    },
+    "weighted_both": {
+      "index": 655,
+      "error": 5.084223389340684e+22
+    }
+  },
+  "examples": [],
+  "checked_sha256": "74602fabc7b5725609f58398d5b18fd29f98288fbf70cb8552fe3e55d56b6d66",
+  "seed": 31033,
+  "count": 11264,
+  "stress": true,
+  "modeling": false,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "df8374f231b8780ebb7f1970faca61f313bafd7f1334c5de8f1c043e3eb929ec",
+  "native_sha256": "e00f62c1836b8fa9aee4c73a3bdba75e38e252923ff44edc63aed609872bc187",
+  "reference_sha256": "e00f62c1836b8fa9aee4c73a3bdba75e38e252923ff44edc63aed609872bc187"
+}

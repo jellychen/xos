@@ -53,9 +53,11 @@ const char* ErrorText(int number) noexcept {
     case ELOOP:           return "Too many symbolic links";
     case EDOM:            return "Argument outside domain";
     case EOVERFLOW:       return "Value too large for destination";
+    case EILSEQ:          return "Invalid byte sequence";
     case EDESTADDRREQ:    return "Destination address required";
     case EMSGSIZE:        return "Message too large";
     case ENOPROTOOPT:     return "Protocol option unavailable";
+    case ENOTSOCK:        return "Socket operation on non-socket";
     case EPROTONOSUPPORT: return "Protocol not supported";
     case ESOCKTNOSUPPORT: return "Socket type not supported";
     case ENOTSUP:         return "Operation not supported";

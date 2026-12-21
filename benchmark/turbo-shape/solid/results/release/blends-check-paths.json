@@ -1,0 +1,44 @@
+{
+  "seed": 812649,
+  "limit": 1e-08,
+  "cases": 1024,
+  "passed": 1024,
+  "stats": {
+    "translate_square": {
+      "pass": 128
+    },
+    "elbow_square": {
+      "pass": 128
+    },
+    "loop_square": {
+      "pass": 128
+    },
+    "stations_square": {
+      "pass": 128
+    },
+    "translate_round": {
+      "pass": 128
+    },
+    "elbow_round": {
+      "pass": 128
+    },
+    "loop_round": {
+      "pass": 128
+    },
+    "stations_round": {
+      "pass": 128
+    }
+  },
+  "failures": [],
+  "worst": {
+    "cpp_area": 1.837372797369277e-15,
+    "cpp_volume": 3.0393055987149843e-15,
+    "cpp_centroid": 1.5987211554602254e-14,
+    "cpp_inertia": 6.290081947931856e-15,
+    "rust_area": 8.597580939224287e-16,
+    "rust_volume": 1.304029971242354e-15,
+    "rust_centroid": 1.4210854715202004e-14,
+    "rust_inertia": 6.5321115420056355e-15
+  },
+  "different_counts": 640
+}

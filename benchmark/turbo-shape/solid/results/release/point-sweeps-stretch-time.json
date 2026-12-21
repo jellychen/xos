@@ -1,0 +1,45 @@
+{
+  "seed": 882751,
+  "operations": 32,
+  "counts": {
+    "stretch": 32
+  },
+  "failures": {},
+  "maximum_error": {
+    "stretch": {
+      "cpp_relative_volume": 6.661338147750939e-16,
+      "rust_relative_volume": 4.440892098500626e-16,
+      "pair": [
+        5.551115123125783e-16,
+        8.881784197001252e-16,
+        7.105427357601002e-15
+      ]
+    }
+  },
+  "pair_metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": [],
+  "timings_ms": {
+    "cpp": [
+      9.819623,
+      10.147163,
+      10.333668,
+      10.049831,
+      9.869127
+    ],
+    "rust": [
+      224.80271,
+      228.957704,
+      270.385752,
+      230.648376,
+      227.043041
+    ]
+  },
+  "medians_ms": {
+    "cpp": 10.049831,
+    "rust": 228.957704
+  }
+}

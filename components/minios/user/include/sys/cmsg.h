@@ -10,6 +10,7 @@
 
 #define SCM_RIGHTS 1
 #define MSG_CTRUNC 8
+#define MSG_CMSG_CLOFORK 0x20000000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
 /**
@@ -19,7 +20,14 @@ struct cmsghdr {
     /**
      * @brief Total unpadded length, protocol level and control type.
      */
-    size_t cmsg_len;
+    socklen_t cmsg_len;
+
+#if __SIZEOF_POINTER__ == 8
+    /**
+     * @brief Retain the upper word reserved by the 64-bit compatibility ABI.
+     */
+    unsigned : 32;
+#endif
 
     /**
      * @brief Protocol level defining the ancillary payload.

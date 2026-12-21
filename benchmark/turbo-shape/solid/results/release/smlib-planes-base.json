@@ -1,0 +1,115 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4096,
+  "seed": 64702,
+  "groups": {
+    "bilinear": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 209,
+      "differences": 0
+    },
+    "tilted": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 220,
+      "differences": 0
+    },
+    "reverse": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 210,
+      "differences": 0
+    },
+    "shifted": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 201,
+      "differences": 0
+    },
+    "cubic": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 215,
+      "differences": 0
+    },
+    "high": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 206,
+      "differences": 0
+    },
+    "nonuniform": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 208,
+      "differences": 0
+    },
+    "repeated": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 199,
+      "differences": 0
+    },
+    "far": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 137,
+      "differences": 0
+    },
+    "small": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 219,
+      "differences": 0
+    },
+    "constant-weight": {
+      "patches": 256,
+      "planes": 256,
+      "planar": 205,
+      "differences": 0
+    },
+    "rational": {
+      "patches": 256,
+      "planes": 0,
+      "planar": 204,
+      "differences": 0
+    },
+    "shear": {
+      "patches": 256,
+      "planes": 97,
+      "planar": 194,
+      "differences": 0
+    },
+    "twist": {
+      "patches": 256,
+      "planes": 113,
+      "planar": 67,
+      "differences": 0
+    },
+    "bubble": {
+      "patches": 256,
+      "planes": 180,
+      "planar": 62,
+      "differences": 0
+    },
+    "fold": {
+      "patches": 256,
+      "planes": 0,
+      "planar": 203,
+      "differences": 0
+    }
+  },
+  "totals": {
+    "patches": 4096,
+    "planes": 3206,
+    "planar": 2959,
+    "differences": 0
+  },
+  "examples": [],
+  "sha256": {
+    "input": "54eeebd63f2060b24c9107649989020c267871209f8da0a233ab0c93a5394a15",
+    "native": "5e32f1d886d6e19aaea524f57542a6da01fffe81264ca83c9ee517861cf653e5",
+    "smlib": "5e32f1d886d6e19aaea524f57542a6da01fffe81264ca83c9ee517861cf653e5"
+  }
+}

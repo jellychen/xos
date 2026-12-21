@@ -5,11 +5,11 @@
 
 #include "combo-box.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "renderer/control-glyph.h"
 #include "view/base/element-group.h"
-#include "view/container/list-view.h"
-#include "view/interaction/popup.h"
+#include "view/controller/container/list-view.h"
+#include "view/x/popup.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

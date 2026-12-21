@@ -6,6 +6,7 @@
 #ifndef MINIOS_PROCESS_RESOURCE_LIMITS_H
 #define MINIOS_PROCESS_RESOURCE_LIMITS_H
 
+#include "abi/syscall.h"
 #include "process/descriptor.h"
 #include "user/include/sys/resource.h"
 
@@ -132,6 +133,19 @@ constexpr ResourceLimits kInitialLimits{
     {      RLIM_INFINITY,    RLIM_INFINITY},
     {      RLIM_INFINITY,    RLIM_INFINITY}
 };
+
+/**
+ * @brief Checks both bounds before the caller copies out or commits any changes.
+ * @param previous Inherited bounds of the selected resource.
+ * @param value New soft and hard limits.
+ * @return Zero on success or the negative ABI error for the invalid change.
+ */
+[[nodiscard]] inline int ValidateLimit(const rlimit& previous, const rlimit& value) noexcept {
+    if (value.rlim_cur > value.rlim_max) {
+        return -Abi::kInvalid;
+    }
+    return value.rlim_max > previous.rlim_max ? -Abi::kPermission : 0;
+}
 
 /**
  * @brief Queries or updates a target limit using buffers in the caller.

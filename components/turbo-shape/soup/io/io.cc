@@ -19,6 +19,44 @@ namespace {
 using namespace Detail::Model;
 
 /**
+ * @brief Maps the shared subset without changing public Soup format values.
+ * @param format Explicit format after detection.
+ * @return Corresponding mesh encoding.
+ * @throws std::invalid_argument For a format handled only by Soup.
+ */
+Encoding SharedFormat(SoupFormat format) {
+    switch (format) {
+    case SoupFormat::OBJ:       return Encoding::OBJ;
+    case SoupFormat::OFF:       return Encoding::OFF;
+    case SoupFormat::STL:       return Encoding::STL;
+    case SoupFormat::STL_ASCII: return Encoding::STL_ASCII;
+    case SoupFormat::GLTF:      return Encoding::GLTF;
+    case SoupFormat::GLB:       return Encoding::GLB;
+    case SoupFormat::THREE_MF:  return Encoding::THREE_MF;
+    case SoupFormat::AMF:       return Encoding::AMF;
+    default:                    throw std::invalid_argument("Unknown shared mesh encoding");
+    }
+}
+
+/**
+ * @brief Borrows mesh buffers for one write, including optional nonpacked face offsets.
+ * @param soup Validated input with immutable buffers during the call.
+ * @return Views valid until the soup changes.
+ */
+MeshView Borrow(const Soup& soup) {
+    return {
+        soup.Vertices().View(),
+        soup.VerticesNormal().View(),
+        soup.VerticesColor().View(),
+        soup.FacesVerticesUv().View(),
+        soup.VerticesUv().View(),
+        soup.FacesVerticesCount().View(),
+        soup.FacesIndices().View(),
+        soup.LooseEdgesIndices().View(),
+        soup.FacesVerticesStart().View()};
+}
+
+/**
  * @brief Maps common local file extensions without changing the caller's path.
  * @param file Input or output filename.
  * @return Known codec or automatic detection.
@@ -132,11 +170,11 @@ void Publish(const std::filesystem::path& file, Text bytes) {
  * @brief Completes reference and channel checks before releasing the decoded model.
  * @return Independently owned soup.
  */
-std::shared_ptr<Soup> Detail::Model::Geometry::Finish() {
+std::shared_ptr<Soup> Detail::Model::SoupGeometry::Finish() {
     Check(!points_.empty() && (!sizes_.empty() || !lines_.empty()), "No mesh geometry");
     Check(
-        points_.size() <= limits_.max_elements_ && indices_.size() <= limits_.max_elements_ &&
-            lines_.size() <= limits_.max_elements_,
+        points_.size() <= max_elements_ && indices_.size() <= max_elements_ &&
+            lines_.size() <= max_elements_,
         "Model exceeds element limit");
     auto       soup = std::make_shared<Soup>();
     const auto copy = [](auto& target, const auto& data) {
@@ -178,20 +216,20 @@ SoupIO::Load(Text bytes, SoupFormat format, const SoupLoadOptions& options, std:
         if (format == SoupFormat::AUTO) {
             format = Detect(bytes);
         }
-        Geometry mesh{options};
+        SoupGeometry mesh{options};
         switch (format) {
         case SoupFormat::VRML:
         case SoupFormat::X3D:
         case SoupFormat::VTK:       LoadIndexed(bytes, format, mesh); break;
         case SoupFormat::OBJ:
-        case SoupFormat::OFF:       LoadText(bytes, format, mesh); break;
+        case SoupFormat::OFF:       LoadText(bytes, SharedFormat(format), mesh); break;
         case SoupFormat::STL:
-        case SoupFormat::STL_ASCII: LoadStl(bytes, format, mesh); break;
+        case SoupFormat::STL_ASCII: LoadStl(bytes, SharedFormat(format), mesh); break;
         case SoupFormat::PLY:       LoadPly(bytes, format, mesh); break;
         case SoupFormat::GLTF:
-        case SoupFormat::GLB:       LoadGltf(bytes, format, mesh); break;
+        case SoupFormat::GLB:       LoadGltf(bytes, SharedFormat(format), mesh); break;
         case SoupFormat::THREE_MF:
-        case SoupFormat::AMF:       LoadManufacturing(bytes, format, mesh); break;
+        case SoupFormat::AMF:       LoadManufacturing(bytes, SharedFormat(format), mesh); break;
         case SoupFormat::STEP:      LoadStep(bytes, format, mesh); break;
         default:                    throw std::invalid_argument("Unknown input format");
         }
@@ -282,7 +320,7 @@ bool SoupIO::Save(const Soup& soup, SoupFormat format, std::string& bytes, std::
             "Format cannot preserve loose edges");
         std::string output;
         if (format == SoupFormat::OBJ || format == SoupFormat::OFF) {
-            SaveText(soup, format, {}, output);
+            SaveText(Borrow(soup), SharedFormat(format), {}, output);
         } else if (
             format == SoupFormat::VRML || format == SoupFormat::X3D || format == SoupFormat::VTK) {
             SaveIndexed(soup, format, output);
@@ -301,12 +339,18 @@ bool SoupIO::Save(const Soup& soup, SoupFormat format, std::string& bytes, std::
             Check(!indices.empty(), "Empty triangle stream");
             switch (format) {
             case SoupFormat::STL:
-            case SoupFormat::STL_ASCII: SaveStl(soup, format, indices, output); break;
+            case SoupFormat::STL_ASCII:
+                SaveStl(Borrow(soup), SharedFormat(format), indices, output);
+                break;
             case SoupFormat::GLB:
-            case SoupFormat::GLTF:      SaveGltf(soup, format, indices, output); break;
+            case SoupFormat::GLTF:
+                SaveGltf(Borrow(soup), SharedFormat(format), indices, output);
+                break;
             case SoupFormat::AMF:
-            case SoupFormat::THREE_MF:  SaveManufacturing(soup, format, indices, output); break;
-            default:                    throw std::invalid_argument("Unsupported output format");
+            case SoupFormat::THREE_MF:
+                SaveManufacturing(Borrow(soup), SharedFormat(format), indices, output);
+                break;
+            default: throw std::invalid_argument("Unsupported output format");
             }
         }
         if (error) {

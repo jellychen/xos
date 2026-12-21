@@ -11,15 +11,19 @@
 #include "user/include/sys/types.h"
 
 #define _SC_OPEN_MAX 4
+#define _SC_MQ_OPEN_MAX 27
+#define _SC_MQ_PRIO_MAX 28
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_SEM_VALUE_MAX 33
 #define _SC_IOV_MAX 60
+#define _SC_TTY_NAME_MAX 72
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 
+#define _POSIX_VDISABLE 0
 #define CLOSE_RANGE_CLOEXEC 4
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -29,6 +33,13 @@
 #define SEEK_END 2
 
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Adds a signed adjustment to the current process's nice value.
+ * @param increment Requested change, saturated at the scheduler bounds.
+ * @return The new nice value, or minus one with errno set on failure.
+ */
+int nice(int increment) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Initial environment installed by the native entry shim.
@@ -336,6 +347,22 @@ ssize_t readlinkat(int dirfd, const char* path, char* output, size_t capacity)
  * @return Zero or -1 with errno set.
  */
 int unlinkat(int dirfd, const char* path, int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Resolves a terminal descriptor into a caller-owned pathname.
+ * @param fd Open terminal.
+ * @param buffer Destination for a terminated path.
+ * @param size Available bytes including the terminator.
+ * @return Zero or an error number without changing errno.
+ */
+int ttyname_r(int fd, char* buffer, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Returns the terminal device name in reusable storage.
+ * @param fd Open terminal.
+ * @return Terminal pathname or null with errno.
+ */
+char* ttyname(int fd) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Tests whether a descriptor represents a terminal.

@@ -6,6 +6,8 @@
 #ifndef MINIOS_ARCH_FOREGROUND_SMP_H
 #define MINIOS_ARCH_FOREGROUND_SMP_H
 
+#include "kernel/cache-line.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
@@ -14,6 +16,40 @@ namespace XOS::MiniOS::Detail {
  * The current foreground boards support up to eight logical CPUs.
  */
 constexpr unsigned kForegroundCpus = 8;
+
+/**
+ * @brief One independently writable handoff line per secondary CPU.
+ * @details The owner publishes the borrowed frame through state_. Stacks,
+ * trap areas and descriptor tables must stay outside the scheduler scan.
+ */
+struct alignas(kCacheLineBytes) ForegroundWorker {
+    /**
+     * @brief Architecture-specific dispatch state, published with release ordering.
+     */
+    unsigned state_;
+
+    /**
+     * @brief Thread identifier available to local identity queries.
+     */
+    unsigned id_;
+
+    /**
+     * @brief Borrowed register frame retained until the scheduler collects the result.
+     */
+    uintptr_t* frame_;
+
+    /**
+     * @brief Trap or yield cause returned with the saved frame.
+     */
+    unsigned reason_;
+
+    /**
+     * @brief Whether local translations must be refreshed before user entry.
+     */
+    bool refresh_;
+};
+
+static_assert(sizeof(ForegroundWorker) == kCacheLineBytes);
 
 /**
  * @brief Start secondary CPUs after installing the shared translation tables.

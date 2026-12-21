@@ -1316,9 +1316,21 @@ int ListenTcp(TcpStream& stream, int backlog) noexcept {
             return status;
         }
     }
-    stream.backlog_ = backlog <= 0 ? 1u : static_cast<unsigned>(backlog);
-    stream.state_   = TcpState::LISTEN;
+    stream.backlog_ =
+        backlog <= 0
+            ? 1u
+            : static_cast<unsigned>(backlog > Abi::kMaxBacklog ? Abi::kMaxBacklog : backlog);
+    stream.state_ = TcpState::LISTEN;
     return 0;
+}
+
+/**
+ * @brief Tests whether a TCP endpoint is currently accepting connections.
+ * @param stream Live endpoint.
+ * @return True only in the listening state.
+ */
+bool IsTcpListener(const TcpStream& stream) noexcept {
+    return stream.state_ == TcpState::LISTEN;
 }
 
 /**

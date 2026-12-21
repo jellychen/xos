@@ -11,6 +11,7 @@
 #include "compat/driver/include/driver/slab.h"
 #include "compat/driver/include/driver/dma-mapping.h"
 #include "kernel/page-pool.h"
+#include "drivers/platform.h"
 
 #include <assert.h>
 #include <chrono>
@@ -114,6 +115,93 @@ void Remove(platform_device* pdev) {
     ++removals;
 }
 
+unsigned         started;
+unsigned         stopped;
+unsigned         handled;
+platform_driver* current;
+platform_device* instance;
+
+/**
+ * @brief Exercises typed callbacks with real managed resources on a mock register bank.
+ */
+struct Control {
+    /**
+     * @brief Platform view for the lifetime of this binding.
+     */
+    XOS::MiniOS::DriverDevice device_;
+
+    /**
+     * @brief One aligned word in the registered device range.
+     */
+    volatile u32* word_ = nullptr;
+
+    int Probe() noexcept {
+        assert(!device_.Map(8) && !device_.Map(1) && !device_.Map(0));
+        word_ = device_.Map(4);
+        assert(word_ && device_.Id() == 0);
+        dma_addr_t bus = 0;
+        assert(device_.Dma(64, bus) && bus);
+        return ++started == 1 ? -EPROBE_DEFER : 0;
+    }
+
+    void Interrupt() noexcept {
+        ++handled;
+    }
+
+    int Command(u32 operation, u32 argument, u32& reply) noexcept {
+        reply = 123;
+        if (operation) {
+            return -EINVAL;
+        }
+        platform_driver_unregister(current);
+        platform_device_unregister(instance);
+        assert(minios_driver_call("reg", nullptr, 0, 1, &reply) == -EBUSY);
+        device_.Write(word_, argument);
+        reply = device_.Read(word_);
+        return 0;
+    }
+
+    ~Control() noexcept {
+        assert(!enabled);
+        ++stopped;
+    }
+};
+
+MINIOS_DRIVER(Control, "reg");
+
+void Count(void* data) {
+    ++*static_cast<unsigned*>(data);
+}
+
+unsigned cleaned;
+
+int CheckResources(platform_device* board) {
+    auto* dev = &board->dev;
+    assert(platform_irq_count(board) == 1);
+    assert(platform_get_irq_byname_optional(board, "alarm") == 34);
+    assert(platform_get_irq_byname(board, "wrong") == -ENXIO);
+    assert(platform_get_irq_optional(board, 1) == -ENXIO);
+    resource* entry  = nullptr;
+    auto*     window = devm_platform_get_and_ioremap_resource(board, 0, &entry);
+    assert(window == &reg && entry == board->resource && !PTR_ERR_OR_ZERO(window));
+    assert(platform_get_resource_byname(board, IORESOURCE_MEM, "counter") == entry);
+    assert(devm_platform_ioremap_resource_byname(board, "counter") == window);
+    assert(PTR_ERR_OR_ZERO(devm_platform_ioremap_resource_byname(board, "unknown")) == -EINVAL);
+    u16 sample = 0;
+    iowrite16(0x1234, &sample);
+    assert(ioread16(&sample) == 0x1234 && *reinterpret_cast<u8*>(&sample) == 0x34);
+    auto* copy = static_cast<u16*>(devm_kmemdup(dev, &sample, sizeof(sample), GFP_KERNEL));
+    assert(copy && copy != &sample && *copy == sample);
+    assert(!devm_kmalloc_array(dev, SIZE_MAX, 4, GFP_KERNEL));
+    assert(devm_kmalloc_array(dev, 31, 16, GFP_KERNEL) && !devm_kmalloc(dev, 1, GFP_KERNEL));
+    for (unsigned i = 0; i < 6; ++i) {
+        assert(devm_add_action(dev, Count, &cleaned) == 0);
+    }
+    assert(devm_add_action(dev, Count, &cleaned) == -ENOMEM && cleaned == 0);
+    assert(devm_add_action_or_reset(dev, Count, &cleaned) == -ENOMEM && cleaned == 1);
+    return -ENODEV;
+}
+
 }  // namespace
 
 namespace XOS::MiniOS::Detail {
@@ -165,4 +253,46 @@ int main() {
         releases == 3);
     assert(CountFreePages() == kPageCount);
     platform_driver_unregister(&driver);
+
+    resources[0].name = "counter";
+    resources[1].name = "alarm";
+    platform_driver named{
+        CheckResources, nullptr, nullptr, {"reg", nullptr, nullptr}
+    };
+    assert(!platform_device_register(&pdev));
+    assert(!platform_driver_register(&named));
+    assert(cleaned == 7 && !CompatBindingCount(&named));
+    platform_driver_unregister(&named);
+
+    instance  = &pdev;
+    current   = &g_Control;
+    u32 reply = 17;
+    assert(!platform_driver_register(current));
+    assert(started == 1 && stopped == 1 && CountFreePages() == kPageCount);
+    assert(minios_driver_call("reg", nullptr, 0, 0, &reply) == -ENODEV && reply == 17);
+    RetryCompatDrivers();
+    assert(CompatBindingCount(current) == 1 && enabled);
+    DispatchCompatInterrupt(34);
+    assert(handled == 1);
+    const int missing = 7;
+    assert(minios_driver_call("reg", &missing, 0, 0, &reply) == -ENODEV && reply == 17);
+    assert(minios_driver_call("reg", nullptr, 1, 2, &reply) == -EINVAL && reply == 17);
+    const auto start = std::chrono::steady_clock::now();
+    for (unsigned i = 0; i < 10000; ++i) {
+        assert(!minios_driver_call("reg", &pdev.id, 0, i, &reply));
+        assert(reply == i && reg == i);
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    std::printf(
+        "Driver MMIO and reentry guard ns/request %lld\n",
+        static_cast<long long>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 10000));
+    platform_device_unregister(&pdev);
+    DispatchCompatInterrupt(34);
+    assert(stopped == 2 && handled == 1 && !enabled && !pdev.dev.driver_data);
+    assert(minios_driver_call("reg", nullptr, 0, 1, &reply) == -ENODEV);
+    assert(!platform_device_register(&pdev) && CompatBindingCount(current) == 1);
+    platform_driver_unregister(current);
+    assert(stopped == 3 && !enabled && CountFreePages() == kPageCount);
+    platform_device_unregister(&pdev);
 }

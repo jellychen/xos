@@ -1,0 +1,106 @@
+{
+  "cases": 100000,
+  "comparisons": 125035,
+  "differences": [],
+  "grouped": {
+    "fitted/budget_limit": {
+      "certified": 4058,
+      "too_large": 4058
+    },
+    "fitted/displaced": {
+      "certified": 4167
+    },
+    "fitted/exact": {
+      "certified": 4167
+    },
+    "fitted/gap_limit": {
+      "certified": 702,
+      "too_large": 34,
+      "unresolved": 3322
+    },
+    "fitted/interior": {
+      "certified": 2748,
+      "unresolved": 1419
+    },
+    "fitted/invalid": {
+      "invalid": 4167
+    },
+    "fitted/mismatched_breaks": {
+      "certified": 4167
+    },
+    "fitted/mixed_degree": {
+      "certified": 4166
+    },
+    "fitted/narrow": {
+      "certified": 251,
+      "unresolved": 3916
+    },
+    "fitted/opposed": {
+      "unresolved": 4166
+    },
+    "fitted/polynomial": {
+      "certified": 4167
+    },
+    "fitted/rescaled": {
+      "certified": 4166
+    },
+    "fitted/separated": {
+      "unresolved": 4167
+    },
+    "fitted/work": {
+      "certified": 430,
+      "too_large": 3736
+    },
+    "native/budget_limit": {
+      "certified": 4287,
+      "too_large": 4287
+    },
+    "native/displaced": {
+      "certified": 4167
+    },
+    "native/exact": {
+      "certified": 4167
+    },
+    "native/gap_limit": {
+      "certified": 680,
+      "too_large": 28,
+      "unresolved": 3579
+    },
+    "native/interior": {
+      "certified": 2792,
+      "unresolved": 1375
+    },
+    "native/invalid": {
+      "invalid": 4167
+    },
+    "native/mismatched_breaks": {
+      "certified": 4167
+    },
+    "native/mixed_degree": {
+      "certified": 4166
+    },
+    "native/narrow": {
+      "certified": 1863,
+      "unresolved": 2304
+    },
+    "native/opposed": {
+      "unresolved": 4166
+    },
+    "native/polynomial": {
+      "certified": 4167
+    },
+    "native/rescaled": {
+      "certified": 4166
+    },
+    "native/separated": {
+      "unresolved": 4167
+    },
+    "native/work": {
+      "certified": 424,
+      "too_large": 3742
+    }
+  },
+  "mismatches": {},
+  "sampled_pairs": 1819719,
+  "seed": 318761
+}

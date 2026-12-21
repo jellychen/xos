@@ -5,7 +5,7 @@
 
 #include "conversation-row.h"
 
-#include "ui/platform/unicode.h"
+#include "ui/backend/unicode.h"
 
 #include "include/core/SkImage.h"
 

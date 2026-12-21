@@ -51,7 +51,7 @@ bool Valid(const Inode& node, const uint8_t* bytes) noexcept {
         return false;
     }
     if (node.kind_ == kSymbolicLink) {
-        if (!node.size_ || node.size_ >= kLinkBytes) {
+        if (node.size_ >= kLinkBytes) {
             return false;
         }
         for (unsigned i = 0; i < node.size_; ++i) {

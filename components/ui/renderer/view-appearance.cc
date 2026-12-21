@@ -58,6 +58,12 @@ void UpdateGradient(const SkRect& bounds, Detail::ViewDecoration& decoration) {
     if (size == decoration.gradient_size_ && decoration.gradient_shader_) {
         return;
     }
+    if (decoration.unit_shader_) {
+        decoration.gradient_shader_ = decoration.unit_shader_->makeWithLocalMatrix(
+            SkMatrix::Scale(size.width(), size.height()));
+        decoration.gradient_size_ = size;
+        return;
+    }
     const auto    radians = *decoration.gradient_angle_ * (std::numbers::pi_v<float> / 180);
     const auto    x       = std::cos(radians);
     const auto    y       = std::sin(radians);
@@ -107,6 +113,8 @@ bool Element::SetBackgroundGradient(float degrees, SkColor start, SkColor end) {
     const auto       angle      = std::fmod(degrees, 360.f);
     const std::array colors{start, end};
     if (decoration.gradient_angle_ != angle || decoration.gradient_colors_ != colors) {
+        decoration.unit_shader_.reset();
+        decoration.fills_.clear();
         decoration.gradient_angle_  = angle;
         decoration.gradient_colors_ = colors;
         decoration.gradient_shader_.reset();
@@ -120,6 +128,8 @@ bool Element::SetBackgroundGradient(float degrees, SkColor start, SkColor end) {
  */
 void Element::ClearBackgroundGradient() noexcept {
     if (HasBackgroundGradient()) {
+        decoration_->unit_shader_.reset();
+        decoration_->fills_.clear();
         decoration_->gradient_angle_.reset();
         decoration_->gradient_shader_.reset();
         Invalidate();
@@ -255,6 +265,90 @@ void Element::SetClipToOutline(bool clip) noexcept {
     }
 }
 
+bool Element::SetClipPath(const SkPath& path) {
+    if (!path.isFinite()) return false;
+    auto& style = EnsureDecoration();
+    if (!style.clip_path_) {
+        style.clip_path_ = std::make_unique<SkPath>(path);
+    } else if (*style.clip_path_ == path) {
+        return true;
+    } else {
+        *style.clip_path_ = path;
+    }
+    Invalidate();
+    return true;
+}
+
+void Element::ClearClipPath() noexcept {
+    if (decoration_ && decoration_->clip_path_) {
+        decoration_->clip_path_.reset();
+        Invalidate();
+    }
+}
+
+void Element::SetAlphaMask(sk_sp<SkShader> mask) {
+    if (!decoration_ && !mask) return;
+    auto& style = EnsureDecoration();
+    if (!style.mask_paint_ && mask == style.alpha_mask_) return;
+    style.mask_paint_.reset();
+    style.alpha_mask_ = std::move(mask);
+    Invalidate();
+}
+
+bool Element::SetLayerBlur(float sigma) {
+    if (!(sigma >= 0 && sigma <= 64)) return false;
+    if (GetLayerBlur() == sigma) return true;
+    auto filter = sigma > 0 ? SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr) : nullptr;
+    if (sigma > 0 && !filter) return false;
+    auto& style = EnsureDecoration();
+    style.layer_filter_ = std::move(filter);
+    style.layer_sigma_ = sigma;
+    Invalidate();
+    return true;
+}
+
+float Element::GetLayerBlur() const noexcept {
+    return decoration_ ? decoration_->layer_sigma_ : 0;
+}
+
+bool Element::SetLayerColorMatrix(const std::array<float, 20>& matrix) {
+    static constexpr std::array<float, 20> identity{
+        1, 0, 0, 0, 0,  0, 1, 0, 0, 0,  0, 0, 1, 0, 0,  0, 0, 0, 1, 0};
+    if (matrix == identity) {
+        ClearLayerColorMatrix();
+        return true;
+    }
+    if (decoration_ && decoration_->layer_color_ &&
+        decoration_->layer_color_->values_ == matrix) return true;
+    if (!std::ranges::all_of(matrix, [](float value) { return std::isfinite(value); })) return false;
+    auto filter = SkColorFilters::Matrix(matrix.data());
+    if (!filter) return false;
+    auto& cached = EnsureDecoration().layer_color_;
+    if (!cached) cached = std::make_unique<Detail::LayerColorMatrix>();
+    cached->values_ = matrix;
+    cached->filter_ = std::move(filter);
+    Invalidate();
+    return true;
+}
+
+void Element::ClearLayerColorMatrix() noexcept {
+    if (decoration_ && decoration_->layer_color_) {
+        decoration_->layer_color_.reset();
+        Invalidate();
+    }
+}
+
+bool Element::SetLayerBlendMode(SkBlendMode mode) {
+    if (static_cast<unsigned>(mode) > static_cast<unsigned>(SkBlendMode::kLastMode)) return false;
+    if ((decoration_ ? decoration_->layer_blend_ : SkBlendMode::kSrcOver) != mode) {
+        const bool previous = NeedsParentBackdrop();
+        EnsureDecoration().layer_blend_ = mode;
+        if (parent_ && previous != NeedsParentBackdrop()) parent_->RefreshBackdropInSubtree();
+        Invalidate();
+    }
+    return true;
+}
+
 /**
  * @brief Store a shadow while reusing an existing blur mask at the same radius.
  * @param offset Horizontal and vertical logical displacement.
@@ -289,7 +383,7 @@ bool Element::SetBoxShadows(std::span<const BoxShadow> shadows) {
         return true;
     }
 
-    const auto previousBounds = GetOuterShadowBounds(bounds_);
+    const auto previousBounds = GetOuterPaintBounds(bounds_);
     std::vector<Detail::BoxShadowPaint> layers;
     layers.reserve(shadows.size());
     bool outer = false;
@@ -313,7 +407,7 @@ bool Element::SetBoxShadows(std::span<const BoxShadow> shadows) {
     decoration.shadows_ = std::move(layers);
     decoration.has_outer_shadows_ = outer;
     decoration.has_inset_shadows_ = inset;
-    if (previousBounds != GetOuterShadowBounds(bounds_)) {
+    if (previousBounds != GetOuterPaintBounds(bounds_)) {
         InvalidateParentSpatialIndex();
     }
     Invalidate();
@@ -349,6 +443,14 @@ float Element::GetBackdropBlur() const noexcept {
     return decoration_ ? decoration_->backdrop_sigma_ : 0;
 }
 
+// Layer blending and outline strokes run outside the view's own tile replay.
+// Only an enclosing transparent tile would replace the required destination.
+bool Element::NeedsParentBackdrop() const noexcept {
+    return subtree_has_backdrop_ ||
+           (decoration_ && (decoration_->layer_blend_ != SkBlendMode::kSrcOver ||
+                            decoration_->has_blended_stroke_));
+}
+
 /**
  * @brief Propagate whether isolated tile replay would lose pixels needed by a backdrop.
  */
@@ -357,7 +459,7 @@ void Element::RefreshBackdropInSubtree() noexcept {
         const bool needsBackdrop =
             (element->decoration_ && element->decoration_->backdrop_filter_) ||
             std::ranges::any_of(element->ReadChildren(), [](const auto& child) {
-                return child->subtree_has_backdrop_ && child->IsPresented();
+                return child->NeedsParentBackdrop() && child->IsPresented();
             });
         if (element->subtree_has_backdrop_ == needsBackdrop) {
             break;
@@ -374,6 +476,10 @@ void Element::RefreshBackdropInSubtree() noexcept {
 bool Element::ContainsLocalPoint(SkPoint point) const noexcept {
     const auto bounds = SkRect::MakeWH(bounds_.width(), bounds_.height());
     if (!bounds.contains(point.x(), point.y())) {
+        return false;
+    }
+    if (decoration_ && decoration_->clip_path_ &&
+        !decoration_->clip_path_->contains(point.x(), point.y())) {
         return false;
     }
     if (!clip_to_outline_ || !HasRoundedOutline()) {
@@ -405,7 +511,7 @@ bool Element::ContainsLocalPoint(SkPoint point) const noexcept {
  * @return True when a gradient is configured.
  */
 bool Element::HasBackgroundGradient() const noexcept {
-    return decoration_ && decoration_->gradient_angle_.has_value();
+    return decoration_ && (decoration_->gradient_angle_ || decoration_->unit_shader_);
 }
 
 /**
@@ -526,8 +632,8 @@ void Element::PaintBorder(
  * @param bounds Element bounds in parent coordinates.
  * @return True when a visible shadow may intersect the parent clip.
  */
-bool Element::CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const {
-    const auto shadow = GetOuterShadowBounds(bounds);
+bool Element::CanPaintOutside(SkCanvas& canvas, const SkRect& bounds) const {
+    const auto shadow = GetOuterPaintBounds(bounds);
     return !shadow.isEmpty() && !canvas.quickReject(shadow);
 }
 
@@ -536,8 +642,12 @@ bool Element::CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const {
  * @param bounds Border box before applying offsets and spread.
  * @return Combined effect bounds, or an empty rectangle when nothing extends outward.
  */
-SkRect Element::GetOuterShadowBounds(const SkRect& bounds) const noexcept {
+SkRect Element::GetOuterPaintBounds(const SkRect& bounds) const noexcept {
     auto coverage = SkRect::MakeEmpty();
+    if (decoration_ && decoration_->stroke_outset_ > 0) {
+        const auto width = decoration_->stroke_outset_;
+        coverage = bounds.makeOutset(width, width);
+    }
     if (decoration_ && decoration_->has_outer_shadows_) {
         for (const auto& layer : decoration_->shadows_) {
             const auto& shadow = layer.style_;

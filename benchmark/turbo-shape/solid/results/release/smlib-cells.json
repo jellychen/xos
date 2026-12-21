@@ -1,0 +1,25 @@
+{
+  "reference": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "cases": {
+    "roof": {
+      "surfaces": 1,
+      "leaves": 8,
+      "clips": 48,
+      "hits": 38,
+      "doubles": 296,
+      "sha256": "72fada953cf10bc2657e31d74e450821e37c058f9af307495b8593e2e4b0f8ea",
+      "different_fields": {},
+      "first_difference": null
+    },
+    "random": {
+      "surfaces": 1024,
+      "leaves": 583834,
+      "clips": 3503004,
+      "hits": 2018120,
+      "doubles": 21601858,
+      "sha256": "09fa784a7ec39a947894296195e76b872d6a47dec697b3cd2a9a346b528f3d00",
+      "different_fields": {},
+      "first_difference": null
+    }
+  }
+}

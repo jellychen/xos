@@ -1,0 +1,30 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 188279,
+  "bodies": 29520,
+  "caps": 59040,
+  "chart_fields": 61,
+  "bit_differences": {},
+  "outside": {},
+  "maximum": {
+    "native_area_relative": 7.421794304059271e-11,
+    "native_center": 4.6265587840687725e-09,
+    "smlib_area_relative": 7.421794304059271e-11,
+    "smlib_center": 4.6265587840687725e-09,
+    "replay_area_relative": 7.421794304059271e-11,
+    "replay_center": 4.6265587840687725e-09,
+    "area_relative": 0,
+    "center": 0
+  },
+  "examples": {},
+  "sha256": {
+    "input": "6bf02653e04e1c08b351dc1989859c03b95fadd58b30b1e7093af82cfdbe6ccc",
+    "uv": "673d7c0261b511aaa365cbaf4068a5323397bd9e64dfdf106fa412e416780e37",
+    "native": "3dcefe1529a1ccd106a302da63b605d90402a14f2016bdaa92e8088ac35d009b",
+    "smlib": "3dcefe1529a1ccd106a302da63b605d90402a14f2016bdaa92e8088ac35d009b",
+    "replay": "3dcefe1529a1ccd106a302da63b605d90402a14f2016bdaa92e8088ac35d009b",
+    "local_chart": "6222ac7be96a98ba2ca77707c76da93a4f98c3c422623e32b08427595d49d431",
+    "smlib_chart": "6222ac7be96a98ba2ca77707c76da93a4f98c3c422623e32b08427595d49d431"
+  },
+  "distribution": "frustum slopes around the 0.001 degree arc-length threshold"
+}

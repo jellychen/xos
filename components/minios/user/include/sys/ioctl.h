@@ -8,6 +8,8 @@
 
 #include "user/include/features.h"
 
+#include "user/include/sys/winsize.h"
+
 #define TIOCSCTTY 0x540e
 #define TIOCGPGRP 0x540f
 #define TIOCSPGRP 0x5410
@@ -18,31 +20,6 @@
 #define TIOCGPTN 0x80045430
 #define TIOCSPTLCK 0x40045431
 #define TIOCGPTPEER 0x5441
-
-/**
- * @brief Character and pixel dimensions of a terminal window.
- */
-struct winsize {
-    /**
-     * @brief Rows of character cells.
-     */
-    unsigned short ws_row;
-
-    /**
-     * @brief Columns of character cells.
-     */
-    unsigned short ws_col;
-
-    /**
-     * @brief Display width in pixels, or zero when unspecified.
-     */
-    unsigned short ws_xpixel;
-
-    /**
-     * @brief Display height in pixels, or zero when unspecified.
-     */
-    unsigned short ws_ypixel;
-};
 
 /**
  * @brief Sends a terminal control request to a descriptor.

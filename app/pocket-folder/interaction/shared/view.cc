@@ -14,8 +14,8 @@
 #include "../../biz/settings/files.h"
 #include <components/ui/view/controller/basic/image.h>
 #include <components/ui/view/controller/basic/svg.h>
-#include <components/ui/view/container/scroll-view.h>
-#include <components/ui/animation/easing.h>
+#include <components/ui/view/controller/container/scroll-view.h>
+#include <components/ui/view/animation/easing.h>
 
 namespace XOS::PocketFolder {
 

@@ -5,11 +5,11 @@
 
 #include "../large-editor-document.h"
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/container/list-view.h"
+#include "ui/view/controller/container/list-view.h"
 #include "ui/view/controller/basic/button.h"
 #include "ui/view/controller/basic/check-box.h"
 #include "ui/view/controller/basic/label.h"

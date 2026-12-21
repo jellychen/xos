@@ -4,6 +4,7 @@
  */
 
 #include "arch/platform.h"
+#include "arch/pc-common/usb-storage.h"
 
 #include "arch/alarm.h"
 #include "arch/entry.h"
@@ -286,6 +287,13 @@ void WriteConsoleByte(uint8_t byte) noexcept {
 }
 
 /**
+ * @brief Waits until the physical serial port has transmitted all queued bytes.
+ */
+void DrainConsoleOutput() noexcept {
+    DrainUart16550();
+}
+
+/**
  * @brief Attempts to read a raw byte from COM1.
  * @return The byte, or -1 when no data is available.
  */
@@ -315,6 +323,35 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
     WritePort(kMasterPic + 1, kConsoleOnlyMask & ~1u);
     return interval;
 }
+
+#if MINIOS_MODULE_usb_storage
+/*
+ * Foreground traps already mask CPU interrupts. Preserve the actual PIT budget
+ * instead of granting a fresh timeslice on every storage request. A latched
+ * interrupt from the old count is filtered by MiniOSPcCompleteTimer.
+ */
+uint16_t PauseUsbTimer() noexcept {
+    if (ReadPort(kMasterPic + 1) & 1) {
+        return 0;
+    }
+    WritePort(kPitControl, 0xc2);
+    const auto status = ReadPort(kPitCounter);
+    const auto low    = ReadPort(kPitCounter);
+    const auto high   = ReadPort(kPitCounter);
+    if (status & 0xc0) {
+        return 0;
+    }
+    return low | (uint16_t{high} << 8);
+}
+
+void ResumeUsbTimer(uint16_t ticks) noexcept {
+    if (ticks) {
+        WritePort(kPitControl, 0x30);
+        WritePort(kPitCounter, static_cast<uint8_t>(ticks));
+        WritePort(kPitCounter, static_cast<uint8_t>(ticks >> 8));
+    }
+}
+#endif
 
 /**
  * @brief Restores the console-only IRQ mask after a foreground user process exits.

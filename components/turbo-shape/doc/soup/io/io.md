@@ -20,7 +20,7 @@ Stateless mesh codecs. Loading preserves open and damaged geometry for diagnosis
 ## 函数索引
 
 - [`Load` 1](#h37) · [`Load` 2](#h51) · [`LoadFile`](#h65) · [`Save`](#h80) · [`SaveFile` 1](#h88) · [`SaveFile` 2](#h98)
-- [`Extension`](#cc26) · [`Detect`](#cc63) · [`Publish`](#cc109)
+- [`SharedFormat`](#cc27) · [`Borrow`](#cc46) · [`Extension`](#cc64) · [`Detect`](#cc101) · [`Publish`](#cc147)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -28,7 +28,7 @@ Stateless mesh codecs. Loading preserves open and damaged geometry for diagnosis
 
 ### `XOS::TS::SoupIO::Load`
 
-头文件接口 · [io.cc L169](../../../soup/io/io.cc#L169) · [io.h L37](../../../soup/io/io.h#L37)
+头文件接口 · [io.cc L207](../../../soup/io/io.cc#L207) · [io.h L37](../../../soup/io/io.h#L37)
 
 ```cpp
 [[nodiscard]] static std::shared_ptr<Soup> Load(std::string_view bytes,
@@ -54,7 +54,7 @@ decltype(auto) result = SoupIO::Load(poly);
 
 ### `XOS::TS::SoupIO::Load`
 
-头文件接口 · [io.cc L219](../../../soup/io/io.cc#L219) · [io.h L51](../../../soup/io/io.h#L51)
+头文件接口 · [io.cc L257](../../../soup/io/io.cc#L257) · [io.h L51](../../../soup/io/io.h#L51)
 
 ```cpp
 [[nodiscard]] static std::shared_ptr<Soup> Load(std::span<const uint8_t> bytes,
@@ -80,7 +80,7 @@ decltype(auto) result = SoupIO::Load(view, type, {}, &error);
 
 ### `XOS::TS::SoupIO::LoadFile`
 
-头文件接口 · [io.cc L236](../../../soup/io/io.cc#L236) · [io.h L65](../../../soup/io/io.h#L65)
+头文件接口 · [io.cc L274](../../../soup/io/io.cc#L274) · [io.h L65](../../../soup/io/io.h#L65)
 
 ```cpp
 [[nodiscard]] static std::shared_ptr<Soup> LoadFile(const std::filesystem::path& file,
@@ -106,7 +106,7 @@ decltype(auto) result = SoupIO::LoadFile(seed);
 
 ### `XOS::TS::SoupIO::Save`
 
-头文件接口 · [io.cc L266](../../../soup/io/io.cc#L266) · [io.h L80](../../../soup/io/io.h#L80)
+头文件接口 · [io.cc L304](../../../soup/io/io.cc#L304) · [io.h L80](../../../soup/io/io.h#L80)
 
 ```cpp
 [[nodiscard]] static bool Save(const Soup& soup,
@@ -132,7 +132,7 @@ decltype(auto) result = SoupIO::Save(soup, format, bytes);
 
 ### `XOS::TS::SoupIO::SaveFile`
 
-头文件接口 · [io.cc L331](../../../soup/io/io.cc#L331) · [io.h L88](../../../soup/io/io.h#L88)
+头文件接口 · [io.cc L375](../../../soup/io/io.cc#L375) · [io.h L88](../../../soup/io/io.h#L88)
 
 ```cpp
 [[nodiscard]] static bool SaveFile(const Soup* soup, const std::filesystem::path& file);
@@ -153,7 +153,7 @@ decltype(auto) result = SoupIO::SaveFile(this, file);
 
 ### `XOS::TS::SoupIO::SaveFile`
 
-头文件接口 · [io.cc L343](../../../soup/io/io.cc#L343) · [io.h L98](../../../soup/io/io.h#L98)
+头文件接口 · [io.cc L387](../../../soup/io/io.cc#L387) · [io.h L98](../../../soup/io/io.h#L98)
 
 ```cpp
 [[nodiscard]] static bool SaveFile(const Soup& soup,
@@ -175,11 +175,52 @@ Encodes a complete file before atomically replacing a local path.
 decltype(auto) valueFromCall = SoupIO::SaveFile(*result, output);
 ```
 
-<a id="cc26"></a>
+<a id="cc27"></a>
+
+### `XOS::TS::SharedFormat`
+
+文件内部 · [io.cc L27](../../../soup/io/io.cc#L27)
+
+```cpp
+Encoding SharedFormat(SoupFormat format);
+```
+
+Maps the shared subset without changing public Soup format values.
+- **参数**　`format` Explicit format after detection.
+- **返回**　Corresponding mesh encoding.
+- **异常**　`std::invalid_argument` For a format handled only by Soup.
+
+**内核调用**　[io.cc L225](../../../soup/io/io.cc#L225)
+
+```cpp
+SharedFormat(format);
+```
+
+<a id="cc46"></a>
+
+### `XOS::TS::Borrow`
+
+文件内部 · [io.cc L46](../../../soup/io/io.cc#L46)
+
+```cpp
+MeshView Borrow(const Soup& soup);
+```
+
+Borrows mesh buffers for one write, including optional nonpacked face offsets.
+- **参数**　`soup` Validated input with immutable buffers during the call.
+- **返回**　Views valid until the soup changes.
+
+**内核调用**　[io.cc L323](../../../soup/io/io.cc#L323)
+
+```cpp
+Borrow(soup);
+```
+
+<a id="cc64"></a>
 
 ### `XOS::TS::Extension`
 
-文件内部 · [io.cc L26](../../../soup/io/io.cc#L26)
+文件内部 · [io.cc L64](../../../soup/io/io.cc#L64)
 
 ```cpp
 SoupFormat Extension(const std::filesystem::path& file);
@@ -189,17 +230,17 @@ Maps common local file extensions without changing the caller's path.
 - **参数**　`file` Input or output filename.
 - **返回**　Known codec or automatic detection.
 
-**内核调用**　[io.cc L249](../../../soup/io/io.cc#L249)
+**内核调用**　[io.cc L287](../../../soup/io/io.cc#L287)
 
 ```cpp
 Extension(file);
 ```
 
-<a id="cc63"></a>
+<a id="cc101"></a>
 
 ### `XOS::TS::Detect`
 
-文件内部 · [io.cc L63](../../../soup/io/io.cc#L63)
+文件内部 · [io.cc L101](../../../soup/io/io.cc#L101)
 
 ```cpp
 SoupFormat Detect(Text bytes);
@@ -209,17 +250,17 @@ Recognizes binary signatures before attempting text heuristics.
 - **参数**　`bytes` Complete input.
 - **返回**　Most specific known family or the checked OBJ parser.
 
-**内核调用**　[io.cc L179](../../../soup/io/io.cc#L179)
+**内核调用**　[io.cc L217](../../../soup/io/io.cc#L217)
 
 ```cpp
 Detect(bytes);
 ```
 
-<a id="cc109"></a>
+<a id="cc147"></a>
 
 ### `XOS::TS::Publish`
 
-文件内部 · [io.cc L109](../../../soup/io/io.cc#L109)
+文件内部 · [io.cc L147](../../../soup/io/io.cc#L147)
 
 ```cpp
 void Publish(const std::filesystem::path& file, Text bytes);
@@ -229,7 +270,7 @@ Stages bytes in an exclusively created sibling file and cleans up on failure.
 - **参数**　`file` Final path.
 - **参数**　`bytes` Successfully encoded output.
 
-**内核调用**　[io.cc L353](../../../soup/io/io.cc#L353)
+**内核调用**　[io.cc L397](../../../soup/io/io.cc#L397)
 
 ```cpp
 Publish(file, bytes);

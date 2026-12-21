@@ -1,0 +1,609 @@
+MiniOS RV64, QEMU virt, TCG rv64, 8 MiB, no resident firmware. 2026-12-19.
+Zig 0.17.0 clang, riscv64-none-elf, RV64IMAC Zicsr Zifencei LP64, QEMU 10.2.0.
+QEMU 11.1.4 for 32-bit Arm. Other targets used QEMU 10.2.0.
+The native thread matrix uses serial response ns. In-program cycles use ns/op.
+Header probes in C17 and C++20, public SDK names and PTY toggles, exit 0.
+Strict function and header index check, exit 1. Equality with the AArch64 SDK is also unmet.
+731b090fff64be773424565f0b336fc1a45a67f56135ebbeb4d2f94a4042140c  head.html
+71601d6bfd38bba9838a5644daf4928892fb627fa481e26762734ac6a2c1963c  functions.html
+Project header paths: 35/86 arpa/inet.h ctype.h dirent.h dlfcn.h errno.h fcntl.h fnmatch.h glob.h limits.h mqueue.h netdb.h netinet/in.h poll.h pthread.h sched.h semaphore.h signal.h spawn.h stdio.h stdlib.h string.h strings.h sys/mman.h sys/resource.h sys/select.h sys/socket.h sys/stat.h sys/time.h sys/types.h sys/uio.h sys/un.h sys/wait.h termios.h time.h unistd.h
+armv6 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+armv6 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+armv7 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+armv7 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+armv7-thumb c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+armv7-thumb c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+arm64 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+arm64 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+x86 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+x86 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+x64 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+x64 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+mips c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+mips c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+mipsel c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+mipsel c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+riscv64 c17: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+riscv64 c++20: 44/86 header probes PASS (project=35 compiler=9 incomplete=2 absent=40)
+Header targets: armv6/c17 armv6/c++20 armv7/c17 armv7/c++20 armv7-thumb/c17 armv7-thumb/c++20 arm64/c17 arm64/c++20 x86/c17 x86/c++20 x64/c17 x64/c++20 mips/c17 mips/c++20 mipsel/c17 mipsel/c++20 riscv64/c17 riscv64/c++20
+Compiler-provided paths: float.h iso646.h stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdint.h stdnoreturn.h
+Incomplete wrappers: inttypes.h needs inttypes.h tgmath.h needs math.h
+Missing header paths: aio.h assert.h complex.h cpio.h devctl.h endian.h fenv.h fmtmsg.h ftw.h grp.h iconv.h langinfo.h libgen.h libintl.h locale.h math.h monetary.h ndbm.h net/if.h netinet/tcp.h nl_types.h pwd.h regex.h search.h setjmp.h sys/ipc.h sys/msg.h sys/sem.h sys/shm.h sys/statvfs.h sys/times.h sys/utsname.h syslog.h tar.h threads.h uchar.h utmpx.h wchar.h wctype.h wordexp.h
+armv6 pty off PASS
+armv7 pty off PASS
+armv7-thumb pty off PASS
+arm64 pty off PASS
+x86 pty off PASS
+x64 pty off PASS
+mips pty off PASS
+mipsel pty off PASS
+riscv64 pty off PASS
+armv6 pty on PASS
+armv7 pty on PASS
+armv7-thumb pty on PASS
+arm64 pty on PASS
+x86 pty on PASS
+x64 pty on PASS
+mips pty on PASS
+mipsel pty on PASS
+riscv64 pty on PASS
+armv6: common=417/452 missing=35 extra=0
+armv6: index-names=411/1227 unmatched=816 (symbol comparison only)
+armv7: common=417/452 missing=35 extra=0
+armv7: index-names=411/1227 unmatched=816 (symbol comparison only)
+armv7-thumb: common=417/452 missing=35 extra=0
+armv7-thumb: index-names=411/1227 unmatched=816 (symbol comparison only)
+arm64: common=452/452 missing=0 extra=0
+arm64: index-names=420/1227 unmatched=807 (symbol comparison only)
+x86: common=417/452 missing=35 extra=0
+x86: index-names=411/1227 unmatched=816 (symbol comparison only)
+x64: common=417/452 missing=35 extra=0
+x64: index-names=411/1227 unmatched=816 (symbol comparison only)
+mips: common=417/452 missing=35 extra=0
+mips: index-names=411/1227 unmatched=816 (symbol comparison only)
+mipsel: common=417/452 missing=35 extra=0
+mipsel: index-names=411/1227 unmatched=816 (symbol comparison only)
+riscv64: common=417/452 missing=35 extra=0
+riscv64: index-names=411/1227 unmatched=816 (symbol comparison only)
+Targets: armv6, armv7, armv7-thumb, x86, x64, mips, mipsel, riscv64
+| sys/epoll.h | 6 | epoll_create, epoll_create1, epoll_ctl, epoll_pwait, epoll_pwait2, epoll_wait |
+| sys/resource.h | 5 | getpriority, getrlimit, prlimit, setpriority, setrlimit |
+| unistd.h | 4 | close_range, getentropy, minios_container_fork, minios_suspend |
+| dlfcn.h | 4 | dlclose, dlerror, dlopen, dlsym |
+| sys/eventfd.h | 3 | eventfd, eventfd_read, eventfd_write |
+| sys/io_uring.h | 3 | io_uring_enter, io_uring_register, io_uring_setup |
+| sys/timerfd.h | 3 | timerfd_create, timerfd_gettime, timerfd_settime |
+| sys/event.h | 2 | kevent, kqueue |
+| fcntl.h | 2 | splice, tee |
+| sys/mman.h | 1 | madvise |
+| sys/socket.h | 1 | minios_sendfileto |
+| sys/sysctl.h | 1 | sysctlbyname |
+Indexed names in the architecture gap (9): dlclose dlerror dlopen dlsym getentropy getpriority getrlimit setpriority setrlimit
+Nine targets, full system regression, --smp-scan 257.
+armv6: PASS
+armv7: PASS
+armv7-thumb: PASS
+arm64 SMP: 48 threads on four CPUs, TLS, FP/SIMD and local yield: PASS
+arm64 SMP: all 257 discovered CPUs online and executing user code: PASS
+arm64: PASS
+x86: PASS
+x64: PASS
+mips: PASS
+mipsel: PASS
+riscv64: PASS
+RV64 repeated with firmware limit and non-power-of-two routing tests. PC tests rerun.
+riscv64 layout g_workers address=0x80062000 bytes=448 PASS
+riscv64 layout MiniOSRiscvStacks address=0x8005b000 bytes=28672 PASS
+riscv64 layout g_sv39_root address=0x80058000 bytes=4096 PASS
+riscv64 layout g_sv39_middle address=0x8005a000 bytes=4096 PASS
+riscv64 layout g_sv39_leaves address=0x80059000 bytes=4096 PASS
+riscv64 LP64D rejected, U-mode privileged instruction SIGILL and reuse: PASS
+riscv64 foreground preemption and join ns [9224667, 8183625, 8172084, 8140375, 7958792]
+riscv64 foreground fork and wait ns [4280875, 4961291, 4344416, 4264167, 4376667]
+riscv64 foreground timers 85115791 ns, serial response 487917 ns
+riscv64 SMP=1 parallel ns [3261667, 1054417, 1061000, 990000, 1021125]
+riscv64 SMP=1 compute ns [7241958, 6767458, 7409709, 7003666, 7013125]
+riscv64 SMP=2 parallel ns [4330125, 1045625, 975375, 1004875, 991292]
+riscv64 SMP=2 compute ns [5019250, 5456708, 5239792, 4976375, 5248250]
+riscv64 SMP=2 migrate ns [1522417, 3099000, 3033458, 3117750, 3087958, 3005375, 3051541, 3024792, 3148000, 3184833, 3125917, 3195000, 3137792, 3199917, 3131375, 3189459, 3052083, 3098875, 3021209, 3019166]
+riscv64 SMP=2 20 fault and reuse cycles: PASS
+riscv64 SMP=4 parallel ns [3644625, 1096375, 1103041, 1046167, 1061458]
+riscv64 SMP=4 compute ns [3546792, 3717625, 3529541, 3441250, 3468500]
+riscv64 SMP=4 migrate ns [2832250, 4054583, 3734541, 3802000, 3885708, 3836125, 3874834, 3863792, 3958625, 3902750, 3882292, 3757875, 4107500, 4065542, 3791333, 3729416, 4007667, 3866000, 3738292, 4063667]
+riscv64 SMP=4 20 fault and reuse cycles: PASS
+riscv64 SMP=8 parallel ns [4263333, 1346333, 1334042, 1403125, 1472417]
+riscv64 SMP=8 compute ns [3606792, 3544083, 3311917, 3066375, 3653583]
+riscv64 SMP=8 migrate ns [2820375, 5222125, 5427375, 5586208, 5120792, 5119125, 5325959, 5417833, 5322875, 5267916, 5639250, 5275375, 5306666, 5594459, 5685250, 5607625, 5403166, 5330083, 5432583, 5529375]
+riscv64 SMP=8 20 fault and reuse cycles: PASS
+riscv64 SMP=3 hart routing: PASS
+riscv64 SMP=5 hart routing: PASS
+riscv64 SMP=6 hart routing: PASS
+riscv64 SMP=7 hart routing: PASS
+riscv64 SMP=4 firmware limits dispatch to three harts: PASS
+riscv64 native ELF, fork, preemption, join, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS
+riscv64: PASS
+x86: PASS
+x64: PASS
+Native RV64 thread suite, all 32 programs, five samples per topology, exit 0.
+riscv64 SMP=1 lifecycle PASS ns [6662375, 4353000, 4256125, 3945250, 3905875]
+riscv64 SMP=1 sync PASS ns [3690125, 2456084, 2341292, 2391833, 2335208]
+riscv64 SMP=1 keys PASS ns [3990667, 2826583, 3045250, 3025375, 2832167]
+riscv64 SMP=1 sem PASS ns [3263583, 2147458, 1954000, 1851708, 1970500]
+riscv64 SMP=1 clock PASS ns [22442000, 20846833, 20967958, 21333083, 21360709]
+riscv64 SMP=1 fork PASS ns [4613666, 2187542, 2219500, 2488042, 2332125]
+riscv64 SMP=1 cancel PASS ns [8804959, 7693875, 7788333, 7690458, 7902291]
+riscv64 SMP=1 policy PASS ns [3455625, 2117000, 2015208, 2102042, 1961042]
+riscv64 SMP=1 pipe PASS ns [6586625, 3659750, 3967417, 3747625, 3644459]
+riscv64 SMP=1 exec PASS ns [18825291, 16070417, 15867333, 15013375, 14983625]
+riscv64 SMP=1 inet PASS ns [5329417, 6310667, 5939042, 6231542, 6139792]
+riscv64 SMP=1 heap PASS ns [6662750, 5148083, 5168583, 5046583, 4881916]
+riscv64 SMP=1 shared PASS ns [8682000, 5794792, 4814042, 5084625, 4819083]
+riscv64 SMP=1 named PASS ns [7736958, 4183625, 4114792, 4121500, 4439083]
+riscv64 SMP=1 truncate PASS ns [5707709, 3081125, 3142167, 2879292, 2797333]
+riscv64 SMP=1 residency PASS ns [3202583, 1234333, 1198542, 1220542, 1171166]
+riscv64 SMP=1 sigmask PASS ns [4195250, 1811875, 1745875, 1707667, 1703542]
+riscv64 SMP=1 sigwait PASS ns [10698417, 7923292, 7910042, 7990250, 7825541]
+riscv64 SMP=1 jobs PASS ns [4645584, 1689583, 1517709, 1527666, 1510708]
+riscv64 SMP=1 handlers PASS ns [4845500, 1889500, 1808833, 1812125, 1773250]
+riscv64 SMP=1 interrupt PASS ns [8129750, 5761250, 5622625, 5606709, 5552125]
+riscv64 SMP=1 sigstack PASS ns [4070250, 1528542, 1540500, 1537084, 1455250]
+riscv64 SMP=1 mux PASS ns [4159291, 1360208, 1192708, 1264250, 1218542]
+riscv64 SMP=1 muxwait PASS ns [20666083, 17780416, 17805750, 17953375, 17956667]
+riscv64 SMP=1 gate-cycle ns/op [27718, 26312, 26718, 26250, 24625]
+riscv64 SMP=1 gate PASS ns [9870750, 7548958, 7171375, 7078833, 7146167]
+riscv64 SMP=1 paths-cycle ns/op [33625, 31500, 31437, 33062, 31062]
+riscv64 SMP=1 paths PASS ns [7695833, 6015667, 5780583, 5859125, 5632458]
+riscv64 SMP=1 streams-cycle ns/op [18000, 12687, 12000, 13312, 12875]
+riscv64 SMP=1 streams PASS ns [7954917, 8177625, 6276583, 6856583, 7130459]
+riscv64 SMP=1 format-cycle ns/op [4515, 3234, 3296, 3312, 3203]
+riscv64 SMP=1 format PASS ns [7440875, 7113917, 6936042, 7049333, 6922208]
+riscv64 SMP=1 links-cycle ns/op [16562, 81828, 17500, 14484, 14312]
+riscv64 SMP=1 links PASS ns [10013458, 10094792, 5745625, 4955084, 4945250]
+riscv64 SMP=1 messages-cycle ns/op [5828, 6375, 6343, 7265, 7187]
+riscv64 SMP=1 messages PASS ns [29188084, 25760750, 25986500, 26145291, 26461959]
+riscv64 SMP=1 terminal-cycle ns/op [100093, 74437, 101625, 109843, 109265]
+riscv64 SMP=1 terminal PASS ns [237345917, 242252833, 241865375, 240540792, 242395667]
+riscv64 SMP=1 sockets-cycle ns/op [22156, 20468, 23937, 20125, 20250]
+riscv64 SMP=1 sockets PASS ns [27527208, 22477542, 22670000, 22784458, 22749833]
+riscv64 SMP=4 lifecycle PASS ns [8686667, 6919709, 7527333, 7355000, 7541042]
+riscv64 SMP=4 sync PASS ns [4847250, 4864166, 4303375, 4251625, 4251250]
+riscv64 SMP=4 keys PASS ns [5694917, 4807958, 4491541, 4533250, 4520583]
+riscv64 SMP=4 sem PASS ns [4781833, 3503584, 3275834, 3380542, 4084333]
+riscv64 SMP=4 clock PASS ns [22902375, 22146708, 21763459, 22363458, 22213083]
+riscv64 SMP=4 fork PASS ns [4961791, 3064666, 2993208, 2995208, 3056334]
+riscv64 SMP=4 cancel PASS ns [11299958, 10051458, 10036458, 9845333, 10155833]
+riscv64 SMP=4 policy PASS ns [5483834, 4088958, 4017166, 4121125, 3972416]
+riscv64 SMP=4 pipe PASS ns [18801042, 15443625, 19095500, 9268208, 11173708]
+riscv64 SMP=4 exec PASS ns [23491709, 21276334, 20466875, 20163084, 20593541]
+riscv64 SMP=4 inet PASS ns [5452042, 9747625, 9643792, 8957042, 10171792]
+riscv64 SMP=4 heap PASS ns [6899833, 7712458, 7408250, 7009125, 6979625]
+riscv64 SMP=4 shared PASS ns [7346000, 6914334, 6898583, 7529750, 7003458]
+riscv64 SMP=4 named PASS ns [8083250, 5997291, 5610834, 5663334, 5711083]
+riscv64 SMP=4 truncate PASS ns [7167333, 4850916, 4205958, 4173791, 4154416]
+riscv64 SMP=4 residency PASS ns [3656208, 2124792, 2015334, 2179250, 2122583]
+riscv64 SMP=4 sigmask PASS ns [4636250, 2827667, 2843459, 2916583, 2763208]
+riscv64 SMP=4 sigwait PASS ns [11593542, 9332750, 9683125, 9428375, 9380667]
+riscv64 SMP=4 jobs PASS ns [4416292, 2588458, 2518167, 2512083, 2619084]
+riscv64 SMP=4 handlers PASS ns [5521834, 3042625, 2968375, 2881167, 3028000]
+riscv64 SMP=4 interrupt PASS ns [10023875, 6510083, 6002833, 6864417, 6537917]
+riscv64 SMP=4 sigstack PASS ns [4817917, 2514625, 2366541, 2271625, 2809667]
+riscv64 SMP=4 mux PASS ns [4122708, 1973875, 2603708, 2159083, 1962084]
+riscv64 SMP=4 muxwait PASS ns [21843209, 18728791, 18567209, 18423250, 18609459]
+riscv64 SMP=4 gate-cycle ns/op [26812, 26218, 29968, 27000, 26968]
+riscv64 SMP=4 gate PASS ns [10326166, 9694750, 8986083, 8798042, 8922292]
+riscv64 SMP=4 paths-cycle ns/op [43375, 35875, 36812, 35187, 34250]
+riscv64 SMP=4 paths PASS ns [9571166, 10015291, 9401375, 9337167, 8562125]
+riscv64 SMP=4 streams-cycle ns/op [17812, 29875, 34437, 30375, 32625]
+riscv64 SMP=4 streams PASS ns [14738375, 15800584, 20833750, 20287292, 13845083]
+riscv64 SMP=4 format-cycle ns/op [4031, 3343, 5078, 7000, 9515]
+riscv64 SMP=4 format PASS ns [8579208, 11610209, 11526709, 13129584, 16071291]
+riscv64 SMP=4 links-cycle ns/op [107531, 33796, 103406, 15515, 30281]
+riscv64 SMP=4 links PASS ns [23379875, 32366917, 23635666, 19852792, 14153875]
+riscv64 SMP=4 messages-cycle ns/op [18625, 11609, 17812, 17171, 19015]
+riscv64 SMP=4 messages PASS ns [41464916, 36577375, 37764000, 38280459, 37948917]
+riscv64 SMP=4 terminal-cycle ns/op [27703, 79468, 86015, 82687, 26921]
+riscv64 SMP=4 terminal PASS ns [231396666, 246451917, 247520042, 232843583, 247834208]
+riscv64 SMP=4 sockets-cycle ns/op [61765, 56984, 49031, 33421, 43375]
+riscv64 SMP=4 sockets PASS ns [39207042, 31647416, 28888417, 31532042, 32252750]
+riscv64 SMP=8 lifecycle PASS ns [9693667, 9122625, 9290750, 13650125, 15163834]
+riscv64 SMP=8 sync PASS ns [10340084, 8930417, 10557833, 8382917, 10979542]
+riscv64 SMP=8 keys PASS ns [37218167, 12366834, 18367291, 17607750, 13820958]
+riscv64 SMP=8 sem PASS ns [7575666, 13773000, 12025583, 8208041, 10111625]
+riscv64 SMP=8 clock PASS ns [23522125, 24944917, 29671041, 26563083, 26995292]
+riscv64 SMP=8 fork PASS ns [15642708, 11930625, 13798208, 8772167, 6059375]
+riscv64 SMP=8 cancel PASS ns [11504542, 17255083, 26049834, 27003666, 33787625]
+riscv64 SMP=8 policy PASS ns [8650709, 10852666, 6873209, 6528083, 6179125]
+riscv64 SMP=8 pipe PASS ns [14537375, 14141625, 13465875, 10651875, 14675000]
+riscv64 SMP=8 exec PASS ns [72507583, 54324458, 37376083, 30485666, 30765166]
+riscv64 SMP=8 inet PASS ns [13805875, 45667375, 53979542, 41752875, 18118666]
+riscv64 SMP=8 heap PASS ns [18243917, 18519875, 20604875, 25899000, 22768208]
+riscv64 SMP=8 shared PASS ns [16309958, 17082416, 12965334, 14486375, 15594667]
+riscv64 SMP=8 named PASS ns [15542958, 8715209, 10735500, 9772958, 9114791]
+riscv64 SMP=8 truncate PASS ns [9181750, 7262125, 7988917, 7642250, 7785208]
+riscv64 SMP=8 residency PASS ns [5982792, 4115000, 4042167, 3962542, 4178500]
+riscv64 SMP=8 sigmask PASS ns [18290167, 13101792, 7993416, 8913250, 16096000]
+riscv64 SMP=8 sigwait PASS ns [18753333, 15717667, 16170792, 16534500, 13452000]
+riscv64 SMP=8 jobs PASS ns [13732958, 6076958, 6158625, 5426625, 4692083]
+riscv64 SMP=8 handlers PASS ns [7745666, 5164292, 5156333, 5657875, 4912750]
+riscv64 SMP=8 interrupt PASS ns [11130417, 7877917, 7710625, 7782875, 6435500]
+riscv64 SMP=8 sigstack PASS ns [5356000, 3548750, 3502791, 3047792, 3036459]
+riscv64 SMP=8 mux PASS ns [5305750, 3542750, 3155833, 3286917, 3252250]
+riscv64 SMP=8 muxwait PASS ns [23949416, 19965750, 19863959, 19859917, 19827875]
+riscv64 SMP=8 gate-cycle ns/op [28500, 27343, 29593, 27812, 27500]
+riscv64 SMP=8 gate PASS ns [11766917, 11927125, 11716125, 11775834, 11175375]
+riscv64 SMP=8 paths-cycle ns/op [41000, 32125, 35000, 34687, 33875]
+riscv64 SMP=8 paths PASS ns [9406458, 12686042, 12370083, 12688250, 12384667]
+riscv64 SMP=8 streams-cycle ns/op [16312, 13375, 14812, 12937, 13312]
+riscv64 SMP=8 streams PASS ns [9525791, 14306792, 14276750, 14120833, 14696583]
+riscv64 SMP=8 format-cycle ns/op [4218, 3593, 3343, 3468, 3453]
+riscv64 SMP=8 format PASS ns [10126292, 17656709, 17044625, 16762708, 16807209]
+riscv64 SMP=8 links-cycle ns/op [15656, 14625, 13609, 14468, 14500]
+riscv64 SMP=8 links PASS ns [10583500, 10236416, 9583708, 9513500, 10200500]
+riscv64 SMP=8 messages-cycle ns/op [5984, 5875, 6046, 6062, 6140]
+riscv64 SMP=8 messages PASS ns [31084500, 30803333, 30872833, 30933833, 30592708]
+riscv64 SMP=8 terminal-cycle ns/op [25328, 27687, 27125, 26781, 26328]
+riscv64 SMP=8 terminal PASS ns [232289500, 236256750, 233791500, 231684625, 236511875]
+riscv64 SMP=8 sockets-cycle ns/op [22140, 21578, 21921, 21296, 19937]
+riscv64 SMP=8 sockets PASS ns [29568208, 28441917, 28674250, 28413209, 27515084]
+Additional lifecycle topologies, five runs each.
+riscv64 SMP=2 lifecycle PASS ns [17930250, 13203333, 12978500, 13128917, 21111334]
+riscv64 SMP=3 lifecycle PASS ns [23207542, 12857250, 11661292, 14568834, 14815916]
+riscv64 SMP=5 lifecycle PASS ns [15282125, 12319083, 13020167, 15331875, 13848000]
+riscv64 SMP=6 lifecycle PASS ns [53654291, 120251500, 114822667, 21937208, 16041791]
+riscv64 SMP=7 lifecycle PASS ns [66826375, 22408084, 26068542, 119511750, 74432292]
+PTY disabled, two mux runs.
+riscv64 SMP=1 mux PASS ns [3781166, 1278584]
+Reduced build with PTY enabled, two terminal runs.
+riscv64 SMP=1 terminal-cycle ns/op [98328, 91562]
+riscv64 SMP=1 terminal PASS ns [230457166, 236551541]
+All optional groups disabled. The sample binary was initially requested despite being disabled.
+Absence was checked explicitly on the second run. A separate test volume supplies the lifecycle executable.
+riscv64 SMP=4 lifecycle PASS ns [7809042, 6582708, 6292250, 6536708, 6157917]
+625528 bytes, all groups disabled
+riscv64 installed launcher, two runs and free pages 16/16 PASS
+riscv64 all module groups off, hello absent, timer and free pages 16/16 PASS
+riscv64 SMP=1 cold hello ns [2233583, 1952042, 2068833, 2016125, 2037250] median 2037250
+riscv64 SMP=4 cold hello ns [2254166, 2247375, 2175209, 2393292, 2240292] median 2247375
+riscv64 SMP=8 cold hello ns [2564500, 2714875, 3119333, 2456041, 2967292] median 2714875
+Filesystems via host sector forwarding and tmpfs. Five samples per format.
+First host attempt stopped before ext2. Resolved the missing host formatter library path and repeated all formats.
+The separate MBR option requires a USB board and was not applied to RV64.
+riscv64 tmpfs PASS ns [7684709, 4650000, 4469417, 4549041, 4577375]
+riscv64 fat12 PASS ns [7670334, 4852292, 4579167, 4623875, 4602459]
+riscv64 fat16 PASS ns [6906709, 4177875, 3874500, 3799958, 3901708]
+riscv64 fat32 PASS ns [8837958, 6654667, 4468917, 5214791, 4805291]
+riscv64 exfat PASS ns [11054333, 7682750, 6864417, 6961333, 6720417]
+riscv64 exfat-chain PASS ns [11155375, 7869042, 7811167, 8026542, 8090625]
+riscv64 ext2 PASS ns [12021000, 9318541, 8940291, 9135500, 8714292]
+riscv64 ext4 PASS ns [11215791, 8417166, 8643208, 8080125, 8020500]
+AArch64 independent subset and shell.
+arm64 POSIX subset SMP=1 8 MiB: PASS
+arm64 POSIX subset SMP=4 8 MiB: PASS
+EDK2 was absent from the default emulator search path. Reran with explicit AArch64 firmware.
+47765fe344818cbc464b1c14ae658fb4b854f5c2ceffa982411731eb4865594d  edk2-aarch64-code.fd
+MiniOS UEFI system image: 3438080 bytes
+arm64 UEFI: GICv2/v3, userland, persistent storage and CRC rejection: PASS
+arm64: PASS
+The UEFI size check above includes a 262144-byte data volume.
+4608 bytes  boot/uefi/BOOTAA64.EFI
+3175936 bytes  minios-uefi.img
+Archive, checksums and startup. Xmake RV64 ELF matched Make byte-for-byte.
+armv6             844976 bytes
+armv7             860600 bytes
+armv7-thumb       787328 bytes
+arm64            2586272 bytes
+x86               173753 bytes
+x64               191553 bytes
+mips              874728 bytes
+mipsel            872992 bytes
+riscv64           977448 bytes
+armv6-192k        129056 bytes
+armv6 packaged kernel PASS
+armv7 packaged kernel PASS
+armv7-thumb packaged kernel PASS
+arm64 packaged kernel PASS
+x86 packaged kernel PASS
+x64 packaged kernel PASS
+mips packaged kernel PASS
+mipsel packaged kernel PASS
+riscv64 packaged kernel PASS
+armv6-192k packaged kernel PASS
+f68088c6e9c713f8fe14782e15c8af7cb46a9dbf55ec0dbe0b37e2547d169b95  README.txt
+bd6a36e69b0fedd512c6c97111bfd3117af27af65caabb11a3e2d0c902921f8d  images/arm64/minios.elf
+d8cef7e0ad090e83c2826eac80390c2e76f1ce3c9e7fea6a914d7a65be2b4fe8  images/arm64/system.img
+e9761ff1dbf85a78b999d6c3a5a0c83ebe6ae4d3e21f8cc63b61e08078be16d0  images/armv6-192k/minios.elf
+4e44077b9ce4cca129d4a6d7ded9667b5e37311c2e8c45dce8ffe668e54537e2  images/armv6/minios.elf
+d717c9548998b1df3b74cfb1447f4543f8a8e51d9e853e23035037c3c5c38952  images/armv7-thumb/minios.elf
+5ab836b0abc3596d055cf5248000cb1c212945318278d19ba1b02613b6f2cbfb  images/armv7/minios.elf
+689aefda9b1ad556e826e3c2a2a21be64b90c29002b7907fa1c88df6ffb9b589  images/mips/minios.elf
+701c90618a64f3cdebbd431fce51c2890019237de63b0ba91562ce17f52380b4  images/mipsel/minios.elf
+fbadd71c47d02dd3ed70023cd6aa898b68a8fcca400a5ca545fbb0b7acc6a977  images/riscv64/minios.elf
+b5468e1c0bca84d910803c43e3a65d21873055741738d6e37d77e0f03da9eb89  images/x64/minios.bin
+9e3d445318dad19bc4eea0b5219cc44814cab06b76559211bb5a006f2d87b849  images/x86/minios.bin
+7e5a5f45d88e7414ce1c98c2c42dbeb1fd5352c571da752c9d5f3a068d6f3c21  run.sh
+Verified ten boot configurations and installed the archive.
+8b7287171f16b5f2183d9e5f13e50a6af741cf1f967c63503dfe32553f7ed6f0 minios-qemu.zip 3508029
+fbadd71c47d02dd3ed70023cd6aa898b68a8fcca400a5ca545fbb0b7acc6a977 riscv64/minios.elf
+Local host emulator verified add8a55af41f6c835f32d10719db8247fc957f54a23c46589bad684b4501fec6
+AArch64 performance-check after sharing the firmware tree reader. Reference 6.12.115-0-virt.
+Five samples per side and topology. The 8 MiB preflight is excluded from ratios.
+No RV64 reference ELF or reference image in this comparison. Program exit 1, make exit 2.
+qemu-system-aarch64 QEMU emulator version 10.2.0
+zig 0.17.0
+Reference Image SHA256 ee66670649107e2efe319a436c9b9caf84b093d471f73577d54292e5c081b80b
+Shared ELF SHA256 2d9e61c8ffea84c33162a7e93cf77c3eab444b6ec6d68abe024b567b3f41d83a
+MiniOS system image: 2726240 bytes
+MiniOS 1 vCPU 8 MiB (excluded from ratios): [58, 4768, 7851, 5300, 6123, 13587, 10242, 10496, 20130, 1742, 39792, 8285, 8026, 145563, 4724, 1818, 17566, 2047, 1225000, 29125, 1108504, 73188, 3726, 9076, 40968, 207000, 3356, 1875, 3554, 3984, 3876, 875, 953, 1875, 10281, 12922, 3453, 3953, 19390, 5248, 7795, 5554, 8206, 10784, 60875, 26826, 6366, 7935, 7732, 25406, 4164, 13953, 3764, 3254, 3356, 14437, 376124, 8375, 3359, 521124, 376876, 22437, 1182248, 225252, 24687, 185252, 5093, 11312, 1828, 230500, 1594, 20500, 21563, 2593, 3078, 2812, 11406]
+Configuration: 1 vCPUs, 128 MiB, GICv3
+Reference [58, 30578, 5535, 6786, 7140, 19330, 8274, 8438, 8484, 4187, 68351, 10776, 10610, 513188, 35063, 4186, 13828, 3341, 2919496, 37671, 3851000, 209312, 11578, 13716, 17687, 567252, 3368, 5000, 4084, 5554, 27464, 1953, 2578, 4703, 41109, 20750, 24015, 5152, 29390, 6078, 11536, 15264, 28872, 50458, 221375, 56162, 12216, 9128, 12205, 196437, 19007, 33234, 7406, 3167, 23882, 15951, 150500, 30937, 1323937, 1223626, 180000, 35219, 1135752, 825000, 127062, 781252, 17625, 14812, 1890, 813500, 1781, 13375, 15250, 4218, 6015, 3203, 41781]
+MiniOS [56, 4535, 4314, 5139, 5755, 8547, 4481, 4512, 4478, 1673, 39809, 7980, 7834, 147250, 4592, 1726, 9294, 2011, 1185000, 27109, 1072000, 70375, 3640, 8809, 40031, 196752, 3268, 1843, 3544, 3916, 3844, 890, 968, 1781, 10046, 12437, 3343, 3683, 19062, 5059, 7598, 5459, 8023, 10486, 53437, 25176, 6076, 7624, 7301, 24062, 4070, 13812, 3654, 3096, 3235, 13876, 373250, 7812, 3031, 510750, 373250, 22062, 1204248, 215748, 24125, 180752, 5000, 11000, 1797, 221000, 1656, 22625, 22500, 2546, 3156, 2906, 11359]
+MiniOS [58, 4676, 4396, 5123, 5806, 8638, 4522, 4540, 4589, 1691, 39574, 8195, 7800, 153063, 4555, 1751, 10466, 2057, 1192000, 27125, 1068000, 70063, 3609, 8670, 39187, 195000, 3314, 1859, 3571, 3929, 3827, 875, 984, 1890, 10156, 13343, 3484, 3917, 19781, 5136, 7723, 5460, 8252, 10685, 73938, 25356, 6084, 7852, 7388, 25281, 4242, 14109, 3712, 3194, 3292, 14363, 388000, 8719, 3609, 534000, 375874, 22406, 1206000, 224500, 24313, 183252, 5062, 10781, 1796, 217248, 1562, 19250, 21375, 2468, 2968, 2718, 10953]
+Reference [56, 29208, 5343, 6441, 7232, 19267, 7982, 8398, 8239, 4027, 65296, 11725, 13032, 485875, 32699, 4062, 12605, 3320, 2768504, 37515, 3268000, 215375, 12523, 12626, 17344, 547000, 3154, 4328, 4004, 5250, 26471, 1922, 2468, 4578, 39062, 19359, 20437, 4816, 27515, 5647, 10686, 13738, 26216, 47295, 205312, 51236, 11698, 8639, 11252, 168406, 16703, 33375, 7029, 3132, 23728, 15904, 153124, 29875, 1316047, 1072374, 169000, 34531, 1037500, 755248, 123813, 794748, 14218, 17062, 1703, 742000, 1781, 11750, 14750, 4234, 5343, 3125, 39562]
+Reference [56, 29084, 5426, 6422, 6956, 18802, 7969, 8066, 8080, 3944, 65618, 10192, 10186, 480312, 32933, 3956, 12627, 3249, 2666504, 36250, 3344496, 199188, 11562, 12462, 17625, 538748, 3196, 4546, 4084, 5160, 25808, 2187, 2437, 4406, 36734, 19703, 21640, 4777, 27296, 5696, 10652, 13920, 27206, 47328, 199625, 52318, 11428, 8770, 11114, 173844, 18421, 31546, 7022, 2978, 23275, 15358, 153876, 26406, 1315203, 1032126, 149626, 33875, 1013248, 768752, 109500, 748252, 17969, 13125, 2109, 702000, 1718, 12063, 14875, 4109, 5078, 3015, 38859]
+MiniOS [57, 4510, 4323, 5195, 5767, 8884, 4712, 4676, 4693, 1752, 40064, 8165, 8209, 148437, 4769, 1741, 10594, 2005, 1153000, 26718, 1079000, 70250, 3796, 8949, 41093, 197000, 3361, 1796, 3616, 4102, 3968, 875, 984, 1921, 10453, 13421, 3422, 3890, 20109, 5202, 8010, 5599, 8316, 10956, 60063, 26145, 6212, 7856, 7598, 24781, 4070, 13906, 3815, 3170, 3331, 14522, 391500, 8031, 3265, 511376, 387626, 24218, 1218248, 221000, 25187, 189000, 5031, 12437, 1906, 233748, 1625, 21250, 25313, 2906, 3531, 3046, 11546]
+MiniOS [56, 4498, 4282, 5252, 5858, 8804, 4612, 4611, 4602, 1738, 39576, 7995, 7659, 146563, 4723, 1689, 9986, 2016, 1180504, 26828, 1074000, 71500, 3664, 9042, 40406, 188752, 3335, 1906, 3522, 3982, 3856, 890, 1047, 1906, 9906, 12421, 3390, 3742, 19812, 5192, 7664, 5414, 8260, 10644, 51875, 25448, 6123, 7676, 7310, 25125, 4210, 13796, 3690, 3126, 3246, 13964, 368500, 7812, 3156, 507250, 369374, 22718, 1215748, 215500, 24750, 184248, 4875, 10937, 1797, 222748, 1687, 19937, 20750, 2468, 3156, 2718, 10937]
+Reference [54, 28843, 5403, 6608, 7334, 18520, 8036, 8406, 8182, 3944, 62014, 10088, 10209, 452563, 31740, 4022, 12960, 3328, 2557000, 37500, 3283504, 203000, 11375, 12740, 16625, 560252, 3267, 4562, 3966, 5307, 26376, 1875, 2453, 4390, 37812, 19406, 21343, 4781, 28140, 5879, 10885, 14018, 26945, 48378, 204875, 51775, 11554, 8810, 11335, 178656, 17531, 30781, 7190, 3191, 23002, 15304, 153000, 27156, 1323656, 1032124, 162376, 34000, 1001252, 748000, 119687, 703748, 16343, 12875, 1922, 733500, 1750, 12938, 18375, 4031, 5828, 3109, 40468]
+Reference [56, 28832, 5329, 6438, 6940, 18558, 7982, 8196, 8112, 3902, 62548, 10284, 9964, 460375, 32036, 3994, 13270, 3363, 2700000, 35062, 3289504, 206687, 11750, 12514, 16437, 530248, 3152, 4265, 3958, 5224, 25705, 1656, 2453, 4593, 37812, 19062, 21687, 4765, 26859, 5576, 10802, 13940, 26792, 48282, 225625, 53072, 11591, 8794, 11491, 175062, 17336, 31640, 7146, 3107, 23102, 15640, 167750, 29031, 1318218, 1102250, 161750, 34437, 1158000, 898752, 121875, 793248, 15062, 15406, 2187, 879252, 1594, 11875, 14875, 4125, 6125, 3125, 40781]
+MiniOS [56, 4564, 4422, 5124, 5830, 8616, 4510, 4467, 4466, 1661, 39779, 8008, 7841, 147750, 4572, 1684, 8774, 1944, 1141504, 25843, 1057000, 70187, 3562, 8513, 39562, 179248, 3228, 1812, 3576, 3950, 3936, 875, 937, 1859, 10125, 12609, 3359, 3941, 19062, 5039, 7792, 5534, 8006, 10671, 62750, 25404, 6152, 7634, 7386, 25750, 4320, 14047, 3691, 3118, 3218, 13902, 376874, 7593, 3171, 494376, 366250, 22437, 1175000, 208248, 23938, 183252, 4875, 10937, 1797, 214000, 1687, 19375, 21438, 2500, 3062, 2781, 10890]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   56        56      1.00x
+map-touch-unmap               29084      4535      6.41x
+pipe-writev-readv              5403      4323      1.25x
+descriptor-sched-query         6441      5139      1.25x
+eventfd-epoll                  7140      5806      1.23x
+thread-pipe-roundtrip         18802      8638      2.18x
+unix-stream                    7982      4522      1.77x
+unix-dgram                     8398      4540      1.85x
+unix-seqpacket                 8182      4589      1.78x
+yield-8-threads                3944      1691      2.33x
+guarded-stack                 65296     39779      1.64x
+ring-poll                     10284      8008      1.28x
+ring-poll-256                 10209      7834      1.30x
+fork-sparse-bss              480312    147750      3.25x
+map-4-processes               32699      4592      7.12x
+yield-uneven                   4022      1726      2.33x
+semaphore-roundtrip           12960      9986      1.30x
+pread-8-threads                3328      2011      1.65x
+thread-burst-20             2700000   1180504      2.29x
+map-file-sparse               37500     26828      1.40x
+process-burst-7             3289504   1072000      3.07x
+udp-burst-16                 206687     70250      2.94x
+madvise-cold-8                11578      3640      3.18x
+semaphore-after-pageout       12626      8809      1.43x
+pageout-read-8                17344     40031      0.43x
+fork-pageout-8               547000    195000      2.81x
+sigmask-8-threads              3196      3314      0.96x
+msync-shared-page              4546      1843      2.47x
+prlimit-child                  4004      3571      1.12x
+mq-priority-pair               5250      3950      1.33x
+boottime-expire-read          26376      3856      6.84x
+msync-store                    1922       875      2.20x
+pread-shared-byte              2453       984      2.49x
+msync-resident-16              4578      1890      2.42x
+unix-path-connect             37812     10125      3.73x
+unix-pass-right               19406     12609      1.54x
+ring-fixed-link               21640      3390      6.38x
+ring-notify                    4781      3890      1.23x
+splice-stream-page            27515     19781      1.39x
+mq-flags-cycle                 5696      5136      1.11x
+mq-deadline-cycle             10802      7723      1.40x
+udp-message-pair              13940      5460      2.55x
+tcp-message-pair              26945      8252      3.27x
+tcp-waitall                   48282     10671      4.52x
+tcp-accept-flags             205312     60063      3.42x
+unix-flags-pair               52318     25404      2.06x
+local-waitall                 11591      6123      1.89x
+socket-timeouts                8794      7676      1.15x
+mq-signal-pair                11335      7386      1.53x
+pty-open-line                175062     25125      6.97x
+pty-canonical                 17531      4210      4.16x
+pty-window-flow               31640     13906      2.28x
+lock-range-pair                7146      3691      1.94x
+nice-set-query                 3132      3126      1.00x
+mlock-pair                    23275      3246      7.17x
+descriptor-alias              15640     13964      1.12x
+thread-detach                153124    376874      0.41x
+condition-handoff             29031      7812      3.72x
+clock-expired               1318218      3171    415.71x
+fork-cow-writers            1072374    510750      2.10x
+cancel-cleanup               162376    373250      0.44x
+policy-roundtrip              34437     22437      1.53x
+fork-exec-wait              1037500   1206000      0.86x
+shared-page-fork             768752    215748      3.56x
+truncate-refault             121875     24313      5.01x
+truncate-fork                781252    183252      4.26x
+msync-lock-conflict           16343      5000      3.27x
+signal-queue-wait             14812     10937      1.35x
+signal-poll-empty              1922      1797      1.07x
+child-stop-continue          742000    221000      3.36x
+action-query                   1750      1656      1.06x
+handler-alt-return            12063     19937      0.61x
+suspend-restore               14875     21438      0.69x
+select-sparse-1024             4125      2500      1.65x
+pselect-ready-mask             5828      3156      1.85x
+ppoll-ready-mask               3125      2781      1.12x
+symlink-cycle                 40468     10953      3.69x
+Kernel workloads meeting 3x: 22/76
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, guarded-stack, ring-poll, ring-poll-256, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, map-file-sparse, udp-burst-16, semaphore-after-pageout, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-flags-cycle, mq-deadline-cycle, udp-message-pair, unix-flags-pair, local-waitall, socket-timeouts, mq-signal-pair, pty-window-flow, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, signal-queue-wait, signal-poll-empty, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask
+Configuration: 4 vCPUs, 128 MiB, GICv3
+Reference [63, 42960, 5492, 6672, 10330, 39762, 8602, 8842, 9006, 2250, 134981, 10440, 10242, 637250, 40932, 2014, 36884, 1894, 2802496, 86406, 3457000, 229438, 11414, 33806, 17219, 850500, 3211, 4672, 3911, 5406, 27051, 1921, 2718, 4734, 39765, 20125, 44640, 4882, 28328, 6599, 11542, 15727, 32653, 51598, 223312, 56350, 12108, 8686, 11279, 219250, 40468, 55468, 7063, 3244, 22896, 15232, 237750, 39750, 1339359, 1071750, 261624, 37187, 1590252, 903752, 224125, 1750752, 19937, 15687, 1953, 1104000, 1750, 13125, 15437, 4250, 5390, 3953, 38500]
+MiniOS [66, 4985, 4712, 5887, 6188, 19913, 4839, 4838, 4850, 1817, 84126, 8958, 8852, 241187, 6993, 1997, 33224, 1408, 2621496, 38031, 2140000, 78063, 3914, 10014, 54437, 362500, 3167, 1953, 4046, 4369, 4243, 890, 1015, 1953, 10953, 14031, 3656, 4253, 19843, 5710, 8465, 5936, 8528, 11534, 58813, 28048, 6784, 8547, 7966, 25906, 4281, 15484, 4088, 3408, 3506, 15567, 497750, 8906, 3515, 773624, 417500, 24937, 1675000, 382000, 50625, 331500, 5531, 12875, 1797, 400500, 1750, 20562, 24375, 2750, 3250, 3031, 12281]
+MiniOS [68, 4993, 4674, 5838, 6104, 19165, 4785, 4770, 4794, 2401, 82644, 8594, 8238, 238188, 6583, 1784, 32241, 1464, 2553496, 41890, 2096496, 73563, 3773, 9326, 48156, 332252, 3668, 2015, 3878, 4224, 4148, 953, 1000, 2078, 10953, 13359, 3359, 4175, 19359, 5712, 8252, 5872, 8447, 11034, 54250, 27310, 6528, 8526, 8055, 26281, 4257, 15750, 4112, 3365, 3586, 15172, 476626, 8937, 3547, 779500, 421750, 24625, 1796000, 374500, 56375, 355248, 5406, 12093, 1937, 369500, 1937, 24000, 24625, 2640, 3140, 2922, 11906]
+Reference [60, 42714, 5580, 6560, 7222, 40303, 8270, 8568, 8608, 1988, 142783, 10954, 10682, 673625, 41071, 1880, 36420, 1436, 2719000, 62437, 2974496, 212688, 11281, 37258, 17875, 756248, 3008, 4921, 4318, 5612, 26982, 1968, 2765, 4828, 41703, 23265, 50843, 5328, 29500, 5970, 11109, 15744, 29048, 51277, 220563, 55146, 12030, 9056, 11806, 244187, 45937, 56828, 7180, 3066, 23876, 16159, 228626, 42062, 1319281, 1374000, 216250, 35562, 1213248, 945248, 211125, 1105500, 18094, 13812, 1875, 1033752, 1656, 12563, 15313, 4203, 5703, 3406, 40609]
+Reference [57, 47684, 5600, 6476, 7075, 43767, 8170, 8316, 8236, 2113, 147801, 11524, 10635, 625250, 41235, 1949, 37012, 1488, 2678000, 63953, 2792000, 198125, 12351, 14440, 17562, 831500, 2992, 5296, 4061, 5556, 27892, 1921, 2515, 4718, 41328, 22250, 49500, 5320, 28859, 5900, 11012, 14096, 28202, 49572, 239438, 56204, 11908, 9271, 11882, 236875, 43289, 56765, 7164, 3097, 23676, 15486, 202626, 37937, 1310468, 1131250, 194876, 40406, 1400252, 1034748, 205875, 1233500, 18937, 13031, 1906, 796000, 1594, 11812, 15750, 4265, 5734, 3297, 39765]
+MiniOS [61, 4760, 4572, 5680, 5968, 17755, 4734, 4727, 4742, 1797, 83500, 8840, 8522, 250687, 7353, 1540, 31514, 1483, 2447000, 37000, 2098000, 75125, 3851, 9485, 53843, 331500, 3023, 1937, 3874, 4255, 4110, 875, 984, 1890, 10718, 13906, 3343, 4113, 19718, 5912, 8470, 5858, 8513, 11239, 57375, 26955, 6500, 8145, 7821, 25343, 4203, 15203, 4032, 3332, 3536, 15235, 485500, 8718, 3515, 801000, 417500, 24937, 1740752, 356000, 55938, 325500, 5281, 12437, 1968, 390500, 1687, 20375, 23000, 2625, 3140, 2875, 12406]
+MiniOS [66, 4908, 4682, 5640, 5985, 18196, 4872, 4795, 4761, 2598, 79364, 8549, 8245, 236250, 6027, 1623, 31630, 1530, 2479504, 41000, 2141504, 77750, 3828, 9521, 51437, 346500, 3191, 1890, 3870, 4330, 4198, 875, 984, 1906, 10875, 13921, 3640, 4011, 19640, 5543, 8371, 5910, 9051, 11825, 58500, 27742, 6684, 8273, 7882, 25625, 4234, 15875, 4106, 3386, 3488, 15386, 528126, 9281, 3718, 773750, 428000, 24500, 1689000, 350252, 48688, 323000, 5719, 12094, 1937, 384500, 1719, 21938, 25438, 2984, 3125, 2968, 11718]
+Reference [105, 45830, 5730, 6704, 7304, 41662, 8438, 8516, 8394, 1984, 149582, 12856, 10757, 667188, 39879, 1896, 36638, 1669, 2811000, 74828, 3465504, 218375, 12312, 35892, 17687, 781000, 2953, 4672, 4200, 5692, 26874, 1797, 2562, 4797, 40812, 21593, 46453, 5117, 28593, 5850, 11176, 14405, 27399, 49900, 231188, 56430, 12055, 9114, 11887, 250562, 44312, 60656, 7434, 3155, 24476, 16218, 224500, 37687, 1306922, 1167876, 232750, 37656, 1908248, 1164252, 203062, 1100248, 15750, 14969, 2046, 1064000, 1718, 14375, 16063, 4078, 5515, 3297, 42531]
+Reference [63, 46034, 5489, 6420, 7038, 42836, 8468, 8586, 8794, 2133, 163675, 17664, 10505, 596937, 41677, 2482, 24550, 2510, 3053000, 80312, 3198496, 237313, 13859, 28650, 17656, 1442500, 4459, 5781, 4288, 6446, 24050, 1922, 2547, 4578, 43187, 23843, 37796, 5128, 29781, 6152, 11615, 19000, 31218, 51240, 235625, 60536, 12785, 9587, 12150, 252187, 46726, 59562, 7634, 3158, 25268, 16304, 232750, 42312, 1315796, 951374, 215376, 37406, 1270500, 894248, 191375, 965500, 16250, 13312, 1875, 767748, 1719, 12000, 15187, 4484, 5406, 3078, 42218]
+MiniOS [64, 4817, 4531, 5598, 6024, 18340, 4892, 4863, 4740, 1891, 82164, 9084, 8561, 253625, 6621, 1657, 31882, 1627, 2924504, 37062, 2125496, 76500, 4039, 9902, 53781, 365752, 4188, 1953, 3916, 4330, 4284, 890, 1000, 1890, 10812, 13765, 3421, 4046, 20062, 5541, 8493, 5902, 8572, 11376, 55500, 27888, 6572, 8360, 7866, 26031, 4211, 15140, 3981, 3342, 3422, 15296, 532874, 8906, 3562, 760750, 413624, 24375, 1662500, 347000, 48062, 315748, 5312, 11969, 1937, 392000, 1656, 20625, 21563, 2781, 3265, 2937, 11765]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   63        66      0.95x
+map-touch-unmap               45830      4908      9.34x
+pipe-writev-readv              5580      4674      1.19x
+descriptor-sched-query         6560      5680      1.15x
+eventfd-epoll                  7222      6024      1.20x
+thread-pipe-roundtrip         41662     18340      2.27x
+unix-stream                    8438      4839      1.74x
+unix-dgram                     8568      4795      1.79x
+unix-seqpacket                 8608      4761      1.81x
+yield-8-threads                2113      1891      1.12x
+guarded-stack                147801     82644      1.79x
+ring-poll                     11524      8840      1.30x
+ring-poll-256                 10635      8522      1.25x
+fork-sparse-bss              637250    241187      2.64x
+map-4-processes               41071      6621      6.20x
+yield-uneven                   1949      1657      1.18x
+semaphore-roundtrip           36638     31882      1.15x
+pread-8-threads                1669      1483      1.13x
+thread-burst-20             2802496   2553496      1.10x
+map-file-sparse               74828     38031      1.97x
+process-burst-7             3198496   2125496      1.50x
+udp-burst-16                 218375     76500      2.85x
+madvise-cold-8                12312      3851      3.20x
+semaphore-after-pageout       33806      9521      3.55x
+pageout-read-8                17656     53781      0.33x
+fork-pageout-8               831500    346500      2.40x
+sigmask-8-threads              3008      3191      0.94x
+msync-shared-page              4921      1953      2.52x
+prlimit-child                  4200      3878      1.08x
+mq-priority-pair               5612      4330      1.30x
+boottime-expire-read          26982      4198      6.43x
+msync-store                    1921       890      2.16x
+pread-shared-byte              2562      1000      2.56x
+msync-resident-16              4734      1906      2.48x
+unix-path-connect             41328     10875      3.80x
+unix-pass-right               22250     13906      1.60x
+ring-fixed-link               46453      3421     13.58x
+ring-notify                    5128      4113      1.25x
+splice-stream-page            28859     19718      1.46x
+mq-flags-cycle                 5970      5710      1.05x
+mq-deadline-cycle             11176      8465      1.32x
+udp-message-pair              15727      5902      2.66x
+tcp-message-pair              29048      8528      3.41x
+tcp-waitall                   51240     11376      4.50x
+tcp-accept-flags             231188     57375      4.03x
+unix-flags-pair               56350     27742      2.03x
+local-waitall                 12055      6572      1.83x
+socket-timeouts                9114      8360      1.09x
+mq-signal-pair                11882      7882      1.51x
+pty-open-line                244187     25906      9.43x
+pty-canonical                 44312      4234     10.47x
+pty-window-flow               56828     15484      3.67x
+lock-range-pair                7180      4088      1.76x
+nice-set-query                 3155      3365      0.94x
+mlock-pair                    23876      3506      6.81x
+descriptor-alias              16159     15296      1.06x
+thread-detach                228626    497750      0.46x
+condition-handoff             39750      8906      4.46x
+clock-expired               1315796      3547    370.96x
+fork-cow-writers            1131250    773750      1.46x
+cancel-cleanup               216250    417500      0.52x
+policy-roundtrip              37406     24625      1.52x
+fork-exec-wait              1400252   1689000      0.83x
+shared-page-fork             945248    356000      2.66x
+truncate-refault             205875     50625      4.07x
+truncate-fork               1105500    325500      3.40x
+msync-lock-conflict           18094      5406      3.35x
+signal-queue-wait             13812     12094      1.14x
+signal-poll-empty              1906      1937      0.98x
+child-stop-continue         1033752    390500      2.65x
+action-query                   1718      1719      1.00x
+handler-alt-return            12563     20625      0.61x
+suspend-restore               15437     24375      0.63x
+select-sparse-1024             4250      2750      1.55x
+pselect-ready-mask             5515      3140      1.76x
+ppoll-ready-mask               3297      2937      1.12x
+symlink-cycle                 40609     11906      3.41x
+Kernel workloads meeting 3x: 20/76
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, guarded-stack, ring-poll, ring-poll-256, fork-sparse-bss, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, map-file-sparse, process-burst-7, udp-burst-16, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-flags-cycle, mq-deadline-cycle, udp-message-pair, unix-flags-pair, local-waitall, socket-timeouts, mq-signal-pair, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, shared-page-fork, signal-queue-wait, signal-poll-empty, child-stop-continue, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask
+Configuration: 8 vCPUs, 128 MiB, GICv3
+Reference [60, 70998, 5714, 6515, 7215, 52039, 8094, 8232, 8390, 3932, 488597, 10755, 10315, 766625, 62489, 2987, 27827, 3183, 3720000, 166968, 3620000, 207375, 11851, 36976, 17218, 962248, 5162, 4515, 3958, 5292, 26086, 1812, 2453, 4437, 39515, 19578, 48468, 4910, 28875, 5606, 10756, 14862, 29146, 49726, 242937, 57350, 11755, 8825, 11496, 218750, 45070, 56218, 7218, 3042, 23090, 15467, 237376, 40343, 1314859, 1211000, 206750, 40281, 1886500, 1141500, 265000, 1157252, 21343, 19281, 1718, 1012000, 1718, 12313, 15375, 4187, 5343, 3187, 40828]
+MiniOS [80, 4881, 4634, 5724, 6192, 21158, 4966, 4881, 4958, 2293, 147044, 9104, 8652, 380437, 11294, 1667, 36480, 2809, 4407496, 67843, 2832496, 77062, 3882, 9732, 80406, 539752, 4991, 1906, 4154, 4402, 4326, 906, 1031, 2000, 11484, 14140, 3484, 4175, 20843, 5804, 8900, 6272, 8972, 11778, 63812, 29181, 6881, 8936, 8255, 26843, 4335, 15781, 4220, 3468, 3578, 15745, 585250, 9250, 3609, 961876, 522876, 25625, 2361248, 459500, 106312, 554752, 5187, 12343, 2343, 510752, 1875, 22500, 24437, 3171, 3328, 3062, 12265]
+MiniOS [58, 4762, 4593, 5598, 6004, 18008, 4716, 4712, 4792, 2003, 147320, 9454, 9062, 386625, 12153, 1610, 31236, 2637, 4176504, 65078, 2745000, 75812, 3843, 9509, 77812, 537000, 4928, 1781, 3878, 4266, 4206, 797, 1062, 1875, 10656, 13625, 3437, 4000, 19390, 5414, 8266, 5692, 9043, 11368, 78813, 29510, 6584, 8738, 8576, 26031, 4460, 14765, 4096, 3478, 3490, 15726, 643750, 8781, 3421, 937250, 471376, 24937, 2366248, 495252, 104812, 510752, 5250, 11906, 1922, 492500, 1875, 23250, 24937, 2828, 3203, 3156, 11703]
+Reference [62, 70046, 5522, 6462, 7008, 51108, 8394, 10098, 8570, 3285, 486877, 11308, 11468, 953187, 73160, 3554, 40562, 3398, 4491504, 165046, 4565496, 216500, 12023, 39006, 18250, 986000, 5321, 4484, 3968, 5318, 26450, 1687, 2515, 5562, 43656, 22187, 37828, 5015, 31421, 6531, 11504, 14815, 28307, 52330, 248250, 57347, 12082, 9066, 11941, 221843, 35453, 45062, 7432, 3170, 25526, 18192, 293500, 47531, 1299125, 1284750, 224000, 53719, 1796252, 1355500, 280375, 1371252, 15468, 18718, 1812, 1197252, 1656, 12688, 21250, 4281, 5343, 3234, 40922]
+Reference [70, 99627, 6202, 7052, 7590, 44233, 8601, 8870, 8914, 4038, 497064, 10896, 10974, 847000, 59915, 4844, 30660, 7573, 10881504, 394203, 13672504, 319187, 16789, 90798, 37687, 3468248, 8274, 4656, 6572, 11984, 68264, 1984, 2547, 8843, 100531, 40500, 165437, 7019, 56359, 9948, 17646, 29789, 82529, 111660, 838250, 82586, 13050, 10341, 13108, 379562, 48773, 54218, 7782, 3238, 31902, 18139, 337876, 45437, 1288781, 1068000, 218750, 41125, 2040500, 1395748, 315687, 1594248, 16343, 14219, 1906, 1102252, 2562, 13000, 17313, 8765, 6968, 3297, 56656]
+MiniOS [65, 4864, 4721, 5734, 6142, 18532, 4873, 4820, 4843, 2227, 145369, 8629, 8270, 357563, 9251, 2081, 34628, 2809, 4021496, 64875, 2829000, 74250, 4023, 9606, 75406, 538000, 4918, 1890, 3850, 4146, 4050, 859, 953, 1859, 10828, 13422, 3500, 3976, 19500, 5458, 8175, 5700, 8294, 10886, 53438, 26562, 6464, 8171, 7850, 25156, 4171, 15125, 4000, 3358, 3450, 14994, 580126, 8687, 3359, 982124, 492626, 24093, 2358748, 486752, 111750, 529252, 5281, 12000, 1953, 507500, 1844, 21437, 23812, 2625, 3156, 2890, 11765]
+MiniOS [64, 4822, 4660, 5860, 6106, 18634, 4760, 4765, 4834, 2023, 147776, 8686, 8295, 370375, 11670, 1865, 35184, 2690, 4036504, 68047, 2877000, 75375, 4007, 9844, 78843, 507000, 4976, 1843, 3924, 4293, 4136, 875, 968, 1906, 11078, 13937, 3531, 4066, 19515, 5536, 8308, 5908, 8683, 11030, 58625, 27863, 6650, 8322, 7860, 25906, 4492, 15156, 4053, 3442, 3503, 15596, 596750, 9969, 3422, 993874, 494250, 25625, 2508000, 482252, 102937, 514500, 5343, 12062, 2000, 459500, 1844, 23187, 23125, 2578, 3250, 2921, 11734]
+Reference [62, 67716, 5462, 6424, 7092, 45328, 8092, 8536, 8228, 3427, 512386, 10868, 10712, 890187, 58299, 2619, 36830, 4213, 4780000, 201047, 4794504, 215187, 11906, 39543, 3906, 955248, 5494, 4484, 4136, 5404, 27274, 1906, 2437, 4390, 39875, 20453, 50953, 4953, 30734, 5702, 10860, 14784, 27184, 50488, 210437, 58224, 12236, 9044, 11666, 217125, 42031, 56546, 7078, 3014, 24984, 15952, 230000, 40781, 1352828, 1155000, 206750, 39156, 1370000, 1038000, 270500, 1181752, 19219, 13343, 1828, 941500, 1750, 12188, 15313, 4297, 5343, 3187, 39265]
+Reference [79, 71618, 5789, 6631, 7228, 42396, 8250, 8468, 8386, 3604, 494756, 10458, 10410, 764938, 58863, 2390, 38383, 3057, 4143000, 181906, 3595000, 206063, 12710, 36801, 16906, 956748, 5575, 4421, 3984, 5378, 25688, 1859, 2453, 4515, 39953, 19687, 46031, 4984, 28625, 5722, 11262, 14752, 28440, 50640, 228250, 56008, 11924, 8876, 11748, 250781, 46984, 61078, 7484, 3077, 23778, 16020, 231876, 39406, 1323078, 1420500, 209374, 37656, 1335000, 1070252, 260937, 1184500, 19906, 16531, 1828, 1016752, 1687, 12437, 15187, 4297, 5843, 3140, 42422]
+MiniOS [66, 4942, 4707, 5814, 6071, 18922, 4728, 4736, 4751, 2050, 145878, 8740, 8544, 363688, 11694, 1670, 32965, 2681, 4209000, 67625, 2883496, 75562, 3953, 9608, 81031, 572752, 4925, 2046, 3929, 4377, 4228, 921, 1031, 2000, 11031, 15500, 3593, 4199, 19765, 5688, 8492, 5912, 8727, 11352, 61187, 28158, 6902, 8301, 7920, 26031, 4351, 15656, 4079, 3414, 3518, 15525, 590500, 9937, 3640, 970374, 471750, 25781, 2390500, 460500, 112563, 502000, 5312, 12156, 1922, 482500, 1844, 21563, 23875, 2656, 3140, 2906, 11812]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   62        65      0.95x
+map-touch-unmap               70998      4864     14.60x
+pipe-writev-readv              5714      4660      1.23x
+descriptor-sched-query         6515      5734      1.14x
+eventfd-epoll                  7215      6106      1.18x
+thread-pipe-roundtrip         45328     18634      2.43x
+unix-stream                    8250      4760      1.73x
+unix-dgram                     8536      4765      1.79x
+unix-seqpacket                 8390      4834      1.74x
+yield-8-threads                3604      2050      1.76x
+guarded-stack                494756    147044      3.36x
+ring-poll                     10868      8740      1.24x
+ring-poll-256                 10712      8544      1.25x
+fork-sparse-bss              847000    370375      2.29x
+map-4-processes               59915     11670      5.13x
+yield-uneven                   2987      1670      1.79x
+semaphore-roundtrip           36830     34628      1.06x
+pread-8-threads                3398      2690      1.26x
+thread-burst-20             4491504   4176504      1.08x
+map-file-sparse              181906     67625      2.69x
+process-burst-7             4565496   2832496      1.61x
+udp-burst-16                 215187     75562      2.85x
+madvise-cold-8                12023      3953      3.04x
+semaphore-after-pageout       39006      9608      4.06x
+pageout-read-8                17218     78843      0.22x
+fork-pageout-8               962248    538000      1.79x
+sigmask-8-threads              5494      4928      1.11x
+msync-shared-page              4484      1890      2.37x
+prlimit-child                  3984      3924      1.02x
+mq-priority-pair               5378      4293      1.25x
+boottime-expire-read          26450      4206      6.29x
+msync-store                    1859       875      2.12x
+pread-shared-byte              2453      1031      2.38x
+msync-resident-16              4515      1906      2.37x
+unix-path-connect             39953     11031      3.62x
+unix-pass-right               20453     13937      1.47x
+ring-fixed-link               48468      3500     13.85x
+ring-notify                    4984      4066      1.23x
+splice-stream-page            30734     19515      1.57x
+mq-flags-cycle                 5722      5536      1.03x
+mq-deadline-cycle             11262      8308      1.36x
+udp-message-pair              14815      5908      2.51x
+tcp-message-pair              28440      8727      3.26x
+tcp-waitall                   50640     11352      4.46x
+tcp-accept-flags             242937     61187      3.97x
+unix-flags-pair               57350     28158      2.04x
+local-waitall                 12082      6650      1.82x
+socket-timeouts                9044      8322      1.09x
+mq-signal-pair                11748      7920      1.48x
+pty-open-line                221843     26031      8.52x
+pty-canonical                 45070      4351     10.36x
+pty-window-flow               56218     15156      3.71x
+lock-range-pair                7432      4079      1.82x
+nice-set-query                 3077      3442      0.89x
+mlock-pair                    24984      3503      7.13x
+descriptor-alias              16020     15596      1.03x
+thread-detach                237376    590500      0.40x
+condition-handoff             40781      9250      4.41x
+clock-expired               1314859      3422    384.24x
+fork-cow-writers            1211000    970374      1.25x
+cancel-cleanup               209374    492626      0.43x
+policy-roundtrip              40281     25625      1.57x
+fork-exec-wait              1796252   2366248      0.76x
+shared-page-fork            1141500    482252      2.37x
+truncate-refault             270500    106312      2.54x
+truncate-fork               1184500    514500      2.30x
+msync-lock-conflict           19219      5281      3.64x
+signal-queue-wait             16531     12062      1.37x
+signal-poll-empty              1828      1953      0.94x
+child-stop-continue         1016752    492500      2.06x
+action-query                   1718      1844      0.93x
+handler-alt-return            12437     22500      0.55x
+suspend-restore               15375     23875      0.64x
+select-sparse-1024             4297      2656      1.62x
+pselect-ready-mask             5343      3203      1.67x
+ppoll-ready-mask               3187      2921      1.09x
+symlink-cycle                 40922     11765      3.48x
+Kernel workloads meeting 3x: 19/76
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, ring-poll, ring-poll-256, fork-sparse-bss, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, map-file-sparse, process-burst-7, udp-burst-16, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-flags-cycle, mq-deadline-cycle, udp-message-pair, unix-flags-pair, local-waitall, socket-timeouts, mq-signal-pair, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, shared-page-fork, truncate-refault, truncate-fork, signal-queue-wait, signal-poll-empty, child-stop-continue, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask

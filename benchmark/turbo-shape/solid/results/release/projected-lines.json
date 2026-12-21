@@ -1,0 +1,26 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "method": "SmSurface::LocalCurveIntersect",
+  "mode": "--line-projected",
+  "seed": 37269,
+  "count": 100000,
+  "categories": {
+    "vertical": 10000,
+    "boundary": 10000,
+    "outside": 10000,
+    "diagonal": 10000,
+    "coincident": 10000,
+    "tangent": 10000,
+    "above": 10000,
+    "inclined": 10000,
+    "one_side": 10000,
+    "close_pair": 10000
+  },
+  "counts": {
+    "hit": 82791,
+    "miss": 17209
+  },
+  "different": {},
+  "witnesses": {},
+  "sha256": "46d40a8cfb9c6bd72b91d7d54711e4d592995a95da2348636a5238f68c2e4bac"
+}

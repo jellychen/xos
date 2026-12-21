@@ -419,7 +419,7 @@ const Span::XContainer<Span::Vec3F32>& VerticesNormal() const;
 Retrieves the vertices normal of the soup.
 - **返回**　Borrowed vertices normal reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[ply.cc L202](../../soup/io/ply.cc#L202)
+**内核调用**　[io.cc L49](../../soup/io/io.cc#L49)
 
 ```cpp
 soup.VerticesNormal();
@@ -457,7 +457,7 @@ const Span::XContainer<Span::Vec3F32>& VerticesColor() const;
 Retrieves the vertices color of the soup.
 - **返回**　Borrowed vertices color reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[ply.cc L184](../../soup/io/ply.cc#L184)
+**内核调用**　[io.cc L50](../../soup/io/io.cc#L50)
 
 ```cpp
 soup.VerticesColor();
@@ -476,7 +476,7 @@ Span::XContainer<Span::Vec3F32>& VerticesColor();
 Retrieves the vertices color of the soup.
 - **返回**　Borrowed vertices color reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[io.cc L153](../../soup/io/io.cc#L153)
+**内核调用**　[io.cc L191](../../soup/io/io.cc#L191)
 
 ```cpp
 soup->VerticesColor();
@@ -609,7 +609,7 @@ const Span::XContainer<uint32_t>& FacesVerticesStart() const;
 Retrieves the faces vertices start of the soup.
 - **返回**　Borrowed faces vertices start reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[codec.h L202](../../soup/io/codec.h#L202)
+**内核调用**　[codec.h L46](../../soup/io/codec.h#L46)
 
 ```cpp
 soup.FacesVerticesStart();
@@ -723,7 +723,7 @@ soup.FacesVerticesUv();
 Retrieves the loose edges indices of the soup.
 - **返回**　Borrowed loose edges indices reference, valid while the underlying storage is unchanged.
 
-**内核调用**　[io.cc L273](../../soup/io/io.cc#L273)
+**内核调用**　[io.cc L55](../../soup/io/io.cc#L55)
 
 ```cpp
 decltype(auto) result = soup.LooseEdgesIndices();
@@ -1311,7 +1311,7 @@ bool HasVerticesUV() const;
 Checks for vertices UV.
 - **返回**　True if vertices UV is available.
 
-**内核调用**　[text.cc L195](../../soup/io/text.cc#L195)
+**内核调用**　[soup-uv-vertex-2d.cc L62](../../soup/soup-uv-vertex-2d.cc#L62)
 
 ```cpp
 soup.HasVerticesUV();

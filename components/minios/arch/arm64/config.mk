@@ -7,7 +7,8 @@ base := 0x40200000
 GIC ?= 3
 # Boot RAM allowance per logical CPU, including its stack.
 cpu_state_bytes := 4352
-emulator = qemu-system-aarch64 -machine virt,gic-version=$(GIC) -cpu cortex-a53
+ARM64_CPU ?= cortex-a53
+emulator = qemu-system-aarch64 -machine virt,gic-version=$(GIC) -cpu $(ARM64_CPU)
 # Reserve the 2 MiB block immediately after the permitted kernel image range.
 system_base := 0x40400000
 system_capacity := $(if $(filter python,$(enabled)),0x600000,0x200000)

@@ -3,8 +3,10 @@
 -- An unavailable prerequisite disables its dependents. Adapters require both endpoints.
 TURBO_SHAPE_COMPONENTS = {
     base         = true, -- Math, containers, COW, graph and parallel primitives
+    solid        = true, -- Parametric curves and surfaces, requires base
     tessellation = true, -- Requires base
     bvh          = true, -- Requires base, includes convex hull and surface projection
+    occlusion    = true, -- Requires base, packed visibility and picking BVH
     boolean      = true, -- Requires bvh and tessellation, includes surface/boolean with surface
     subdivision  = true, -- Requires base
     surface      = true, -- Requires tessellation

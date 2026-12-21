@@ -5,16 +5,16 @@ import re
 import sys
 
 GROUPS = {
-    "storage": ("filesystem", "snapshot", "minivol", "tmpfs"),
-    "formats": ("ext2", "ext4", "fat32", "exfat"),
+    "storage": ("filesystem", "snapshot", "minivol", "tmpfs", "symlinks"),
+    "formats": ("ext2", "ext4", "fat12", "fat16", "fat32", "exfat"),
     "networking": ("network", "host"),
-    "remote": ("webdav", "webdav_write", "webdav_locks"),
-    "devices": ("desktop", "entropy"),
-    "io": ("select", "epoll", "kqueue", "io_uring", "splice", "file_locks", "named_memory"),
+    "remote": ("webdav", "webdav_write", "webdav_locks", "nfs", "nfs_write"),
+    "devices": ("desktop", "entropy", "usb_storage", "driver_modules"),
+    "io": ("pty", "local_sockets", "mqueue", "select", "epoll", "kqueue", "io_uring", "splice", "file_locks", "named_memory", "named_semaphore"),
     "debug": ("diagnostics", "profile"),
-    "runtime": ("loader", "python", "micropython"),
+    "runtime": ("loader", "python", "micropython", "stdio", "fnmatch", "glob"),
     "commands": ("shell", "hello", "utilities", "echo", "cat", "wc", "ls", "env",
-                 "pwd", "mkdir", "mv", "box"),
+                 "pwd", "mkdir", "mv", "box", "cp", "rm", "rmdir", "head", "tail", "tee", "printf"),
 }
 KEYS = {key for members in GROUPS.values() for key in members}
 ENTRY = re.compile(r"([a-z_][a-z_0-9]*)\s*=\s*(true|false|\{[^{}]*\})\s*(?:,\s*|$)")
@@ -33,9 +33,13 @@ def entries(source, expected, scope):
             raise ValueError(f"unknown or repeated option {scope}.{key}")
         fields[key] = value
         remaining = remaining[match.end():]
-    # Board files written before the named memory switch keep the default.
-    if "named_memory" in expected:
-        fields.setdefault("named_memory", "true")
+    # Old board descriptions retain their previous runtime and opt-in services.
+    for key in ("pty", "local_sockets", "mqueue", "symlinks", "named_memory", "named_semaphore", "fnmatch", "glob", "stdio", "cp", "rm", "rmdir", "head", "tail", "tee", "printf"):
+        if key in expected:
+            fields.setdefault(key, "true")
+    for key in ("fat12", "fat16", "usb_storage", "driver_modules", "nfs", "nfs_write"):
+        if key in expected:
+            fields.setdefault(key, "false")
     if missing := set(expected) - fields.keys():
         raise ValueError(f"missing options in {scope}: {sorted(missing)}")
     return fields
@@ -77,11 +81,24 @@ def resolve(flags, disabled):
     for group in disabled:
         for key in GROUPS[group]:
             flags[key] = False
+    if not flags["pty"]:
+        flags["desktop"] = False
     if not flags["filesystem"]:
         for key in ("snapshot", "minivol", *GROUPS["formats"]):
             flags[key] = False
+    if not any(flags[key] for key in GROUPS["formats"]):
+        flags["usb_storage"] = False
+    if not flags["fnmatch"]:
+        flags["glob"] = False
+    if not flags["network"] or not flags["entropy"]:
+        flags["nfs"] = False
+    if not flags["nfs"]:
+        flags["nfs_write"] = False
+    if not flags["stdio"]:
+        flags["tail"] = False
+        flags["printf"] = False
     if not flags["utilities"]:
-        for key in "echo cat wc ls env pwd mkdir mv box".split():
+        for key in GROUPS["commands"][3:]:
             flags[key] = False
     if not flags["network"]:
         flags["host"] = False
@@ -99,26 +116,31 @@ def modules(path):
     return resolve(*configuration(path))
 
 
-def list_groups(path):
+def list_groups(path, excluded=()):
     """Show configured and effective switches, including dependency exclusions."""
     flags, disabled = configuration(path)
-    active = set(resolve(flags, disabled))
+    active = set(resolve(flags, disabled)).difference(excluded)
     for group, members in GROUPS.items():
         print(f"[{group}] {'off' if group in disabled else 'on'}")
         for key in members:
             state = "on" if key in active else "off"
             if flags[key] and key not in active:
-                state += " (group)" if group in disabled else " (dependency)"
+                if key in excluded:
+                    state += " (profile)"
+                else:
+                    state += " (group)" if group in disabled else " (dependency)"
             print(f"  {key:<14} {state}")
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 3 and sys.argv[2] == "--groups":
-            list_groups(Path(sys.argv[1]))
+        if len(sys.argv) >= 3 and sys.argv[2] == "--groups":
+            if set(sys.argv[3:]) - KEYS:
+                raise ValueError("unknown profile exclusion")
+            list_groups(Path(sys.argv[1]), sys.argv[3:])
         elif len(sys.argv) == 2:
             print("valid", *modules(Path(sys.argv[1])))
         else:
-            sys.exit("usage: modules.py CONFIG [--groups]")
+            sys.exit("usage: modules.py CONFIG [--groups [EXCLUDED ...]]")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Nerion Render · 渲染对照</title>
+<style>
+:root{color-scheme:light dark;--rule:color-mix(in srgb,CanvasText 17%,Canvas);
+--muted:color-mix(in srgb,CanvasText 68%,Canvas);--brand:light-dark(#095e58,#68d2bb);
+--fail:light-dark(#ac3908,#ffad80);font:15px/1.65 system-ui,sans-serif}
+body{max-width:1120px;margin:auto;padding:clamp(14px,3.5vw,54px);font-variant-numeric:tabular-nums}
+h1,h2{font-weight:600;line-height:1.35;margin:0}h1{font-size:clamp(23px,4vw,36px)}
+h2{font-size:20px}section{margin:26px 0 42px}header,.row{display:flex;gap:12px;
+flex-wrap:wrap;align-items:center;justify-content:space-between}
+header{padding-top:20px;border-top:3px solid var(--brand)}
+small,p,summary{color:var(--muted)}summary,select,input{cursor:pointer}
+p{margin:9px 0 16px;font-size:14px}select{max-width:100%;font:inherit;border:1px solid var(--rule);
+border-radius:6px;padding:6px 10px;background:Canvas;color:CanvasText}
+table{width:100%;border-collapse:collapse;margin:14px 0;white-space:nowrap}
+th,td{font-size:14px;padding:9px 8px;border-bottom:1px solid var(--rule);text-align:right}
+th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:color-mix(in srgb,var(--brand) 6%,Canvas)}
+.scroll{overflow:auto}.failed{color:var(--fail)}.pass{color:var(--brand)}
+.timingBar{min-width:120px;width:32%}.timingBar span{display:block;height:9px;background:var(--brand);border-radius:2px}
+canvas{display:block;max-width:100%;height:auto;margin:auto}#view{width:100%;cursor:ew-resize;touch-action:pan-y}
+#chart{width:100%;height:130px}input[type=range]{width:100%;accent-color:var(--brand);margin:9px 0}
+#status{color:var(--fail)}details{padding:7px 0}td details{padding:0}td summary{color:CanvasText}
+.mono{font:13px/1.8 ui-monospace,monospace}#missing{white-space:normal;overflow-wrap:anywhere}
+.auditJump{font:inherit;color:var(--brand);background:none;padding:0;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#auditTotals{max-width:74ch}
+.tangentGrid{display:inline-grid;grid-template-columns:repeat(16,8px);gap:2px;vertical-align:middle}
+.tangentGrid span{height:7px;background:var(--brand);border-radius:1px}
+.tangentGrid span.failed{background:var(--fail)}
+.tangentGrid span.axial{background:transparent;box-shadow:inset 0 0 0 1.5px var(--fail)}
+</style>
+<header><h1>Nerion Render</h1><span>材质与渲染实测</span></header>
+<p id="status" role="alert"></p>
+<p id="auditTotals" hidden></p>
+<section id="worldStudy" hidden>
+<h2>世界输出与环境照明</h2>
+<p>节点对照用三组输入分别检查混合、共享分支相加和相机可见性。光追另用成对的天空和镜面画面检查同一张图的两条光路。选择通过数可查看对应的逐像素结果。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>参考</th><th>节点对照</th><th>相机直视</th><th>镜面反射</th><th>最大通道误差</th></tr></thead>
+<tbody id="worldRows"></tbody></table></div>
+<p id="mirrorComparison" hidden></p>
+<small>每幅画面比较全部 8 × 8 个像素。Cycles 使用线性 RGBA，允许误差 0.0001。EEVEE 按目标 RGBA8 量化后逐级比较。空项表示未测。</small>
+</section>
+<section id="namedStudy" hidden>
+<h2>按名称读取材质属性</h2>
+<p>每行显示同一后端的 64 张图。四种网格分别交换颜色和 UV 的名称、移除颜色层或改名。每格对应一种连接，绿色表示通过，橙色表示超差。选择后端查看具体像素。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>参考</th><th>四种网格 × 16 组</th>
+<th>严格通过</th><th>超差像素</th><th>标记混色重叠</th><th>本库与积分</th><th>高采样复测</th></tr></thead>
+<tbody id="namedRows"></tbody></table></div>
+<small>标记复测、像素积分和提高采样数的复测只用于定位差异。严格结果包含全部像素。高精度法线只影响 EEVEE 参考图。</small>
+</section>
+<section id="tangentStudy" hidden>
+<h2>切线节点的逐像素对照</h2>
+<p>每格代表一组材质。四行依次为平面、斜面、镜像 UV 平面和镜像 UV 斜面。绿色表示通过，橙色表示超差。空心橙格标出投影退化的超差用例，仍计入总数。选择后端查看具体像素。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>参考</th><th>四种姿态 × 16 组</th>
+<th>通过</th><th>退化用例超差</th><th>其余用例超差</th><th>其余最大差</th></tr></thead>
+<tbody id="tangentRows"></tbody></table></div>
+<small>EEVEE 以 RGBA8 色阶计，Cycles 以线性 RGBA 计。高精度法线只改变 EEVEE 的参考设置。所有列均使用原始判定阈值。</small>
+</section>
+<section id="visual">
+<div class="row"><h2>同场景画面对照</h2><select id="frames" aria-label="选择场景"></select>
+<label><input id="diff" type="checkbox"> 绝对误差 × 5</label></div>
+<div id="iesControls" hidden>
+<label><input id="iesBake" type="checkbox"> 使用 Cycles 独立烘焙的 IES 配光</label>
+<small>EEVEE 直接渲染时 IES 输出为黑色。勾选后仅替换配光纹理，保留原始材质、光照与相机。</small>
+</div>
+<p id="metrics" aria-live="polite"></p>
+<div class="row"><span>左侧 · Nerion</span><span id="against"></span></div>
+<canvas id="view" width="1280" height="720" aria-label="左右对照，滑动调整分界"></canvas>
+<input type="range" min="0" max="100" id="split" aria-label="分界位置" value="50">
+<small id="pixel">显示采用同一 sRGB 转换，误差按线性 RGB 计算</small>
+</section>
+<section id="workload" hidden>
+<div class="row"><h2>同一个场景，为什么帧率不同？</h2>
+<label id="workloadOptions" hidden>测量批次 <select id="workloadRun">
+<option value="baseline">先前</option><option value="current">本次</option></select></label></div>
+<p id="workloadSummary"></p>
+<div class="scroll"><table><thead><tr><th>设置</th><th>后端</th><th>每帧耗时</th>
+<th>含读回 ms</th><th>不读回 ms</th><th>含读回 FPS</th></tr></thead><tbody id="workloadRows"></tbody></table></div>
+<small>原生 Dawn 和 Metal 在同一台设备上执行 1280 × 720 离屏绘制。旧设置下 Metal 会计算屏幕空间间接光、反射与环境遮蔽，Dawn 使用前向着色、4× MSAA 和 sRGB 输出。统一设置保留直接光，使用单采样线性 RGBA8。耗时包含 CPU 改图和等待 GPU 完成。两次计时的差值还会受设备调度影响。</small>
+</section>
+<section id="cacheStudy" hidden>
+<h2>实时换图与管线复用</h2>
+<small>每次从新的节点池发布材质，修改常量、改变节点编号、切换图结构并恢复原图。逐帧检查输出颜色。原生设备另验证部分回收、全部释放和按需重建，Dawn 复用初始化时创建的固定管线。</small>
+<div class="scroll"><table><thead><tr><th>后端</th><th>缓存上限</th><th>图结构</th><th>换图次数</th>
+<th>新增 PSO</th><th>同构修改和恢复时重建</th><th>金属模式回放</th><th>回放重建 PSO</th><th>各向异性与旋转修改</th><th>修改后重建 PSO</th><th>嵌套组替换</th><th>替换重建 PSO</th><th>折射参数修改</th><th>更换节点池</th><th>折射重建 PSO</th><th>相机图修改</th><th>相机图重建 PSO</th><th>几何插口修改</th><th>几何图重建 PSO</th><th>网格属性修改</th><th>网格属性重建 PSO</th><th>顶点颜色修改</th><th>顶点颜色重建 PSO</th><th>对象输入修改</th><th>对象图换池</th><th>对象图重建 PSO</th><th>空间变换修改</th><th>空间变换重建 PSO</th><th>位移修改</th><th>位移图换池</th><th>位移重建 PSO</th><th>矢量置换修改</th><th>矢量置换换池</th><th>矢量置换重建 PSO</th><th>命名属性修改</th><th>命名属性换池</th><th>命名属性重建 PSO</th><th>切线修改</th><th>切线换池</th><th>切线重建 PSO</th><th>首次变形新增 PSO</th><th>变形回放</th><th>变形回放重建 PSO</th><th>镜像绕序新增 PSO</th></tr></thead><tbody id="cacheRows"></tbody></table></div>
+</section>
+<section id="playback" hidden>
+<h2>运行时修改节点材质</h2>
+<small>1280 × 720，三分支材质。预热后连续编辑 60 帧，计入改图、编译、绘制与同步读回。换遮罩、改变分支数与发光强度的检查单独执行。</small>
+<p id="playbackSettings"></p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>平均 FPS</th><th>平均 ms</th>
+<th>初始化 PSO</th><th>首次绘制新增</th><th>后续重建</th></tr></thead>
+<tbody id="playbackRows"></tbody></table></div>
+</section>
+<section id="study" hidden>
+<div class="row"><h2>同一张材质图的帧耗时</h2>
+<label>筛选设置 <select id="studyFilter"><option value="all">全部</option></select></label></div>
+<p>1280 × 720 离屏渲染，单个全屏平面和一盏方向光。每轮预热一次，再用 60 帧把同一个混合权重从 0.1 调至 0.9。两次回放都包含改图、编译和等待 GPU 完成。表中 FPS 按含读回的耗时换算，各列耗时取各轮均值的中位数。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>设置</th><th>采样</th><th>输出</th><th>FPS</th>
+<th>含读回 ms</th><th>不读回 ms</th><th>对照</th><th>最大色阶差</th><th>不同像素</th>
+<th>跨轮图像</th></tr></thead><tbody id="studyRows"></tbody></table></div>
+<small>单采样前向关闭屏幕空间间接光、反射、环境遮蔽和自动后处理。逐像素权重在首次绘制之后接入世界坐标 X，首张新图也预热一次。每个带加号的设置只请求其中一项变化。旧设置保留各后端原先的质量预设，Dawn 没有屏幕空间光照合成。旧设置只与同后端、同编码的对照比较。三张图分别取预热帧、第 30 和第 60 帧，共 2,764,800 个 RGBA8 像素。展开后端名查看设备和每轮数据。</small>
+</section>
+<section id="playbackReference" hidden>
+<div class="row"><h2 id="playbackReferenceTitle">实时回放与 EEVEE</h2>
+<label>法线精度 <select id="normalMode"><option value="default">默认</option><option value="hq">高精度</option></select></label></div>
+<p>Blender 从原始图、灯光、网格和相机重建这三帧。每帧 921,600 个像素，单采样，按线性 RGBA8 严格比较。只要任一通道相差一级就计入差异。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>设置</th><th>画面</th><th>不同像素</th>
+<th>超过一级</th><th>最大色阶差</th><th>平均色阶差</th><th>最大差位置</th></tr></thead>
+<tbody id="playbackReferenceRows"></tbody></table></div>
+</section>
+<section id="motion">
+<div class="row"><h2>连续帧耗时</h2><select id="driver" aria-label="选择后端"></select></div>
+<p id="conditions"></p>
+<canvas id="chart" aria-label="实测每帧毫秒数，虚线为 60 FPS 帧预算"></canvas>
+<small id="sample"></small>
+<div class="scroll"><table><thead><tr><th>后端</th><th>FPS</th><th>中位 ms</th><th>P95 ms</th>
+<th>最慢 ms</th><th>超 16.67 ms</th><th>前向管线重建</th><th>材质 P95 μs</th></tr></thead>
+<tbody id="timings"></tbody></table></div>
+<small id="cold"></small>
+</section>
+<section id="textures" hidden>
+<h2>光追贴图绑定</h2>
+<p>逐像素检查 16 × 16 网格的颜色，每格独立使用一张 1 × 1 贴图。最大差值来自同一设备上自动选择与关闭 bindless 的两帧。索引数为 0 时，两帧使用同一种读取方式。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>默认读取方式</th><th>贴图数</th>
+<th>实际索引数</th><th>表容量</th><th>RGBA 最大差值</th></tr></thead>
+<tbody id="imageChecks"></tbody></table></div>
+</section>
+<section id="captureErrors" hidden>
+<h2>未生成图像的测试</h2>
+<p>以下场景未完成原生渲染，单独记录失败原因，不计入像素对照。</p>
+<div class="scroll"><table><thead><tr><th>测试场景与后端</th><th>退出码</th><th>渲染器诊断</th></tr></thead>
+<tbody id="captureRows"></tbody></table></div>
+</section>
+<section id="audit">
+<div class="row"><h2 id="auditTitle">逐节点对照</h2><select id="engine" aria-label="选择参照"></select></div>
+<p id="summary" aria-live="polite"></p>
+<small id="nodeRules">每个输出的各个测试配置都取 3 组输入，世界输出比较全部 64 个像素，其他输出比较 36 个内部像素。任一通道误差超过 0.0001 即失败。
+EEVEE 与实时后端先统一为线性 RGBA8，差一个量化级也算失败。展开输出可查看误差最大的像素。</small>
+<small id="worldRules" hidden>同一组输入先直视背景，再通过理想镜面观察环境光。每幅画面比较全部 64 个像素的线性 RGBA。任一通道误差超过 0.0001 即失败。</small>
+<small id="programRules" hidden>16 组随机连线、41 个标量算子、30 个向量算子、18 组跨节点组合、7 组边界测试和 16 组光路测试各使用 4 个入射角，每个角度比较全部 64 个像素。Cycles 的线性 RGBA 最大允许误差为 0.0001，EEVEE 参考图按目标格式转换后逐色阶比较 RGBA8。点击连线编号查看各通道实测值。</small>
+<small id="namedRules" hidden>按名称读取颜色、向量、系数和 Alpha，组合网格、对象、实例与视图层属性。几何 UV 的系数在 Cycles 中取 U，在 EEVEE 中取 (U + V) / 3。实例图在 Blender 普通对象上验证回退，独立的实例覆盖另由原生测试检查。</small>
+<small id="tangentRules" hidden>四组姿态分别测量 X、Y、Z 径向切线，活动、指定和缺失的 UV 层，以及与空间变换、矢量置换和混合权重的组合。径向方向平行于法线时，投影长度为零。本库保留零向量，所有差异仍计入失败。</small>
+<small id="vectorOffsetRules" hidden>每种姿态测量切线、对象和世界空间，每个空间五种输入，另测一组材质混合权重。四种姿态包含旋转、非均匀缩放和镜像 UV。对比的是节点输出，网格形状保持不变。</small>
+<small id="displacementRules" hidden>八种高度表达式分别在对象和世界空间测量，覆盖四组旋转与非均匀缩放。将有符号的位移向量接到自发光或材质混合权重，与各引擎输出逐像素比较。这里不测试网格变形。</small>
+<small id="transformRules" hidden>三种向量类型分别测试世界、对象、相机三个空间之间的全部九种转换，另有五张组合图。每张图测试四组旋转与非均匀缩放，输入显示三个轴的缩放系数。光追法线按逆转置计算，实时法线按方向变换后归一化，各自对照对应的 Blender 引擎。</small>
+<small id="objectRules" hidden>四排对象分别复用同一组 16 张材质图。输入依次为行号、对象索引和材质索引。逐像素检查世界坐标、线性颜色、Alpha、两个索引、随机值及混合权重。Cycles 对照使用线性浮点 RGBA，EEVEE 对照按目标格式转换后逐色阶比较。</small>
+<small id="colorRules" hidden>四行分别是 Paint 常量色、Mask 顶点渐变、无颜色层、Alpha 为零的 Paint。16 张材质在创建网格前编译，每行都复用这些材质。比较活动层、指定层、缺失层、独立的 RGB 和 Alpha，以及它们组成的混合材质。全部像素都参与判定。</small>
+<small id="attributeRules" hidden>四行网格的中缝高度依次为 0、0.125、0.375、−0.375。两块面板在中缝处的位置重合，索引独立。Cycles 计算曲率时焊接中缝，按原始连边划分网格岛。EEVEE 的这两个输出固定为 0.5 和 0。比较三角形重心坐标、生成切线、曲率、网格岛随机值和混合权重。</small>
+<small id="geometryRules" hidden>四行平面依次为正面、背面、倾斜平滑法线的正面和背面。对照位置、平滑法线、真实法线、入射方向、背面标记、菲涅耳反射以及混合权重。Cycles 按线性 RGBA 逐像素比较，容差为 0.0001。EEVEE 逐色阶比较。</small>
+<small id="cameraRules" hidden>四行平面距相机的轴向深度分别为 3、4、5、6。每行测试 16 种材质图，检查相机空间方向、深度、距离和混合权重。Cycles 比较线性 RGBA，容差为 0.0001。EEVEE 逐色阶比较。</small>
+<small id="refractionRules" hidden>四档粗糙度，每档 16 张图。包含 Beckmann、GGX、折射率、贴图、光线路径、混合分支、节点组替换和快照恢复。主结果保留平滑法线与阴影，诊断图单独计数。</small>
+<small id="groupRules" hidden>16 种组实例连线，四组输入。覆盖共享定义、嵌套、数值转换、贴图、相机信号、材质分支和快照恢复。Blender 从实例和接口重新建组，逐像素对照。</small>
+<small id="metallicRules" hidden>16 种金属材质设置，分四行检查粗糙度、复折射率、边缘色、棋盘贴图和分支混合。每个格子比较全部 64 个像素。Cycles 线性 RGBA 最大允许误差为 0.0001，EEVEE 按最终输出格式逐色阶比较。</small>
+<small id="translucentRules" hidden>16 组背光材质各使用四个权重，逐像素检查漫透射、棋盘纹理、遮罩及嵌套混合。Cycles 的线性 RGBA 最大允许误差为 0.0001，EEVEE 的 RGBA8 逐色阶比较。关闭阴影的复测只用于定位误差。</small>
+<small id="closureRules" hidden>16 组混合材质分别使用四个权重，每组检查全部 64 个像素。Cycles 的线性 RGBA 最大允许误差为 0.0001，EEVEE 参考图按目标格式转换后逐色阶比较 RGBA8。实时测试逐像素检查同一散射槽的分支选择、光泽反射和发光合成。</small>
+<p id="iesStudy" hidden></p>
+<details id="mixStudy" hidden>
+<summary>混合材质随 EEVEE 采样数的变化</summary>
+<p>固定实时图像和材质输入，只改变 EEVEE 采样数。表格统计每组 36 个内部像素的 RGBA 误差。上方的单采样通过数保持原值。</p>
+<table><thead><tr><th>每像素采样数</th><th>最大误差</th><th>平均绝对误差</th></tr></thead>
+<tbody id="mixSamples"></tbody></table>
+</details>
+<div class="scroll"><table><thead><tr><th>节点 · 输出</th><th>通过样例</th><th>最大误差</th>
+<th>平均误差</th><th>帧缓冲原始最大差</th><th>状态</th></tr></thead><tbody id="sockets"></tbody></table></div>
+</section>
+<section id="operators" hidden>
+<div class="row"><h2>算子点值对照</h2><label><input id="mismatches" type="checkbox" checked> 只显示差异</label></div>
+<p id="operatorScore"></p>
+<small>表中为测试材质的线性 RGB。对可能为负的图案信号，两端都先加 4 再输出。双边径向平铺的部分圆角在参考实现中可能产生奇异值，仍按同一阈值计分。</small>
+<div class="scroll" style="max-height:420px"><table><thead><tr><th>用例</th><th>本地</th><th>Cycles</th><th>最大误差</th></tr></thead>
+<tbody id="pointSamples"></tbody></table></div>
+</section>
+<details id="missing">
+<summary id="inventory"></summary>
+<p id="cyclesRemaining" hidden></p>
+<p id="remaining"></p>
+<small>映射只表示能识别该节点类型。输入、输出、算子和组合行为需要分别验证。</small>
+</details>
+<script type="application/json" id="capture">__PAYLOAD__</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const report = JSON.parse(byId("capture").textContent);
+const fmt = (x, n = 2) => x.toFixed(n);
+const triple = values => values.map(x => fmt(x, 5)).join("  ");
+const api = name => String(name).startsWith("world-output-") ? "世界输出 · "+api(name.slice("world-output-".length)) :
+    String(name).startsWith("named-attribute-") ? "命名属性 · "+api(name.slice("named-attribute-".length)) :
+    String(name).startsWith("tangent-") ? "切线 · "+api(name.slice("tangent-".length)) :
+    String(name).startsWith("vector-displacement-") ? "矢量置换 · "+api(name.slice("vector-displacement-".length)) :
+    String(name).startsWith("displacement-") ? "位移 · "+api(name.slice("displacement-".length)) : ({"nodes-cpu":"逐节点 · CPU", "nodes-metal":"逐节点 · Metal", "CPU-direct":"CPU 直接光", cpu:"CPU", "metal-hq":"Metal 与高精度法线", metal:"Metal", vulkan:"Vulkan", gles:"GLES",
+    dawn:"WebGPU 实时", "dawn-hq":"WebGPU 实时与高精度法线", webgpu:"WebGPU 计算光追", "dx12-compute":"DX12 计算光追", "dx12-rt":"DXR",
+    dx12:"DX12", "vulkan-compute":"Vulkan 计算光追", "vulkan-rt":"Vulkan 硬件光追",
+    "metal-compute":"Metal 计算光追", "metal-rt":"Metal 硬件光追", VULKAN:"Vulkan 计算光追", VULKANRT:"Vulkan 硬件光追", EEVEE_VULKAN:"Vulkan 多采样"}[name] || name);
+function row(target, values) {
+    const tr = byId(target).insertRow();
+    for (const value of values) tr.insertCell().textContent = value;
+    return tr;
+}
+function workloads(study) {
+    if (!study) return [];
+    const rows=[];
+    for (const preset of ["legacy","forward"]) {
+        for (const backend of ["metal","dawn"]) {
+            const item=study.find(p=>p.preset===preset && p.backend===backend);
+            if (!item || (rows.length && item.driver!==rows[0].driver)) return [];
+            rows.push(item);
+        }
+    }
+    return rows;
+}
+const current=workloads(report.study), previous=workloads(report.baseline);
+if (current.length) {
+    byId("workload").hidden=false;
+    const selector=byId("workloadRun");
+    byId("workloadOptions").hidden=!previous.length;
+    const maximum=Math.max(...current.concat(previous).map(p=>p.readbackMs));
+    function showWorkload() {
+        const items=previous.length && selector.value==="baseline" ? previous : current;
+        byId("workloadRows").replaceChildren();
+        for (const p of items) {
+            const tr=row("workloadRows",[p.preset==="legacy"?"旧设置":"统一前向",api(p.backend),"",
+                fmt(p.readbackMs,3),fmt(p.completionMs,3),fmt(p.fps,1)]);
+            const bar=document.createElement("span");
+            bar.style.width=(100*p.readbackMs/maximum)+"%";
+            tr.cells[2].className="timingBar";
+            tr.cells[2].append(bar);
+        }
+        const gap=i=>Math.abs(items[i].readbackMs-items[i+1].readbackMs);
+        const delta=gap(0)>0 ? "，差距"+(gap(2)<=gap(0)?"缩小":"增加")+
+            fmt(100*Math.abs(1-gap(2)/gap(0)),1)+"%" : "";
+        byId("workloadSummary").textContent=items[0].driver+" 上，旧设置的帧耗时相差 "+
+            fmt(gap(0),3)+" ms。统一设置后相差 "+fmt(gap(2),3)+" ms"+delta+"。";
+    }
+    selector.addEventListener("change",showWorkload);
+    showWorkload();
+}
+if (report.cache?.length) {
+    byId("cacheStudy").hidden = false;
+    for (const p of report.cache) {
+        row("cacheRows", [api(p.backend), p.capacity ?? "固定管线", p.layouts, p.swaps, p.builds, p.rebuilds, p.metallicReplays ?? "—", p.metallicRebuilds ?? "—", p.anisotropyEdits ?? "—", p.anisotropyRebuilds ?? "—", p.groupReplacements ?? "—", p.groupRebuilds ?? "—", p.refractionEdits ?? "—", p.refractionSwaps ?? "—", p.refractionRebuilds ?? "—", p.cameraEdits ?? "—", p.cameraRebuilds ?? "—", p.geometryEdits ?? "—", p.geometryRebuilds ?? "—", p.attributeEdits ?? "—", p.attributeRebuilds ?? "—", p.colorEdits ?? "—", p.colorRebuilds ?? "—", p.objectEdits ?? "—", p.objectSwaps ?? "—", p.objectRebuilds ?? "—", p.transformEdits ?? "—", p.transformRebuilds ?? "—", p.displacementEdits ?? "—", p.displacementSwaps ?? "—", p.displacementRebuilds ?? "—", p.vectorDisplacementEdits ?? "—", p.vectorDisplacementSwaps ?? "—", p.vectorDisplacementRebuilds ?? "—", p.namedEdits ?? "—", p.namedSwaps ?? "—", p.namedRebuilds ?? "—", p.tangentEdits ?? "—", p.tangentSwaps ?? "—", p.tangentRebuilds ?? "—", p.morphVariants ?? "—", p.morphReplays ?? "—", p.morphRebuilds ?? "—", p.windingVariants ?? "—"]);
+    }
+}
+if (report.playback?.length) {
+    byId("playback").hidden = false;
+    if (report.playback.every(p=>p.forwardLinear)) byId("playbackSettings").textContent=
+        "单采样线性 RGBA8。关闭屏幕空间间接光、反射、环境遮蔽与自动后处理。";
+    for (const p of report.playback) {
+        row("playbackRows", [api(p.backend), fmt(p.fps,1), fmt(p.milliseconds,2),
+            p.prebuilt, p.builds, p.rebuilds]);
+    }
+}
+if (report.study?.length) {
+    byId("study").hidden=false;
+    const names={forward:"单采样前向",spatial:"逐像素权重",legacy:"旧设置",msaa:"+ MSAA",display:"+ sRGB",
+        indirect:"+ 间接光",reflection:"+ 反射",occlusion:"+ 环境遮蔽"};
+    const filter=byId("studyFilter");
+    for (const mode of new Set(report.study.map(item=>item.preset))) filter.add(new Option(names[mode],mode));
+    function showStudy() {
+        byId("studyRows").replaceChildren();
+        for(const p of report.study) {
+            if(filter.value && filter.value!=="all" && filter.value!==p.preset) continue;
+            const c=p.comparison;
+            const tr=row("studyRows",["",names[p.preset],p.msaa+"×",p.transfer,fmt(p.fps,1),
+                fmt(p.readbackMs,3),fmt(p.completionMs,3),names[c.reference]??api(c.reference),
+                c.maxCode,c.changed.toLocaleString(),p.stable?"一致":"有差异"]);
+            const detail=document.createElement("details"), label=document.createElement("summary");
+            label.textContent=api(p.backend);
+            detail.append(label);
+            const info=document.createElement("div");
+            info.textContent=p.driver;
+            detail.append(info);
+            for (const r of p.runs) {
+                const line=document.createElement("div");
+                line.textContent="含读回 "+fmt(r.readbackMs,3)+" ms · 不读回 "+fmt(r.completionMs,3)+" ms";
+                detail.append(line);
+            }
+            tr.cells[0].append(detail);
+        }
+    }
+    filter.addEventListener("change",showStudy);
+    showStudy();
+}
+if (report.playbackEevee?.length) {
+    byId("playbackReference").hidden=false;
+    byId("playbackReferenceTitle").textContent="实时回放与 EEVEE "+report.playbackEevee[0].engine;
+    const names={initial:"预热",middle:"第 30 帧",final:"第 60 帧"};
+    function referenceRows() {
+        const high=byId("normalMode").value==="hq";
+        byId("playbackReferenceRows").replaceChildren();
+        for (const frame of report.playbackEevee) {
+            if(frame.highQualityNormals!==high) continue;
+            const tr=row("playbackReferenceRows",[api(frame.backend),
+                frame.preset==="forward"?"单采样前向":"逐像素权重",names[frame.label],
+                frame.changed.toLocaleString(),frame.aboveOne.toLocaleString(),frame.maxCode,
+                fmt(frame.meanCode,6),frame.changed?frame.worstPixel.join(", "):"—"]);
+            tr.cells[3].className=frame.changed?"failed":"pass";
+        }
+    }
+    byId("normalMode").addEventListener("change",referenceRows);
+    referenceRows();
+}
+if (report.textures?.length) {
+    byId("textures").hidden = false;
+    for (const item of report.textures) {
+        const mode = item.indexed ? "Bindless" : item.backend === "CPU" ? "CPU 取样" : "缓冲区偏移";
+        row("imageChecks", [api(item.backend), mode, item.images, item.indexed, item.limit || "—", item.maximum]);
+    }
+}
+if (report.operators) {
+    const {passed, cases, tolerance} = report.operators;
+    byId("operators").hidden = false;
+    byId("operatorScore").textContent = passed+" / "+cases.length+" 项通过 · 最大通道绝对误差须小于 "+tolerance.toPrecision(1);
+    const filter = byId("mismatches");
+    filter.checked = passed !== cases.length;
+    const drawSamples = () => {
+        byId("pointSamples").replaceChildren();
+        for (const sample of cases) {
+            if (filter.checked && sample.passed) continue;
+            const tr = row("pointSamples", [
+                sample.name, triple(sample.native), triple(sample.reference), sample.maximum.toPrecision(5)
+            ]);
+            if (!sample.passed) tr.className = "failed";
+        }
+    };
+    filter.onchange = drawSamples;
+    drawSamples();
+}
+function chooser(id, items, label, change) {
+    const control = byId(id);
+    for (const item of items) control.add(new Option(label(item), item));
+    control.onchange = () => change(control.value);
+    if (items.length) control.onchange();
+    else control.closest("section").hidden = true;
+}
+const clamp = x => Math.min(1,Math.max(0,x));
+const srgb = x => 255 * (x <= .0031308 ? 12.92*x : 1.055*Math.pow(x,1/2.4)-.055);
+async function decode(data, rgba8) {
+    const compressed = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const bytes = await new Response(stream).arrayBuffer();
+    if (rgba8) return Float32Array.from(new Uint8Array(bytes), code => code / 255);
+    return new Float32Array(bytes);
+}
+const view = byId("view"), split = byId("split"), diff = byId("diff");
+const context = view.getContext("2d");
+let generation = 0, buffers, converted;
+function paint() {
+    if (!buffers) return;
+    const x = Math.round(view.width * split.valueAsNumber / 100);
+    context.putImageData(converted[diff.checked ? 2 : 1],0,0);
+    if (!diff.checked) {
+        if (x > 0) context.putImageData(converted[0],0,0,0,0,x,view.height);
+        if (x > 0 && x < view.width) {
+            context.fillStyle = "rgba(255,255,255,.85)";
+            context.fillRect(x,0,2,view.height);
+        }
+    }
+    split.disabled = diff.checked;
+}
+async function compare(index) {
+    const token = ++generation;
+    const capture = report.frames[index], stats = capture.stats;
+    const playback = capture.scene.startsWith("playback-");
+    const realtime = stats.backend === "EEVEE";
+    byId("iesControls").hidden = !capture.iesBaked;
+    const baked = capture.iesBaked && byId("iesBake").checked;
+    const error = baked ? stats.iesBaked : stats;
+    const engine = realtime ? (baked ? "EEVEE + Cycles 烘焙" : "EEVEE") :
+        "Cycles " + stats.backend + " · " + stats.device + " ·";
+    byId("against").textContent = "右侧 · " + engine + " " + stats.version;
+    byId("metrics").textContent = playback ?
+        "1280 × 720  ·  单采样线性 RGBA8  ·  默认法线  ·  不同像素 "+stats.changed.toLocaleString()+
+        "  ·  最大色阶差 "+stats.maxCode :
+        stats.size.join(" × ") + "  ·  " + stats.samples + " 次采样  ·  " +
+        (realtime ? "参考限制到 [0,1]" : stats.bounces + " 次反弹  ·  耗时中位数 " +
+        fmt(stats.native*1000) + " / " + fmt(stats.cycles*1000) + " ms  ·  " + fmt(stats.speedup) + "×") +
+        "  ·  MAE " + fmt(error.mae,6) + "  ·  RMSE " + fmt(error.rmse,6);
+    buffers = null;
+    context.clearRect(0,0,view.width,view.height);
+    byId("status").textContent = "";
+    try {
+        const frames = await Promise.all([decode(capture.native,playback),
+            decode(baked ? capture.iesBaked : capture.reference,playback)]);
+        if (token !== generation) return;
+        [view.width, view.height] = stats.size;
+        converted = [0,1,2].map(() => context.createImageData(view.width,view.height));
+        for (let i=0;i<frames[0].length;i+=4) {
+            for (let c=i;c<i+3;c++) {
+                const a=frames[0][c], b=realtime?clamp(frames[1][c]):frames[1][c];
+                converted[0].data[c]=srgb(clamp(a));
+                converted[1].data[c]=srgb(clamp(b));
+                converted[2].data[c]=srgb(clamp(5*Math.abs(a-b)));
+            }
+            for (const image of converted) image.data[i+3]=255;
+        }
+        buffers = frames;
+        paint();
+    } catch (error) {
+        byId("status").textContent = String(error);
+    }
+}
+function inspect(event) {
+    if (!buffers) return;
+    const box=view.getBoundingClientRect();
+    const u=clamp((event.clientX-box.left)/box.width);
+    const v=clamp((event.clientY-box.top)/box.height);
+    if (event.buttons && !diff.checked) {
+        split.value=100*u;
+        paint();
+    }
+    const x=Math.min(view.width-1,Math.floor(u*view.width));
+    const y=Math.min(view.height-1,Math.floor(v*view.height));
+    const i=4*(y*view.width+x);
+    byId("pixel").textContent = "像素 ("+x+", "+y+") · 原始线性 RGB  "+
+        buffers.map(f => triple(Array.from(f.subarray(i,i+3)))).join("  /  ");
+}
+view.onpointermove = view.onpointerdown = inspect;
+split.oninput = diff.onchange = paint;
+const names = Object.keys(report.frames).sort((a,b) => {
+    const order = i => report.frames[i].scene === "live-vulkan" ? 0 :
+        report.frames[i].scene === "live-metal" ? 1 : 2;
+    return order(a)-order(b);
+});
+chooser("frames", names, i => {
+    const [scene, backend] = report.frames[i].scene.split("-");
+    if (scene==="playback") {
+        const frame=report.frames[i];
+        const preset=frame.preset==="spatial"?"逐像素权重":"单采样前向";
+        const label={initial:"预热",middle:"第 30 帧",final:"第 60 帧"}[frame.label];
+        return [api(backend),preset,label].join(" · ");
+    }
+    const title = scene==="live"?(report.live[backend]?.falloff ? "灯光衰减动画末帧" : report.live[backend]?.ies ? "IES 配光动画末帧" : report.live[backend]?.world ? "HDR 环境动画末帧" : report.live[backend]?.fractal ? "4D 噪声动画末帧" : report.live[backend]?.cellular ? "Voronoi 动画末帧" : report.live[backend]?.spectral ? "光谱材质动画末帧" : report.live[backend]?.bump ? "Bump 动画末帧" : report.live[backend]?.program ? "Fresnel 与 Layer Weight 组合材质末帧" : report.live[backend]?.angular ? "Layer Weight 动画末帧" : "实时动画末帧"):
+        scene==="falloff"?"灯光衰减静帧":scene==="ies"?"IES 配光静帧":scene==="world"?"HDR 环境静帧":scene==="fractal"?"多重分形静帧":scene==="cellular"?"Voronoi 与径向平铺静帧":scene==="spectral"?"光谱材质静帧":scene==="uniform"?"纯色静帧":scene==="bump"?"Bump 静帧":"程序材质静帧";
+    return title+" · "+(backend==="EEVEE"?"Metal 多采样":api(backend));
+},compare);
+byId("iesBake").onchange = () => compare(byId("frames").value);
+const chart=byId("chart");
+function showTiming(name) {
+    const t=report.live[name], budget=1000/60;
+    if (t.displacement || t.worldOutput) {
+        byId("conditions").textContent = api(t.driver)+" · 1280 × 720 · "+(t.worldOutput?"天空和漫反射平面":"全屏平面")+" · 单采样线性 RGBA8 · "+
+            (t.runs?t.runs.length+" 轮，每轮":"")+"预热 "+t.warmup+
+            " 帧，共测量 "+t.frames+" 帧 · "+(t.worldOutput?"逐帧修改天空，每六帧切换环境照明":t.namedAttribute?"逐帧切换对象属性名和相位，用命名 UV 计算位移并核对 RGB 三通道":t.tangent?"每帧修改沿 UV 切线的位移相位，核对 RGB 三通道":t.vectorDisplacement?"每帧修改切线空间矢量置换的相位，核对 RGB 三通道":"每帧修改 UV 高度函数的相位")+
+            "，计入编译、绘制与同步读回";
+        byId("cold").textContent = "首帧 "+fmt(t.first)+" ms，预热结束共构建 "+t.forwardBuilds+
+            " 个前向管线或程序。"+(t.worldOutput?"逐帧检查两处天空、平面中心的光照响应和环境贴图复用":"每帧在三个位置检查解析结果");
+    } else {
+        byId("conditions").textContent = t.driver+" · 1280 × 720 · "+(t.runs?t.runs.length+" 轮，每轮":"")+"预热 "+t.warmup+" 帧，共测量 "+t.frames+
+            " 帧 · "+(t.falloff?"动态灯光衰减、发光色与粗糙度 · ":t.ies?"IES 配光与动态发光强度 · ":t.world?"HDR 天空与环境照明 · ":t.fractal?"逐帧重算 64 × 64 的 4D 噪声地面贴图 · ":t.cellular?"Voronoi 材质球与动态地面 · ":t.spectral?"光谱材质球与动态地面 · ":t.bump?"逐帧调整凹凸距离、强度、颜色和粗糙度 · ":t.program?"Fresnel + Facing² · 逐帧调整视角和粗糙度 · ":t.angular?"逐帧调整 Layer Weight 和粗糙度 · ":"")+"含相机与材质更新、绘制、同步读回";
+        byId("cold").textContent = (t.setup ? "场景构建、纹理烘焙和渲染器初始化 "+fmt(t.setup)+" ms · " : "")+"加载期预热提交 "+fmt(t.prepare)+" ms · 随后首帧 "+fmt(t.first)+
+            " ms · 预热结束共构建 "+t.forwardBuilds+" 个前向管线或程序，测量结束驻留 "+t.resident+" 个";
+    }
+    if (t.runs) {
+        byId("cold").textContent = "首轮"+byId("cold").textContent+
+            "。各轮 FPS 为 "+t.runs.map(r=>fmt(r.fps,1)).join("、")+
+            "，帧时 P95 分别为 "+t.runs.map(r=>fmt(r.p95,2)).join("、")+" ms。材质 P95 列取各轮最高值。";
+    }
+    const w=chart.clientWidth,h=chart.clientHeight,dpr=window.devicePixelRatio||1;
+    chart.width=w*dpr; chart.height=h*dpr;
+    const ctx=chart.getContext("2d"), colors=getComputedStyle(document.documentElement);
+    ctx.scale(dpr,dpr);
+    const y=ms=>h-16-ms*(h-35)/Math.max(20,t.max);
+    const dx=(w-12)/t.frames;
+    ctx.fillStyle=colors.color; ctx.font="12px system-ui";
+    ctx.fillText("16.67 ms",6,y(budget)-6);
+    ctx.strokeStyle=colors.color; ctx.setLineDash([4,4]);
+    ctx.beginPath(); ctx.moveTo(6,y(budget));ctx.lineTo(w-6,y(budget));ctx.stroke();
+    for (let i=0;i<t.frames;i++) {
+        const time=t.history[i];
+        ctx.fillStyle=colors.getPropertyValue(time>budget?"--fail":"--brand");
+        ctx.fillRect(6+i*dx,y(time),Math.max(1,dx-.8),y(0)-y(time));
+    }
+    const display=i=>byId("sample").textContent="第 "+(i+1)+" 帧  "+fmt(t.history[i],3)+" ms";
+    display(t.history.indexOf(t.max));
+    chart.onpointermove=e=>display(Math.min(t.frames-1,Math.max(0,Math.floor((e.offsetX-6)/dx))));
+}
+for (const [name,t] of Object.entries(report.live)) {
+    const tr=row("timings",[api(name),fmt(t.fps,1),fmt(t.median),fmt(t.p95),fmt(t.max),
+        t.missed+" / "+t.frames,t.forwardRebuilds,fmt(t.graphP95Us)]);
+    if (t.missed) tr.cells[5].className="failed";
+}
+const devices = Object.keys(report.live).sort((a, b) => Number(b==="vulkan") - Number(a==="vulkan"));
+chooser("driver",devices,api,showTiming);
+window.onresize=()=>{if (byId("driver").value) showTiming(byId("driver").value);};
+function audit(name) {
+    const run=report.audits[name];
+    const worldOutput=run.tiles[0].node==="outputWorld";
+    byId("worldRules").hidden=!worldOutput;
+    const layered=run.tiles[0].node==="closure";
+    const camera=run.tiles[0].node==="cameraData";
+    byId("cameraRules").hidden=!camera;
+    const named=run.tiles[0].node==="attribute" && !!run.programs;
+    byId("namedRules").hidden=!named;
+    const tangent=run.tiles[0].node==="tangent" && !!run.programs;
+    byId("tangentRules").hidden=!tangent;
+    const vectorOffset=run.tiles[0].node==="vectorDisplacement" && !!run.programs;
+    const displacement=run.tiles[0].node==="displacement" && !!run.programs;
+    byId("displacementRules").hidden=!displacement;
+    byId("vectorOffsetRules").hidden=!vectorOffset;
+    const transform=run.tiles[0].node==="vectorTransform" && !!run.programs;
+    byId("transformRules").hidden=!transform;
+    const objectInfo=run.tiles[0].node==="objectInfo" && !!run.programs;
+    byId("objectRules").hidden=!objectInfo;
+    const colorLayers=run.tiles[0].node==="colorLayers" && !!run.programs;
+    byId("colorRules").hidden=!colorLayers;
+    const attributes=run.tiles[0].node==="meshAttributes" && !!run.programs;
+    byId("attributeRules").hidden=!attributes;
+    const geometry=run.tiles[0].node==="geometry" && !!run.programs;
+    byId("geometryRules").hidden=!geometry;
+    const refraction=run.tiles[0].node==="refraction" && !!run.programs;
+    byId("refractionRules").hidden=!refraction;
+    const grouped=run.tiles[0].node==="group" && !!run.programs;
+    byId("groupRules").hidden=!grouped;
+    const metallic=run.tiles[0].node==="metallic";
+    byId("metallicRules").hidden=!metallic;
+    const translucent=run.tiles[0].node==="translucent";
+    byId("translucentRules").hidden=!translucent;
+    byId("closureRules").hidden=!layered;
+    byId("auditTitle").textContent=worldOutput?"世界输出与镜面反射":named?"命名属性对照":tangent?"切线方向对照":vectorOffset?"矢量置换对照":displacement?"位移向量对照":transform?"空间变换对照":objectInfo?"对象信息对照":colorLayers?"顶点颜色对照":attributes?"网格属性对照":geometry?"几何输入对照":refraction?"折射材质对照":grouped?"节点组对照":camera?"相机数据对照":metallic?"金属反射对照":translucent?"背光透射对照":layered?"混合材质对照":run.programs?"组合材质对照":"逐节点对照";
+    byId("nodeRules").hidden=!!run.programs||worldOutput;
+    byId("programRules").hidden=named||tangent||vectorOffset||displacement||transform||objectInfo||colorLayers||attributes||geometry||refraction||grouped||layered||translucent||metallic||camera||!run.programs;
+    byId("iesStudy").hidden=!run.photometry;
+    if (run.photometry) {
+        const p=run.photometry;
+        byId("iesStudy").textContent="IES 实时输出另与 Cycles 逐像素对照，通过 "+p.passed+" / "+p.tested+
+            " 组，RGBA8 最大相差 "+p.maximum+" 级。上表保留 EEVEE 原始结果。";
+    }
+    byId("mixStudy").hidden=!run.convergence;
+    byId("mixSamples").replaceChildren();
+    for (const sample of run.convergence || []) {
+        row("mixSamples",[sample.spp,fmt(sample.maximum,7),fmt(sample.mae,7)]);
+    }
+    const passed=run.tiles.filter(t=>t.passed).length;
+    const sockets=new Set(run.tiles.map(t=>t.node+"."+t.socket));
+    const failed=new Set(run.tiles.filter(t=>!t.passed).map(t=>t.node+"."+t.socket));
+    const nodes=new Set(run.tiles.map(t=>t.node));
+    const badNodes=new Set(run.tiles.filter(t=>!t.passed).map(t=>t.node));
+    const budget=run.samples==null?"":" · "+run.samples+" 次采样"+
+        (run.engine==="Cycles"?" · "+run.bounces+" 次间接反弹":"");
+    byId("summary").textContent=run.engine+" "+run.version+budget+" · 通过 "+(nodes.size-badNodes.size)+
+        " / "+nodes.size+" 种节点 · "+(sockets.size-failed.size)+" / "+sockets.size+" 个输出 · "+
+        passed+" / "+run.tiles.length+" 组样例";
+    if(run.programs) byId("summary").textContent=run.engine+" "+run.version+budget+
+        " · "+(sockets.size-failed.size)+" / "+sockets.size+" 种连线全部通过 · "+passed+" / "+run.tiles.length+" 组样例";
+    if (run.coverage) {
+        const c=run.coverage;
+        byId("summary").textContent+="。超差 "+c.failedPixels+" 个像素，其中 "+c.mixedFailures+
+            " 个在 Cycles 行列标记复测中也发生混色。复测保留原场景、相机和采样序列，全部像素仍计入原结果。";
+    }
+    if (run.nativeIntegral) {
+        const a=run.nativeIntegral, b=run.cyclesIntegral;
+        byId("summary").textContent+=" 另按"+(named?"属性插值":colorLayers?"线性顶点色插值":attributes?"折面网格":geometry?"平面几何":"相机坐标")+"公式逐像素积分，本库通过 "+a.passed+" / "+run.tiles.length+
+            "，最大误差 "+a.maximum.toPrecision(5)+"。Cycles 通过 "+b.passed+" / "+run.tiles.length+
+            "，最大误差 "+b.maximum.toPrecision(5)+"。";
+    }
+    if (run.proceduralIntegral) {
+        const p=run.proceduralIntegral;
+        byId("summary").textContent+=" 同场景切换到无表 Sobol 后，与解析积分比较通过 "+p.passed+
+            " / "+run.tiles.length+"，平均绝对误差 "+p.mae.toPrecision(5)+
+            "。此项单独计数，主结果使用查表采样。";
+    }
+    if (run.resampledControl) {
+        const r=run.resampledControl;
+        byId("summary").textContent+=" 保持本库图像、随机种子和阈值不变，将 Cycles 提高到 "+
+            r.samples+" 次采样后通过 "+r.passed+" / "+run.tiles.length+
+            "，最大误差 "+r.maximum.toPrecision(5)+"。";
+    }
+    if (run.directControl) {
+        const d=run.directControl;
+        byId("summary").textContent+=" 仅采样太阳直射时通过 "+d.passed+" / "+run.tiles.length+
+            "，最大误差 "+d.maximum.toPrecision(5)+"，单独统计。";
+    }
+    if (run.shadowlessControl) {
+        const d=run.shadowlessControl;
+        byId("summary").textContent+=" 关闭共面网格的阴影后通过 "+d.passed+" / "+run.tiles.length+
+            "，最大误差 "+d.maximum.toPrecision(5)+"，单独统计。";
+    }
+    if (run.geometricControl) {
+        const d=run.geometricControl;
+        byId("summary").textContent+=" 关闭阴影并使用几何法线时通过 "+d.passed+" / "+run.tiles.length+
+            "，最大误差 "+d.maximum.toPrecision(5)+"。";
+    }
+    if (run.variance) {
+        const study=run.variance;
+        byId("summary").textContent+=" Cycles 复测使用 "+study.seeds.length+" 个随机种子。"+
+            study.samples.map(s=>s.spp+" SPP 的 RGB 均方根误差为 "+s.rmse.toPrecision(4)+
+                "，跨种子标准差为 "+s.seedDeviation.toPrecision(4)).join("。")+"。";
+        if (grouped && study.samples.every(s=>Number.isFinite(s.surfaceRmse))) {
+            byId("summary").textContent+=" 单独统计 4 个混合表面，"+
+                study.samples.map(s=>s.spp+" SPP 的 RGB 均方根误差为 "+s.surfaceRmse.toPrecision(4)+
+                    "，跨种子标准差为 "+s.surfaceSeedDeviation.toPrecision(4)).join("。")+"。";
+        }
+    }
+    if (run.forward) {
+        const f=run.forward;
+        byId("summary").textContent+=" · "+run.encoding+" RGBA8 · 128 × "+(run.tiles.length*run.tileSize/16)+" 首帧 "+fmt(f.firstMs)+
+            " ms · 后续 "+f.frames+" 帧 "+fmt(f.fps,1)+" FPS · PSO 预编译 "+(f.prebuilt??0)+
+            " 个，首次绘制新增 "+f.builds+" 个，后续重建 "+f.rebuilds+" 个";
+    }
+    const groups=new Map();
+    byId("sockets").replaceChildren();
+    for (const sample of run.tiles) {
+        const key=sample.node+"."+sample.socket;
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(sample);
+    }
+    const worst=cases=>Math.max(...cases.map(item=>item.maximum));
+    for (const [key, cases] of [...groups].sort((a,b)=>worst(b[1])-worst(a[1]))) {
+        const passed=cases.filter(c=>c.passed).length, ok=passed===cases.length;
+        const tr=row("sockets",["",passed+" / "+cases.length,worst(cases).toPrecision(4),
+            (cases.reduce((s,t)=>s+t.mae,0)/cases.length).toPrecision(4),
+            Math.max(...cases.map(c=>c.rawMaximum)).toPrecision(4),ok?"通过":"超差"]);
+        tr.cells[5].className=ok?"pass":"failed";
+        const detail=document.createElement("details"), title=document.createElement("summary");
+        title.textContent=key;
+        detail.append(title);
+        for (const t of cases) {
+            const info=document.createElement("div");
+            info.className="mono";
+            const lines=[(t.variant?t.variant+" · ":"")+"输入  "+triple(t.point),"实测  "+triple(t.native),
+                "参照  "+triple(t.reference),"最大差  "+t.channel+"  "+t.maximum.toPrecision(5)];
+            if (t.nativeIntegralMaximum != null) {
+                lines.push("本库与像素积分最大差  "+t.nativeIntegralMaximum.toPrecision(5),
+                           "Cycles 与像素积分最大差  "+t.cyclesIntegralMaximum.toPrecision(5));
+            }
+            if (t.resampledMaximum != null) lines.push("Cycles "+run.resampledControl.samples+" 次采样后最大差  "+t.resampledMaximum.toPrecision(5));
+            if (t.geometricMaximum != null) lines.push("关闭阴影并使用几何法线后最大差  "+t.geometricMaximum.toPrecision(5));
+            if (t.shadowlessMaximum != null) lines.push("关闭阴影后最大差  "+t.shadowlessMaximum.toPrecision(5));
+            if (t.directMaximum != null) lines.push("仅太阳直射最大差  "+t.directMaximum.toPrecision(5));
+            if (t.worstPixel) {
+                lines.push("最大差位置  ("+t.worstPixel.join(", ")+")",
+                    "超差像素  "+t.failedPixels+" / "+t.testedPixels);
+                if (t.markerDifference != null && !t.passed) {
+                    lines.push("此像素的行列标记误差  "+t.markerDifference.toPrecision(5));
+                }
+                if (t.cyclesLinear) lines.push("Cycles 线性均值  "+t.cyclesLinear.map(v=>fmt(v,5)).join(" · "),
+                    "与 Cycles 的 RGBA8 最大级差  "+t.cyclesCodeError);
+            }
+            for (const line of lines) {
+                const span=document.createElement("div");
+                span.textContent=line;info.append(span);
+            }
+            detail.append(info);
+        }
+        tr.cells[0].append(detail);
+    }
+}
+for (const [key, error] of Object.entries(report.captureErrors || {})) {
+    byId("captureErrors").hidden = false;
+    row("captureRows", [api(key), error.status, error.message]);
+}
+chooser("engine",Object.keys(report.audits),x=>{
+    const group=x.startsWith("named-attribute-")?"命名属性 · ":x.startsWith("tangent-")?"切线 · ":x.startsWith("vector-displacement-")?"矢量置换 · ":x.startsWith("displacement-")?"位移向量 · ":x.startsWith("transform-")?"空间变换 · ":x.startsWith("object-")?"对象信息 · ":x.startsWith("color-")?"顶点颜色 · ":x.startsWith("attribute-")?"网格属性 · ":x.startsWith("geometry-")?"几何 · ":x.startsWith("refraction-")?"折射 · ":x.startsWith("group-")?"节点组 · ":x.startsWith("camera-")?"相机 · ":x.startsWith("metallic-")?"金属 · ":x.startsWith("translucent-")?"透光 · ":x.startsWith("closure-")?"混合 · ":report.audits[x].programs?"组合 · ":"";
+    const label=x.replace(/^(named-attribute|tangent|vector-displacement|displacement|transform|object|color|attribute|geometry|refraction|group|closure|program|translucent|metallic|camera)-/, "").replace(/-hq$/, "");
+    return group+api(label)+(x.endsWith("-hq")?" 与高精度法线":"")+" / "+report.audits[x].engine;
+},audit);
+const comparisons=Object.entries(report.audits);
+if (comparisons.length) {
+    const cases=comparisons.flatMap(([,run])=>run.tiles);
+    const passed=cases.filter(t=>t.passed).length;
+    byId("auditTotals").hidden=false;
+    byId("auditTotals").textContent=comparisons.length+" 组渲染对照，共 "+cases.length+
+        " 个样例，通过 "+passed+" 个，超差 "+(cases.length-passed)+" 个。不同后端和参考精度分别计数。";
+}
+function auditButton(key,label,description) {
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="auditJump";
+    button.textContent=label;
+    button.setAttribute("aria-label",description);
+    button.onclick=()=>{
+        const target=byId("engine");
+        target.value=key;
+        target.onchange();
+        target.focus({preventScroll:true});
+        byId("audit").scrollIntoView();
+    };
+    return button;
+}
+const mirrors=comparisons.map(([,run])=>run.mirrorBaseline).filter(Boolean);
+if (mirrors.length) {
+    const sum=field=>mirrors.reduce((n,entry)=>n+entry[field],0);
+    const peak=field=>Math.max(...mirrors.map(entry=>entry[field])).toPrecision(5);
+    byId("mirrorComparison").hidden=false;
+    byId("mirrorComparison").textContent="在参考像素完全一致的 "+sum("frames")+" 张镜面画面上，先前通过 "+
+        sum("originalPassed")+" 张，当前通过 "+sum("currentPassed")+" 张。最大通道误差从 "+
+        peak("originalMax")+" 变为 "+peak("currentMax")+"。";
+}
+const worlds=new Map();
+for (const [key,run] of comparisons) {
+    const tiles=run.tiles.filter(t=>t.node==="outputWorld");
+    if (!tiles.length) continue;
+    const device=key.replace(/^world-output-/,"").toLowerCase();
+    if (!worlds.has(device)) worlds.set(device,{engine:run.engine,maximum:0,groups:new Map()});
+    const study=worlds.get(device);
+    for (const tile of tiles) {
+        const column=tile.socket==="surface"?2:tile.socket==="camera"?3:4;
+        if (!study.groups.has(column)) study.groups.set(column,{key,passed:0,total:0});
+        const group=study.groups.get(column);
+        group.total++;
+        if (tile.passed) group.passed++;
+        study.maximum=Math.max(study.maximum,tile.maximum);
+    }
+}
+for (const [device,study] of worlds) {
+    byId("worldStudy").hidden=false;
+    const tr=row("worldRows",[api(device),study.engine,"—","—","—",study.maximum.toPrecision(5)]);
+    for (const [column,group] of study.groups) {
+        const label=group.passed+" / "+group.total;
+        const title=byId("worldStudy").querySelectorAll("th")[column].textContent;
+        tr.cells[column].replaceChildren(auditButton(group.key,label,api(device)+" "+title+" "+label));
+    }
+}
+for (const [key,run] of comparisons) {
+    const named=key.startsWith("named-attribute-");
+    if ((!named && !key.startsWith("tangent-")) || !run.programs || run.tiles.length!==64) continue;
+    byId(named?"namedStudy":"tangentStudy").hidden=false;
+    const engine=run.engine+(run.highQualityNormals?" 高精度法线":"");
+    const label=api(key.replace(/^(named-attribute|tangent)-/,"").replace(/-hq$/, ""));
+    const button=auditButton(key,label,label+" 与 "+engine+(named?" 的命名属性对照":" 的切线对照"));
+    const grid=document.createElement("div");
+    grid.className="tangentGrid";
+    let axial=0, other=0, peak=0;
+    for (const t of run.tiles) {
+        const pose=t.y/run.tileSize;
+        const singular=!named && (pose===0 || pose===2) && ["radialX","radialY","radialPair"].includes(t.socket);
+        if (!singular) peak=Math.max(peak,t.maximum);
+        const cell=document.createElement("span");
+        if (!t.passed) {
+            if (singular) axial++;
+            else other++;
+            cell.className=singular?"axial":"failed";
+        }
+        cell.title=t.socket+" · 姿态 "+(pose+1)+" · "+(t.passed?"通过":"超差")+" · "+t.maximum.toPrecision(4);
+        grid.append(cell);
+    }
+    const maxError=run.engine==="EEVEE"?Math.round(255*peak)+" 级":peak.toPrecision(4);
+    const score=study=>study ? study.passed+" / 64" : "—";
+    const tr=named ?
+        row("namedRows",["",engine,"",(64-other)+" / 64",
+            run.tiles.reduce((sum,t)=>sum+t.failedPixels,0),run.coverage?.mixedFailures??"—",
+            score(run.nativeIntegral),score(run.resampledControl)]) :
+        row("tangentRows",["",engine,"",(64-axial-other)+" / 64",axial,other,maxError]);
+    tr.cells[0].append(button);
+    tr.cells[2].append(grid);
+}
+if (report.missing) {
+    const names=items=>items.map(n=>n.replace(/^ShaderNode/,"")).join(" · ");
+    const translator=report.translatorMissing;
+    if (translator && report.translatorCount) {
+        const count=report.translatorCount;
+        byId("inventory").textContent="Cycles 导出器列出的节点类型 · 已映射 "+
+            (count-translator.length)+" / "+count+" · 缺少 "+translator.length+" 种";
+        byId("cyclesRemaining").hidden=false;
+        byId("cyclesRemaining").textContent="缺少的 Cycles 节点 · "+names(translator);
+        const extra=report.missing.filter(name=>!translator.includes(name));
+        byId("remaining").textContent=extra.length?"其他未映射的 Blender 着色节点 · "+names(extra):"";
+    } else {
+        byId("inventory").textContent="尚未映射的 Blender 着色节点 · "+report.missing.length;
+        byId("remaining").textContent=names(report.missing);
+    }
+} else byId("missing").hidden=true;
+</script>
+</html>

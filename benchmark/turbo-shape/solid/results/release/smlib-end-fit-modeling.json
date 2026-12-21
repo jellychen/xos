@@ -1,0 +1,167 @@
+{
+  "groups": {
+    "linear": {
+      "calls": 1024,
+      "excess_multiplicity": 301,
+      "descending": 16,
+      "constructed": 707,
+      "unsafe": 317
+    },
+    "derivatives": {
+      "calls": 1024,
+      "stations": 7955,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024,
+      "estimated": 1021
+    },
+    "tangents": {
+      "calls": 1024,
+      "stations": 7914,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024,
+      "estimated": 1021
+    },
+    "both": {
+      "calls": 1024,
+      "stations": 7991,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "start": {
+      "calls": 1024,
+      "stations": 8086,
+      "endpoints": 1024,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "end": {
+      "calls": 1024,
+      "stations": 7950,
+      "endpoints": 1024,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "weighted_both": {
+      "calls": 1024,
+      "stations": 8112,
+      "endpoints": 2048,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "weighted_start": {
+      "calls": 1024,
+      "stations": 7962,
+      "endpoints": 1024,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "weighted_end": {
+      "calls": 1024,
+      "stations": 7990,
+      "endpoints": 1024,
+      "derivative_failed": 0,
+      "checked": 1024
+    },
+    "exact": {
+      "calls": 1024,
+      "stations": 2560,
+      "checked": 512,
+      "rejected": 512
+    },
+    "weighted_exact": {
+      "calls": 1024,
+      "stations": 2560,
+      "checked": 512,
+      "rejected": 512
+    }
+  },
+  "worst": {
+    "linear": {
+      "index": 0,
+      "error": 0.0
+    },
+    "derivatives": {
+      "index": 9021,
+      "error": 2.603472992745992e-14
+    },
+    "tangents": {
+      "index": 6954,
+      "error": 5.021127751112106e-15
+    },
+    "both": {
+      "index": 10530,
+      "error": 2.561117669822568e-13
+    },
+    "start": {
+      "index": 1852,
+      "error": 4.0919867980264264e-15
+    },
+    "end": {
+      "index": 5461,
+      "error": 2.6627108587538315e-13
+    },
+    "weighted_both": {
+      "index": 1128,
+      "error": 3.127320485921751e-13
+    },
+    "weighted_start": {
+      "index": 10820,
+      "error": 1.9539925233402755e-14
+    },
+    "weighted_end": {
+      "index": 7521,
+      "error": 1.9673936889900246e-13
+    },
+    "exact": {
+      "index": 251,
+      "error": 2.220446049250313e-16
+    },
+    "weighted_exact": {
+      "index": 32,
+      "error": 1.9737298215558337e-16
+    }
+  },
+  "examples": [],
+  "checked_sha256": "1324b67fa590b709412de40cc3095b4bf2d8b1b47ce2e98e67e843723b2db387",
+  "seed": 12503,
+  "count": 11264,
+  "stress": false,
+  "modeling": true,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "56a97f19d4fbada819f25661eccb7b87d02e00e180573dd2268e841fecd7a412",
+  "native_sha256": "425a169e0d12aa7c118b3a894537a55da71cfa58e82c53e9483226022d86fd61",
+  "reference_sha256": "425a169e0d12aa7c118b3a894537a55da71cfa58e82c53e9483226022d86fd61",
+  "milliseconds": {
+    "native": [
+      3.7823,
+      3.951035,
+      4.023045,
+      3.932985,
+      4.035374,
+      3.822841,
+      3.985113,
+      4.32019,
+      4.073978,
+      4.013997
+    ],
+    "reference": [
+      9.792895,
+      8.54282,
+      7.560651,
+      7.150991,
+      7.419001,
+      7.274477,
+      7.074462,
+      8.312878,
+      7.368886,
+      7.290554
+    ]
+  },
+  "median_ms": {
+    "native": 4.013997,
+    "reference": 7.368886
+  }
+}

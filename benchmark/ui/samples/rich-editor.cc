@@ -7,11 +7,11 @@
 #include "../rich-editor-document.h"
 
 #include "common/strings/base64.h"
-#include "ui/attr/attributes.h"
+#include "ui/view/attr/attributes.h"
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
-#include "ui/platform/key-event.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/key-event.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/views.h"
 
 #include <array>

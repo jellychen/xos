@@ -75,7 +75,7 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
         parentClip && !transformed && !decoration_
             ? !positioned.isFinite() || !SkRect::Intersects(*parentClip, positioned)
             : canvas.quickReject(positioned);
-    if (outside && (!decoration_ || (!transformed && !CanPaintShadow(canvas, positioned)))) {
+    if (outside && (!decoration_ || (!transformed && !CanPaintOutside(canvas, positioned)))) {
         return;
     }
 
@@ -87,22 +87,59 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
         canvas.translate(bounds_.left() + offset.x(), bounds_.top() + offset.y());
     }
     const auto local = SkRect::MakeWH(bounds_.width(), bounds_.height());
+    if (decoration_ && decoration_->clip_path_) {
+        canvas.clipPath(*decoration_->clip_path_, true);
+        if (canvas.isClipEmpty()) return;
+    }
+    if (decoration_ && decoration_->mask_paint_) {
+        auto& mask = *decoration_->mask_paint_;
+        const auto size = SkSize::Make(local.width(), local.height());
+        if (mask.size_ != size) {
+            decoration_->alpha_mask_ = mask.unit_shader_->makeWithLocalMatrix(
+                SkMatrix::Scale(size.width(), size.height()));
+            mask.size_ = size;
+        }
+    }
+    if (decoration_ && decoration_->alpha_mask_) {
+        canvas.clipShader(decoration_->alpha_mask_);
+    }
     if (!outside && decoration_ && decoration_->backdrop_filter_) {
         PaintBackdrop(canvas, local, opacity);
     }
-    if (opacity < 1) {
+    const bool filtered = decoration_ && (decoration_->layer_filter_ || decoration_->layer_color_ ||
+                                          decoration_->layer_blend_ != SkBlendMode::kSrcOver);
+    if (opacity < 1 || filtered || (decoration_ && decoration_->alpha_mask_)) {
         auto layer = local;
-        if (decoration_ && decoration_->has_outer_shadows_) {
-            layer.join(GetOuterShadowBounds(local));
+        if (decoration_ && decoration_->HasOuterPaint()) {
+            layer.join(GetOuterPaintBounds(local));
         }
-        canvas.saveLayerAlphaf(&layer, opacity);
+        if (filtered) {
+            // Keep filtered damage within the same spatial bounds as hit testing and tile replay.
+            canvas.clipRect(layer);
+            SkPaint composite;
+            composite.setAlphaf(opacity);
+            composite.setImageFilter(decoration_->layer_filter_);
+            if (decoration_->layer_color_) {
+                composite.setColorFilter(decoration_->layer_color_->filter_);
+            }
+            composite.setBlendMode(decoration_->layer_blend_);
+            canvas.saveLayer(&layer, &composite);
+        } else {
+            canvas.saveLayerAlphaf(&layer, opacity);
+        }
     }
     if (decoration_ && decoration_->has_outer_shadows_) {
         PaintShadow(canvas, local);
     }
-    if (!tile_cache_ || subtree_has_backdrop_ || !PaintTiles(canvas, local)) {
-        PaintContents(canvas, local);
+    // Restore the content clip before painting centered and outside strokes.
+    const bool strokes = decoration_ && !decoration_->strokes_.empty();
+    {
+        SkAutoCanvasRestore contentClip(&canvas, strokes);
+        if (!tile_cache_ || subtree_has_backdrop_ || !PaintTiles(canvas, local)) {
+            PaintContents(canvas, local);
+        }
     }
+    if (strokes) PaintOutlineStrokes(canvas, local);
 }
 
 /**
@@ -149,7 +186,8 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
             SkAutoCanvasRestore restoreContent(&canvas, true);
             OnDraw(canvas, local);
         }
-        if (children && (tiles.empty() || !PaintClippedChildren(canvas, *children, tiles))) {
+        if (children && (children->size() < spatial_index_min_children_ ||
+                         !PaintClippedChildren(canvas, *children, tiles))) {
             PaintChildren(canvas, *children);
         }
     }
@@ -163,7 +201,7 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
  * @param canvas Borrowed parent-local destination.
  * @param children Sibling paint order captured before custom drawing.
  */
-void Element::PaintChildren(SkCanvas& canvas, const Children& children) {
+void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<Element>> children) {
     constexpr std::size_t kMinimumChildren = 16;
     const bool            batch            = [&] {
         if (children.size() < kMinimumChildren || !canvas.recordingContext() ||

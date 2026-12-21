@@ -1,0 +1,12 @@
+<Flex id="cinema" width="1920" height="1080" background="#0E0E10">
+  <SvgView id="tools" position="absolute" left="34" top="156" width="45" height="310" src="cinema-tools.svg" />
+  <SvgView id="menu" position="absolute" left="47" top="32" width="1791" height="78" src="cinema-menu.svg" />
+  <SvgView id="viewport" position="absolute" left="109" top="140" width="1234" height="685" src="cinema-viewport.svg" />
+  <SvgView id="material" position="absolute" left="537" top="76" width="478" height="587" src="cinema-material.svg" backdrop-blur="9" corner-radius="22" clip-to-outline="true" background="#59191A1D" />
+  <SvgView id="timeline" position="absolute" left="73" top="745" width="1272" height="126" src="cinema-timeline.svg" />
+  <SvgView id="swatches" position="absolute" left="125" top="913" width="254" height="127" src="cinema-swatches.svg" />
+  <SvgView id="outliner" position="absolute" left="1368" top="140" width="511" height="893" src="cinema-outliner.svg" />
+  <SvgView id="tabs" position="absolute" left="1395" top="164" width="359" height="15" src="cinema-tabs.svg" />
+  <SvgView id="fields" position="absolute" left="1398" top="788" width="448" height="209" src="cinema-fields.svg" />
+  <SvgView id="transform" position="absolute" left="1192" top="416" width="411" height="244" src="cinema-transform.svg" backdrop-blur="9" corner-radius="17" clip-to-outline="true" background="#59191A1D" />
+</Flex>

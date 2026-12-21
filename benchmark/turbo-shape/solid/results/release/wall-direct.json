@@ -1,0 +1,24 @@
+{
+  "seed": 2580631,
+  "count": 100000,
+  "shapes": {
+    "plate": 6250,
+    "rib": 6250,
+    "tube": 6250,
+    "channel": 6250,
+    "taper": 6250,
+    "steep": 6250,
+    "hole": 6250,
+    "two_holes": 6250,
+    "zero_front": 6250,
+    "short_reach": 6250,
+    "thin": 6250,
+    "narrow_slot": 6250,
+    "cylinder": 6250,
+    "round_side": 6250,
+    "raised": 6250,
+    "two_toes": 6250
+  },
+  "differences": {},
+  "examples": {}
+}

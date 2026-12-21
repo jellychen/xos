@@ -1,0 +1,18 @@
+{
+  "seed": 734226,
+  "count": 10000,
+  "comparisons": 20000,
+  "stats": {
+    "reach_through_box": {
+      "cases": 10000,
+      "matched": 10000,
+      "oracle": 10000
+    },
+    "reach_through_rounds": {
+      "cases": 10000,
+      "matched": 10000,
+      "oracle": 10000
+    }
+  },
+  "differences": {}
+}

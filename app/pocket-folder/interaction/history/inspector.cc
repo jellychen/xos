@@ -14,7 +14,7 @@
 
 #include <algorithm>
 #include <array>
-#include <components/ui/i18n/localization-manager.h>
+#include <components/ui/intl/localization-manager.h>
 
 namespace XOS::PocketFolder::Detail {
 

@@ -129,27 +129,4 @@ int ReadSocketName(
     return name != 0 && WriteEndpoint(space, endpoint, name, size) ? 0 : -kFault;
 }
 
-/**
- * @brief Validates both output buffers before writing a socket option and its length.
- * @param space Calling address space.
- * @param value Integer option value.
- * @param output Option data pointer.
- * @param length Input and output size pointer.
- * @return Zero or EFAULT.
- */
-int WriteSocketOption(AddressSpace& space, int value, uintptr_t output, uintptr_t length) noexcept {
-    uint32_t capacity;
-    if (!space.Read(&capacity, length, sizeof(capacity))) {
-        return -kFault;
-    }
-
-    const uint32_t copied = capacity < sizeof(value) ? capacity : sizeof(value);
-    if (!space.PrepareWrite(output, copied) || !space.PrepareWrite(length, sizeof(copied))) {
-        return -kFault;
-    }
-    static_cast<void>(space.WriteDirect(output, &value, copied));
-    static_cast<void>(space.WriteDirect(length, &copied, sizeof(copied)));
-    return 0;
-}
-
 }  // namespace XOS::MiniOS::Detail

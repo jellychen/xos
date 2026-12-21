@@ -1,0 +1,30 @@
+{
+  "count": 1024,
+  "absolute_limit": 1e-08,
+  "maxima": {
+    "area_mm2": {
+      "absolute": 5.684341886080802e-14,
+      "index": 36
+    },
+    "volume_mm3": {
+      "absolute": 1.1368683772161603e-13,
+      "index": 205
+    },
+    "centroid_component_mm": {
+      "absolute": 3.552713678800501e-15,
+      "index": 2
+    },
+    "inertia_mm5": {
+      "absolute": 1.0800249583553523e-12,
+      "index": 471
+    },
+    "face_area_mm2": {
+      "absolute": 2.842170943040401e-14,
+      "index": 737
+    },
+    "bounds_component_mm": {
+      "absolute": 3.552713678800501e-15,
+      "index": 29
+    }
+  }
+}

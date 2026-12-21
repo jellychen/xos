@@ -51,7 +51,7 @@ struct sockaddr_in {
      * @brief Padding for the generic sockaddr.
      */
     unsigned char sin_zero[8];
-};
+} __attribute__((__may_alias__));
 
 MINIOS_POSIX_STATIC_ASSERT(
     sizeof(struct sockaddr_in) == sizeof(struct sockaddr),

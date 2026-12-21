@@ -63,6 +63,21 @@ enum class FileWriteResult {
 [[nodiscard]] bool RemoveFile(const char* name) noexcept;
 
 /**
+ * @brief Copies full binary content or moves a name without allocating a replacement page.
+ * @param source Existing flat name.
+ * @param target Destination name in the same root.
+ * @param move True to transfer ownership.
+ * @return Status text for the serial console.
+ */
+[[nodiscard]] const char* CopyRamFile(const char* source, const char* target, bool move) noexcept;
+
+/**
+ * @brief Reports the stored byte count including embedded NUL bytes.
+ * @return Byte count or -1 for a missing file.
+ */
+[[nodiscard]] int RamFileSize(const char* name) noexcept;
+
+/**
  * @brief Writes each live file name on a separate console line.
  */
 void ListFiles() noexcept;
@@ -79,6 +94,24 @@ void ListFiles() noexcept;
 struct VfsNode;
 
 #if defined(MINIOS_FOREGROUND_USER)
+#if MINIOS_MODULE_symlinks
+/**
+ * @brief Borrows the target of a resident link without following it.
+ * @param name Canonical root-relative name.
+ * @param node Optional metadata valid under the foreground syscall gate.
+ * @return Literal NUL-terminated bytes or null for any other node.
+ */
+[[nodiscard]] const char* RamLinkTarget(const char* name, VfsNode* node = nullptr) noexcept;
+
+/**
+ * @brief Creates a resident symbolic link without opening its target.
+ * @param name Canonical root-relative name with a resolved parent.
+ * @param target Literal NUL-terminated text shorter than one page.
+ * @return Zero on publication or negative errno without a new directory entry.
+ */
+[[nodiscard]] int CreateRamLink(const char* name, const char* target) noexcept;
+#endif
+
 /**
  * @brief Moves a resident name under the foreground syscall gate.
  * @param source Canonical path relative to the root.
@@ -109,6 +142,22 @@ OpenRamNode(const char* name, unsigned flags, VfsNode& node, unsigned mode) noex
  * @brief Detaches a name and defers page reclamation until the final open closes.
  */
 [[nodiscard]] int UnlinkRamNode(const char* name) noexcept;
+
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_local_sockets
+/**
+ * @brief Publishes a new socket inode or looks up a live pathname.
+ * @param name Validated root-relative path.
+ * @param bind Create a new pinned socket node when true.
+ * @return Slot plus two or negative errno.
+ */
+[[nodiscard]] int RamSocketNode(const char* name, bool bind) noexcept;
+
+/**
+ * @brief Drops a binding pin while leaving the pathname until explicit unlink.
+ * @param inode Slot identity returned to the binding endpoint.
+ */
+void ReleaseSocketNode(unsigned inode) noexcept;
+#endif
 
 }  // namespace XOS::MiniOS::Detail
 

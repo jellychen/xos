@@ -12,11 +12,11 @@
 #include "../../biz/storage/disk.h"
 #include "../../platform/runtime.h"
 #include "../../platform/desktop.h"
-#include <components/ui/platform/application.h>
+#include <components/ui/backend/application.h>
 #include <components/ui/view/base/element-host.h>
-#include <components/ui/view/container/sliding-pane.h>
-#include <components/ui/view/interaction/dialog.h>
-#include <components/ui/view/interaction/file-picker-window.h>
+#include <components/ui/view/controller/container/sliding-pane.h>
+#include <components/ui/view/x/dialog.h>
+#include <components/ui/view/x/file-picker-window.h>
 #include <chrono>
 #include <functional>
 

@@ -1,0 +1,19 @@
+{
+  "seed": 85017,
+  "passed": 1024,
+  "retained_regions": 4081,
+  "metrics": [
+    "relative_area",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      2.4424906541753444e-15,
+      4.618527782440651e-14
+    ],
+    "rust": [
+      5.662137425588298e-15,
+      3.197442310920451e-14
+    ]
+  }
+}

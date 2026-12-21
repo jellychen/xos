@@ -1,6 +1,6 @@
 /**
  * @file uart16550.h
- * @brief 16550 console operations for PC and Malta.
+ * @brief 16550 console operations for PC, Malta and RISC-V virt.
  */
 
 #ifndef MINIOS_DRIVERS_UART16550_H
@@ -25,6 +25,11 @@ namespace XOS::MiniOS::Detail {
  * @param value Value to write.
  */
 void WriteUartRegister(uint8_t index, uint8_t value) noexcept;
+
+/**
+ * @brief Waits until the last byte leaves the transmit shift register.
+ */
+void DrainUart16550() noexcept;
 
 /**
  * @brief Built-in serial driver for the early platform bus.

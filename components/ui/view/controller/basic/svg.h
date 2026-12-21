@@ -8,10 +8,13 @@
 
 #include "view/base/element.h"
 
+#include <optional>
+
 class SkSVGDOM;
 class SkStream;
 
 namespace XOS::UI {
+namespace Detail { class CanvasLayer; }
 
 /**
  * @brief Renders a vector document through the Skia SVG module.
@@ -28,6 +31,13 @@ public:
      * @brief Release the owned Skia asset.
      */
     ~SvgView() override;
+
+    /** By default the renderer promotes repeatedly painted complex SVGs to device layers. */
+    void SetLayerCachingEnabled(std::optional<bool> enabled = std::nullopt);
+    /** Whether this source is eligible for caching, subject to device and memory limits. */
+    [[nodiscard]] bool IsLayerCachingEnabled() const noexcept {
+        return cache_override_.value_or(cache_candidate_);
+    }
 
     /**
      * @brief Set the SVG source, content fit or an inherited Element attribute.
@@ -85,6 +95,13 @@ private:
      * @brief Skia SVG DOM used during drawing.
      */
     sk_sp<SkSVGDOM> document_;
+    std::unique_ptr<Detail::CanvasLayer> layer_;
+    std::optional<bool> cache_override_;
+    bool cache_candidate_ = false;
+    bool painted_ = false;
+
+    bool PaintLayer(SkCanvas& canvas);
+    void ResetLayer(bool candidate) noexcept;
 
     /**
      * @brief Intrinsic viewport from dimensions or viewBox, in logical pixels.

@@ -5,8 +5,8 @@
 
 #include "../../../samples/samba/scene.h"
 
-#include "../../../../components/ui/platform/application.h"
-#include "../../../../components/ui/platform/window-options.h"
+#include "../../../../components/ui/backend/application.h"
+#include "../../../../components/ui/backend/window-options.h"
 #include "../../../../components/ui/view/base/element-group.h"
 #include "../../../../components/ui/view/base/element-host.h"
 #include "../../../../components/ui/view/controller/ext/nerion-view.h"

@@ -1,0 +1,208 @@
+{
+  "seed": 803194,
+  "count": 5120,
+  "stats": {
+    "canonical_axis_direction": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "unit_axis_direction": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "same_sense": {
+      "cases": 1024,
+      "matched": 896,
+      "both_empty": 128
+    },
+    "signed_unit_angle": {
+      "cases": 1024,
+      "oracle": 384,
+      "matched": 640,
+      "both_empty": 384
+    },
+    "orthonormal_axes": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "axis_squared_axes": {
+      "cases": 1024,
+      "matched": 640,
+      "both_empty": 384
+    },
+    "turn_between": {
+      "cases": 1024,
+      "matched": 896,
+      "both_empty": 128
+    },
+    "compose_turn": {
+      "cases": 1024,
+      "matched": 896,
+      "both_empty": 128
+    },
+    "scaling": {
+      "cases": 1024,
+      "matched": 512,
+      "both_empty": 512
+    },
+    "inverse": {
+      "cases": 1024,
+      "matched": 768,
+      "both_empty": 256
+    },
+    "inverse_unchecked": {
+      "cases": 1024,
+      "matched": 896,
+      "both_empty": 128
+    },
+    "is_rigid": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "projection_motion": {
+      "cases": 1024,
+      "matched": 384,
+      "both_empty": 640
+    },
+    "line_in_frame": {
+      "cases": 1024,
+      "matched": 768,
+      "both_empty": 256
+    },
+    "placed_axis": {
+      "cases": 1024,
+      "matched": 640,
+      "both_empty": 384
+    },
+    "pivot_displacement": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "span_along": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "extent_along": {
+      "cases": 1024,
+      "matched": 640,
+      "both_empty": 384
+    },
+    "along_own_axes": {
+      "cases": 1024,
+      "matched": 640,
+      "both_empty": 384
+    },
+    "square_plane_offset": {
+      "cases": 1024,
+      "matched": 128,
+      "both_empty": 896
+    },
+    "solve_banded": {
+      "cases": 1024,
+      "oracle": 1024,
+      "matched": 808,
+      "both_empty": 216
+    },
+    "smlib_band": {
+      "cases": 1024,
+      "matched": 808,
+      "both_empty": 216
+    },
+    "chord_coordinates": {
+      "cases": 1024,
+      "matched": 853,
+      "both_empty": 171
+    },
+    "counterclockwise_sweep": {
+      "cases": 1024,
+      "matched": 853,
+      "both_empty": 171
+    },
+    "same_circle": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "note_beside": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "points_along_segment": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "opposed_segment_splits": {
+      "cases": 1024,
+      "both_empty": 513,
+      "matched": 511
+    },
+    "cut_a": {
+      "cases": 1024,
+      "both_empty": 513,
+      "matched": 511
+    },
+    "cut_b": {
+      "cases": 1024,
+      "both_empty": 1024
+    },
+    "segment_point": {
+      "cases": 1024,
+      "oracle": 820,
+      "matched": 1024
+    },
+    "cubic_contains": {
+      "cases": 1024,
+      "matched": 1024,
+      "oracle": 153
+    },
+    "loop_signed_area": {
+      "cases": 1024,
+      "oracle": 565,
+      "matched": 1024
+    },
+    "loop_crosses_itself": {
+      "cases": 1024,
+      "oracle": 667,
+      "matched": 718,
+      "both_empty": 306
+    },
+    "loop_circle": {
+      "cases": 1024,
+      "both_empty": 820,
+      "oracle": 204,
+      "matched": 204
+    },
+    "region_extent_along": {
+      "cases": 1024,
+      "matched": 1024,
+      "oracle": 204
+    },
+    "loop_holds": {
+      "cases": 1024,
+      "oracle": 463,
+      "matched": 973,
+      "both_empty": 51
+    },
+    "segment_distance": {
+      "cases": 1024,
+      "matched": 718,
+      "both_empty": 306
+    },
+    "segment_crossings": {
+      "cases": 1024,
+      "matched": 1024
+    },
+    "loop_distance": {
+      "cases": 1024,
+      "oracle": 463,
+      "matched": 718,
+      "both_empty": 306
+    },
+    "loop_placement": {
+      "cases": 1024,
+      "oracle": 463,
+      "matched": 718,
+      "both_empty": 306
+    }
+  },
+  "differences": {}
+}

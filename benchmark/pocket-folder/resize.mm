@@ -7,9 +7,9 @@
 
 #include <app/pocket-folder/interaction/main/desktop.h>
 #include <app/pocket-folder/interaction/main/sliding-pane.h>
-#include <components/ui/platform/backend/macos/borderless-window.h>
-#include <components/ui/platform/frame-submission.h>
-#include <components/ui/platform/key-event.h>
+#include <components/ui/backend/platform/macos/borderless-window.h>
+#include <components/ui/backend/frame-submission.h>
+#include <components/ui/backend/key-event.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

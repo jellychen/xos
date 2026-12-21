@@ -1,6 +1,6 @@
 /**
  * @file signal-frame.cc
- * @brief AArch64 signal frames compatible with compatibility's siginfo and ucontext layouts.
+ * @brief AArch64 native and compatibility signal frames.
  */
 
 #include "arch/arm64/signal-frame.h"
@@ -29,11 +29,16 @@ constexpr size_t   kExtensions      = 592;
 constexpr size_t   kFrameBytes      = kExtensions + 4096;
 constexpr uint32_t kFpsimdMagic     = 0x46508001;
 constexpr uint32_t kFpsimdBytes     = 528;
+constexpr size_t   kUsedBytes       = kExtensions + kFpsimdBytes + 8;
+static_assert(kUsedBytes <= kFrameBytes);
+static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
 constexpr uint64_t kUserNzcv        = 0xf0000000;
 constexpr unsigned kCompatSigreturn = 139;
 
 /*
- * Scratch storage is used only with IRQs masked on the single scheduler CPU.
+ * Only the IRQ-masked scheduler CPU stages signal frames here. The suffix
+ * after the extension terminator is never imported, so its initial zeroes
+ * remain valid even if a previous user return failed validation.
  */
 alignas(16) constinit unsigned char g_frame[kFrameBytes]{};
 
@@ -44,9 +49,7 @@ alignas(16) constinit unsigned char g_frame[kFrameBytes]{};
  * @param bytes Number of field bytes.
  */
 void Put(size_t offset, uint64_t value, unsigned bytes = 8) noexcept {
-    for (unsigned index = 0; index < bytes; ++index) {
-        g_frame[offset + index] = static_cast<unsigned char>(value >> (index * 8));
-    }
+    __builtin_memcpy(g_frame + offset, &value, bytes);
 }
 
 /**
@@ -57,9 +60,7 @@ void Put(size_t offset, uint64_t value, unsigned bytes = 8) noexcept {
  */
 uint64_t Get(size_t offset, unsigned bytes = 8) noexcept {
     uint64_t value = 0;
-    for (unsigned index = 0; index < bytes; ++index) {
-        value |= static_cast<uint64_t>(g_frame[offset + index]) << (index * 8);
-    }
+    __builtin_memcpy(&value, g_frame + offset, bytes);
     return value;
 }
 
@@ -68,9 +69,7 @@ uint64_t Get(size_t offset, unsigned bytes = 8) noexcept {
  * @param info Signal origin and optional queued value.
  */
 void EncodeSignalInfo(const SignalInfo& info) noexcept {
-    for (size_t index = 0; index < kInfoBytes; ++index) {
-        g_frame[index] = 0;
-    }
+    __builtin_memset(g_frame, 0, kInfoBytes);
     Put(0, info.number_, 4);
     Put(8, static_cast<uint32_t>(info.code_), 4);
     if (info.fault_ != 0 || (info.code_ > 0 && info.number_ != kSigChild)) {
@@ -169,18 +168,23 @@ bool EnterSignalHandler(
         return false;
     }
 
-    for (auto& byte : g_frame) {
-        byte = 0;
-    }
+    /*
+     * Clear all padding imported on an earlier return. The register and
+     * vector blocks are completely overwritten, including the end marker.
+     */
+    static_assert(kRegistersOffset + sizeof(thread.frame_.registers_) == kSpOffset);
+    static_assert(kExtensions + 16 + sizeof(thread.fpsimd_.vectors_) == kUsedBytes - 8);
     EncodeSignalInfo(info);
+    __builtin_memset(g_frame + kInfoBytes, 0, kFaultOffset - kInfoBytes);
+    Put(kStatusOffset + 8, 0);
+    Put(kUsedBytes - 8, 0);
     Put(kStackOffset, alt.address_);
     Put(kStackOffset + 8, onAlt ? kOnSignalStack : (alt.size_ == 0 ? kDisableSignalStack : 0), 4);
     Put(kStackOffset + 16, alt.size_);
     Put(kMaskOffset, savedMask);
     Put(kFaultOffset, info.fault_);
-    for (unsigned index = 0; index < 31; ++index) {
-        Put(kRegistersOffset + index * 8, thread.frame_.registers_[index]);
-    }
+    __builtin_memcpy(
+        g_frame + kRegistersOffset, thread.frame_.registers_, sizeof(thread.frame_.registers_));
     Put(kSpOffset, thread.frame_.stack_);
     Put(kPcOffset, thread.frame_.pc_);
     Put(kStatusOffset, thread.frame_.status_ & kUserNzcv);
@@ -189,10 +193,8 @@ bool EnterSignalHandler(
     Put(kExtensions + 4, kFpsimdBytes, 4);
     Put(kExtensions + 8, thread.fpsimd_.fpsr_, 4);
     Put(kExtensions + 12, thread.fpsimd_.fpcr_, 4);
-    for (unsigned index = 0; index < 32; ++index) {
-        Put(kExtensions + 16 + index * 16, thread.fpsimd_.vectors_[index][0]);
-        Put(kExtensions + 24 + index * 16, thread.fpsimd_.vectors_[index][1]);
-    }
+    __builtin_memcpy(
+        g_frame + kExtensions + 16, thread.fpsimd_.vectors_, sizeof(thread.fpsimd_.vectors_));
     if (!space.Write(location, g_frame, sizeof(g_frame))) {
         return false;
     }
@@ -216,7 +218,8 @@ bool ReturnFromSignal(Thread& thread) noexcept {
     const AddressSpace& space   = thread.process_->space_;
     const uintptr_t     current = thread.frame_.stack_;
     if (thread.signal_depth_ == 0 || current != thread.signal_frames_[thread.signal_depth_ - 1] ||
-        !space.Read(g_frame, current, sizeof(g_frame))) {
+        !space.Allows(current, kFrameBytes, MemoryAccess::READ_ONLY) ||
+        !space.Read(g_frame, current, kUsedBytes)) {
         return false;
     }
 
@@ -235,13 +238,10 @@ bool ReturnFromSignal(Thread& thread) noexcept {
     thread.frame_.stack_  = stack;
     thread.frame_.pc_     = pc;
     thread.frame_.status_ = status;
-    for (unsigned index = 0; index < 31; ++index) {
-        thread.frame_.registers_[index] = Get(kRegistersOffset + index * 8);
-    }
-    for (unsigned index = 0; index < 32; ++index) {
-        thread.fpsimd_.vectors_[index][0] = Get(kExtensions + 16 + index * 16);
-        thread.fpsimd_.vectors_[index][1] = Get(kExtensions + 24 + index * 16);
-    }
+    __builtin_memcpy(
+        thread.frame_.registers_, g_frame + kRegistersOffset, sizeof(thread.frame_.registers_));
+    __builtin_memcpy(
+        thread.fpsimd_.vectors_, g_frame + kExtensions + 16, sizeof(thread.fpsimd_.vectors_));
     thread.fpsimd_.fpsr_ = Get(kExtensions + 8, 4);
     thread.fpsimd_.fpcr_ = Get(kExtensions + 12, 4);
     DiscardFpsimd(thread.fpsimd_);

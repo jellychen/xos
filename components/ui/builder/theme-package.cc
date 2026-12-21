@@ -5,7 +5,7 @@
 
 #include "layout-builder.h"
 
-#include "attr/theme-package.h"
+#include "view/attr/theme-package.h"
 #include "xml/xml-element.h"
 
 #include "common/files/util.h"

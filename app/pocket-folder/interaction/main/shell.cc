@@ -6,12 +6,12 @@
 #include "pages.h"
 #include "../shared/workspace-art.h"
 #include "sliding-pane.h"
-#include <components/ui/platform/pointer-event.h>
+#include <components/ui/backend/pointer-event.h>
 #include "../workspaces/workspace-dialog.h"
 #include "../dialog/modal.h"
-#include <components/ui/view/interaction/menu-window.h>
-#include <components/ui/view/interaction/menu-style.h>
-#include <components/ui/view/interaction/menu-item.h>
+#include <components/ui/view/x/menu-window.h>
+#include <components/ui/view/x/menu-style.h>
+#include <components/ui/view/x/menu-item.h>
 #include "../shared/motion.h"
 #include <algorithm>
 #include "../shared/hairline.h"

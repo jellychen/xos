@@ -5,8 +5,8 @@
 
 #include "label.h"
 
-#include "attr/attributes.h"
-#include "platform/external-link.h"
+#include "view/attr/attributes.h"
+#include "backend/external-link.h"
 #include "renderer/text/text-layout.h"
 
 #include "common/strings/ascii.h"
@@ -25,6 +25,7 @@
 #include <charconv>
 #include <cmath>
 #include <utility>
+#include <typeinfo>
 
 namespace XOS::UI {
 namespace {
@@ -212,10 +213,10 @@ Label::~Label() = default;
  * @return True if the property was accepted.
  */
 bool Label::SetAttribute(std::string_view name, std::string_view value) {
-    if (const auto applied = Detail::SetTextAppearance(appearance_, name, value)) {
-        if (*applied) {
-            paragraph_.reset();
-            InvalidateMeasurement();
+    bool changed = false;
+    if (const auto applied = Detail::SetTextAppearance(appearance_, name, value, &changed)) {
+        if (changed) {
+            InvalidateTextLayout();
         }
         return *applied;
     }
@@ -241,6 +242,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kLinkColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
+            if (link_color_ == *color) return true;
             link_color_ = *color;
             Invalidate();
             return true;
@@ -254,8 +256,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         }
         if (wrap_ != *wrap) {
             wrap_ = *wrap;
-            paragraph_.reset();
-            InvalidateMeasurement();
+            InvalidateTextLayout();
         }
         return true;
     }
@@ -271,6 +272,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
             if (name == kTextColorAttribute) {
                 SetTextColor(*color);
             } else {
+                if (disabled_text_color_ == *color) return true;
                 disabled_text_color_ = *color;
                 Invalidate();
             }
@@ -283,6 +285,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         return size && SetFontSize(*size);
     }
     if (name == kTextAlignAttribute) {
+        const auto previous = alignment_;
         if (value == kLeftText) {
             alignment_ = Alignment::LEFT;
         } else if (value == kCenter) {
@@ -294,6 +297,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         } else {
             return false;
         }
+        if (previous == alignment_) return true;
         paragraph_.reset();
         Invalidate();
         return true;
@@ -301,15 +305,26 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
     return Element::SetAttribute(name, value);
 }
 
+void Label::InvalidateTextLayout() noexcept {
+    paragraph_.reset();
+    // Fixed labels still shape and paint new text. Preserve normal layout hooks for subclasses
+    // and let Yoga invalidate its measurement cache on any subsequent size/style change.
+    if (typeid(*this) == typeid(Label) && HasFixedLayoutSize()) {
+        const auto bounds = GetBounds();
+        InvalidatePaint(SkRect::MakeWH(bounds.width(), bounds.height()));
+    } else {
+        InvalidateMeasurement();
+    }
+}
+
 /**
- * @brief Store updated text and invalidate Yoga measurement.
+ * @brief Store updated text and refresh its intrinsic size when needed.
  * @param text UTF-8 text to copy.
  */
 void Label::SetText(std::string_view text) {
     if (text_ != text) {
         text_ = text;
-        paragraph_.reset();
-        InvalidateMeasurement();
+        InvalidateTextLayout();
         if (mode_ != Mode::TEXT && (!link_ || link_->target_.empty())) {
             UpdateLink();
         }
@@ -330,9 +345,9 @@ std::string_view Label::GetText() const noexcept {
  * @param font New Skia font.
  */
 void Label::SetFont(const SkFont& font) {
+    if (font_ == font) return;
     font_ = font;
-    paragraph_.reset();
-    InvalidateMeasurement();
+    InvalidateTextLayout();
 }
 
 /**

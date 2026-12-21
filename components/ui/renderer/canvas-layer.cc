@@ -9,9 +9,20 @@
 
 #include "include/core/SkColorSpace.h"
 
+#include <atomic>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI::Detail {
+namespace {
+// Count nominal RGBA backing bytes, not driver overhead or snapshots retained by other owners.
+constexpr std::size_t kScaledLayerBudget = 64u * 1024 * 1024;
+std::atomic_size_t scaledLayerBytes{0};
+}
+
+CanvasLayer::~CanvasLayer() {
+    Reset();
+}
 
 /**
  * @brief Allocate on the scene's device or keep existing pixels when it still matches.
@@ -20,8 +31,33 @@ namespace XOS::UI::Detail {
  * @return Whether the layer is retained, newly created or unavailable.
  */
 CanvasLayer::Status CanvasLayer::Prepare(SkCanvas& drawing, const SkRect& bounds) {
-    const auto metrics = CanvasMetrics::Resolve(
-        SkSize::Make(bounds.width(), bounds.height()), PaintDeviceTransform::Get(drawing));
+    return PrepareMetrics(drawing, CanvasMetrics::Resolve(
+        SkSize::Make(bounds.width(), bounds.height()), PaintDeviceTransform::Get(drawing)));
+}
+
+CanvasLayer::Status CanvasLayer::PrepareScaled(SkCanvas& drawing, SkSize logicalSize) {
+    // Hysteresis keeps a drag across a density boundary from rebuilding the texture every frame.
+    const auto matrix = PaintDeviceTransform::Get(drawing);
+    const auto requested = matrix.getMaxScale();
+    if (!(requested > 0) || !std::isfinite(requested) || matrix.hasPerspective()) {
+        Reset();
+        return Status::UNAVAILABLE;
+    }
+    const auto previous = metrics_.pixel_ratio_.width();
+    const float density = surface_ && previous >= requested && previous < requested * 2.f
+                              ? previous : std::ceil(requested * 2.f) * .5f;
+    const auto metrics = CanvasMetrics::Resolve(logicalSize, SkMatrix::Scale(density, density));
+    const auto size = metrics.physical_size_;
+    if (size.isEmpty() || size.width() > 8192 || size.height() > 8192 ||
+        size.width() * size.height() > 8 * 1024 * 1024) {
+        Reset();
+        return Status::UNAVAILABLE;
+    }
+    return PrepareMetrics(drawing, metrics, 4u * size.width() * size.height());
+}
+
+CanvasLayer::Status CanvasLayer::PrepareMetrics(
+    SkCanvas& drawing, const CanvasMetrics& metrics, std::size_t bytes) {
     auto&       canvas  = PaintDeviceTransform::GetTarget(drawing);
     const auto* context = GrAsDirectContext(canvas.recordingContext());
     const auto  device  = context ? context->directContextID() : GrDirectContext::DirectContextID{};
@@ -35,7 +71,7 @@ CanvasLayer::Status CanvasLayer::Prepare(SkCanvas& drawing, const SkRect& bounds
     if (type != kBGRA_8888_SkColorType && type != kRGBA_8888_SkColorType) {
         type = kN32_SkColorType;
     }
-    if (surface_ && metrics_.logical_size_ == metrics.logical_size_ &&
+    if (surface_ && bytes == scaled_bytes_ && metrics_.logical_size_ == metrics.logical_size_ &&
         metrics_.pixel_ratio_ == metrics.pixel_ratio_ && device_ == device &&
         surface_->imageInfo().colorType() == type &&
         SkColorSpace::Equals(surface_->imageInfo().colorSpace(), target.colorSpace())) {
@@ -44,6 +80,13 @@ CanvasLayer::Status CanvasLayer::Prepare(SkCanvas& drawing, const SkRect& bounds
     Reset();
     if (metrics.physical_size_.isEmpty()) {
         return Status::UNAVAILABLE;
+    }
+    if (bytes) {
+        auto used = scaledLayerBytes.load(std::memory_order_relaxed);
+        do {
+            if (used + bytes > kScaledLayerBudget) return Status::UNAVAILABLE;
+        } while (!scaledLayerBytes.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed));
+        scaled_bytes_ = bytes;
     }
     const auto info = SkImageInfo::Make(
         metrics.physical_size_.width(),
@@ -56,6 +99,7 @@ CanvasLayer::Status CanvasLayer::Prepare(SkCanvas& drawing, const SkRect& bounds
         next = SkSurfaces::Raster(info);
     }
     if (!next || next->recordingContext() != canvas.recordingContext()) {
+        Reset();
         return Status::UNAVAILABLE;
     }
     surface_ = std::move(next);
@@ -111,8 +155,12 @@ void CanvasLayer::Paint(SkCanvas& drawing, const SkRect& bounds) {
  * @brief Drop this layer's references to device resources.
  */
 void CanvasLayer::Reset() noexcept {
+    metrics_ = {};
     image_.reset();
     surface_.reset();
+    if (scaled_bytes_) {
+        scaledLayerBytes.fetch_sub(std::exchange(scaled_bytes_, 0), std::memory_order_relaxed);
+    }
 }
 
 }

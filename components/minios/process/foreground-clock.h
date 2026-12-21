@@ -46,6 +46,14 @@ void RefreshForegroundClock() noexcept;
     const timespec& request,
     uint64_t&       deadline) noexcept;
 
+/**
+ * @brief Divides a wide duration by a positive frequency on freestanding 32-bit CPUs.
+ * @param value Unsigned duration.
+ * @param divisor Frequency or scale no greater than one billion.
+ * @return Integer quotient rounded down.
+ */
+[[nodiscard]] uint64_t DivideDuration(uint64_t value, uint32_t divisor) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif  // MINIOS_PROCESS_FOREGROUND_CLOCK_H

@@ -5,8 +5,8 @@
 
 #include "activity-indicator.h"
 
-#include "attr/attributes.h"
-#include "platform/window-appearance.h"
+#include "view/attr/attributes.h"
+#include "backend/window-appearance.h"
 #include "renderer/fit-rect.h"
 
 #include "include/core/SkCanvas.h"
@@ -60,6 +60,7 @@ bool ActivityIndicator::SetAttribute(std::string_view name, std::string_view val
  * @param running True when the indicator should spin.
  */
 void ActivityIndicator::SetRunning(bool running) {
+    if (running && !CanStartAnimation()) return;
     if (running_ != running) {
         running_ = running;
         start_.reset();

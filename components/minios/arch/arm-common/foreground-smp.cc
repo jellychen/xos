@@ -26,40 +26,14 @@ enum State : unsigned {
     kReturned
 };
 
-struct alignas(64) Worker {
-    /**
-     * @brief Dispatch state exchanged with the scheduler.
-     */
-    unsigned state_;
+/*
+ * Private stacks grow down from a separate region. A scheduler sweep of the
+ * seven mailboxes now touches consecutive lines even on the Thumb target.
+ */
+alignas(kCacheLineBytes) constinit uint8_t g_stacks[kForegroundCpus - 1][1024]{};
 
-    /**
-     * @brief Borrowed register frame of the assigned thread.
-     */
-    uintptr_t* frame_;
-
-    /**
-     * @brief Thread identifier returned by the worker.
-     */
-    unsigned id_;
-
-    /**
-     * @brief Trap or yield cause reported at slice completion.
-     */
-    unsigned reason_;
-
-    /**
-     * @brief Whether cached translations must be invalidated before entry.
-     */
-    bool refresh_;
-
-    /**
-     * @brief Private worker stack used outside the user slice.
-     */
-    alignas(16) uint8_t stack_[1024];
-};
-
-constinit Worker   g_workers[kForegroundCpus - 1]{};
-constinit unsigned g_count = 1;
+constinit ForegroundWorker g_workers[kForegroundCpus - 1]{};
+constinit unsigned         g_count = 1;
 
 /*
  * Only CPU 0 updates this mask. Each dispatch takes a private snapshot.
@@ -69,12 +43,12 @@ constinit unsigned g_stale = ~0u;
 /**
  * @brief Transfer exclusive frame ownership before waking a sleeping CPU.
  */
-void Publish(Worker& worker, State state) noexcept {
+void Publish(ForegroundWorker& worker, State state) noexcept {
     __atomic_store_n(&worker.state_, state, __ATOMIC_RELEASE);
     asm volatile("dsb sy; sev" ::: "memory");
 }
 
-void Wait(Worker& worker, State state) noexcept {
+void Wait(ForegroundWorker& worker, State state) noexcept {
     while (__atomic_load_n(&worker.state_, __ATOMIC_ACQUIRE) != state) {
         asm volatile("wfe" ::: "memory");
     }
@@ -89,7 +63,7 @@ void StartForegroundCpus() noexcept {
     asm volatile("mcr p15, 0, %0, c13, c0, 3; isb" : : "r"(0u) : "memory");
     for (unsigned cpu = 1; cpu < kForegroundCpus; ++cpu) {
         auto& worker = g_workers[cpu - 1];
-        auto* top    = worker.stack_ + sizeof(worker.stack_);
+        auto* top    = g_stacks[cpu - 1] + sizeof(g_stacks[0]);
         if (MiniOSArmCpuOn(0x84000003, cpu, MiniOSArmSecondary, top)) {
             break;
         }

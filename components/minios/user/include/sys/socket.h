@@ -9,6 +9,8 @@
 #include "user/include/features.h"
 
 #include "user/include/sys/types.h"
+#include "user/include/sys/linger.h"
+#include "user/include/sys/socket-storage.h"
 #include "user/include/sys/message.h"
 
 #define AF_UNSPEC 0
@@ -18,19 +20,36 @@
 #define PF_LOCAL AF_LOCAL
 #define AF_INET 2
 #define AF_INET6 10
+#define SOMAXCONN 4096
 #define SOL_SOCKET 1
+#define SO_DEBUG 1
 #define SO_REUSEADDR 2
 #define SO_TYPE 3
 #define SO_ERROR 4
+#define SO_DONTROUTE 5
+#define SO_BROADCAST 6
+#define SO_SNDBUF 7
 #define SO_RCVBUF 8
+#define SO_KEEPALIVE 9
+#define SO_OOBINLINE 10
+#define SO_LINGER 13
+#define SO_RCVLOWAT 18
+#define SO_SNDLOWAT 19
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
+#define SO_ACCEPTCONN 30
+#define SO_PROTOCOL 38
+#define SO_DOMAIN 39
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC 0x80000
+#define SOCK_CLOFORK 0x1000000
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_SEQPACKET 5
+#define MSG_OOB 1
 #define MSG_PEEK 2
+#define MSG_DONTROUTE 4
+#define MSG_EOR 0x80
 #define MSG_WAITALL 0x100
 #define MSG_TRUNC 0x20
 #define MSG_NOSIGNAL 0x4000
@@ -38,8 +57,6 @@
 #define SHUT_WR 1
 #define SHUT_RDWR 2
 #define MSG_DONTWAIT 0x40
-
-typedef unsigned short sa_family_t;
 
 /**
  * @brief POSIX generic address used by the socket entry points.
@@ -54,7 +71,7 @@ struct sockaddr {
      * @brief Protocol-specific address bytes.
      */
     char sa_data[14];
-};
+} __attribute__((__may_alias__));
 
 MINIOS_POSIX_BEGIN
 
@@ -89,17 +106,17 @@ ssize_t sendmsg(int fd, const struct msghdr* message, int flags) MINIOS_POSIX_NO
  * @brief Receives a message and installs descriptors transferred on local sockets.
  * @param fd Connected endpoint.
  * @param message User buffers and receive status.
- * @param flags Per-operation flags including MSG_CMSG_CLOEXEC.
+ * @param flags Per-operation flags including MSG_CMSG_CLOEXEC and MSG_CMSG_CLOFORK.
  * @return Payload count or -1 with errno set.
  */
 ssize_t recvmsg(int fd, struct msghdr* message, int flags) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Accepts a local connection with atomic descriptor flags.
- * @param fd Local listener.
+ * @brief Accepts a connection with atomic descriptor flags.
+ * @param fd Local or Internet listener.
  * @param address Optional peer address.
  * @param length Address capacity and actual size.
- * @param flags SOCK_NONBLOCK and SOCK_CLOEXEC.
+ * @param flags Combination of SOCK_NONBLOCK, SOCK_CLOEXEC and SOCK_CLOFORK.
  * @return Descriptor or -1 with errno set.
  */
 int accept4(int fd, struct sockaddr* address, socklen_t* length, int flags) MINIOS_POSIX_NOEXCEPT;

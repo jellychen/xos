@@ -7,9 +7,13 @@
 
 #include "renderer/image-asset.h"
 #include "renderer/fit-rect.h"
+#include "view/attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkShader.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkSamplingOptions.h"
 
 #include <utility>
@@ -49,11 +53,28 @@ ImageView::~ImageView() = default;
  * @return True if recognized and valid.
  */
 bool ImageView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == kObjectFitAttribute) {
-        if (value != kCover && value != kContain) {
-            return false;
+    if (name == "object-position") {
+        const auto position = Detail::ParsePoint(value);
+        return position && SetObjectPosition(*position);
+    }
+    if (name == "image-tint") {
+        if (value == "none") {
+            SetColorFilter(nullptr);
+            return true;
         }
-        SetCover(value == kCover);
+        const auto color = Detail::ParseColor(value);
+        if (!color) return false;
+        if (tint_ == color) return true;
+        SetColorFilter(SkColorFilters::Blend(*color, SkBlendMode::kSrcIn));
+        tint_ = color;
+        return true;
+    }
+    if (name == kObjectFitAttribute) {
+        if (value == kCover) SetFit(Fit::COVER);
+        else if (value == kContain) SetFit(Fit::CONTAIN);
+        else if (value == "fill") SetFit(Fit::FILL);
+        else if (value == "tile") SetFit(Fit::TILE);
+        else return false;
         return true;
     }
     return name == kSrcAttribute ? LoadFile(value) : Element::SetAttribute(name, value);
@@ -64,8 +85,32 @@ bool ImageView::SetAttribute(std::string_view name, std::string_view value) {
  * @param cover True to crop overflow at the current viewport.
  */
 void ImageView::SetCover(bool cover) noexcept {
-    if (cover_ != cover) {
-        cover_ = cover;
+    SetFit(cover ? Fit::COVER : Fit::CONTAIN);
+}
+
+void ImageView::SetFit(Fit mode) noexcept {
+    if (fit_ != mode) {
+        fit_ = mode;
+        tile_.reset();
+        Invalidate();
+    }
+}
+
+bool ImageView::SetObjectPosition(SkPoint position) noexcept {
+    if (!(position.x() >= 0 && position.x() <= 1 && position.y() >= 0 && position.y() <= 1)) {
+        return false;
+    }
+    if (position_ != position) {
+        position_ = position;
+        Invalidate();
+    }
+    return true;
+}
+
+void ImageView::SetColorFilter(sk_sp<SkColorFilter> filter) {
+    if (filter_ != filter) {
+        tint_.reset();
+        filter_ = std::move(filter);
         Invalidate();
     }
 }
@@ -76,8 +121,14 @@ void ImageView::SetCover(bool cover) noexcept {
  */
 void ImageView::SetImage(sk_sp<SkImage> image) {
     if (image_ != image) {
+        const auto before = MeasureContent();
         image_ = std::move(image);
-        InvalidateMeasurement();
+        tile_.reset();
+        if (before == MeasureContent()) {
+            Invalidate();
+        } else {
+            InvalidateMeasurement();
+        }
     }
 }
 
@@ -109,9 +160,29 @@ SkSize ImageView::MeasureContent() const noexcept {
  * @param bounds Element-local clip.
  */
 void ImageView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    if (image_) {
-        const auto destination = Detail::FitRect(MeasureContent(), bounds, cover_);
-        canvas.drawImageRect(image_, destination, SkSamplingOptions(SkFilterMode::kLinear));
+    if (!image_) return;
+    const SkSamplingOptions sampling(SkFilterMode::kLinear);
+    if (fit_ == Fit::TILE) {
+        if (!tile_) tile_ = image_->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, sampling);
+        if (!tile_) return;
+        SkPaint paint;
+        paint.setShader(tile_);
+        paint.setColorFilter(filter_);
+        canvas.drawRect(bounds, paint);
+        return;
+    }
+    auto destination = fit_ == Fit::FILL ? bounds
+                                         : Detail::FitRect(MeasureContent(), bounds, fit_ == Fit::COVER);
+    if (position_ != SkPoint::Make(0.5f, 0.5f)) {
+        destination.offset((bounds.width() - destination.width()) * (position_.x() - 0.5f),
+                           (bounds.height() - destination.height()) * (position_.y() - 0.5f));
+    }
+    if (filter_) {
+        SkPaint paint;
+        paint.setColorFilter(filter_);
+        canvas.drawImageRect(image_, destination, sampling, &paint);
+    } else {
+        canvas.drawImageRect(image_, destination, sampling);
     }
 }
 

@@ -100,7 +100,8 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
         YGNodeInsertChild(node_, attached.node_, index);
     }
     attached.parent_ = this;
-    if (attached.subtree_has_backdrop_) {
+    attached.layout_valid_ = false;
+    if (attached.NeedsParentBackdrop()) {
         RefreshBackdropInSubtree();
     }
     // Inherited state can start or stop a transition after the child's sources are attached.
@@ -111,6 +112,7 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     }
     attached.InvalidateAccessibilityTree();
     Invalidate();
+    if (!attached.CanStartAnimation()) attached.StopAnimationTree();
     return true;
 }
 
@@ -176,10 +178,11 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
         std::erase(remaining, detached);
         SetLayoutChildren(remaining);
     }
-    if (detached->subtree_has_backdrop_) {
+    if (detached->NeedsParentBackdrop()) {
         RefreshBackdropInSubtree();
     }
     Invalidate();
+    detached->StopAnimationTree();
     if (host) {
         // Input cancellation can edit this container again, so publish the detached tree first.
         host->RetireSubtreeInput(*detached);

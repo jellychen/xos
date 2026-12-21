@@ -1,0 +1,91 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "projection_sha256": {
+    "native": "4f98b49fa8ef33c8819dacf3f618a5ea00543dba9d2185b883a193481466e760",
+    "smlib": "4f98b49fa8ef33c8819dacf3f618a5ea00543dba9d2185b883a193481466e760",
+    "rust": "503f7e3c8874ee8c40fa6b6d745bd24bc8f774ef86b92442318cce820bf3f517"
+  },
+  "max_rust_position_error": 3.680318157801683e-13,
+  "count": 100000,
+  "seed": 710038,
+  "totals": {
+    "requests": 800000,
+    "analytic_checks": 94120,
+    "rust_diff": 90903,
+    "label_checks": 11764
+  },
+  "status": {
+    "0": 635371,
+    "3": 70517,
+    "4": 47056,
+    "2": 47056
+  },
+  "max_plane_error": 3.554447978966673e-15,
+  "per_kind": {
+    "plane": {
+      "requests": 47064,
+      "analytic_checks": 47064
+    },
+    "roof": {
+      "requests": 47064
+    },
+    "saddle": {
+      "requests": 47064
+    },
+    "rational": {
+      "requests": 47064
+    },
+    "repeated": {
+      "requests": 47064
+    },
+    "shifted": {
+      "requests": 47064
+    },
+    "cylinder": {
+      "requests": 47056,
+      "rust_diff": 45324,
+      "label_checks": 5882
+    },
+    "reversed": {
+      "requests": 47056,
+      "rust_diff": 45579,
+      "label_checks": 5882
+    },
+    "collapsed": {
+      "requests": 47056
+    },
+    "fold": {
+      "requests": 47056
+    },
+    "nonuniform": {
+      "requests": 47056
+    },
+    "cubic": {
+      "requests": 47056
+    },
+    "thin": {
+      "requests": 47056,
+      "analytic_checks": 47056
+    },
+    "zero-u": {
+      "requests": 47056
+    },
+    "zero-v": {
+      "requests": 47056
+    },
+    "nearby": {
+      "requests": 47056
+    },
+    "metric": {
+      "requests": 47056
+    }
+  },
+  "examples": [],
+  "sha256": {
+    "input": "e9ad7408d52f3033460e0656e56f4f4d6c44fb0b0ccf0503f07a8e87fd3b5f7a",
+    "native": "5d5e9b22be81fdf35dab345e54a4520a5cec27e598778b235db814ad81457cf5",
+    "smlib": "ba25bab5b64472332e49fea5125b626f04bf804bb54c09b2129c84fb376f59c6",
+    "rust": "ef7f36abc165166e9ed3b07f475307a1cb988da0cdb32ab14eb8d177b0f9d93d"
+  }
+}

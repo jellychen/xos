@@ -1,0 +1,41 @@
+{
+  "seed": 803149,
+  "operations": 100000,
+  "rotated": 33333,
+  "families": {
+    "overlap": 7143,
+    "bridge": 7143,
+    "cross": 7143,
+    "annulus": 7143,
+    "islands": 7143,
+    "split_hole": 7143,
+    "fill": 7143,
+    "coincident": 7143,
+    "apart": 7143,
+    "skew": 7143,
+    "asymmetric": 7143,
+    "touch": 7143,
+    "random": 7142,
+    "random_mirror": 7142
+  },
+  "expected": {
+    "symmetric": 62479,
+    "different": 30046,
+    "touch": 7475
+  },
+  "failures": {},
+  "topology_count_differences": {},
+  "maximum_error": {
+    "cpp": [
+      3.3306690738754696e-16,
+      4.440892098500626e-16,
+      1.0658141036401503e-14
+    ]
+  },
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": []
+}

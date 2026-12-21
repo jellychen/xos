@@ -1,0 +1,96 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4,
+  "seed": 73231,
+  "stress": false,
+  "large": true,
+  "input_sha256": "09d28a8fadb32e2be4cccb2442b8533c310b78e4435b4ca7fc687fcaad0ca37f",
+  "reference_sha256": "fda9356a5a372d8be6a48c21463dfdade0161565943658de6b614187c476a295",
+  "in_place_sha256": "fda9356a5a372d8be6a48c21463dfdade0161565943658de6b614187c476a295",
+  "raw_sha256": "fda9356a5a372d8be6a48c21463dfdade0161565943658de6b614187c476a295",
+  "native_sha256": "fda9356a5a372d8be6a48c21463dfdade0161565943658de6b614187c476a295",
+  "checked_sha256": "fda9356a5a372d8be6a48c21463dfdade0161565943658de6b614187c476a295",
+  "groups": {
+    "256x257_u": {
+      "calls": 1,
+      "controls": 65792,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "256x257_v": {
+      "calls": 1,
+      "controls": 65792,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "513x192_u": {
+      "calls": 1,
+      "controls": 98496,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "513x192_v": {
+      "calls": 1,
+      "controls": 98496,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "512x512_u": {
+      "calls": 1,
+      "controls": 262144,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "512x512_v": {
+      "calls": 1,
+      "controls": 262144,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "1024x513_u": {
+      "calls": 1,
+      "controls": 525312,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    },
+    "1024x513_v": {
+      "calls": 1,
+      "controls": 525312,
+      "invalid_basis": 0,
+      "merged": 0,
+      "end_support": 0,
+      "accepted": 1,
+      "samples": 3,
+      "shape_failed": 0
+    }
+  },
+  "worst": 3.257088680103104e-15
+}

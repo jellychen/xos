@@ -74,6 +74,13 @@ void WriteConsoleByte(uint8_t byte) noexcept {
 }
 
 /**
+ * @brief Waits until the physical serial port has transmitted all queued bytes.
+ */
+void DrainConsoleOutput() noexcept {
+    DrainUart16550();
+}
+
+/**
  * @brief Attempts to read a raw byte from the Malta CBUS UART.
  * @return The byte, or -1 if there is no input.
  */

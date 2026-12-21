@@ -29,11 +29,8 @@ int ChangeResourceLimit(Process& caller, Process& target, const uint64_t* args) 
         if (!caller.space_.Read(&value, args[2], sizeof(value))) {
             return -Abi::kFault;
         }
-        if (value.rlim_cur > value.rlim_max) {
-            return -Abi::kInvalid;
-        }
-        if (value.rlim_max > previous.rlim_max) {
-            return -Abi::kPermission;
+        if (const int error = ValidateLimit(previous, value)) {
+            return error;
         }
     }
     if (args[3] && !caller.space_.Write(args[3], &previous, sizeof(previous))) {

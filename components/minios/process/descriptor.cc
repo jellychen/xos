@@ -14,7 +14,7 @@
 #include "abi/syscall.h"
 #include "process/io-wait.h"
 #include "process/io-ring.h"
-#include "process/named-ipc.h"
+#include "process/message-queue.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/file-lock.h"
@@ -55,9 +55,11 @@ bool ReleaseDescriptor(
         DropFileLocks(process, *description);
     }
 #endif
+#if MINIOS_MODULE_mqueue
     if (description && description->kind_ == DescriptorKind::MESSAGE_QUEUE) {
         CloseMessageDescriptor(process, fd, *description);
     }
+#endif
 #if MINIOS_MODULE_kqueue
     if (description && description->notes_) {
         ForgetKqueueSource(*description, &process, fd);

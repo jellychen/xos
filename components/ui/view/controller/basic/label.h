@@ -244,6 +244,8 @@ protected:
     }
 
 private:
+    void InvalidateTextLayout() noexcept;
+
 
     struct Link;
 

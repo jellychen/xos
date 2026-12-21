@@ -5,7 +5,7 @@
 
 #include "lottie.h"
 
-#include "platform/system-fonts.h"
+#include "backend/system-fonts.h"
 #include "renderer/fit-rect.h"
 
 #include "include/core/SkStream.h"
@@ -62,7 +62,7 @@ bool LottieView::LoadFile(std::string_view path) {
  * @brief Resume on a native frame after invalidating the view.
  */
 void LottieView::Play() noexcept {
-    if (!playing_) {
+    if (!playing_ && CanStartAnimation()) {
         if (animation_ && seconds_ >= animation_->duration()) {
             Seek(0);
         }

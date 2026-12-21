@@ -5,6 +5,7 @@
 
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
+#include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/include/pthread.h"
 #include "user/include/sys/wait.h"
@@ -92,6 +93,43 @@ void Launch(int writer, int reader) noexcept {
         _exit(56);
     }
     CheckReply(child, reader, 's');
+
+    sigset_t requested{};
+    sigset_t observed{};
+    short    flags          = 0;
+    char     overrideMode[] = "mask";
+    args[1]                 = overrideMode;
+    if (sigemptyset(&requested) || sigaddset(&requested, SIGUSR2) ||
+        sigaddset(&requested, SIGKILL) || sigaddset(&requested, SIGSTOP) ||
+        posix_spawnattr_setsigmask(&attributes, &requested) ||
+        posix_spawnattr_getsigmask(&attributes, &observed) || observed != requested ||
+        posix_spawnattr_getflags(&attributes, &flags) ||
+        posix_spawnattr_setpgroup(&attributes, 0) ||
+        posix_spawnattr_setflags(
+            &attributes, flags | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP) ||
+        posix_spawn(&child, kProgram, &actions, &attributes, args, g_environment)) {
+        _exit(65);
+    }
+    CheckReply(child, reader, 'm');
+
+    sigset_t defaults{};
+    if (sigaddset(&defaults, SIGPIPE) || posix_spawnattr_setsigdefault(&attributes, &defaults) ||
+        posix_spawnattr_getsigdefault(&attributes, &observed) || observed != defaults) {
+        _exit(73);
+    }
+    char session[] = "session";
+    args[1]        = session;
+    if (posix_spawnattr_setflags(&attributes, flags | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETPGROUP) ||
+        posix_spawn(&child, kProgram, &actions, &attributes, args, g_environment) != EINVAL ||
+        posix_spawnattr_setflags(&attributes, flags | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF) ||
+        posix_spawn(&child, kProgram, &actions, &attributes, args, g_environment)) {
+        _exit(69);
+    }
+    CheckReply(child, reader, 's');
+    if (pthread_sigmask(0, nullptr, &observed) || sigismember(&observed, SIGUSR1) != 1 ||
+        sigismember(&observed, SIGUSR2)) {
+        _exit(66);
+    }
     if (posix_spawn_file_actions_destroy(&actions) || posix_spawnattr_destroy(&attributes)) {
         _exit(57);
     }
@@ -104,6 +142,12 @@ void Launch(int writer, int reader) noexcept {
  */
 void* ReplaceWorker(void* argument) noexcept {
     static_cast<void>(argument);
+    sigset_t set{};
+    if (sigemptyset(&set) || sigaddset(&set, SIGRTMIN) || sigaddset(&set, SIGRTMAX) ||
+        pthread_sigmask(SIG_SETMASK, &set, nullptr) || raise(SIGRTMIN) ||
+        sigqueue(getpid(), SIGRTMAX, {.sival_int = 735})) {
+        _exit(67);
+    }
     execlp(g_name, g_name, "finish", static_cast<char*>(nullptr));
     _exit(62);
 }
@@ -117,7 +161,7 @@ void* ReplaceWorker(void* argument) noexcept {
 void ReplaceChild(int writer, int reader, unsigned variant) noexcept {
     const auto child = fork();
     if (!child) {
-        if (dup2(writer, 9) != 9) {
+        if (dup2(writer, 9) != 9 || raise(SIGUSR1)) {
             _exit(59);
         }
         char  mode[] = "fork";
@@ -147,6 +191,14 @@ extern "C" [[noreturn]] void _start() noexcept {
         fcntl(11, F_SETFD, FD_CLOFORK)) {
         _exit(58);
     }
+    sigset_t initial{};
+    if (sigemptyset(&initial) || sigaddset(&initial, SIGUSR1) ||
+        sigprocmask(SIG_SETMASK, &initial, nullptr)) {
+        _exit(68);
+    }
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || signal(SIGALRM, [](int) { _exit(99); }) == SIG_ERR) {
+        _exit(72);
+    }
     Rollback();
     for (unsigned variant = 0; variant < 5; ++variant) {
         ReplaceChild(ends[1], ends[0], variant);
@@ -154,6 +206,13 @@ extern "C" [[noreturn]] void _start() noexcept {
     Launch(ends[1], ends[0]);
     if (close(ends[1]) || close(ends[0])) {
         _exit(61);
+    }
+    /*
+     * The process-directed signal must be blocked in every thread before
+     * the worker queues it. Only the worker raises the lower private signal.
+     */
+    if (sigaddset(&initial, SIGRTMAX) || pthread_sigmask(SIG_BLOCK, &initial, nullptr)) {
+        _exit(70);
     }
     pthread_t worker{};
     if (pthread_create(&worker, nullptr, ReplaceWorker, nullptr) || pthread_join(worker, nullptr)) {

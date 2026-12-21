@@ -7,8 +7,8 @@
 #define NXR_PLATFORM_SHELL_WINDOW_STATE_H
 
 #include "window.h"
-#include "../../../ui/platform/window.h"
-#include "../../../ui/platform/screen.h"
+#include "../../../ui/backend/window.h"
+#include "../../../ui/backend/screen.h"
 
 namespace XOS::Nerion::Detail {
 

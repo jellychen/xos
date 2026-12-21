@@ -11,13 +11,17 @@
 #include "abi/syscall.h"
 #include "abi/terminal.h"
 #include "process/pipe.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "process/foreground/thread.h"
+#else
 #include "process/process.h"
+#include "process/task.h"
+#include "process/thread.h"
+#endif
 #include "process/io-wait.h"
 #include "process/pty-endpoint.h"
-#include "process/task.h"
 #include "process/terminal.h"
 #include "process/terminal-state.h"
-#include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
 
@@ -46,6 +50,11 @@ struct Pty {
      * @brief Whether the slave is locked against opens.
      */
     bool locked_;
+
+    /**
+     * @brief Slave access mode for the system's single user and terminal group.
+     */
+    unsigned permissions_ = 0600;
 
     /**
      * @brief Whether a slave has opened since the master was allocated.
@@ -123,6 +132,53 @@ Pty* ControllingDevice(unsigned session) noexcept {
         }
     }
     return nullptr;
+}
+
+/**
+ * @brief Parses a numbered slave path without truncating overflowing numbers.
+ * @param path Checked input path.
+ * @param device Live device on a match, null for a missing unit.
+ * @return True for the slave namespace, including malformed numbers.
+ */
+bool FindSlave(const char* path, Pty*& device) noexcept {
+    if (const char* id = AfterPrefix(path, "/dev/pts/"); id != nullptr && *id != '\0') {
+        unsigned index = 0;
+        device         = nullptr;
+        if (*id == '0' && id[1]) {
+            return true;
+        }
+        for (; *id; ++id) {
+            const unsigned digit = static_cast<unsigned>(*id - '0');
+            if (digit > 9 || index > (UINT32_MAX - digit) / 10) {
+                return true;
+            }
+            index = index * 10 + digit;
+        }
+        for (Pty* item = g_devices; item && item->number_ <= index; item = item->next_) {
+            if (item->number_ == index) {
+                device = item;
+                break;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Identifies the manager node separately from each numbered slave.
+ * @param device Slave instance, or null for the manager node.
+ * @return Character-device metadata with stable identity across aliases.
+ */
+FileInfo DeviceInfo(const Pty* device) noexcept {
+    FileInfo info{};
+    info.device_     = 0x104;
+    info.inode_      = device ? 2 + device->number_ : 1;
+    info.raw_        = device ? 0x10000 + device->number_ : 0x502;
+    info.mode_       = 0020000 | (device ? device->permissions_ : 0666u);
+    info.links_      = !device || device->master_.references_ ? 1 : 0;
+    info.block_size_ = 1;
+    return info;
 }
 
 /**
@@ -372,6 +428,43 @@ WriteMaster(Pty& device, AddressSpace& space, uintptr_t input, size_t size, int 
 }  // namespace
 
 /**
+ * @brief Resolves a device path independently of the slave's open lock.
+ * @param session Caller session for the controlling terminal alias.
+ * @param path Checked device name.
+ * @param output Metadata for an existing terminal.
+ * @return One if found, zero for unrelated paths or a negative error for a missing unit.
+ */
+int InspectPtyDevice(unsigned session, const char* path, FileInfo& output) noexcept {
+    if (const char* end = AfterPrefix(path, "/dev/ptmx"); end && !*end) {
+        output = DeviceInfo(nullptr);
+        return 1;
+    }
+    Pty* device = nullptr;
+    if (const char* end = AfterPrefix(path, "/dev/tty"); end && !*end) {
+        device = ControllingDevice(session);
+    } else if (!FindSlave(path, device)) {
+        return 0;
+    }
+    if (!device || !device->master_.references_) {
+        return -kNoEntry;
+    }
+
+    output = DeviceInfo(device);
+    return 1;
+}
+
+/**
+ * @brief Returns the same device identity through duplicated and inherited handles.
+ * @param file Open descriptor for a pseudoterminal endpoint.
+ * @return Character-device metadata.
+ */
+FileInfo DescribePty(const OpenDescription& file) noexcept {
+    return DeviceInfo(
+        file.kind_ == DescriptorKind::PTY_MASTER ? nullptr
+                                                 : static_cast<const PtyEndpoint&>(file).device_);
+}
+
+/**
  * @brief Opens a Unix98 pseudoterminal device or reports an unrelated path.
  * @param process Descriptor owner.
  * @param path Absolute candidate path.
@@ -386,29 +479,13 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
                      : OpenMaster(process, flags);
         return true;
     }
-    if (const char* id = AfterPrefix(path, "/dev/pts/"); id != nullptr && *id != '\0') {
-        unsigned index = 0;
-        result         = -kNoEntry;
-        if (*id == '0' && id[1]) {
-            return true;
-        }
-        for (; *id; ++id) {
-            const unsigned digit = static_cast<unsigned>(*id - '0');
-            if (digit > 9 || index > (UINT32_MAX - digit) / 10) {
-                return true;
-            }
-            index = index * 10 + digit;
-        }
-        for (Pty* device = g_devices; device && device->number_ <= index; device = device->next_) {
-            if (device->number_ == index) {
-                result = OpenSlave(process, device, flags);
-                break;
-            }
-        }
+    Pty* device;
+    if (FindSlave(path, device)) {
+        result = OpenSlave(process, device, flags);
         return true;
     }
     if (const char* end = AfterPrefix(path, "/dev/tty"); end != nullptr && *end == '\0') {
-        Pty* device = ControllingDevice(process.session_);
+        device = ControllingDevice(process.session_);
         result = device == nullptr ? -kNoDevice : OpenSlave(process, device, flags | kOpenNoCtty);
         return true;
     }
@@ -476,7 +553,9 @@ uint16_t PtyEvents(const OpenDescription& description) noexcept {
     }
     const bool hungUp = device.master_.references_ == 0;
     return (LineReadable(device.line_) ? kPollReadMask : 0) | (hungUp ? kPollHangup : 0) |
-           (!hungUp && device.count_ < kOutputCapacity - 1 ? kPollWriteMask : 0);
+           (!hungUp && !device.line_.stopped_ && device.count_ < kOutputCapacity - 1
+                ? kPollWriteMask
+                : 0);
 }
 
 /**
@@ -496,11 +575,16 @@ int64_t ControlPty(
     Process&    process  = *thread.process_;
     Pty&        device   = *endpoint.device_;
     const bool  master   = endpoint.kind_ == DescriptorKind::PTY_MASTER;
+    if (request == kTtyIdentity) {
+        const int id = master ? kMasterIdentity : static_cast<int>(device.number_);
+        return process.space_.Write(value, &id, sizeof(id)) ? 0 : -kFault;
+    }
     if (request == kTtySetControlling) {
         return !master && value == 0 && Attach(device, process) ? 0 : -kPermission;
     }
     if (master) {
         switch (request) {
+        case kTtyGrant:     device.permissions_ = 0620; return 0;
         case kTtyPtyNumber: {
             const unsigned number = device.number_;
             return process.space_.Write(value, &number, sizeof(number)) ? 0 : -kFault;

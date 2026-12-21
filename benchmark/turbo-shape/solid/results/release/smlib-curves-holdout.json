@@ -1,0 +1,68 @@
+{
+  "shape": {
+    "samples": {
+      "point": 100000,
+      "insert": 26070,
+      "split_left": 21456,
+      "split_right": 21456,
+      "segment": 30000
+    },
+    "max_relative_to_pole_norm": {
+      "point": 2.134297192816069e-14,
+      "insert": 8.918441919551773e-16,
+      "split_left": 7.370227343735906e-16,
+      "split_right": 1.6820692544380154e-15,
+      "segment": 9.88772978146449e-16
+    },
+    "threshold": 1e-11,
+    "failed": {}
+  },
+  "samples": {
+    "point": 100000,
+    "zero": 100000,
+    "basis": 200000,
+    "jet1": 200000,
+    "jet2": 200000,
+    "jet3": 200000,
+    "jet4": 200000,
+    "uv": 200000,
+    "sides": 200000,
+    "uv_point": 200000,
+    "uv_jet": 200000,
+    "polynomial": 200000,
+    "insert": 10000,
+    "split_left": 10000,
+    "split_right": 10000,
+    "segment": 10000
+  },
+  "components": {
+    "point": 300000,
+    "zero": 300000,
+    "basis": 9700000,
+    "jet1": 1200000,
+    "jet2": 1800000,
+    "jet3": 2400000,
+    "jet4": 3000000,
+    "uv": 2000000,
+    "sides": 600000,
+    "uv_point": 400000,
+    "uv_jet": 800000,
+    "polynomial": 2000000,
+    "insert": 883815,
+    "split_left": 470476,
+    "split_right": 508181,
+    "segment": 833480
+  },
+  "rejected": {
+    "insert": 1310,
+    "split_left": 2848,
+    "split_right": 2848
+  },
+  "different": {},
+  "first": {},
+  "sha256": "7dc02c76f75f2b5519d94da583602c49ced6409c17f53ffce0e464b1ef9bbddd",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 10000,
+  "seed": 99371,
+  "input_sha256": "870f8d10fe64fca4d5c7ad64fbd3fbaf9538deeb3b4dbd2aa6050d82291b120d"
+}

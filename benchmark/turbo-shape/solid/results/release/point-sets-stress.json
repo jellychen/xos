@@ -1,0 +1,146 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 619108,
+  "totals": {
+    "input_points": 1904825,
+    "output_points": 1144212,
+    "contacts": 47872,
+    "count": 100000,
+    "rust_fit_diff": 33918,
+    "rust_plane_diff": 13996,
+    "collinear_plane": 9986,
+    "outside_unsigned_tolerance": 201
+  },
+  "types": {
+    "1": 5556,
+    "2": 23122,
+    "5": 26488,
+    "4": 44332,
+    "3": 502
+  },
+  "by_kind": {
+    "empty": {
+      "count": 5556
+    },
+    "single": {
+      "count": 5556
+    },
+    "flat": {
+      "count": 5556,
+      "rust_fit_diff": 1555,
+      "rust_plane_diff": 43
+    },
+    "line": {
+      "count": 5556,
+      "rust_fit_diff": 4690,
+      "rust_plane_diff": 4594,
+      "collinear_plane": 5397
+    },
+    "axis": {
+      "count": 5556,
+      "rust_fit_diff": 4112,
+      "rust_plane_diff": 4112,
+      "collinear_plane": 4589
+    },
+    "ramp": {
+      "count": 5556,
+      "rust_fit_diff": 2273,
+      "rust_plane_diff": 166
+    },
+    "repeated": {
+      "count": 5556,
+      "rust_fit_diff": 2441,
+      "rust_plane_diff": 320,
+      "outside_unsigned_tolerance": 54
+    },
+    "corners": {
+      "count": 5556
+    },
+    "loop": {
+      "count": 5556,
+      "rust_fit_diff": 1543,
+      "rust_plane_diff": 9
+    },
+    "noise": {
+      "count": 5556,
+      "rust_fit_diff": 2079,
+      "outside_unsigned_tolerance": 62,
+      "rust_plane_diff": 186
+    },
+    "scatter": {
+      "count": 5555,
+      "rust_fit_diff": 2312,
+      "outside_unsigned_tolerance": 46,
+      "rust_plane_diff": 13
+    },
+    "arc": {
+      "count": 5555,
+      "rust_fit_diff": 1558
+    },
+    "tiny": {
+      "count": 5555,
+      "rust_fit_diff": 393
+    },
+    "offset": {
+      "count": 5555,
+      "rust_fit_diff": 2310,
+      "outside_unsigned_tolerance": 39,
+      "rust_plane_diff": 16
+    },
+    "ties": {
+      "count": 5555,
+      "rust_fit_diff": 745,
+      "rust_plane_diff": 745
+    },
+    "vertical": {
+      "count": 5555,
+      "rust_fit_diff": 1590,
+      "rust_plane_diff": 65
+    },
+    "helix": {
+      "count": 5555,
+      "rust_fit_diff": 3163,
+      "rust_plane_diff": 837
+    },
+    "sliver": {
+      "count": 5555,
+      "rust_fit_diff": 3154,
+      "rust_plane_diff": 2890
+    }
+  },
+  "examples": {
+    "rust": [
+      3,
+      "line",
+      [
+        4.0,
+        15.5,
+        31.0,
+        -46.5,
+        0.35856858280031806,
+        0.7171371656006361,
+        0.5976143046671969,
+        7.105427357601002e-15,
+        57.99568949499609
+      ],
+      [
+        3.0,
+        15.5,
+        31.0,
+        -46.5,
+        -0.26726124191242445,
+        -0.5345224838248489,
+        0.8017837257372732,
+        1.0658141036401503e-14,
+        57.99568949499609
+      ]
+    ]
+  },
+  "sha256": {
+    "input": "a8538566aba22fbaf9d231feda54f9880dd519d7d434347d0601a021acc94c28",
+    "native_fit": "1ba5f8c66b6c444a38c14bb0259c9452dc537d417168112dd1c0395472729ed8",
+    "smlib_fit": "1ba5f8c66b6c444a38c14bb0259c9452dc537d417168112dd1c0395472729ed8",
+    "native_stroke": "e70b3a08e67d0dd3d62074076e8e1e72aca1a78f71977f5f8ba33c70984ff2e2",
+    "rust_stroke": "e70b3a08e67d0dd3d62074076e8e1e72aca1a78f71977f5f8ba33c70984ff2e2"
+  }
+}

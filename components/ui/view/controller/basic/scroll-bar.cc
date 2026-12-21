@@ -5,7 +5,7 @@
 
 #include "scroll-bar.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -73,7 +73,9 @@ CursorKind ScrollBar::GetDefaultCursorKindAt(SkPoint position, bool captured) co
 bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kThumbColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == kThumbColorAttribute ? thumb_color_ : track_color_) = *color;
+            auto& current = name == kThumbColorAttribute ? thumb_color_ : track_color_;
+            if (current == *color) return true;
+            current = *color;
             Invalidate();
             return true;
         }

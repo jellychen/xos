@@ -8,7 +8,7 @@
 #include "../dialog/modal.h"
 #include "../dialog/fields.h"
 #include "../../biz/history/retention.h"
-#include <components/ui/i18n/localization-manager.h>
+#include <components/ui/intl/localization-manager.h>
 #include "../../biz/settings/files.h"
 #include <charconv>
 #include <limits>

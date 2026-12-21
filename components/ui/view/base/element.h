@@ -6,16 +6,17 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_H
 #define NXR_UI_VIEW_BASE_ELEMENT_H
 
-#include "animation/animation-options.h"
-#include "attr/element-state-style.h"
+#include "view/animation/animation-builder.h"
+#include "view/attr/element-state-style.h"
 #include "element-state.h"
 #include "event.h"
-#include "i18n/localization-manager.h"
-#include "platform/pointer-event.h"
-#include "platform/text-input-event.h"
-#include "platform/text-input-state.h"
-#include "platform/window.h"
+#include "intl/localization-manager.h"
+#include "backend/pointer-event.h"
+#include "backend/text-input-event.h"
+#include "backend/text-input-state.h"
+#include "backend/window.h"
 #include "renderer/box-shadow.h"
+#include "renderer/background-fill.h"
 
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
@@ -26,16 +27,20 @@
 #include <yoga/Yoga.h>
 
 #include <functional>
+#include <initializer_list>
 #include <array>
 #include <memory>
 #include <cstdint>
 #include <map>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 class SkCanvas;
+class SkPath;
+class SkShader;
 class SkRRect;
 
 namespace XOS::UI {
@@ -51,7 +56,9 @@ struct AnimationValues;
 namespace Detail {
 class TileCache;
 enum class AnimationProperty;
+struct AnimationPose;
 struct AnimationTrack;
+struct TimelineEntry;
 struct AnimationTracks;
 struct ElementAnimationLoop;
 struct ChildSpatialIndex;
@@ -126,6 +133,10 @@ public:
      */
     virtual bool SetAttribute(std::string_view name, std::string_view value);
 
+    /** Apply any component attribute and report its name, view ID and expected format on failure. */
+    [[nodiscard]] bool TrySetAttribute(
+        std::string_view name, std::string_view value, std::string& error);
+
     /**
      * @brief Reapply an inherited theme binding to an existing element.
      * @param name Declarative appearance property.
@@ -142,6 +153,23 @@ public:
      * @return True when both dimensions were accepted. Yoga applies the parent constraints.
      */
     bool SetSize(SkSize size);
+
+    /** @brief Assign a finite nonnegative point extent without parsing a string. */
+    bool SetWidth(float width) noexcept;
+    bool SetHeight(float height) noexcept;
+
+    /** @brief Apply a list of layout properties together. Invalid input leaves all axes unchanged. */
+    using LayoutAttribute = std::pair<std::string_view, std::string_view>;
+    bool SetLayout(std::span<const LayoutAttribute> attributes);
+    bool SetLayout(std::initializer_list<LayoutAttribute> attributes) {
+        return SetLayout(std::span(attributes.begin(), attributes.size()));
+    }
+
+    /** @brief Report the first rejected property and its one-based index. Clear error on success. */
+    [[nodiscard]] bool SetLayout(std::span<const LayoutAttribute> attributes, std::string& error);
+    [[nodiscard]] bool SetLayout(std::initializer_list<LayoutAttribute> attributes, std::string& error) {
+        return SetLayout(std::span(attributes.begin(), attributes.size()), error);
+    }
 
     /**
      * @brief Set a responsive extent using the same units as XML.
@@ -207,6 +235,14 @@ public:
      */
     [[nodiscard]] SkRect GetBounds() const noexcept;
 
+    /** Diagnostic invalidation counter for this subtree. It does not count presented frames. */
+    [[nodiscard]] std::uint64_t GetPaintRevision() const noexcept { return paint_revision_; }
+
+    /** Root declaration for ElementHost::OpenWindow. See Window for the installed material. */
+    [[nodiscard]] WindowBackdrop GetWindowBackdrop() const noexcept;
+    /** Set the material before attaching the root. The native surface owns it thereafter. */
+    [[nodiscard]] bool SetWindowBackdrop(WindowBackdrop role);
+
     /**
      * @brief Query the declarative identifier of this view.
      * @return Borrowed identifier, valid until its next assignment.
@@ -239,6 +275,12 @@ public:
      * @return True when the gradient was installed.
      */
     bool SetBackgroundGradient(float degrees, SkColor start, SkColor end);
+
+    /** @brief Replace fills, back to front. An invalid layer leaves the old background intact. */
+    bool SetBackgroundFills(std::span<const BackgroundFill> fills);
+    bool SetBackgroundFills(std::initializer_list<BackgroundFill> fills) {
+        return SetBackgroundFills(std::span(fills.begin(), fills.size()));
+    }
 
     /**
      * @brief Remove the gradient so the configured solid background becomes visible.
@@ -280,6 +322,33 @@ public:
      * @param clip True to clip to the outline. False keeps rectangular content bounds.
      */
     void SetClipToOutline(bool clip) noexcept;
+
+    /** @brief Clip content and pointer hits to a path in local logical coordinates. */
+    bool SetClipPath(const SkPath& path);
+    void ClearClipPath() noexcept;
+
+    /** @brief Mask the composed subtree with local shader alpha. Null clears the visual mask. */
+    void SetAlphaMask(sk_sp<SkShader> mask);
+
+    /** @brief Fit a declarative alpha mask to the element on each size change. */
+    bool SetAlphaMaskFill(const BackgroundFill& fill);
+
+    /** @brief Apply a bounded Gaussian blur to the content group, including its children. */
+    bool SetLayerBlur(float sigma);
+    [[nodiscard]] float GetLayerBlur() const noexcept;
+
+    /** Apply a row-major 4x5 RGBA matrix to the whole group. Offsets use normalized channels. */
+    bool SetLayerColorMatrix(const std::array<float, 20>& matrix);
+    void ClearLayerColorMatrix() noexcept;
+
+    /** @brief Composite the content group over its parent. Defaults to source-over. */
+    bool SetLayerBlendMode(SkBlendMode mode);
+
+    /** @brief Set additional strokes, back to front. Pass an empty list to clear. */
+    bool SetOutlineStrokes(std::span<const OutlineStroke> strokes);
+    bool SetOutlineStrokes(std::initializer_list<OutlineStroke> strokes) {
+        return SetOutlineStrokes(std::span(strokes.begin(), strokes.size()));
+    }
 
     /**
      * @brief Set this view's group opacity, applied once to its composited subtree.
@@ -382,6 +451,18 @@ public:
      * @return True when both coordinates are supported finite lengths.
      */
     bool SetTransformOrigin(YGValue x, YGValue y);
+
+    /** Start a group with Animate().X(60).Opacity(.5f).Play(200). */
+    [[nodiscard]] AnimationBuilder Animate() noexcept { return AnimationBuilder(weak_from_this()); }
+
+    /** Parse and play the same declaration accepted by XML's animate attribute. */
+    AnimationHandle Animate(std::string_view declaration);
+
+    /** Convenience animations use milliseconds. Keep the returned handle only for playback control. */
+    AnimationHandle FadeIn(int ms = 200);
+    AnimationHandle FadeOut(int ms = 200) { return Animate().Opacity(0).Play(ms); }
+    AnimationHandle MoveTo(float x, float y, int ms = 200) { return Animate().Move(x, y).Play(ms); }
+    AnimationHandle ScaleTo(float factor, int ms = 200) { return Animate().Scale(factor).Play(ms); }
 
     /**
      * @brief Animate view properties with a reusable timing curve.
@@ -509,6 +590,9 @@ public:
      */
     bool CancelAnimation(AnimationId id) noexcept;
 
+    /** Stop this view's animations and loop at their current pose, including paused tracks. */
+    void StopAnimations() noexcept;
+
     /**
      * @brief Set the pointer style for this view, or restore inherited behavior.
      * @param cursor Explicit style, or no value to inherit.
@@ -608,6 +692,37 @@ public:
      */
     void RemoveEventListener(ListenerId id) noexcept;
 
+    /** @brief A move-only subscription. Destroying or resetting it removes the listener. */
+    class Subscription final {
+    public:
+        Subscription() = default;
+        Subscription(const Subscription&) = delete;
+        Subscription& operator=(const Subscription&) = delete;
+        Subscription(Subscription&& other) noexcept;
+        Subscription& operator=(Subscription&& other) noexcept;
+        ~Subscription() { Reset(); }
+        void Reset() noexcept;
+        explicit operator bool() const noexcept { return id_ && !owner_.expired(); }
+
+    private:
+        friend class Element;
+        Subscription(std::weak_ptr<Element> owner, ListenerId id) noexcept
+            : owner_(std::move(owner)), id_(id) {}
+        std::weak_ptr<Element> owner_;
+        ListenerId id_ = 0;
+    };
+
+    /** @brief Subscribe on a shared view without having to track a listener ID manually. */
+    [[nodiscard]] Subscription Subscribe(
+        std::string type, EventHandler handler, EventPhase phase = EventPhase::TARGET);
+
+    /**
+     * @brief Check whether an event would reach a listener on its current propagation path.
+     * @param type Case-sensitive event name.
+     * @return True when the target or an ancestor subscribes to the event.
+     */
+    [[nodiscard]] bool HasEventSubscriber(std::string_view type) const noexcept;
+
     /**
      * @brief Dispatch an application or control event through the current tree.
      * @param type Case-sensitive event name.
@@ -615,6 +730,18 @@ public:
      * @return True if no receiver prevented the default action.
      */
     bool EmitEvent(std::string_view type, ViewEvent::Value value = {});
+
+    /** Borrow UTF-8 until a listener needs an owned snapshot. Rvalue strings are moved as before. */
+    template<class Text>
+        requires (std::is_convertible_v<Text, std::string_view> &&
+                  !std::is_same_v<std::remove_cv_t<Text>, std::string> &&
+                  !std::is_same_v<std::remove_cvref_t<Text>, std::nullptr_t>)
+    bool EmitEvent(std::string_view type, Text&& text) {
+        if constexpr (std::is_pointer_v<std::remove_reference_t<Text>>) {
+            if (!text) return false;
+        }
+        return EmitSemanticEvent(type, nullptr, std::string_view(text));
+    }
 
     /**
      * @brief Opt this element into native file drops. Disabled by default.
@@ -641,13 +768,6 @@ public:
     void Paint(SkCanvas& canvas);
 
 protected:
-
-    /**
-     * @brief Check whether an event would reach a listener on its current propagation path.
-     * @param type Case-sensitive event name.
-     * @return True when the target or an ancestor subscribes to the event.
-     */
-    [[nodiscard]] bool HasEventSubscriber(std::string_view type) const noexcept;
 
     /**
      * @brief Read an override for controls that paint their own fill.
@@ -750,6 +870,9 @@ protected:
      * @brief Invalidate the Yoga measurement cache and request a repaint.
      */
     void InvalidateMeasurement() noexcept;
+
+    /** Both axes are explicit point lengths and the current layout is settled. */
+    [[nodiscard]] bool HasFixedLayoutSize() const noexcept;
 
     /**
      * @brief Check whether reusing a subtree would move in-flight input to different content.
@@ -1070,6 +1193,10 @@ protected:
      */
     virtual bool OnFrame(Window::Clock::time_point timestamp);
 
+    /** Retire custom animation clocks without stopping unrelated input or media processing. */
+    virtual void OnAnimationsStopped() noexcept {}
+    [[nodiscard]] bool CanStartAnimation() const noexcept;
+
     /**
      * @brief Include this component in frame preparation only while it has work to do.
      * @param enabled True to call OnFrame on the next native paint.
@@ -1096,6 +1223,7 @@ private:
     friend class Popup;
     friend class ThemeSession;
     friend class Timeline;
+    friend class AnimationBuilder;
     friend class AnimationHandle;
     friend AnimationHandle Animate(
         Element&,
@@ -1225,6 +1353,7 @@ private:
      * @return Borrowed base transform, or Skia's shared identity matrix.
      */
     [[nodiscard]] const SkMatrix& GetBaseTransform() const noexcept;
+    [[nodiscard]] Detail::AnimationPose CaptureAnimationPose(const AnimationValues& values) const noexcept;
 
     /**
      * @brief Resolve the sampled or steady-state matrix for rendering and hit testing.
@@ -1273,10 +1402,7 @@ private:
      * @brief Subscription owned by a view.
      */
     struct Listener {
-        /**
-         * @brief Case-sensitive event type.
-         */
-        std::string type_;
+        ListenerId id_;
 
         /**
          * @brief Phase for this subscription.
@@ -1295,6 +1421,9 @@ private:
      * @param phase Matching listener registration phase.
      */
     void Notify(ViewEvent& event, EventPhase phase);
+    void NotifyTarget(ViewEvent& event);
+    bool EmitSemanticEvent(std::string_view type, ViewEvent::Value* value, std::string_view text);
+    [[nodiscard]] bool HasAncestorSubscriber(std::string_view type) const noexcept;
 
     /**
      * @brief Constrain the natural leaf size to Yoga's measurement contract.
@@ -1370,6 +1499,7 @@ private:
      * @param parentClip Optional conservative clip in parent coordinates.
      */
     void PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip = nullptr);
+    void PaintOutlineStrokes(SkCanvas& canvas, const SkRect& bounds);
 
     /**
      * @brief Determine whether to apply a nonidentity transform beyond the Yoga position.
@@ -1440,7 +1570,7 @@ private:
      * @param canvas Borrowed parent-local destination.
      * @param children Tree order captured before custom drawing.
      */
-    void PaintChildren(SkCanvas& canvas, const Children& children);
+    void PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<Element>> children);
 
     /**
      * @brief Draw only the children that may contribute to a clipped tile recording.
@@ -1543,19 +1673,19 @@ private:
         SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border) const;
 
     /**
-     * @brief Check whether an offset shadow may be visible even when the view itself is culled.
+     * @brief Check whether a shadow or stroke may be visible even when the view itself is culled.
      * @param canvas Borrowed canvas with the parent clip.
      * @param bounds Element bounds in parent coordinates, including any scroll offset.
      * @return True when the shadow may intersect the current clip.
      */
-    [[nodiscard]] bool CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const;
+    [[nodiscard]] bool CanPaintOutside(SkCanvas& canvas, const SkRect& bounds) const;
 
     /**
      * @brief Compute conservative coverage of outer shadows in the supplied coordinate space.
      * @param bounds Outline bounds before expanding or offsetting the shadow.
      * @return Combined shadow bounds, or an empty rectangle for inset-only or unset shadows.
      */
-    [[nodiscard]] SkRect GetOuterShadowBounds(const SkRect& bounds) const noexcept;
+    [[nodiscard]] SkRect GetOuterPaintBounds(const SkRect& bounds) const noexcept;
 
     /**
      * @brief Check whether corner rounding changes the rectangular outline.
@@ -1585,8 +1715,11 @@ private:
      */
     void PaintBackdrop(SkCanvas& canvas, const SkRect& bounds, float opacity) const;
 
+    /** @brief Whether an ancestor must preserve the destination for this subtree. */
+    [[nodiscard]] bool NeedsParentBackdrop() const noexcept;
+
     /**
-     * @brief Keep ancestors with active backdrop filters out of isolated tile recordings.
+     * @brief Keep content sampling the destination out of isolated tile recordings.
      */
     void RefreshBackdropInSubtree() noexcept;
 
@@ -1594,7 +1727,10 @@ private:
     void SetHost(ElementHost* host) noexcept;
 
     /** @brief Resolve Yoga edges with the unsnapped remainder of the parent's origin. */
-    bool UpdateBounds(SkSize scale, SkPoint remainder);
+    bool UpdateBounds(SkSize scale, SkPoint remainder, bool force);
+
+    /** @brief Propagate each pending layout edit to the host only once. */
+    void RequestLayoutIfDirty() noexcept;
 
     /**
      * @brief Dispatch the registered listener and then the component's default action.
@@ -1618,6 +1754,12 @@ private:
      * @param added True to add sources and false to remove them.
      */
     void ChangeFrameSources(std::size_t count, bool added) noexcept;
+    void StopAnimationTree() noexcept;
+    void RetireAnimations() noexcept;
+    void NotifyAnimation(const std::shared_ptr<Detail::AnimationTrack>& track, AnimationState state) noexcept;
+    void AnnounceAnimation(AnimationId id) noexcept;
+    bool ObserveAnimation(AnimationId id, AnimationStateCallback callback);
+    std::shared_ptr<Detail::AnimationTrack> TakeAnimation(AnimationId id) noexcept;
 
     /**
      * @brief Advance the current property animation tracks.
@@ -1651,7 +1793,8 @@ private:
     AnimationId AnimateValues(
         const AnimationValues& values,
         const AnimationOptions& options,
-        std::function<void(Element&)> complete);
+        std::function<void(Element&)> complete,
+        std::optional<double> rotation = {});
 
     /**
      * @brief Queue the first useful paint for a started or resumed track.
@@ -1724,6 +1867,9 @@ private:
      */
     bool frame_animated_ = false;
 
+    bool layout_pending_ = false;
+    bool layout_valid_ = false;
+
     /**
      * @brief True if this subtree samples its current canvas backdrop.
      */
@@ -1743,6 +1889,8 @@ private:
      * @brief Property animation registry, allocated only after an animation is scheduled.
      */
     std::unique_ptr<Detail::AnimationTracks> animations_;
+    // Non-owning list of ancestor-driven timeline clips targeting this view.
+    Detail::TimelineEntry* timeline_entry_ = nullptr;
 
     /**
      * @brief Application frame callback retained during reentrant replacement or cancellation.
@@ -1827,7 +1975,8 @@ private:
     /**
      * @brief Registered event listeners in subscription order.
      */
-    std::map<ListenerId, Listener> listeners_;
+    using ListenerMap = std::map<std::string, std::vector<Listener>, std::less<>>;
+    std::unique_ptr<ListenerMap> listeners_;
 
     /**
      * @brief Next event subscription identity.
@@ -1868,6 +2017,8 @@ private:
      * @brief Whether the owning container currently presents the view.
      */
     bool presented_ = true;
+    bool stopping_animations_ = false;
+    std::uint8_t child_clip_queries_ = 0;
 
     /**
      * @brief Dense point queries since the most recent geometry or stack change.

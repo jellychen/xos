@@ -1,6 +1,6 @@
 /**
  * @file semaphore.h
- * @brief POSIX unnamed semaphore operations.
+ * @brief POSIX named and unnamed semaphore operations.
  */
 
 #ifndef MINIOS_USER_SEMAPHORE_H
@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 /**
- * @brief Unnamed semaphore in writable memory shared by threads or processes.
+ * @brief Semaphore in writable memory shared by threads or processes.
  */
 typedef struct {
 #if UINTPTR_MAX == UINT32_MAX
@@ -37,9 +37,27 @@ typedef struct {
 #define SEM_FAILED ((sem_t*)0)
 
 MINIOS_POSIX_BEGIN
+/**
+ * @brief Opens a named semaphore, creating it atomically when requested.
+ * @param name Absolute single-component name of at most 63 bytes.
+ * @param flags O_CREAT takes mode_t and unsigned arguments. O_EXCL rejects an existing name.
+ * @return A handle shared by repeated opens in this process, or SEM_FAILED with errno set.
+ */
 sem_t* sem_open(const char* name, int flags, ...) MINIOS_POSIX_NOEXCEPT;
-int    sem_close(sem_t* semaphore) MINIOS_POSIX_NOEXCEPT;
-int    sem_unlink(const char* name) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Releases one open reference without removing the name.
+ * @param semaphore Handle returned by sem_open.
+ * @return Zero or -1 with errno set.
+ */
+int sem_close(sem_t* semaphore) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Removes a name while existing handles retain the semaphore.
+ * @param name Absolute single-component semaphore name.
+ * @return Zero or -1 with errno set.
+ */
+int sem_unlink(const char* name) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Initializes an unnamed semaphore.

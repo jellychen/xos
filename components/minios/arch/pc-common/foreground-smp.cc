@@ -3,9 +3,11 @@
  * @brief Local APIC startup and bounded user slices on the QEMU PC board.
  */
 
+#include "kernel/cache-line.h"
 #include "arch/foreground-smp.h"
 #include "arch/pc-common/foreground-frame.h"
 #include "arch/pc-common/user-memory.h"
+#include "arch/pc-common/worker-stacks.h"
 #include "abi/syscall.h"
 
 namespace XOS::MiniOS::Detail {
@@ -29,62 +31,29 @@ enum State : unsigned {
 };
 
 /**
- * @brief Each CPU owns a trap area separate from its C stack. Entry assembly
- * masks the stack address to recover the 512-byte aligned continuation.
+ * @brief Descriptor state initialized once, outside the worker polling loop.
  */
-struct Worker {
+struct alignas(kCacheLineBytes) WorkerTables {
     /**
-     * @brief Private stack for traps during user execution.
-     */
-    alignas(512) uint8_t trap_[512];
-
-    /**
-     * @brief Bootstrap stack for this secondary CPU.
-     */
-    alignas(16) uint8_t stack_[1024];
-
-    /**
-     * @brief Per-CPU segment descriptors.
+     * @brief Private segment descriptors with space for the system descriptor.
      */
     uint8_t gdt_[64];
 
     /**
-     * @brief Task state segment used on privilege changes.
+     * @brief Task state containing the privilege-transition stack pointer.
      */
     uint8_t tss_[104];
-
-    /**
-     * @brief Dispatch state exchanged with the scheduler.
-     */
-    unsigned state_;
-
-    /**
-     * @brief Trap or yield cause reported at slice completion.
-     */
-    unsigned reason_;
-
-    /**
-     * @brief Thread identifier returned by the worker.
-     */
-    unsigned id_;
-
-    /**
-     * @brief Borrowed register frame of the assigned thread.
-     */
-    uintptr_t* frame_;
-
-    /**
-     * @brief Whether cached translations must be refreshed before entry.
-     */
-    bool refresh_;
 };
 
-static_assert(sizeof(Worker) == 2048);
+static_assert(__builtin_offsetof(WorkerStacks, trap_) == 0);
+static_assert(sizeof(WorkerStacks) == 1536 && sizeof(WorkerTables) == 192);
 static_assert(ForegroundFrame::kWords == (sizeof(uintptr_t) == 8 ? 20 : 17));
 
-constinit Worker   g_workers[kForegroundCpus - 1]{};
-constinit unsigned g_count = 1;
-constinit unsigned g_stale = ~0u;
+constinit WorkerStacks     g_stacks[kForegroundCpus - 1]{};
+constinit WorkerTables     g_tables[kForegroundCpus - 1]{};
+constinit ForegroundWorker g_workers[kForegroundCpus - 1]{};
+constinit unsigned         g_count = 1;
+constinit unsigned         g_stale = ~0u;
 
 /**
  * @brief Uncached supervisor mapping of the local interrupt controller.
@@ -135,12 +104,14 @@ void StartForegroundCpus() noexcept {
         reinterpret_cast<uintptr_t>(MiniOSPcResetEnd) - reinterpret_cast<uintptr_t>(MiniOSPcReset));
     for (unsigned cpu = 1; cpu <= extra; ++cpu) {
         auto& worker = g_workers[cpu - 1];
-        __builtin_memcpy(worker.gdt_, MiniOSPcGdt, 48);
+        auto& tables = g_tables[cpu - 1];
+        auto& stacks = g_stacks[cpu - 1];
+        __builtin_memcpy(tables.gdt_, MiniOSPcGdt, 48);
         PreparePcTss(
-            worker.tss_,
-            worker.gdt_ + 48,
-            reinterpret_cast<uintptr_t>(worker.trap_ + sizeof(worker.trap_)));
-        MiniOSPcBootStack = reinterpret_cast<uintptr_t>(worker.stack_ + sizeof(worker.stack_));
+            tables.tss_,
+            tables.gdt_ + 48,
+            reinterpret_cast<uintptr_t>(stacks.trap_ + sizeof(stacks.trap_)));
+        MiniOSPcBootStack = reinterpret_cast<uintptr_t>(stacks.stack_ + sizeof(stacks.stack_));
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         Send(cpu, 0xc500);
         Send(cpu, 0x608);
@@ -206,7 +177,7 @@ extern "C" [[noreturn]] void MiniOSPcWorker() noexcept {
         }
     }
     auto& worker = g_workers[cpu - 1];
-    InstallWorkerGates(worker.gdt_);
+    InstallWorkerGates(g_tables[cpu - 1].gdt_);
     Apic(0xf0)  = 0x1ff;
     Apic(0x3e0) = 0xb;
     Apic(0x320) = 0x40;
@@ -226,7 +197,7 @@ extern "C" [[noreturn]] void MiniOSPcWorker() noexcept {
         Apic(0x380) = 1000000;
         unsigned reason;
         for (;;) {
-            reason = MiniOSPcSlice(frame, worker.trap_);
+            reason = MiniOSPcSlice(frame, g_stacks[cpu - 1].trap_);
             if (reason || frame[kNumber] != static_cast<uintptr_t>(Abi::Syscall::GETTID)) {
                 break;
             }

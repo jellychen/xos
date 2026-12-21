@@ -3,7 +3,7 @@
  * @brief Verifies the ownership transitions used by the Win32 input method adapter.
  */
 
-#include "ui/platform/backend/windows/win32-ime-session.h"
+#include "ui/backend/platform/windows/win32-ime-session.h"
 
 namespace XOS::UI {
 

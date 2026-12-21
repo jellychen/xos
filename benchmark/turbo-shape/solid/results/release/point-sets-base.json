@@ -1,0 +1,144 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 72874,
+  "totals": {
+    "input_points": 77188,
+    "output_points": 46393,
+    "contacts": 1954,
+    "count": 4096,
+    "rust_fit_diff": 1367,
+    "rust_plane_diff": 568,
+    "collinear_plane": 406,
+    "outside_unsigned_tolerance": 8
+  },
+  "types": {
+    "1": 228,
+    "2": 943,
+    "4": 1834,
+    "5": 1070,
+    "3": 21
+  },
+  "by_kind": {
+    "empty": {
+      "count": 228
+    },
+    "single": {
+      "count": 228
+    },
+    "flat": {
+      "count": 228,
+      "rust_fit_diff": 71,
+      "rust_plane_diff": 5
+    },
+    "line": {
+      "count": 228,
+      "collinear_plane": 219,
+      "rust_fit_diff": 187,
+      "rust_plane_diff": 182
+    },
+    "axis": {
+      "count": 228,
+      "rust_fit_diff": 163,
+      "rust_plane_diff": 163,
+      "collinear_plane": 187
+    },
+    "ramp": {
+      "count": 228,
+      "rust_fit_diff": 100,
+      "rust_plane_diff": 9
+    },
+    "repeated": {
+      "count": 228,
+      "rust_fit_diff": 95,
+      "outside_unsigned_tolerance": 5,
+      "rust_plane_diff": 15
+    },
+    "corners": {
+      "count": 228
+    },
+    "loop": {
+      "count": 228,
+      "rust_fit_diff": 57,
+      "rust_plane_diff": 1
+    },
+    "noise": {
+      "count": 228,
+      "rust_fit_diff": 82,
+      "rust_plane_diff": 5,
+      "outside_unsigned_tolerance": 2
+    },
+    "scatter": {
+      "count": 227,
+      "rust_fit_diff": 93,
+      "outside_unsigned_tolerance": 1,
+      "rust_plane_diff": 1
+    },
+    "arc": {
+      "count": 227,
+      "rust_fit_diff": 59
+    },
+    "tiny": {
+      "count": 227,
+      "rust_fit_diff": 17
+    },
+    "offset": {
+      "count": 227,
+      "rust_fit_diff": 81
+    },
+    "ties": {
+      "count": 227,
+      "rust_fit_diff": 38,
+      "rust_plane_diff": 38
+    },
+    "vertical": {
+      "count": 227,
+      "rust_fit_diff": 67,
+      "rust_plane_diff": 1
+    },
+    "helix": {
+      "count": 227,
+      "rust_fit_diff": 129,
+      "rust_plane_diff": 33
+    },
+    "sliver": {
+      "count": 227,
+      "rust_fit_diff": 128,
+      "rust_plane_diff": 115
+    }
+  },
+  "examples": {
+    "rust": [
+      4,
+      "axis",
+      [
+        4.0,
+        3.0,
+        4.0,
+        0.6111422481178695,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        94.74729204788547
+      ],
+      [
+        3.0,
+        3.0,
+        4.0,
+        0.6111422481178695,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        94.74729204788547
+      ]
+    ]
+  },
+  "sha256": {
+    "input": "a9724a320452c3f1f2041a2479d7652f624240c50d3906b94dd8901ad6b0d55f",
+    "native_fit": "216caececa71fbd2b528d87d9553a26830233ebfa6ec95a519a679332804b7e4",
+    "smlib_fit": "216caececa71fbd2b528d87d9553a26830233ebfa6ec95a519a679332804b7e4",
+    "native_stroke": "f6d34d0c401d3e9a0efbd54e88c6d8ec7984d192eb4606ef3cd8909569ad8e7a",
+    "rust_stroke": "f6d34d0c401d3e9a0efbd54e88c6d8ec7984d192eb4606ef3cd8909569ad8e7a"
+  }
+}

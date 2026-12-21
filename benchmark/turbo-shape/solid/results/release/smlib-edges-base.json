@@ -1,0 +1,116 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4096,
+  "seed": 57039,
+  "groups": {
+    "arc": {
+      "curves": 256,
+      "circles": 256,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "closed": {
+      "curves": 256,
+      "circles": 256,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "reverse": {
+      "curves": 256,
+      "circles": 256,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "tilted": {
+      "curves": 256,
+      "circles": 256,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "tiny": {
+      "curves": 256,
+      "circles": 143,
+      "points": 1792,
+      "tangents": 1785
+    },
+    "far": {
+      "curves": 256,
+      "circles": 174,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "ellipse": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "perturbed": {
+      "curves": 256,
+      "circles": 164,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "wavy": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "piecewise": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "line": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "corner": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "stop": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1536
+    },
+    "constant": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 0
+    },
+    "quadratic": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    },
+    "higher": {
+      "curves": 256,
+      "circles": 0,
+      "points": 1792,
+      "tangents": 1792
+    }
+  },
+  "totals": {
+    "curves": 4096,
+    "circles": 1505,
+    "points": 28672,
+    "tangents": 26617
+  },
+  "differences": {},
+  "examples": [],
+  "sha256": {
+    "input": "4b93a86a20b27aa109f52b60c48f5ee4579a63a7ec7796c09ddac7d0f2aff2bd",
+    "native": "c0df1e97e56acaef28dbda71e41397018324e6c8d55dc36049c1e3fbe72f913b",
+    "smlib": "c0df1e97e56acaef28dbda71e41397018324e6c8d55dc36049c1e3fbe72f913b"
+  }
+}

@@ -6,10 +6,10 @@
 #ifndef BENCHMARK_POCKET_FOLDER_TEST_WINDOW_H
 #define BENCHMARK_POCKET_FOLDER_TEST_WINDOW_H
 
-#include <components/ui/platform/window.h>
-#include <components/ui/platform/pointer-event.h>
+#include <components/ui/backend/window.h>
+#include <components/ui/backend/pointer-event.h>
 #include <components/ui/view/base/element-host.h>
-#include <components/ui/platform/window-options.h>
+#include <components/ui/backend/window-options.h>
 
 namespace XOS::PocketFolder {
 

@@ -6,12 +6,13 @@
 #ifndef NXR_UI_VIEW_BASE_EVENT_H
 #define NXR_UI_VIEW_BASE_EVENT_H
 
-#include "platform/pointer-event.h"
-#include "platform/file-drop-event.h"
-#include "platform/text-input-event.h"
-#include "platform/web-navigation-event.h"
+#include "backend/pointer-event.h"
+#include "backend/file-drop-event.h"
+#include "backend/text-input-event.h"
+#include "backend/web-navigation-event.h"
 
 #include "include/core/SkPoint.h"
+#include "common/container/inlined-vector.h"
 
 #include <optional>
 #include <string>
@@ -126,7 +127,7 @@ private:
     /**
      * @brief Event name kept stable while listeners mutate the emitter.
      */
-    std::string type_;
+    Common::SmallVector<char, 48> type_;
 
     /**
      * @brief Initial target retained by the dispatch path.

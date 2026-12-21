@@ -7,9 +7,9 @@
 #include "chat-keyboard-probe.h"
 #include "message-row.h"
 
-#include "ui/platform/application.h"
-#include "ui/platform/pointer-event.h"
-#include "ui/platform/text-input-event.h"
+#include "ui/backend/application.h"
+#include "ui/backend/pointer-event.h"
+#include "ui/backend/text-input-event.h"
 #include "../../../../common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -24,22 +24,12 @@
 #include <utility>
 #include <vector>
 
+#include "../../process-metrics.h"
 #if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <psapi.h>
-#include "ui/platform/unicode.h"
-#elif defined(__APPLE__)
-#include <mach/mach.h>
-#else
-#include <cstdio>
-#include <sys/resource.h>
-#include <unistd.h>
+#include "ui/backend/unicode.h"
 #endif
 #if defined(__linux__)
-#include "ui/platform/backend/linux/x11/x11-window.h"
+#include "ui/backend/platform/linux/x11/x11-window.h"
 #endif
 
 namespace XOS::UI::Sample {
@@ -236,70 +226,6 @@ std::string_view GetBackendName(BackendKind backend) noexcept {
     case BackendKind::AUTOMATIC: break;
     }
     return "unknown";
-}
-
-/**
- * @brief Process memory readings at one benchmark milestone.
- */
-struct ResidentMemory {
-    /**
-     * @brief Current resident bytes, or working set on Win32.
-     */
-    std::optional<std::uint64_t> current_{};
-
-    /**
-     * @brief Highest resident byte count since launch, or peak working set on Win32.
-     */
-    std::optional<std::uint64_t> peak_{};
-
-    /**
-     * @brief Byte count charged to the process by the macOS memory ledger, if available.
-     */
-    std::optional<std::uint64_t> footprint_{};
-};
-
-/**
- * @brief Read native process counters outside timed scrolling and input samples.
- * @return Available current and peak counters in bytes.
- */
-ResidentMemory ReadResidentMemory() noexcept {
-    ResidentMemory result;
-#if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS memory{};
-    memory.cb = sizeof(memory);
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) {
-        result.current_ = memory.WorkingSetSize;
-        result.peak_    = memory.PeakWorkingSetSize;
-    }
-#elif defined(__APPLE__)
-    task_vm_info_data_t    memory{};
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&memory), &count) ==
-            KERN_SUCCESS &&
-        count >= TASK_VM_INFO_REV0_COUNT) {
-        result.current_ = memory.resident_size;
-        result.peak_    = memory.resident_size_peak;
-        if (count >= TASK_VM_INFO_REV1_COUNT) {
-            result.footprint_ = memory.phys_footprint;
-        }
-    }
-#else
-    rusage memory{};
-    if (getrusage(RUSAGE_SELF, &memory) == 0 && memory.ru_maxrss >= 0) {
-        result.peak_ = static_cast<std::uint64_t>(memory.ru_maxrss) * 1024;
-    }
-#if defined(__linux__)
-    if (auto* statm = std::fopen("/proc/self/statm", "r")) {
-        const auto         pageSize = sysconf(_SC_PAGESIZE);
-        unsigned long long pages{};
-        if (pageSize > 0 && std::fscanf(statm, "%*s %llu", &pages) == 1) {
-            result.current_ = static_cast<std::uint64_t>(pages) * pageSize;
-        }
-        std::fclose(statm);
-    }
-#endif
-#endif
-    return result;
 }
 
 /**

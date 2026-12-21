@@ -1,0 +1,11 @@
+<Flex id="blender" width="1920" height="1080" background="#161616">
+  <SvgView id="workspace" position="absolute" left="0" top="0" width="1920" height="41" src="blender-workspace.svg" />
+  <SvgView id="viewport" position="absolute" left="0" top="41" width="1583" height="887" src="blender-viewport.svg" />
+  <SvgView id="cube" position="absolute" left="700" top="379" width="182" height="200" src="blender-cube.svg" />
+  <SvgView id="tools" position="absolute" left="0" top="41" width="1583" height="395" src="blender-tools.svg" />
+  <SvgView id="timeline" position="absolute" left="0" top="932" width="1583" height="114" src="blender-timeline.svg" />
+  <SvgView id="playhead" position="absolute" left="34" top="972" width="40" height="74" src="blender-playhead.svg" />
+  <SvgView id="outliner" position="absolute" left="1587" top="41" width="333" height="334" src="blender-outliner.svg" />
+  <SvgView id="properties" position="absolute" left="1587" top="379" width="333" height="667" src="blender-properties.svg" />
+  <SvgView id="footer" position="absolute" left="0" top="1050" width="1920" height="30" src="blender-footer.svg" />
+</Flex>

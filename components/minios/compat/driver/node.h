@@ -7,7 +7,7 @@
 #define MINIOS_COMPAT_DRIVER_NODE_H
 
 #include "compat/driver/include/driver/interrupt.h"
-#include "compat/driver/include/driver/platform_device.h"
+#include "compat/driver/include/driver/channel.h"
 #include "drivers/device.h"
 
 namespace XOS::MiniOS::Detail {
@@ -18,6 +18,16 @@ struct DmaBuffer;
  * @brief Stable bus node with one resettable probe arena and a cleanup stack.
  */
 struct CompatNode : Device {
+    /**
+     * @brief Command endpoint only visible while the binding is published.
+     */
+    minios_command_fn command_ = nullptr;
+
+    /**
+     * @brief Prevents recursive calls and removal from an active request.
+     */
+    bool calling_ = false;
+
     /**
      * @brief Board descriptor and current probe or binding.
      */

@@ -1,0 +1,23 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "seed": 762378,
+  "cases": 100000,
+  "counts": {
+    "local_0": 46329,
+    "rust_0": 46329,
+    "local_1": 53671,
+    "rust_1": 53671
+  },
+  "errors": {},
+  "maximum": {
+    "area_relative": 6.013271182798238e-11,
+    "centroid": 8.991957032923562e-09,
+    "point": 8.991972963102323e-09
+  },
+  "sha256": {
+    "input": "b2a8e2c065221855daef50c1cc901e510c05eca77d528a41693dd80b0fa8736c",
+    "native": "cdeb9bf211a13e3c4a5f5b8afe6aebab250163e36c1f53a374b5873f690e1de5",
+    "rust": "b30770c60518135d83c47f38918e701107a066020c887bb94766a09dcda72ffd"
+  },
+  "examples": {}
+}

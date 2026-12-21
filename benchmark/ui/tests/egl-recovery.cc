@@ -3,8 +3,8 @@
  * @brief Verifies that a native Linux GPU window can continue painting after EGL fails.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/canvas.h"
 

@@ -71,8 +71,9 @@ bool DetectMedia() noexcept {
         g_format = Format::EXFAT;
         return true;
     }
-    if (boot && Media16(boot + 510) == 0xaa55 && Media16(boot + 11) == 512 && !Media16(boot + 17) &&
-        !Media16(boot + 22) && Media32(boot + 36)) {
+    if (boot && Media16(boot + 510) == 0xaa55 && Media16(boot + 11) == 512 &&
+        ((Media16(boot + 17) && Media16(boot + 22)) ||
+         (!Media16(boot + 17) && !Media16(boot + 22) && Media32(boot + 36)))) {
         g_format = Format::FAT;
         return true;
     }
@@ -104,7 +105,7 @@ int LookupMedia(const char* path, MediaEntry& entry) noexcept {
         result = FindExFatFile(path + 7, entry);
     }
 #endif
-#if MINIOS_MODULE_fat32
+#if MINIOS_MODULE_fat12 || MINIOS_MODULE_fat16 || MINIOS_MODULE_fat32
     if (g_format == Format::FAT) {
         result = FindFatFile(path + 7, entry);
     }
@@ -204,7 +205,7 @@ int MediaFragment(
         return -kIo;
     }
 #endif
-#if MINIOS_MODULE_fat32
+#if MINIOS_MODULE_fat12 || MINIOS_MODULE_fat16 || MINIOS_MODULE_fat32
     if (g_format == Format::FAT && !FatSector(entry.id_, offset / 512, sector)) {
         return -kIo;
     }

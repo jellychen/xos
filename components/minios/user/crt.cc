@@ -5,6 +5,13 @@
 
 #include "user/include/unistd.h"
 
+#if MINIOS_MODULE_stdio
+/*
+ * A weak reference leaves executables without stream I/O independent of stdio.
+ */
+extern "C" int fflush(struct MiniOSFile*) noexcept __attribute__((weak));
+#endif
+
 /**
  * @brief Application entry resolved when the individual static ELF is linked.
  * @param argc Argument count.
@@ -21,6 +28,12 @@ int UserMain(int argc, char** argv, char** envp) noexcept;
  * @param envp Null-terminated environment vector.
  */
 extern "C" [[noreturn]] void _start(int argc, char** argv, char** envp) noexcept {
-    environ = envp;
-    _exit(UserMain(argc, argv, envp));
+    environ          = envp;
+    const int status = UserMain(argc, argv, envp);
+#if MINIOS_MODULE_stdio
+    if (fflush) {
+        fflush(nullptr);
+    }
+#endif
+    _exit(status);
 }

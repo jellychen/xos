@@ -7,7 +7,7 @@
 #define APP_POCKET_FOLDER_INTERACTION_SHARED_VIRTUAL_LIST_H
 
 #include "view.h"
-#include <components/ui/view/container/list-view.h>
+#include <components/ui/view/controller/container/list-view.h>
 
 namespace XOS::PocketFolder {
 

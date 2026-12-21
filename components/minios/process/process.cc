@@ -7,7 +7,9 @@
 
 #include "process/epoll.h"
 #include "process/elf-reader.h"
+#include "process/priority.h"
 #include "process/profile.h"
+#include "process/message-queue.h"
 #include "process/named-ipc.h"
 #include "process/kqueue.h"
 #include "process/io-ring.h"
@@ -49,6 +51,7 @@
 #include "process/subscription-list.h"
 #include "process/task.h"
 #include "process/task-table.h"
+#include "abi/terminal.h"
 #include "process/terminal.h"
 #include "process/thread.h"
 #include "process/wait-queue.h"
@@ -260,19 +263,7 @@ void ChargeCpu(Thread& thread, uint64_t ticks) noexcept {
  * @return Virtual ticks with approximately twice the cost every four nice steps.
  */
 uint64_t WeightedTicks(const Thread& thread, uint64_t ticks) noexcept {
-    const int adjustment = thread.process_->nice_;
-    if (!adjustment || !ticks || thread.priority_) {
-        return ticks;
-    }
-
-    /*
-     * A small quarter-step table avoids floating point in the scheduler.
-     * Offsetting by twenty keeps both shifts nonnegative even at maximum weight.
-     */
-    constexpr unsigned kCosts[] = {256, 304, 362, 431};
-    const unsigned     index    = adjustment + 20;
-    const auto         scaled   = ticks * (kCosts[index % 4] << (index / 4));
-    return (scaled + 8191) >> 13;
+    return thread.priority_ ? ticks : ServiceCost(thread.process_->nice_, ticks);
 }
 
 /**
@@ -890,8 +881,12 @@ void ExitProcess(Process& process, unsigned status) noexcept {
             }
         }
     }
+#if MINIOS_MODULE_named_semaphore
     ForgetSemaphoreMappings(process);
+#endif
+#if MINIOS_MODULE_pty
     ReleasePtySession(process.id_);
+#endif
 #if MINIOS_MODULE_io_uring
     ForgetRingOwner(process);
 #endif
@@ -946,32 +941,6 @@ void ExitProcess(Process& process, unsigned status) noexcept {
 }
 
 /**
- * @brief Copies a user string with a specified byte bound.
- * @param space Address space containing the string.
- * @param address User pointer.
- * @param buffer Kernel destination with room for limit bytes.
- * @param limit Maximum number of bytes to read.
- * @param tooLong Error returned when a terminator is absent.
- * @return Zero or a negative ABI error.
- */
-int ReadString(
-    const AddressSpace& space,
-    uintptr_t           address,
-    char*               buffer,
-    size_t              limit,
-    int                 tooLong) noexcept {
-    for (size_t index = 0; index < limit; ++index) {
-        if (!space.Read(buffer + index, address + index, 1)) {
-            return -kFault;
-        }
-        if (buffer[index] == '\0') {
-            return 0;
-        }
-    }
-    return -tooLong;
-}
-
-/**
  * @brief Copies a bounded, terminated vector of user strings.
  * @param space Address space containing pointers and strings.
  * @param address Address of the vector, or zero for an empty vector.
@@ -1000,7 +969,7 @@ int ReadVector(
             return -kArgsTooBig;
         }
 
-        const int result = ReadString(space, string, strings[count], kStartupBytes, kArgsTooBig);
+        const int result = space.ReadString(string, strings[count], kStartupBytes, kArgsTooBig);
         if (result != 0) {
             return result;
         }
@@ -1111,7 +1080,14 @@ int PrepareProgram(
     const bool      large = executable.compat_abi_ && image.entry_ >= kLargeImageBase;
     const uintptr_t base  = large ? kInterpreterStack : StackBase(slot);
     const unsigned  pages = large ? kInterpreterPages : kStackPages;
-    const auto      mode = large ? AddressSpace::Mapping::DEFERRED : AddressSpace::Mapping::PRIVATE;
+
+    /*
+     * Keep the old image live until exec commits. Compatibility startup writes only the
+     * argument pages, so back untouched stack pages with the same copy-on-write zero page
+     * used by the interpreter. Native stacks keep private storage for their TLS blocks.
+     */
+    const auto mode =
+        executable.compat_abi_ ? AddressSpace::Mapping::DEFERRED : AddressSpace::Mapping::PRIVATE;
     if (!space.Map(base, pages, MemoryAccess::READ_WRITE, 0, mode)) {
         space.Reset();
         return -kNoMemory;
@@ -1322,9 +1298,11 @@ int64_t Spawn(
             const int status = ApplyAction(child, actions->values_[index]);
             if (status != 0) {
                 child.id_ = 0;
+#if MINIOS_MODULE_pty
                 if (newSession) {
                     ReleasePtySession(child.session_);
                 }
+#endif
                 CloseDescriptors(child);
                 child.space_.Reset();
                 return status;
@@ -1383,7 +1361,7 @@ int ReadLaunch(
     RomFile&       executable,
     Startup&       startup) noexcept {
     char name[kExecutablePath];
-    int  status = ReadString(process.space_, path, name, sizeof(name), kNameTooLong);
+    int  status = process.space_.ReadString(path, name, sizeof(name), kNameTooLong);
     if (status == 0) {
         status = FindExecutable(process.working_directory_, name, executable);
     }
@@ -1499,6 +1477,10 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
         return loaded;
     }
 
+    if (process.limits_.stack_.rlim_cur < kStackPages * kUserPage) {
+        return -kNoMemory;
+    }
+
     UserContext frame{};
     const auto  slot = thread.slot_index_;
     g_exec_stage.SetResidentLimit(process.limits_.rss_.rlim_cur);
@@ -1521,7 +1503,9 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
     CloseDescriptors(process, true);
     ResumeVforkParent(process);
     ActivateKernelMemory();
+#if MINIOS_MODULE_named_semaphore
     ForgetSemaphoreMappings(process);
+#endif
     process.space_.ReplaceWith(g_exec_stage);
     UpdateDonor(process);
     DiscardFpsimd(thread.fpsimd_);
@@ -1638,9 +1622,7 @@ int64_t WaitChild(
     uintptr_t   status,
     unsigned    options,
     WaitQueue*& waitQueue) noexcept {
-    constexpr unsigned waitStopped   = 2;
-    constexpr unsigned waitContinued = 8;
-    if ((options & ~(kWaitNoHang | waitStopped | waitContinued)) != 0) {
+    if ((options & ~(kWaitNoHang | kWaitStopped | kWaitContinued)) != 0) {
         return -kInvalid;
     }
     WaitQueue* eligible = nullptr;
@@ -1662,7 +1644,8 @@ int64_t WaitChild(
         }
 
         const bool continued = child.wait_event_ == 0xffff;
-        if (child.wait_event_ != 0 && (options & (continued ? waitContinued : waitStopped)) != 0) {
+        if (child.wait_event_ != 0 &&
+            (options & (continued ? kWaitContinued : kWaitStopped)) != 0) {
             if (status != 0 &&
                 !process.space_.Write(status, &child.wait_event_, sizeof(child.wait_event_))) {
                 return -kFault;
@@ -1935,18 +1918,21 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
     case DescriptorKind::TIMER:
         return TransferEventFd(
             process, *process.descriptors_[args[0]].Get(), args[1], args[2], reading);
-    case DescriptorKind::EPOLL: return -kInvalid;
+    case DescriptorKind::EPOLL:       return -kInvalid;
     case DescriptorKind::CONSOLE_IN:
-        return reading ? ReadTerminal(
-                             thread,
-                             args[1],
-                             args[2],
-                             (process.descriptors_[args[0]].Get()->status_ & kOpenNonblock) != 0)
-                       : -kBadDescriptor;
-    case DescriptorKind::CONSOLE_OUT:
-        return reading ? -kBadDescriptor : WriteTerminal(thread, args[1], args[2]);
+    case DescriptorKind::CONSOLE_OUT: {
+        const auto flags = process.descriptors_[args[0]].Get()->status_;
+        if ((flags & kAccessMask) == (reading ? kWriteOnly : kReadOnly)) {
+            return -kBadDescriptor;
+        }
+        const bool nonblocking = (flags & kOpenNonblock) != 0;
+        return reading ? ReadTerminal(thread, args[1], args[2], nonblocking)
+                       : WriteTerminal(thread, args[1], args[2], nonblocking);
+    }
+#if MINIOS_MODULE_pty
     case DescriptorKind::PTY_MASTER:
     case DescriptorKind::PTY_SLAVE:  return TransferPty(thread, args, reading);
+#endif
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE: {
         auto&           endpoint = *process.descriptors_[args[0]].Get();
@@ -2002,9 +1988,11 @@ int64_t DispatchVectorIo(Thread& thread, Syscall call, const uint64_t* args) noe
         return 0;
     }
 
+#if MINIOS_MODULE_local_sockets
     if (description.kind_ == DescriptorKind::LOCAL_SOCKET) {
         return TransferLocal(process, description, vectors, entries, length, reading);
     }
+#endif
     if (description.kind_ == DescriptorKind::PIPE_READ ||
         description.kind_ == DescriptorKind::PIPE_WRITE) {
         return reading == (description.kind_ == DescriptorKind::PIPE_READ)
@@ -2022,10 +2010,12 @@ int64_t DispatchVectorIo(Thread& thread, Syscall call, const uint64_t* args) noe
         return ReadTerminal(
             thread, 0, length, (description.status_ & kOpenNonblock) != 0, &vectors, entries);
     }
+#if MINIOS_MODULE_pty
     if (reading && description.kind_ == DescriptorKind::PTY_SLAVE) {
         const uint64_t request[] = {args[0], 0, length};
         return TransferPty(thread, request, true, &vectors, entries);
     }
+#endif
 
     /*
      * CPU 0 serializes the shared offset. Once progress is visible a later wait or
@@ -2194,11 +2184,13 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0, unsigned root
         child.space_.ReplaceWith(source.space_);
         UpdateDonor(source);
     }
+#if MINIOS_MODULE_named_semaphore
     if (!stack && !CopySemaphoreMappings(child, source)) {
         child.space_.Reset();
         CloseDescriptors(child);
         return -kNoMemory;
     }
+#endif
     UpdateDonor(child);
 
     InitializeSignals(child, &source, false);
@@ -2239,6 +2231,7 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0, unsigned root
     return static_cast<int>(source.LocalId(child.id_));
 }
 
+#if MINIOS_MODULE_select
 /**
  * @brief Decodes compatibility pselect6's sixth argument containing a signal pointer and mask
  * width.
@@ -2255,6 +2248,7 @@ int64_t SelectCompatDescriptors(Thread& thread, const uint64_t* args) noexcept {
 
     return SelectDescriptors(thread, args, maskArguments[0], maskArguments[1]);
 }
+#endif
 
 /**
  * @brief Delivers one validated process or thread signal request.
@@ -2296,7 +2290,7 @@ int SendToProcess(
         SignalQueue& pending =
             recipient == nullptr ? process.pending_signals_ : recipient->pending_signals_;
         const int code =
-            caller == nullptr ? 128 : (queued ? origin : (recipient == nullptr ? 0 : -6));
+            caller == nullptr ? 128 : (queued ? origin : (recipient == nullptr ? 0 : kSiThread));
         const unsigned sender = caller == nullptr ? 0 : process.LocalId(caller->process_->id_);
         if (queued && number >= kFirstRealtimeSignal &&
             process.limits_.sigpending_.rlim_cur != RLIM_INFINITY) {
@@ -2329,10 +2323,13 @@ int SendSignal(Thread& caller, int pid, int tid, uint64_t number) noexcept {
     }
     if (tid != 0) {
         for (Thread& recipient : g_threads) {
-            if (recipient.state_ != ThreadState::FREE && recipient.state_ != ThreadState::ZOMBIE &&
+            if (recipient.state_ != ThreadState::FREE &&
                 recipient.id_ == static_cast<unsigned>(tid) &&
                 caller.process_->CanSee(*recipient.process_) &&
                 caller.process_->LocalId(recipient.process_->id_) == static_cast<unsigned>(pid)) {
+                if (recipient.state_ == ThreadState::ZOMBIE) {
+                    return caller.process_->compat_abi_ ? -kNoThread : 0;
+                }
                 return SendToProcess(&caller, *recipient.process_, &recipient, number);
             }
         }
@@ -2482,9 +2479,11 @@ bool DispatchCompatThread(
     const uint64_t* args,
     int64_t&        result) noexcept {
     switch (static_cast<CompatCall>(number)) {
+#if MINIOS_MODULE_select
     case CompatCall::PSELECT6: result = SelectCompatDescriptors(thread, args); return false;
-    case CompatCall::PPOLL:    result = PollSignalDescriptors(thread, args); return false;
-    case CompatCall::EXIT:     {
+#endif
+    case CompatCall::PPOLL: result = PollSignalDescriptors(thread, args); return false;
+    case CompatCall::EXIT:  {
         DiscardFpsimd(thread.fpsimd_);
         SetThreadState(thread, ThreadState::FREE);
         if (thread.process_->threads_ == nullptr) {
@@ -2679,10 +2678,12 @@ void ParkDescriptorCall(
     Syscall  call,
     uint64_t number,
     uint64_t fd) noexcept {
+#if MINIOS_MODULE_mqueue
     if (native && (call == Syscall::MQ_SEND || call == Syscall::MQ_RECEIVE)) {
         ParkIo(thread, MessageWaiters(*thread.process_->descriptors_[fd].Get()), fd);
         return;
     }
+#endif
     if (native && call == Syscall::DISPLAY_INPUT) {
         ParkIo(thread, DisplayIoWaitQueue());
         return;
@@ -2742,6 +2743,7 @@ void ParkDescriptorCall(
  */
 bool CancellationPoint(Syscall call, const uint64_t* args) noexcept {
     switch (call) {
+    case Syscall::TERMINAL: return args[1] == Abi::kTcBreak;
     case Syscall::READ:
     case Syscall::WRITE:
     case Syscall::READV:
@@ -2768,12 +2770,14 @@ bool CancellationPoint(Syscall call, const uint64_t* args) noexcept {
     case Syscall::ACCEPT:
     case Syscall::ACCEPT4:
     case Syscall::CLOCK_NANOSLEEP:
+#if MINIOS_MODULE_mqueue
     case Syscall::MQ_SEND:
     case Syscall::MQ_RECEIVE:
+#endif
     case Syscall::SIGTIMEDWAIT:
     case Syscall::SIGSUSPEND:
     case Syscall::WAITPID:
-    case Syscall::JOIN_THREAD:     return true;
+    case Syscall::JOIN_THREAD:  return true;
     case Syscall::FUTEX:
         return args[4] == 1 && (args[1] & ~(kFutexPrivate | kFutexRealtime)) == kFutexWaitBitset;
     default: return false;
@@ -2947,18 +2951,23 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::SPAWN_WITH_ATTRIBUTES:
         case Syscall::SPAWN_CANDIDATE:
         case Syscall::SPAWN_WITH_SCHEDULING:  result = SpawnFromUser(thread, args, call); break;
+#if MINIOS_MODULE_named_semaphore
         case Syscall::SEM_OPEN:
         case Syscall::SEM_CLOSE:
         case Syscall::SEM_UNLINK:
+#endif
+        case Syscall::SHM_OPEN:
+        case Syscall::SHM_UNLINK: result = DispatchNamedIpc(thread, call, args); break;
+#if MINIOS_MODULE_mqueue
         case Syscall::MQ_OPEN:
         case Syscall::MQ_UNLINK:
         case Syscall::MQ_SEND:
         case Syscall::MQ_RECEIVE:
-        case Syscall::SHM_OPEN:
-        case Syscall::SHM_UNLINK:
         case Syscall::MQ_NOTIFY:
-        case Syscall::MQ_ATTR:                result = DispatchNamedIpc(thread, call, args); break;
-        case Syscall::SYSTEM_SUSPEND:         {
+        case Syscall::MQ_CLOSE:
+        case Syscall::MQ_ATTR:    result = DispatchMessages(thread, call, args); break;
+#endif
+        case Syscall::SYSTEM_SUSPEND: {
             if (process.namespace_id_ || !args[0] || args[0] > 60000) {
                 result = process.namespace_id_ ? -kPermission : -kInvalid;
                 break;
@@ -3092,10 +3101,12 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                              : 0;
             break;
         }
-        case Syscall::MSYNC:       result = SyncMapping(process, args); break;
-        case Syscall::MMAP:        result = MapMemory(process, args); break;
-        case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
-        case Syscall::SOCKETPAIR:  result = OpenLocalPair(process, args); break;
+        case Syscall::MSYNC:  result = SyncMapping(process, args); break;
+        case Syscall::MMAP:   result = MapMemory(process, args); break;
+        case Syscall::MUNMAP: result = UnmapMemory(process.space_, args[0], args[1]); break;
+#if MINIOS_MODULE_local_sockets
+        case Syscall::SOCKETPAIR: result = OpenLocalPair(process, args); break;
+#endif
         case Syscall::SOCKET:
         case Syscall::BIND:
         case Syscall::SENDTO:
@@ -3179,36 +3190,30 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::DISPLAY_PRESENT:
         case Syscall::DISPLAY_INPUT:   result = DispatchGraphics(process, call, args); break;
 #endif
+        case Syscall::NICE:
         case Syscall::GET_PRIORITY:
         case Syscall::SET_PRIORITY: {
-            if (args[0] != PRIO_PROCESS) {
-                result = -kInvalid;
-                break;
-            }
-
-            auto* target = !args[1] ? &process
-                           : args[1] <= UINT32_MAX
-                               ? FindProcess(process, static_cast<unsigned>(args[1]))
-                               : nullptr;
-            if (!target || target->exited_) {
-                result = -kNoThread;
-                break;
-            }
-            if (call == Syscall::GET_PRIORITY) {
-                result = 20 - target->nice_;
-                break;
-            }
-
-            const int requested = static_cast<int>(args[2]);
-            const int value     = requested < -20 ? -20 : requested > 19 ? 19 : requested;
-            if (value<target->nice_&& static_cast<unsigned>(20 - value)> target->limits_.nice_
-                    .rlim_cur) {
-                result = -kAccess;
-                break;
-            }
-
-            target->nice_ = value;
-            result        = 0;
+            const auto visit = [&](auto apply) {
+                if (args[0] == PRIO_PROCESS) {
+                    auto* target =
+                        args[1] ? FindProcess(process, static_cast<unsigned>(args[1])) : &process;
+                    if (target && !target->exited_) {
+                        apply(*target);
+                    }
+                    return;
+                }
+                for (auto& target : g_tasks) {
+                    if (target.id_ && !target.exited_ && process.CanSee(target) &&
+                        MatchesPriority(
+                            args[0],
+                            args[1],
+                            process.LocalId(target.group_),
+                            process.LocalId(process.group_))) {
+                        apply(target);
+                    }
+                }
+            };
+            result = ChangePriority(call, args[0], args[1], static_cast<int>(args[2]), visit);
             break;
         }
         case Syscall::PRLIMIT: {
@@ -3235,7 +3240,7 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         }
         case Syscall::SYSCTLBYNAME: {
             char name[64]{};
-            result = ReadString(process.space_, args[0], name, sizeof(name), kNameTooLong);
+            result = process.space_.ReadString(args[0], name, sizeof(name), kNameTooLong);
             if (!result) {
                 result = ConfigureReceiveBuffers(process.space_, name, args);
             }
@@ -3571,14 +3576,23 @@ const UserContext* Schedule(bool donate = false) noexcept {
 
 }  // namespace
 
+#if MINIOS_MODULE_mqueue
+/**
+ * @brief Delivers an arrival after publishing the first queued record.
+ * @param sender Current sending thread.
+ * @param owner Subscriber process.
+ * @param number Requested signal.
+ * @param value Registered payload.
+ */
 void SignalMessageArrival(
-    Thread&  sender,
-    Process& owner,
-    unsigned number,
-    uint64_t value) noexcept {
+    Thread&   sender,
+    Process&  owner,
+    unsigned  number,
+    uintptr_t value) noexcept {
     static_cast<void>(
         SendToProcess(&sender, owner, nullptr, number, true, value, Abi::kSiMessageQueue));
 }
+#endif
 
 void UpdateProcessIdle(Process& process, bool idle) noexcept {
     if (idle && !process.space_.BeginIdleScan()) {

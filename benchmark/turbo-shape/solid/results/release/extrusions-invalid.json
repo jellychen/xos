@@ -1,0 +1,17 @@
+{
+  "cases": 10240,
+  "seed": 671024,
+  "stats": {
+    "crossing": 1024,
+    "pinch": 1024,
+    "duplicate": 1024,
+    "overlapping_holes": 1024,
+    "outside_hole": 1024,
+    "nonplanar": 1024,
+    "open_arc": 1024,
+    "in_plane": 1024,
+    "collapse": 1024,
+    "bow_tie": 1024
+  },
+  "failures": []
+}

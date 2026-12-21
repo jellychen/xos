@@ -8,7 +8,7 @@
 
 #include "renderer/text/text-paragraph.h"
 #include "view/base/element.h"
-#include "view/container/scroll-motion.h"
+#include "view/controller/container/scroll-motion.h"
 
 #include <array>
 #include <cstdint>
@@ -77,7 +77,7 @@ public:
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
     /**
-     * @brief Replace the editor's committed value.
+     * @brief Replace committed text. An identical value preserves selection, composition and history.
      * @param text Valid UTF-8 compatible with the configured mode.
      * @return True on success, false if mode constraints reject the value.
      */

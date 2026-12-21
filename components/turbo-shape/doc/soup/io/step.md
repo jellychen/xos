@@ -20,7 +20,7 @@ Tessellates supported exact surfaces after resolving all forward references.
 | --- | --- | --- |
 | `Entity` | `Text type_` | Unqualified entity name and ordered top-level argument list. |
 | `Entity` | `std::vector<Text> args_` |  |
-| `Reader` | `Geometry& mesh_` | 文件内部　Borrowed output and per-file forward reference tables. |
+| `Reader` | `SoupGeometry& mesh_` | 文件内部　Borrowed output and per-file forward reference tables. |
 | `Reader` | `std::map<uint32_t, Entity> entities_` | 文件内部　 |
 | `Reader` | `std::map<std::array<float, 3>, uint32_t> ids_` | 文件内部　 |
 | `Reader` | `std::map<uint32_t, std::vector<uint32_t>> paths_` | 文件内部　 |
@@ -120,7 +120,7 @@ Sense(e.args_.at(4));
 文件内部 · [step.cc L106](../../../soup/io/step.cc#L106)
 
 ```cpp
-explicit Reader(Geometry& mesh);
+explicit Reader(SoupGeometry& mesh);
 ```
 
 Borrows a private destination with validated tessellation settings.

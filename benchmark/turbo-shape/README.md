@@ -2,11 +2,15 @@
 
 [按模块查阅使用文档和函数示例](../../components/turbo-shape/doc/README.md)
 
+[Solid 曲面和实体对照](solid/README.md)包含几何求值、实体拉伸、编辑快照、显示网格和文件交换的逐项验收。
+
 四边形重建的[布线、形状误差与水密性回归](quad-results.md)包含固定拓扑拟合、三种外部算法对照、龙模型和复现命令。
 
 2026 年 12 月 17 日在 Apple M4、10 核、macOS arm64 上实测。旧实现指 Layer3D 的 core/solid，细分对照使用其中的 parallel-subdivide 和它附带的 OpenSubdiv。对照程序单独编译，新内核和常规回归均不链接原仓库。Cinema 4D 只用于[功能评估](../../components/turbo-shape/doc/cinema-4d-geometry.md)，没有参与测速。
 
 ## 当前编辑与性能基准
+
+[遮挡与射线查询](occlusion/README.md)记录 20 万至 1000 万面的建树、更新、批量点查询、最近命中与内存分配实测。
 
 [区域内插与挤出、简单编辑和千万面雕刻](interactive-report/README.md)包含 Blender 逐面对照与图例、四种非流形参考结果的处理、Layer3D 计时、属性来源和 8 种对称模式下的交互延迟。
 

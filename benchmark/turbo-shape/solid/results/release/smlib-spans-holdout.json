@@ -1,0 +1,140 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 1024,
+  "seed": 97631,
+  "groups": {
+    "spans": {
+      "records": 40960,
+      "different": 0,
+      "failed": [],
+      "reference_failed": [],
+      "native_sha256": "01a82e44b45e6701af1889bb43349b99182ad41bb946cba41da70732a04c8d56",
+      "reference_sha256": "01a82e44b45e6701af1889bb43349b99182ad41bb946cba41da70732a04c8d56"
+    },
+    "point": {
+      "records": 102400,
+      "different": 0,
+      "failed": [],
+      "reference_failed": [],
+      "native_sha256": "8a0dbc4ad03b142f13319566842a6e263a10211ddec8c871a740761fdf06379e",
+      "reference_sha256": "8a0dbc4ad03b142f13319566842a6e263a10211ddec8c871a740761fdf06379e"
+    },
+    "first": {
+      "records": 101800,
+      "different": 0,
+      "failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "reference_failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "native_sha256": "fb920f8f473a24f4cfff195f12433bb246d53b52b48fb34fc77de5fabd778208",
+      "reference_sha256": "fb920f8f473a24f4cfff195f12433bb246d53b52b48fb34fc77de5fabd778208"
+    },
+    "grid-first": {
+      "records": 101800,
+      "different": 0,
+      "failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "reference_failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "native_sha256": "fb920f8f473a24f4cfff195f12433bb246d53b52b48fb34fc77de5fabd778208",
+      "reference_sha256": "fb920f8f473a24f4cfff195f12433bb246d53b52b48fb34fc77de5fabd778208"
+    },
+    "scalar": {
+      "records": 101800,
+      "different": 0,
+      "failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "reference_failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "native_sha256": "ad3904b6814174287f844d73043c9da3cd80708b977943fa72f9789375c1c2d8",
+      "reference_sha256": "ad3904b6814174287f844d73043c9da3cd80708b977943fa72f9789375c1c2d8"
+    },
+    "grid": {
+      "records": 101800,
+      "different": 0,
+      "failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "reference_failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "native_sha256": "ad3904b6814174287f844d73043c9da3cd80708b977943fa72f9789375c1c2d8",
+      "reference_sha256": "ad3904b6814174287f844d73043c9da3cd80708b977943fa72f9789375c1c2d8"
+    },
+    "partials": {
+      "records": 101800,
+      "different": 0,
+      "failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "reference_failed": [
+        16,
+        256,
+        496,
+        526,
+        736,
+        776
+      ],
+      "native_sha256": "3ba45c13eddc1d47c6be011b9945f4e93cbf14d780912b1e8ae2db7f9bd4067f",
+      "reference_sha256": "3ba45c13eddc1d47c6be011b9945f4e93cbf14d780912b1e8ae2db7f9bd4067f"
+    }
+  },
+  "reference_position_drift": {
+    "checked": 101800,
+    "outside": 12163,
+    "maximum": 8.46763500787001e+21,
+    "index": 26117
+  },
+  "input_sha256": "be08a00ef7925382ae0fc0f47d0ec5342bc49e627764beda0e9c34a3e1bc6e16"
+}

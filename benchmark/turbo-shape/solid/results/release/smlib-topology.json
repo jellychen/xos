@@ -1,0 +1,79 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 91441,
+  "rounds": 64,
+  "groups": {
+    "rectangle": {
+      "bodies": 64,
+      "faces": 64,
+      "sheets": 64,
+      "neighbours": 0
+    },
+    "disk": {
+      "bodies": 64,
+      "faces": 64,
+      "sheets": 64,
+      "neighbours": 0
+    },
+    "box": {
+      "bodies": 64,
+      "faces": 384,
+      "sheets": 0,
+      "neighbours": 1536
+    },
+    "cylinder": {
+      "bodies": 64,
+      "faces": 192,
+      "sheets": 0,
+      "neighbours": 256
+    },
+    "frustum": {
+      "bodies": 64,
+      "faces": 192,
+      "sheets": 0,
+      "neighbours": 256
+    },
+    "partial-cone": {
+      "bodies": 64,
+      "faces": 256,
+      "sheets": 0,
+      "neighbours": 768
+    },
+    "sphere": {
+      "bodies": 64,
+      "faces": 64,
+      "sheets": 0,
+      "neighbours": 0
+    },
+    "partial-sphere": {
+      "bodies": 64,
+      "faces": 192,
+      "sheets": 0,
+      "neighbours": 384
+    },
+    "torus": {
+      "bodies": 64,
+      "faces": 64,
+      "sheets": 0,
+      "neighbours": 0
+    },
+    "partial-torus": {
+      "bodies": 64,
+      "faces": 192,
+      "sheets": 0,
+      "neighbours": 256
+    },
+    "sector": {
+      "bodies": 64,
+      "faces": 384,
+      "sheets": 0,
+      "neighbours": 1536
+    }
+  },
+  "params_sha256": "a23defb71499350487e0486720398555aa41648f8f7b9439245174a612ed1e2b",
+  "source_sha256": "545c218cf3324d6f06ff47dcc47af672965c3e4a88c3e17a407e6dac30f9973b",
+  "oracle_sha256": "e98a87cd4e8998bfb50fc487d9f1cb53483b0a11fd999dfd359dd615a6f7f8d2",
+  "answers_sha256": "e98a87cd4e8998bfb50fc487d9f1cb53483b0a11fd999dfd359dd615a6f7f8d2",
+  "rust_sha256": "dd40c6ec1b1d9aee7b2eda1b5cfdd2c7154fbe9dd3fc06dacbd7b0ccce7c81bd",
+  "native_sha256": "dd40c6ec1b1d9aee7b2eda1b5cfdd2c7154fbe9dd3fc06dacbd7b0ccce7c81bd"
+}

@@ -65,7 +65,7 @@ struct LocalMessage {
      * @param start Absolute position of the first byte.
      * @param bytes Occupied bytes including record framing.
      */
-    void Append(LocalMessage& source, size_t start, size_t bytes) noexcept;
+    void Append(LocalMessage& source, uint64_t start, size_t bytes) noexcept;
 
     /**
      * @brief Limits stream reads to the first ancillary boundary.
@@ -73,7 +73,7 @@ struct LocalMessage {
      * @param bytes Requested payload.
      * @return Readable prefix.
      */
-    [[nodiscard]] size_t Prefix(size_t head, size_t bytes) const noexcept;
+    [[nodiscard]] size_t Prefix(uint64_t head, size_t bytes) const noexcept;
 
     /**
      * @brief Checks output space for control data before copying payload.
@@ -82,7 +82,7 @@ struct LocalMessage {
      * @param output Optional receive message.
      * @return True if the requested control area can be written.
      */
-    [[nodiscard]] bool Prepare(Process& process, size_t end, LocalMessage* output) const noexcept;
+    [[nodiscard]] bool Prepare(Process& process, uint64_t end, LocalMessage* output) const noexcept;
 
     /**
      * @brief Installs aliases that fit and releases discarded references.
@@ -91,7 +91,7 @@ struct LocalMessage {
      * @param output Optional receive message.
      * @param peek Preserve all rights on a non-consuming read.
      */
-    void Deliver(Process& process, size_t end, LocalMessage* output, bool peek) noexcept;
+    void Deliver(Process& process, uint64_t end, LocalMessage* output, bool peek) noexcept;
 };
 
 /**

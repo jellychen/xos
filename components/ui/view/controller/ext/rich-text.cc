@@ -9,11 +9,11 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "attr/attributes.h"
-#include "platform/unicode.h"
+#include "view/attr/attributes.h"
+#include "backend/unicode.h"
 #include "renderer/text/text-layout.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "view/interaction/menu-window.h"
+#include "view/x/menu-window.h"
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -162,12 +162,13 @@ bool RichText::SetAttribute(std::string_view name, std::string_view value) {
         }
         text_color_ = *color;
     } else {
-        const auto handled = Detail::SetTextAppearance(appearance_, name, value);
+        bool changed = false;
+        const auto handled = Detail::SetTextAppearance(appearance_, name, value, &changed);
         if (!handled) {
             return Element::SetAttribute(name, value);
         }
-        if (!*handled) {
-            return false;
+        if (!*handled || !changed) {
+            return *handled;
         }
     }
     ResetLayout();

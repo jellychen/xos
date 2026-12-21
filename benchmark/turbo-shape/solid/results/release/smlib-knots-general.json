@@ -1,0 +1,124 @@
+{
+  "groups": {
+    "error": {
+      "calls": 4096
+    },
+    "single": {
+      "calls": 4096,
+      "certified": 3747,
+      "unchanged": 3044,
+      "rejected": 266,
+      "certified_changes": 703,
+      "removed": 1975,
+      "samples": 16394,
+      "over_budget": 2,
+      "shape_failed": 2
+    },
+    "global": {
+      "calls": 4096,
+      "removed": 15548,
+      "samples": 34112,
+      "certified": 3741,
+      "unchanged": 2548,
+      "certified_changes": 1193
+    },
+    "constrained": {
+      "calls": 4096,
+      "removed": 8018,
+      "samples": 29351,
+      "tangent_checks": 1476,
+      "certified": 3751,
+      "unchanged": 2969,
+      "point_checks": 1355,
+      "certified_changes": 782,
+      "tangent_failed": 48,
+      "constraint_failed": 41,
+      "endpoint_tangent_failed": 34
+    }
+  },
+  "worst": {
+    "single": {
+      "index": 13941,
+      "distance": 5674055565.197179,
+      "degree": 14,
+      "tolerance": 10000000000.0
+    },
+    "global": {
+      "index": 6886,
+      "distance": 8721147582.217852,
+      "degree": 10,
+      "tolerance": 10000000000.0
+    },
+    "constrained": {
+      "index": 16127,
+      "distance": 7795750627.181729,
+      "degree": 16,
+      "tolerance": 10000000000.0
+    }
+  },
+  "guarded_joints": {},
+  "different_examples": [],
+  "shape_examples": [
+    9173,
+    10013
+  ],
+  "constraint_examples": [
+    643,
+    775,
+    1479,
+    1863,
+    2179,
+    2435,
+    3079,
+    3271,
+    3527,
+    3911,
+    4999,
+    5059,
+    5063,
+    5763,
+    6211,
+    6215,
+    7047,
+    7303,
+    7747,
+    8199,
+    8839,
+    8899,
+    9351,
+    9539
+  ],
+  "checked_sha256": "f22b0696c951c67cc462b1db89e1d82014d64ddf44a5776d96ce5f21bae9419d",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 55201,
+  "count": 4096,
+  "stress": false,
+  "modeling": false,
+  "edges": false,
+  "joints": null,
+  "input_sha256": "e18a8f1e6ebb37d4b1479324bfecd77ef763781b22b983b33e8f62ea71d00b6b",
+  "native_sha256": "a2779681713d54182091602741d5f58ac11e8df2c52c6758bcb60a62eb28f79a",
+  "reference_sha256": "a2779681713d54182091602741d5f58ac11e8df2c52c6758bcb60a62eb28f79a",
+  "milliseconds": {
+    "native": [
+      196.74391,
+      193.10127,
+      194.421496,
+      193.513053,
+      196.643403,
+      196.82705
+    ],
+    "reference": [
+      729.74729,
+      717.231747,
+      755.148687,
+      724.143812,
+      733.888794,
+      734.61742
+    ]
+  },
+  "median_ms": {
+    "native": 194.421496,
+    "reference": 733.888794
+  }
+}

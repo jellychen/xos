@@ -14,26 +14,19 @@
 
 namespace {
 
-struct Slot {
-    /**
-     * @brief CPU identifier stored in the idle FIFO.
-     */
-    unsigned idle_cpu_;
-
-    /**
-     * @brief Release flag observed by workers claiming this entry.
-     */
-    std::atomic<bool> published_;
-};
-
 constexpr unsigned kWorkers = 256;
 constexpr unsigned kRounds  = 10000;
 
 }  // namespace
 
+/**
+ * @brief Verifies that racing donors neither duplicate nor lose CPU identifiers.
+ * @return Zero after draining all grants in FIFO order.
+ */
 int main() {
-    std::array<Slot, kWorkers + 1>       slots{};
-    XOS::MiniOS::Detail::IdleQueue<Slot> queue;
+    std::array<XOS::MiniOS::Detail::IdleSlot, kWorkers + 1> slots{};
+    std::array<std::atomic<bool>, kWorkers + 1>             published{};
+    XOS::MiniOS::Detail::IdleQueue<>                        queue;
     queue.Initialize(slots.data(), slots.size());
     assert(!queue.Front());
     for (unsigned cpu = 1; cpu <= kWorkers; ++cpu) {
@@ -67,8 +60,7 @@ int main() {
                 for (unsigned j = 0; j < range.count_; ++j) {
                     const unsigned cpu = queue.At(range.first_ + j);
                     assert(cpu && cpu <= kWorkers);
-                    const bool duplicate =
-                        slots[cpu].published_.exchange(true, std::memory_order_release);
+                    const bool duplicate = published[cpu].exchange(true, std::memory_order_release);
                     assert(!duplicate);
                 }
             }
@@ -84,13 +76,13 @@ int main() {
         /*
          * Alternate a contested final slot with early closure of a full offer.
          */
-        while (!slots[expected].published_.load(std::memory_order_acquire)) {
+        while (!published[expected].load(std::memory_order_acquire)) {
             std::this_thread::yield();
         }
         const unsigned first   = expected;
         const unsigned claimed = queue.Close([&](unsigned cpu) {
             assert(cpu == expected);
-            while (!slots[cpu].published_.exchange(false, std::memory_order_acquire)) {
+            while (!published[cpu].exchange(false, std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
             expected = expected % kWorkers + 1;
@@ -107,7 +99,7 @@ int main() {
         donor.join();
     }
     for (unsigned i = 0; i < kWorkers; ++i) {
-        assert(queue.Front() == expected && !slots[expected].published_.load());
+        assert(queue.Front() == expected && !published[expected].load());
         expected = expected % kWorkers + 1;
         queue.Pop();
     }

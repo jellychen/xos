@@ -1,0 +1,77 @@
+{
+  "groups": {
+    "curve": {
+      "cases": 3360,
+      "checked_accepted": 842,
+      "samples": 30240,
+      "nonpositive": 712,
+      "singular": 0,
+      "checked_rejected": 2518,
+      "shape_failed": 2443
+    },
+    "surface_u": {
+      "cases": 3360,
+      "checked_accepted": 818,
+      "samples": 90720,
+      "nonpositive": 775,
+      "singular": 0,
+      "checked_rejected": 2542,
+      "shape_failed": 2462
+    },
+    "surface_v": {
+      "cases": 3360,
+      "checked_accepted": 818,
+      "samples": 90720,
+      "nonpositive": 766,
+      "singular": 0,
+      "checked_rejected": 2542,
+      "shape_failed": 2465
+    }
+  },
+  "worst": {
+    "curve": {
+      "index": 7578,
+      "distance": 7.833425618874273e+69,
+      "degree": 16
+    },
+    "surface_u": {
+      "index": 3259,
+      "distance": 1.0765548809732063e+70,
+      "degree": 16
+    },
+    "surface_v": {
+      "index": 8060,
+      "distance": 1.435420223119606e+70,
+      "degree": 16
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33
+  ],
+  "checked_sha256": "6f59d16aa808d18567361a08c0cd8c28cb214a0dbd771a9c733dfaaedbae1d61",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 41333,
+  "count": 10080,
+  "stress": true,
+  "curves": false,
+  "modeling": false,
+  "input_sha256": "1d91637fa68e32888f3874c5485a8de49fc15d1bf4104b25b2743078c8369aa5",
+  "native_sha256": "5a78db36924502988ae652d5aa603f3fb1b032be3fad72986c7cbe1c7a213d7b",
+  "reference_sha256": "5a78db36924502988ae652d5aa603f3fb1b032be3fad72986c7cbe1c7a213d7b"
+}

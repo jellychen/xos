@@ -1,0 +1,17 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 358123,
+  "count": 100000,
+  "contacts": {
+    "1": 50604,
+    "2": 19943,
+    "0": 29453
+  },
+  "differences": {},
+  "examples": {},
+  "sha256": {
+    "input": "70242352414f75c1e1f1363c4158271ae633cf29959dbba973edbbe5433b3efd",
+    "native": "033cb49a636a53be596df24e5bdb6eec449e5cb810f7dcd09e821017a55a86ae",
+    "smlib": "033cb49a636a53be596df24e5bdb6eec449e5cb810f7dcd09e821017a55a86ae"
+  }
+}

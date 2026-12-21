@@ -7,7 +7,7 @@
 #define NXR_PLATFORM_SHELL_NATIVE_WINDOW_H
 
 #include "../surface.h"
-#include "../../../ui/platform/native-drawable.h"
+#include "../../../ui/backend/native-drawable.h"
 
 namespace XOS::Nerion::Detail {
 

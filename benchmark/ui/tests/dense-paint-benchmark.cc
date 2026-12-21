@@ -3,8 +3,8 @@
  * @brief Measures large visible grids on raster surfaces and native windows.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 

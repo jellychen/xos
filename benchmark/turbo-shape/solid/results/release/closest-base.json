@@ -1,0 +1,91 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "projection_sha256": {
+    "native": "b5a38947190c6c21dacd6cb6205d69c04334176615d012d03f461e29bce773fa",
+    "smlib": "b5a38947190c6c21dacd6cb6205d69c04334176615d012d03f461e29bce773fa",
+    "rust": "b35238825b1809d48aca16dbfed6cf5bdfa152915e446931d7a167b024bbafb1"
+  },
+  "max_rust_position_error": 1.1741436530357944e-13,
+  "count": 2048,
+  "seed": 950814,
+  "totals": {
+    "requests": 16384,
+    "analytic_checks": 1928,
+    "rust_diff": 1865,
+    "label_checks": 242
+  },
+  "status": {
+    "0": 13021,
+    "3": 1443,
+    "4": 960,
+    "2": 960
+  },
+  "max_plane_error": 1.9860273225978185e-15,
+  "per_kind": {
+    "plane": {
+      "requests": 968,
+      "analytic_checks": 968
+    },
+    "roof": {
+      "requests": 968
+    },
+    "saddle": {
+      "requests": 968
+    },
+    "rational": {
+      "requests": 968
+    },
+    "repeated": {
+      "requests": 968
+    },
+    "shifted": {
+      "requests": 968
+    },
+    "cylinder": {
+      "requests": 968,
+      "rust_diff": 927,
+      "label_checks": 121
+    },
+    "reversed": {
+      "requests": 968,
+      "rust_diff": 938,
+      "label_checks": 121
+    },
+    "collapsed": {
+      "requests": 960
+    },
+    "fold": {
+      "requests": 960
+    },
+    "nonuniform": {
+      "requests": 960
+    },
+    "cubic": {
+      "requests": 960
+    },
+    "thin": {
+      "requests": 960,
+      "analytic_checks": 960
+    },
+    "zero-u": {
+      "requests": 960
+    },
+    "zero-v": {
+      "requests": 960
+    },
+    "nearby": {
+      "requests": 960
+    },
+    "metric": {
+      "requests": 960
+    }
+  },
+  "examples": [],
+  "sha256": {
+    "input": "09d0520ae7ba0190a8d013dfc8db35eca471f2d80413db68941b7d64d7382aa8",
+    "native": "5a7f23ead31d36ba148cd6ecf61fa89abcf0287fd18dbbdf55d2a22bcf00ee57",
+    "smlib": "11c1472c55d7071a9abd8b03149f5e82d5f8c529bfd9dc87a1bacb09a346a80a",
+    "rust": "c52839fe9ef334b2e6cadc3e6ba9e5e62f6eba76469deeefc560637c84c57474"
+  }
+}

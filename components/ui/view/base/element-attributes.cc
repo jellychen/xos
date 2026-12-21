@@ -5,11 +5,12 @@
 
 #include "element.h"
 
-#include "attr/attributes.h"
-#include "attr/box-shadow-attributes.h"
-#include "attr/layout-attributes.h"
-#include "attr/transform-attributes.h"
+#include "view/attr/attributes.h"
+#include "view/attr/box-shadow-attributes.h"
+#include "view/attr/layout-attributes.h"
+#include "view/attr/transform-attributes.h"
 #include "renderer/view-decoration.h"
+#include "include/utils/SkParsePath.h"
 
 #include <array>
 #include <charconv>
@@ -28,9 +29,6 @@ constexpr char kMaximize[]   = "maximize";
 constexpr char kToggleMaximize[] = "toggle-maximize";
 constexpr char kRestore[]    = "restore";
 constexpr char kBringToTop[] = "bring-to-top";
-constexpr char kRtl[]        = "rtl";
-constexpr char kLtr[]        = "ltr";
-constexpr char kInherit[]    = "inherit";
 constexpr char kHairline[]   = "hairline";
 
 /**
@@ -47,7 +45,6 @@ constexpr char kOpacityAttribute[]            = "opacity";
 constexpr char kTransformAttribute[]          = "transform";
 constexpr char kTransformOriginAttribute[]    = "transform-origin";
 constexpr char kCursorAttribute[]             = "cursor";
-constexpr char kDirectionAttribute[]          = "direction";
 constexpr char kIdAttribute[]                 = "id";
 constexpr char kVisibleAttribute[]            = "visible";
 constexpr char kWindowDragAttribute[]         = "window-drag";
@@ -120,6 +117,14 @@ bool SetGradient(Element& view, std::string_view value) {
  * @return True if the corresponding property changed or was already valid.
  */
 bool Element::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "width" || name == "height" || name == "padding" || name == "gap" ||
+        name == "flex-grow") {
+        if (!Detail::ApplyLayoutAttribute(node_, name, value)) {
+            return false;
+        }
+        RequestLayoutIfDirty();
+        return true;
+    }
     if (name == kAcceptFileDropAttribute) {
         if (const auto accepts = Detail::ParseBoolean(value)) {
             SetAcceptsFileDrop(*accepts);
@@ -176,6 +181,11 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
+    if (name == "animate") return static_cast<bool>(Animate(value));
+    if (name == "window-backdrop") {
+        const auto role = ParseWindowBackdrop(value);
+        return role && SetWindowBackdrop(*role);
+    }
     if (name == kWindowActionAttribute) {
         if (value == kClose) {
             frame_action_ = WindowFrameAction::CLOSE;
@@ -211,20 +221,8 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kCursorAttribute) {
         return SetCursorStyle(value);
     }
-    if (name == kDirectionAttribute) {
-        auto direction = YGDirectionInherit;
-        if (value == kRtl) {
-            direction = YGDirectionRTL;
-        } else if (value == kLtr) {
-            direction = YGDirectionLTR;
-        } else if (value != kInherit) {
-            return false;
-        }
-        EditLayout([direction](YGNodeRef node) { YGNodeStyleSetDirection(node, direction); });
-        return true;
-    }
     if (name == kIdAttribute) {
-        id_ = value;
+        if (id_ != value) id_ = value;
         return true;
     }
     if (const auto applied = SetDecorationAttribute(name, value)) {
@@ -258,9 +256,48 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
     if (!Detail::ApplyLayoutAttribute(node_, name, value)) {
         return false;
     }
-    if (YGNodeIsDirty(node_)) {
-        InvalidateAppearance();
+    RequestLayoutIfDirty();
+    return true;
+}
+
+bool Element::TrySetAttribute(std::string_view name, std::string_view value, std::string& error) {
+    if (SetAttribute(name, value)) {
+        error.clear();
+        return true;
     }
+    // Never include the supplied value here. It can contain password or document contents.
+    std::string diagnostic;
+    if (!GetId().empty()) diagnostic.append("#").append(GetId()).append(" ");
+    diagnostic.append("unknown or invalid attribute '").append(name).append("'");
+    if (const auto hint = Detail::AttributeHint(name); !hint.empty()) {
+        diagnostic.append(" ").append(hint);
+    }
+    error = std::move(diagnostic);
+    return false;
+}
+
+bool Element::SetLayout(std::span<const LayoutAttribute> attributes) {
+    if (attributes.empty()) {
+        return true;
+    }
+    if (!Detail::ApplyLayoutBatch(node_, attributes)) {
+        return false;
+    }
+    RequestLayoutIfDirty();
+    return true;
+}
+
+bool Element::SetLayout(std::span<const LayoutAttribute> attributes, std::string& error) {
+    std::size_t rejected = 0;
+    if (!attributes.empty() && !Detail::ApplyLayoutBatch(node_, attributes, &rejected)) {
+        const auto name = attributes[rejected].first;
+        const auto hint = Detail::LayoutHint(name);
+        error = "layout[" + std::to_string(rejected + 1) + "] '" + std::string(name) + "' " +
+                (hint.empty() ? "unknown property or invalid value" : std::string(hint));
+        return false;
+    }
+    error.clear();
+    if (!attributes.empty()) RequestLayoutIfDirty();
     return true;
 }
 
@@ -274,9 +311,7 @@ bool Element::SetSize(std::string_view width, std::string_view height) {
     if (!Detail::ApplyLayoutSize(node_, width, height)) {
         return false;
     }
-    if (YGNodeIsDirty(node_)) {
-        InvalidateAppearance();
-    }
+    RequestLayoutIfDirty();
     return true;
 }
 
@@ -342,6 +377,45 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         }
         return SetCornerRadii(radii);
     }
+    if (name == "layer-blend-mode") {
+        const auto mode = Detail::ParseBlendMode(value);
+        return mode && SetLayerBlendMode(*mode);
+    }
+    if (name == "clip-path") {
+        if (value == kNone) {
+            ClearClipPath();
+            return true;
+        }
+        if (value.empty() || value.find('\0') != std::string_view::npos) return false;
+        const bool evenOdd = value.starts_with("evenodd ");
+        if (evenOdd) value.remove_prefix(8);
+        SkPath path;
+        if (!SkParsePath::FromSVGString(std::string(value).c_str(), &path) || path.isEmpty()) {
+            return false;
+        }
+        if (evenOdd) path = path.makeFillType(SkPathFillType::kEvenOdd);
+        return SetClipPath(path);
+    }
+    if (name == "layer-color-matrix") {
+        if (value == kNone) {
+            ClearLayerColorMatrix();
+            return true;
+        }
+        const auto tokens = ReadTokens<20>(value);
+        if (!tokens) return false;
+        std::array<float, 20> matrix;
+        for (std::size_t index = 0; index < matrix.size(); ++index) {
+            const auto number = Detail::ParseNumber((*tokens)[index]);
+            if (!number) return false;
+            matrix[index] = *number;
+        }
+        return SetLayerColorMatrix(matrix);
+    }
+    if (name == "layer-blur") {
+        if (value == kNone) return SetLayerBlur(0);
+        const auto sigma = Detail::ParseNumber(value);
+        return sigma && SetLayerBlur(*sigma);
+    }
     if (name == kBackdropBlurAttribute) {
         if (value == kNone) {
             return SetBackdropBlur(0);
@@ -350,7 +424,7 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         return sigma && SetBackdropBlur(*sigma);
     }
     if (name == kBoxShadowAttribute) {
-        const auto shadows = Detail::ParseBoxShadows(value);
+        const auto shadows = Detail::ParseInlineShadows(value);
         return shadows && SetBoxShadows(*shadows);
     }
     if (name == kShadowAttribute) {
@@ -375,6 +449,16 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         return false;
     }
     return {};
+}
+
+bool Element::SetWindowBackdrop(WindowBackdrop role) {
+    if (parent_ || host_ || !IsValidWindowBackdrop(role)) return false;
+    if (role != GetWindowBackdrop()) EnsureDecoration().window_backdrop_ = role;
+    return true;
+}
+
+WindowBackdrop Element::GetWindowBackdrop() const noexcept {
+    return decoration_ ? decoration_->window_backdrop_ : WindowBackdrop::NONE;
 }
 
 }

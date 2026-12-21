@@ -1,0 +1,129 @@
+{
+  "seed": 530712,
+  "cases": 5120,
+  "limit": 1e-08,
+  "batch_size": 128,
+  "warmup_per_batch": 1,
+  "cpp": {
+    "stats": {
+      "rod": {
+        "pass": 512
+      },
+      "tube": {
+        "pass": 512
+      },
+      "cone": {
+        "pass": 512
+      },
+      "shoulder": {
+        "pass": 512
+      },
+      "bore": {
+        "pass": 512
+      },
+      "groove": {
+        "pass": 512
+      },
+      "tips": {
+        "pass": 512
+      },
+      "cup": {
+        "pass": 512
+      },
+      "diamond": {
+        "pass": 512
+      },
+      "taper": {
+        "pass": 512
+      }
+    },
+    "worst": 3.207008661454884e-11,
+    "failures": []
+  },
+  "rust": {
+    "stats": {
+      "rod": {
+        "pass": 512
+      },
+      "tube": {
+        "pass": 512
+      },
+      "cone": {
+        "pass": 512
+      },
+      "shoulder": {
+        "pass": 512
+      },
+      "bore": {
+        "pass": 512
+      },
+      "groove": {
+        "pass": 512
+      },
+      "tips": {
+        "pass": 512
+      },
+      "cup": {
+        "pass": 512
+      },
+      "diamond": {
+        "pass": 512
+      },
+      "taper": {
+        "pass": 512
+      }
+    },
+    "worst": 5.588163732744835e-12,
+    "failures": []
+  },
+  "compared": 5120,
+  "different_counts": 2885,
+  "pair_error": 3.1909356426149357e-11,
+  "curved": {
+    "cases": 27,
+    "angles": [
+      15,
+      45,
+      90,
+      120,
+      180,
+      210,
+      270,
+      330,
+      360
+    ],
+    "profiles": [
+      "ring",
+      "sphere",
+      "quadratic"
+    ],
+    "pair_error": 1.523066530189619e-13,
+    "volume_absolute": 1.4210854715202004e-14,
+    "different_counts": 24
+  },
+  "boundaries": {
+    "cases": 100,
+    "angles": [
+      1e-06,
+      1e-05,
+      90.000001,
+      180.00001,
+      180.000001,
+      180.0001,
+      180.001,
+      180.01,
+      359.99998,
+      359.999989
+    ],
+    "rust_refusals": {
+      "1e-06": 10,
+      "1e-05": 10,
+      "359.99998": 10,
+      "359.999989": 10
+    },
+    "compared": 60,
+    "pair_error": 1.5776877688392782e-13,
+    "cpp_error": 1.7786362371723662e-13,
+    "relative_volume": 8.881784197001252e-16
+  }
+}

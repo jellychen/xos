@@ -1,0 +1,59 @@
+{
+  "seed": 882751,
+  "operations": 100000,
+  "counts": {
+    "elbow": 9091,
+    "duct": 9091,
+    "taper_corner": 9091,
+    "scale": 9091,
+    "twist": 9091,
+    "guide": 9091,
+    "stretch": 9091,
+    "two_guides": 9091,
+    "direction": 9091,
+    "translate_spline": 9091,
+    "follow_spline": 9090
+  },
+  "failures": {},
+  "maximum_error": {
+    "elbow": {
+      "cpp_relative_volume": 6.661338147750939e-15
+    },
+    "duct": {
+      "cpp_relative_volume": 1.1324274851176597e-14
+    },
+    "taper_corner": {
+      "cpp_relative_volume": 2.4424906541753444e-14
+    },
+    "scale": {
+      "cpp_relative_volume": 8.881784197001252e-16
+    },
+    "twist": {
+      "cpp_relative_volume": 2.0689328028566933e-10
+    },
+    "guide": {
+      "cpp_relative_volume": 8.881784197001252e-16
+    },
+    "stretch": {
+      "cpp_relative_volume": 8.881784197001252e-16
+    },
+    "two_guides": {
+      "cpp_relative_volume": 8.881784197001252e-16
+    },
+    "direction": {
+      "cpp_relative_volume": 2.0015633594994142e-10
+    },
+    "translate_spline": {
+      "cpp_relative_volume": 8.881784197001252e-16
+    },
+    "follow_spline": {
+      "cpp_relative_volume": 2.0765227315422408e-09
+    }
+  },
+  "pair_metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": []
+}

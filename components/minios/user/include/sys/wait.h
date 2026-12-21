@@ -23,10 +23,17 @@
 #define WTERMSIG(status) ((status) & 0x7f)
 
 /**
+ * @brief Waits for the termination of any child process.
+ * @param status Optional encoded exit status.
+ * @return Child PID or minus one with errno set.
+ */
+MINIOS_POSIX_EXTERN pid_t wait(int* status) MINIOS_POSIX_NOEXCEPT;
+
+/**
  * @brief Waits for or reaps a direct child.
- * @param pid Positive PID or -1 to wait for any child.
+ * @param pid Positive PID, zero for own group, -1 for any child or a negative group ID.
  * @param status Optional writable wait status.
- * @param options Zero or WNOHANG.
+ * @param options Zero or a combination of WNOHANG, WUNTRACED and WCONTINUED.
  * @return Reaped PID, zero when not ready with WNOHANG, or -1 with errno set.
  */
 MINIOS_POSIX_EXTERN pid_t waitpid(pid_t pid, int* status, int options) MINIOS_POSIX_NOEXCEPT;

@@ -4,9 +4,9 @@
  */
 
 #include "window.h"
-#include "../../../ui/platform/application.h"
-#include "../../../ui/platform/window.h"
-#include "../../../ui/platform/window-options.h"
+#include "../../../ui/backend/application.h"
+#include "../../../ui/backend/window.h"
+#include "../../../ui/backend/window-options.h"
 #include "native-window.h"
 #include "window-state.h"
 

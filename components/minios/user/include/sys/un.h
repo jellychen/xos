@@ -1,6 +1,6 @@
 /**
  * @file un.h
- * @brief Local socket address layout shared with AArch64 user programs.
+ * @brief Local socket address layout shared by all native user programs.
  */
 
 #ifndef MINIOS_USER_SYS_UN_H
@@ -21,6 +21,6 @@ struct sockaddr_un {
      * @brief Filesystem pathname. Unnamed sockets have no pathname bytes.
      */
     char sun_path[108];
-};
+} __attribute__((__may_alias__));
 
 #endif

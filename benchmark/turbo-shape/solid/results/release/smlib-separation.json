@@ -1,0 +1,20 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 65317,
+  "rounds": 8,
+  "cases": 240,
+  "totals": {
+    "voids": 648,
+    "bodies": 480,
+    "regions": 1832,
+    "shells": 1352,
+    "faces": 8112,
+    "edges": 16224,
+    "vertices": 10816
+  },
+  "mismatches": 0,
+  "params_sha256": "d044957f1da218d9c11d6b6e9b9fdf31d2e55cc4a3397c7023d0cf51144816a9",
+  "source_sha256": "da5fae7abcab24c48c46b9e24b517e516dcd254117452a05b2115243e36a1852",
+  "reference_sha256": "b6f72479cb452b5945d3c6d4e020af9f0609e78387559529134bb67b1e894497",
+  "native_sha256": "b6f72479cb452b5945d3c6d4e020af9f0609e78387559529134bb67b1e894497"
+}

@@ -5,8 +5,8 @@
 
 #include "chat-views.h"
 
-#include "ui/attr/attributes.h"
-#include "ui/attr/theme.h"
+#include "ui/view/attr/attributes.h"
+#include "ui/view/attr/theme.h"
 
 #include <stdexcept>
 

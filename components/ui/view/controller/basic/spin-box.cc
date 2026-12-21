@@ -7,7 +7,7 @@
 
 #include "decimal-units.h"
 #include "spin-box-editor.h"
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "renderer/control-glyph.h"
 #include "renderer/paint-border-style.h"
 

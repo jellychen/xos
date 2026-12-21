@@ -7,8 +7,8 @@
 #include <cmath>
 #include "../shared/motion.h"
 #include "../../platform/dialog.h"
-#include <components/ui/view/interaction/dialog.h>
-#include <components/ui/view/interaction/file-picker-window.h>
+#include <components/ui/view/x/dialog.h>
+#include <components/ui/view/x/file-picker-window.h>
 
 namespace XOS::PocketFolder {
 

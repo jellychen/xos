@@ -3,11 +3,11 @@
  * @brief Verifies layout, presentation and timers while AppKit tracks window geometry.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/backend/macos/appkit-raster-renderer.h"
-#include "ui/platform/backend/macos/appkit-shared-raster.h"
-#include "ui/platform/backend/macos/borderless-window.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/platform/macos/appkit-raster-renderer.h"
+#include "ui/backend/platform/macos/appkit-shared-raster.h"
+#include "ui/backend/platform/macos/borderless-window.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/canvas.h"
@@ -16,6 +16,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkPixmap.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -208,43 +209,57 @@ bool CheckSharedRaster() {
  */
 bool CheckSharedResizeRoundTrip(NSWindow* native, Element& child) {
     auto* view = native.contentView;
-    const auto sharedSize = [view convertSizeFromBacking:NSMakeSize(1960, 1340)];
+    const auto report = [&](const char* phase) {
+        std::cerr << "AppKit " << phase << " size=" << NSStringFromSize(view.bounds.size).UTF8String
+                  << " scale=" << native.backingScaleFactor
+                  << " visible=" << bool(native.occlusionState & NSWindowOcclusionStateVisible)
+                  << " layer=" << (view.layer.contents ? [view.layer.contents className].UTF8String : "empty")
+                  << '\n';
+        return false;
+    };
+    // A 1x display may clamp a 1340-point-tall client to the visible screen.
+    // Trade height for width to keep the same >8 MiB, <16 MiB backing-store test.
+    const auto visible = [view convertSizeToBacking:native.screen.visibleFrame.size];
+    const auto height = std::clamp(std::floor(visible.height - 96), 480., 1340.);
+    const auto width = 2 * std::ceil((1960. * 1340.) / (2 * height));
+    const auto sharedSize = [view convertSizeFromBacking:NSMakeSize(width, height)];
     child.SetBackground(SK_ColorCYAN);
     [native setContentSize:sharedSize];
     if (!WaitForTrackingFrame(view, child, sharedSize)) {
-        return false;
+        return report("grow");
     }
     child.SetBackground(SK_ColorRED);
     if (!WaitForTrackingFrame(view, child, sharedSize, IOSurfaceGetTypeID())) {
-        return false;
+        return report("shared first");
     }
     const id retained = view.layer.contents;
     if (ReadSharedPixel(retained) != SK_ColorRED) {
-        return false;
+        return report("red pixels");
     }
 
     const auto smallSize = NSMakeSize(376, 268);
     child.SetBackground(SK_ColorBLUE);
     [native setContentSize:smallSize];
     if (!WaitForTrackingFrame(view, child, smallSize)) {
-        return false;
+        return report("shrink");
     }
     const id bitmap = view.layer.contents;
     if (CFGetTypeID((__bridge CFTypeRef)bitmap) != CGImageGetTypeID() ||
         ReadFirstPixel((__bridge CGImageRef)bitmap) != SK_ColorBLUE) {
-        return false;
+        return report("blue pixels");
     }
 
     child.SetBackground(SK_ColorCYAN);
     [native setContentSize:sharedSize];
     if (!WaitForTrackingFrame(view, child, sharedSize)) {
-        return false;
+        return report("regrow");
     }
     child.SetBackground(SK_ColorGREEN);
-    return WaitForTrackingFrame(view, child, sharedSize, IOSurfaceGetTypeID()) &&
+    const bool valid = WaitForTrackingFrame(view, child, sharedSize, IOSurfaceGetTypeID()) &&
            ReadSharedPixel(view.layer.contents) == SK_ColorGREEN &&
            ReadSharedPixel(retained) == SK_ColorRED &&
            ReadFirstPixel((__bridge CGImageRef)bitmap) == SK_ColorBLUE;
+    return valid || report("retained pixels");
 }
 
 /**
@@ -713,9 +728,15 @@ bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode) {
         [native setFrame:target display:YES animate:YES];
         [center removeObserver:observer];
         std::cout << "AppKit animated resize intermediate sizes: " << intermediate << '\n';
-        resized = NSEqualRects(native.frame, target);
+        const auto verifyFrame = [&](const char* phase, NSRect expected) {
+            if (NSEqualRects(native.frame, expected)) return true;
+            std::cerr << "AppKit " << phase << " expected " << NSStringFromRect(expected).UTF8String
+                      << " got " << NSStringFromRect(native.frame).UTF8String << '\n';
+            return false;
+        };
+        resized = verifyFrame("animated zoom", target);
         [native setFrame:before display:YES];
-        resized = resized && NSEqualRects(native.frame, before);
+        resized = resized && verifyFrame("zoom restore", before);
         [center postNotificationName:NSWindowDidEndLiveResizeNotification object:native];
         beginResize(NSEventTypeLeftMouseDragged, 1);
         target = before;
@@ -725,15 +746,16 @@ bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode) {
         target.origin.x += 45;
         target.size.height -= 30;
         [native setFrame:target display:YES];
-        resized = resized && NSEqualRects(native.frame, before);
+        resized = resized && verifyFrame("hold pending drag", before);
         submitted = {};
-        resized = resized && waitForFrame() && NSEqualRects(native.frame, target);
+        resized = resized && waitForFrame() && verifyFrame("commit latest drag", target);
         // Release the mouse before the last target gets a normal render turn.
         target.size.height += 22;
         [native setFrame:target display:YES animate:NO];
-        resized = resized && !NSEqualRects(native.frame, target);
+        resized = resized && verifyFrame("hold final drag", NSMakeRect(target.origin.x, target.origin.y,
+            target.size.width, target.size.height - 22));
         [center postNotificationName:NSWindowDidEndLiveResizeNotification object:native];
-        resized = resized && NSEqualRects(native.frame, target) && waitForFrame();
+        resized = resized && verifyFrame("release final drag", target) && waitForFrame();
     }
     const auto restoredSize = submitted;
     const bool maximized = resized && window->Maximize() && native.zoomed && layerCoversClient() &&

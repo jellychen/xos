@@ -6,8 +6,8 @@
 #ifndef APP_POCKET_FOLDER_INTERACTION_SHARED_ACTION_BUTTON_H
 #define APP_POCKET_FOLDER_INTERACTION_SHARED_ACTION_BUTTON_H
 
-#include <components/ui/platform/pointer-event.h>
-#include <components/ui/platform/text-input-event.h>
+#include <components/ui/backend/pointer-event.h>
+#include <components/ui/backend/text-input-event.h>
 #include <components/ui/view/controller/basic/button.h>
 
 namespace XOS::PocketFolder {

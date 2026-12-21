@@ -3,8 +3,8 @@
  * @brief Tests native Metal drawable retry and CPU fallback on the original AppKit view.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/basic/canvas.h"
 
@@ -18,6 +18,7 @@
 
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
 
@@ -42,6 +43,8 @@ struct DrawableProbe {
      * @brief Whether the fixture supplied the one-shot drawable miss.
      */
     std::atomic<bool> missed_{false};
+    std::atomic<unsigned> acquired_{0};
+    std::shared_ptr<std::atomic<unsigned>> callbacks_ = std::make_shared<std::atomic<unsigned>>(0);
 
     /**
      * @brief Completion marker retained by the Metal presentation callback.
@@ -74,8 +77,11 @@ id<CAMetalDrawable> ObserveNextDrawable(CAMetalLayer* layer, SEL selector) {
     auto drawable = reinterpret_cast<id<CAMetalDrawable> (*)(CAMetalLayer*, SEL)>(nextDrawable)(
         layer, selector);
     if (probe && layer == probe->layer_ && probe->missed_) {
+        ++probe->acquired_;
+        const auto callbacks = probe->callbacks_;
         const auto presented = probe->presented_;
         [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
+          ++*callbacks;
           if (frame.presentedTime > 0) {
               presented->store(true);
           }
@@ -169,9 +175,29 @@ bool CheckAppKitMetalRecovery(Application& app) {
         std::atomic_store(&activeProbe, state);
         method_setImplementation(method, reinterpret_cast<IMP>(ObserveNextDrawable));
         window->RequestFrame();
+        // If the compositor skips the recovery drawable (zero presentedTime), require
+        // a completed, native-size Metal IOSurface in the actual presentation layer.
+        // Only the test inspects a pixel. Production rendering never maps this texture.
+        const auto retainedFrame = [&] {
+            if (!metal.hidden || cpuFrames || !state->callbacks_->load()) return false;
+            CALayer* visible = backing.presentationLayer;
+            const auto frame = (__bridge IOSurfaceRef)visible.contents;
+            const auto size = [view convertSizeToBacking:view.bounds.size];
+            if (!frame || CFGetTypeID(frame) != IOSurfaceGetTypeID() ||
+                IOSurfaceGetWidth(frame) != std::lround(size.width) ||
+                IOSurfaceGetHeight(frame) != std::lround(size.height) ||
+                IOSurfaceLock(frame, kIOSurfaceLockReadOnly, nullptr) != KERN_SUCCESS) return false;
+            const auto* px = static_cast<const unsigned char*>(IOSurfaceGetBaseAddress(frame));
+            const bool blue = px && px[0] == 255 && !px[1] && !px[2] && px[3] == 255;
+            IOSurfaceUnlock(frame, kIOSurfaceLockReadOnly, nullptr);
+            return blue;
+        };
         const bool recovered = started && pumpUntil([&] {
-                                   return state->missed_ && pacedGpu && state->presented_->load();
-                               });
+            return state->missed_ && pacedGpu && (state->presented_->load() || retainedFrame());
+        });
+        if (recovered && !state->presented_->load()) {
+            std::cout << "Verified retained Metal pixels after skipped drawable\n";
+        }
         method_setImplementation(method, nextDrawable);
         std::atomic_store(&activeProbe, std::shared_ptr<DrawableProbe>{});
 
@@ -194,6 +220,8 @@ bool CheckAppKitMetalRecovery(Application& app) {
         window->Close();
         if (!recovered || !resumed || !preserved) {
             std::cerr << "Metal recovery: initially visible=" << started
+                      << " visible=" << bool(native.occlusionState & NSWindowOcclusionStateVisible)
+                      << " acquired=" << state->acquired_ << " callbacks=" << *state->callbacks_
                       << " missed=" << state->missed_ << " paced=" << pacedGpu
                       << " presented=" << state->presented_->load() << " raster=" << drewRaster
                       << " native CPU=" << resumed << " view preserved=" << preserved << '\n';

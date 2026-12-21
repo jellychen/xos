@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_SUBLIME_EDITOR_THEME_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_SUBLIME_EDITOR_THEME_H
 
-#include "attr/theme.h"
+#include "view/attr/theme.h"
 
 #include <filesystem>
 #include <optional>

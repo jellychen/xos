@@ -8,261 +8,66 @@
 #include <soup/io/codec.h>
 ```
 
-## `XOS::TS::Detail::Model::Geometry`
+## `XOS::TS::Detail::Model::SoupGeometry`
 
-Holds independently indexed model data only until all references have been validated.
+Supplies STEP precision controls and converts shared mesh storage to Soup.
 
 ## 字段、枚举与别名
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Model` | `using Text = std::string_view` |  |
-| `Model` | `using Triangles = std::span<const uint32_t>` |  |
-| `Geometry` | `const SoupLoadOptions& limits_` | Borrowed limits for the duration of one decode. |
-| `Geometry` | `std::vector<glm::vec3> points_, normals_, colors_` | Packed source positions, optional normals and vertex colors. |
-| `Geometry` | `std::vector<glm::vec2> uv_` | Optional per-corner texture coordinates. |
-| `Geometry` | `std::vector<uint32_t> sizes_, indices_, lines_` | Polygon degrees, concatenated vertex references and loose line endpoints. |
+| `SoupGeometry` | `const SoupLoadOptions& options_` | Borrowed controls for one decode. |
 
 ## 函数索引
 
-- [`Check`](#h34) · [`Add`](#h69) · [`Triangle`](#h84) · [`Finish`](#h94) · [`Take`](#h103) · [`Word`](#h115)
-- [`Number`](#h130) · [`Vector`](#h148) · [`Read`](#h172) · [`Put`](#h188) · [`LoadText`](#h218) · [`LoadIndexed`](#h226)
-- [`SaveIndexed`](#h234) · [`SaveText`](#h243) · [`LoadStl`](#h251) · [`SaveStl`](#h260) · [`LoadPly`](#h268) · [`SavePly`](#h277)
-- [`LoadGltf`](#h285) · [`SaveGltf`](#h294) · [`LoadManufacturing`](#h302) · [`SaveManufacturing`](#h311) · [`LoadStep`](#h323)
+- [`SoupGeometry`](#h29) · [`Finish`](#h37) · [`LoadIndexed`](#h62) · [`SaveIndexed`](#h70) · [`LoadPly`](#h78) · [`SavePly`](#h87)
+- [`LoadStep`](#h95)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h34"></a>
+<a id="h29"></a>
 
-### `XOS::TS::Detail::Model::Check`
+### `XOS::TS::Detail::Model::SoupGeometry::SoupGeometry`
 
-实现细节 · [codec.h L34](../../../soup/io/codec.h#L34)
-
-```cpp
-inline void Check(bool valid, const char* message = "Malformed mesh data");
-```
-
-Rejects a malformed record before any dependent storage access.
-- **参数**　`valid` Required invariant.
-- **参数**　`message` Static error text.
-- **异常**　`std::invalid_argument` If the invariant failed.
-
-**内核调用**　[inflate.cc L186](../../../soup/io/inflate.cc#L186)
+实现细节 · [codec.h L29](../../../soup/io/codec.h#L29)
 
 ```cpp
-Check(id < 30);
+explicit SoupGeometry(const SoupLoadOptions& options);
 ```
 
-<a id="h69"></a>
+Applies the caller's limits to the common mesh reader.
+- **参数**　`options` Read settings that outlive this candidate.
 
-### `XOS::TS::Detail::Model::Geometry::Add`
-
-实现细节 · [codec.h L69](../../../soup/io/codec.h#L69)
+**按签名构造的调用片段**
 
 ```cpp
-uint32_t Add(const glm::vec3& p);
+SoupGeometry instance(options);
 ```
 
-Adds one finite point, preserving duplicate vertices from indexed files.
-- **参数**　`p` Point in the decoded model coordinate system.
-- **返回**　Zero-based soup vertex index.
+<a id="h37"></a>
 
-**内核调用**　[ply.cc L162](../../../soup/io/ply.cc#L162)
+### `XOS::TS::Detail::Model::SoupGeometry::Finish`
 
-```cpp
-mesh.Add(p);
-```
-
-<a id="h84"></a>
-
-### `XOS::TS::Detail::Model::Geometry::Triangle`
-
-实现细节 · [codec.h L84](../../../soup/io/codec.h#L84)
-
-```cpp
-void Triangle(uint32_t a, uint32_t b, uint32_t c);
-```
-
-Appends a triangle after checking the aggregate corner budget.
-- **参数**　`a` First corner.
-- **参数**　`b` Second corner.
-- **参数**　`c` Third corner.
-
-**内核调用**　[stl.cc L40](../../../soup/io/stl.cc#L40)
-
-```cpp
-mesh.Triangle(a, b, c);
-```
-
-<a id="h94"></a>
-
-### `XOS::TS::Detail::Model::Geometry::Finish`
-
-实现细节 · [codec.h L94](../../../soup/io/codec.h#L94) · [io.cc L135](../../../soup/io/io.cc#L135)
+实现细节 · [codec.h L37](../../../soup/io/codec.h#L37) · [io.cc L173](../../../soup/io/io.cc#L173)
 
 ```cpp
 [[nodiscard]] std::shared_ptr<Soup> Finish();
 ```
 
-Copies all validated channels into a standalone soup.
+Copies all validated channels into an independent soup.
 - **返回**　A new mesh with no borrowed pointers.
 
-**内核调用**　[io.cc L198](../../../soup/io/io.cc#L198)
+**内核调用**　[io.cc L236](../../../soup/io/io.cc#L236)
 
 ```cpp
 decltype(auto) result = mesh.Finish();
 ```
 
-<a id="h103"></a>
-
-### `XOS::TS::Detail::Model::Take`
-
-实现细节 · [codec.h L103](../../../soup/io/codec.h#L103)
-
-```cpp
-inline Text Take(Text& text, char separator);
-```
-
-Consumes the prefix before a delimiter, including its terminator when present.
-- **参数**　`text` Remaining input.
-- **参数**　`separator` Delimiter byte.
-- **返回**　Borrowed field without its trailing separator.
-
-**内核调用**　[gltf.cc L55](../../../soup/io/gltf.cc#L55)
-
-```cpp
-Take(uri, ',');
-```
-
-<a id="h115"></a>
-
-### `XOS::TS::Detail::Model::Word`
-
-实现细节 · [codec.h L115](../../../soup/io/codec.h#L115)
-
-```cpp
-inline Text Word(Text& text);
-```
-
-Returns a whitespace-delimited field without allocating.
-- **参数**　`text` Remaining text.
-- **返回**　Borrowed word, empty for exhausted input.
-
-**内核调用**　[manufacturing.cc L42](../../../soup/io/manufacturing.cc#L42)
-
-```cpp
-Word(key);
-```
-
-<a id="h130"></a>
-
-### `XOS::TS::Detail::Model::Number`
-
-实现细节 · [codec.h L130](../../../soup/io/codec.h#L130)
-
-```cpp
-template <class T> T Number(Text token);
-```
-
-Decodes one entire locale-independent numeric field.
-- **参数**　`token` Borrowed field.
-- **返回**　Parsed finite value of the requested type.
-- **异常**　`std::invalid_argument` On invalid syntax, overflow or nonfinite input.
-
-**内核调用**　[indexed.cc L142](../../../soup/io/indexed.cc#L142)
-
-```cpp
-Number<float>(first);
-```
-
-<a id="h148"></a>
-
-### `XOS::TS::Detail::Model::Vector`
-
-实现细节 · [codec.h L148](../../../soup/io/codec.h#L148)
-
-```cpp
-inline glm::vec3 Vector(Text& text);
-```
-
-Reads coordinates in lexical order, independent of function argument evaluation order.
-- **参数**　`text` Remaining input fields.
-- **返回**　Three finite coordinates.
-
-**内核调用**　[text.cc L56](../../../soup/io/text.cc#L56)
-
-```cpp
-Vector(line);
-```
-
-<a id="h172"></a>
-
-### `XOS::TS::Detail::Model::Read`
-
-实现细节 · [codec.h L172](../../../soup/io/codec.h#L172)
-
-```cpp
-template <class T> T Read(Text bytes, size_t offset, bool big = false);
-```
-
-Reads an unaligned binary scalar after validating its complete byte range.
-- **参数**　`bytes` Complete source buffer.
-- **参数**　`offset` Byte offset into the source.
-- **参数**　`big` Whether the encoded bytes are big-endian.
-- **返回**　The native scalar value.
-
-**内核调用**　[gltf.cc L246](../../../soup/io/gltf.cc#L246)
-
-```cpp
-Read<float>(data, p);
-```
-
-<a id="h188"></a>
-
-### `XOS::TS::Detail::Model::Put`
-
-实现细节 · [codec.h L188](../../../soup/io/codec.h#L188)
-
-```cpp
-template <class T> void Put(std::string& bytes, T value);
-```
-
-Appends a little-endian scalar without aliasing the output buffer.
-- **参数**　`bytes` Destination.
-- **参数**　`value` Native input.
-
-**内核调用**　[gltf.cc L337](../../../soup/io/gltf.cc#L337)
-
-```cpp
-Put(bin, id);
-```
-
-<a id="h218"></a>
-
-### `XOS::TS::Detail::Model::LoadText`
-
-实现细节 · [codec.h L218](../../../soup/io/codec.h#L218) · [text.cc L86](../../../soup/io/text.cc#L86)
-
-```cpp
-void LoadText(Text bytes, SoupFormat format, Geometry& mesh);
-```
-
-Decodes Text geometry from a bounded buffer.
-- **参数**　`bytes` Input borrowed for this call.
-- **参数**　`format` Selected encoding.
-- **参数**　`mesh` Unpublished output.
-
-**内核调用**　[io.cc L187](../../../soup/io/io.cc#L187)
-
-```cpp
-LoadText(bytes, format, mesh);
-```
-
-<a id="h226"></a>
+<a id="h62"></a>
 
 ### `XOS::TS::Detail::Model::LoadIndexed`
 
-实现细节 · [codec.h L226](../../../soup/io/codec.h#L226) · [indexed.cc L89](../../../soup/io/indexed.cc#L89)
+实现细节 · [codec.h L62](../../../soup/io/codec.h#L62) · [indexed.cc L89](../../../soup/io/indexed.cc#L89)
 
 ```cpp
 void LoadIndexed(Text bytes, SoupFormat format, Geometry& mesh);
@@ -273,17 +78,17 @@ Decodes static indexed polygons.
 - **参数**　`format` Indexed geometry syntax.
 - **参数**　`mesh` Unpublished destination.
 
-**内核调用**　[io.cc L185](../../../soup/io/io.cc#L185)
+**内核调用**　[io.cc L223](../../../soup/io/io.cc#L223)
 
 ```cpp
 LoadIndexed(bytes, format, mesh);
 ```
 
-<a id="h234"></a>
+<a id="h70"></a>
 
 ### `XOS::TS::Detail::Model::SaveIndexed`
 
-实现细节 · [codec.h L234](../../../soup/io/codec.h#L234) · [indexed.cc L186](../../../soup/io/indexed.cc#L186)
+实现细节 · [codec.h L70](../../../soup/io/codec.h#L70) · [indexed.cc L184](../../../soup/io/indexed.cc#L184)
 
 ```cpp
 void SaveIndexed(const Soup& soup, SoupFormat format, std::string& bytes);
@@ -294,82 +99,17 @@ Writes an indexed polygon document with no implicit triangulation.
 - **参数**　`format` Requested syntax.
 - **参数**　`bytes` Private destination.
 
-**内核调用**　[io.cc L288](../../../soup/io/io.cc#L288)
+**内核调用**　[io.cc L326](../../../soup/io/io.cc#L326)
 
 ```cpp
 SaveIndexed(soup, format, output);
 ```
 
-<a id="h243"></a>
-
-### `XOS::TS::Detail::Model::SaveText`
-
-实现细节 · [codec.h L243](../../../soup/io/codec.h#L243) · [text.cc L180](../../../soup/io/text.cc#L180)
-
-```cpp
-void SaveText(const Soup& soup, SoupFormat format, Triangles triangles, std::string& bytes);
-```
-
-Encodes Text geometry.
-- **参数**　`soup` Structurally validated source.
-- **参数**　`format` Requested encoding.
-- **参数**　`triangles` Complete triangle stream for triangle-only formats.
-- **参数**　`bytes` Private output.
-
-**内核调用**　[io.cc L285](../../../soup/io/io.cc#L285)
-
-```cpp
-SaveText(soup, format, {}, output);
-```
-
-<a id="h251"></a>
-
-### `XOS::TS::Detail::Model::LoadStl`
-
-实现细节 · [codec.h L251](../../../soup/io/codec.h#L251) · [stl.cc L19](../../../soup/io/stl.cc#L19)
-
-```cpp
-void LoadStl(Text bytes, SoupFormat format, Geometry& mesh);
-```
-
-Decodes Stl geometry from a bounded buffer.
-- **参数**　`bytes` Input borrowed for this call.
-- **参数**　`format` Selected encoding.
-- **参数**　`mesh` Unpublished output.
-
-**内核调用**　[io.cc L189](../../../soup/io/io.cc#L189)
-
-```cpp
-LoadStl(bytes, format, mesh);
-```
-
-<a id="h260"></a>
-
-### `XOS::TS::Detail::Model::SaveStl`
-
-实现细节 · [codec.h L260](../../../soup/io/codec.h#L260) · [stl.cc L83](../../../soup/io/stl.cc#L83)
-
-```cpp
-void SaveStl(const Soup& soup, SoupFormat format, Triangles triangles, std::string& bytes);
-```
-
-Encodes Stl geometry.
-- **参数**　`soup` Structurally validated source.
-- **参数**　`format` Requested encoding.
-- **参数**　`triangles` Complete triangle stream for triangle-only formats.
-- **参数**　`bytes` Private output.
-
-**内核调用**　[io.cc L304](../../../soup/io/io.cc#L304)
-
-```cpp
-SaveStl(soup, format, indices, output);
-```
-
-<a id="h268"></a>
+<a id="h78"></a>
 
 ### `XOS::TS::Detail::Model::LoadPly`
 
-实现细节 · [codec.h L268](../../../soup/io/codec.h#L268) · [ply.cc L76](../../../soup/io/ply.cc#L76)
+实现细节 · [codec.h L78](../../../soup/io/codec.h#L78) · [ply.cc L76](../../../soup/io/ply.cc#L76)
 
 ```cpp
 void LoadPly(Text bytes, SoupFormat format, Geometry& mesh);
@@ -380,17 +120,17 @@ Decodes Ply geometry from a bounded buffer.
 - **参数**　`format` Selected encoding.
 - **参数**　`mesh` Unpublished output.
 
-**内核调用**　[io.cc L190](../../../soup/io/io.cc#L190)
+**内核调用**　[io.cc L228](../../../soup/io/io.cc#L228)
 
 ```cpp
 LoadPly(bytes, format, mesh);
 ```
 
-<a id="h277"></a>
+<a id="h87"></a>
 
 ### `XOS::TS::Detail::Model::SavePly`
 
-实现细节 · [codec.h L277](../../../soup/io/codec.h#L277) · [ply.cc L181](../../../soup/io/ply.cc#L181)
+实现细节 · [codec.h L87](../../../soup/io/codec.h#L87) · [ply.cc L179](../../../soup/io/ply.cc#L179)
 
 ```cpp
 void SavePly(const Soup& soup, SoupFormat format, Triangles triangles, std::string& bytes);
@@ -402,106 +142,20 @@ Encodes Ply geometry.
 - **参数**　`triangles` Complete triangle stream for triangle-only formats.
 - **参数**　`bytes` Private output.
 
-**内核调用**　[io.cc L290](../../../soup/io/io.cc#L290)
+**内核调用**　[io.cc L328](../../../soup/io/io.cc#L328)
 
 ```cpp
 SavePly(soup, format, {}, output);
 ```
 
-<a id="h285"></a>
-
-### `XOS::TS::Detail::Model::LoadGltf`
-
-实现细节 · [codec.h L285](../../../soup/io/codec.h#L285) · [gltf.cc L183](../../../soup/io/gltf.cc#L183)
-
-```cpp
-void LoadGltf(Text bytes, SoupFormat format, Geometry& mesh);
-```
-
-Decodes Gltf geometry from a bounded buffer.
-- **参数**　`bytes` Input borrowed for this call.
-- **参数**　`format` Selected encoding.
-- **参数**　`mesh` Unpublished output.
-
-**内核调用**　[io.cc L192](../../../soup/io/io.cc#L192)
-
-```cpp
-LoadGltf(bytes, format, mesh);
-```
-
-<a id="h294"></a>
-
-### `XOS::TS::Detail::Model::SaveGltf`
-
-实现细节 · [codec.h L294](../../../soup/io/codec.h#L294) · [gltf.cc L323](../../../soup/io/gltf.cc#L323)
-
-```cpp
-void SaveGltf(const Soup& soup, SoupFormat format, Triangles triangles, std::string& bytes);
-```
-
-Encodes Gltf geometry.
-- **参数**　`soup` Structurally validated source.
-- **参数**　`format` Requested encoding.
-- **参数**　`triangles` Complete triangle stream for triangle-only formats.
-- **参数**　`bytes` Private output.
-
-**内核调用**　[io.cc L306](../../../soup/io/io.cc#L306)
-
-```cpp
-SaveGltf(soup, format, indices, output);
-```
-
-<a id="h302"></a>
-
-### `XOS::TS::Detail::Model::LoadManufacturing`
-
-实现细节 · [codec.h L302](../../../soup/io/codec.h#L302) · [manufacturing.cc L114](../../../soup/io/manufacturing.cc#L114)
-
-```cpp
-void LoadManufacturing(Text bytes, SoupFormat format, Geometry& mesh);
-```
-
-Decodes Manufacturing geometry from a bounded buffer.
-- **参数**　`bytes` Input borrowed for this call.
-- **参数**　`format` Selected encoding.
-- **参数**　`mesh` Unpublished output.
-
-**内核调用**　[io.cc L194](../../../soup/io/io.cc#L194)
-
-```cpp
-LoadManufacturing(bytes, format, mesh);
-```
-
-<a id="h311"></a>
-
-### `XOS::TS::Detail::Model::SaveManufacturing`
-
-实现细节 · [codec.h L311](../../../soup/io/codec.h#L311) · [manufacturing.cc L263](../../../soup/io/manufacturing.cc#L263)
-
-```cpp
-void SaveManufacturing(const Soup& soup, SoupFormat format, Triangles triangles, std::string& bytes);
-```
-
-Encodes Manufacturing geometry.
-- **参数**　`soup` Structurally validated source.
-- **参数**　`format` Requested encoding.
-- **参数**　`triangles` Complete triangle stream for triangle-only formats.
-- **参数**　`bytes` Private output.
-
-**内核调用**　[io.cc L308](../../../soup/io/io.cc#L308)
-
-```cpp
-SaveManufacturing(soup, format, indices, output);
-```
-
-<a id="h323"></a>
+<a id="h95"></a>
 
 ### `XOS::TS::Detail::Model::LoadStep`
 
-实现细节 · [codec.h L323](../../../soup/io/codec.h#L323) · [step.cc L514](../../../soup/io/step.cc#L514)
+实现细节 · [codec.h L95](../../../soup/io/codec.h#L95) · [step.cc L514](../../../soup/io/step.cc#L514)
 
 ```cpp
-void LoadStep(Text bytes, SoupFormat format, Geometry& mesh);
+void LoadStep(Text bytes, SoupFormat format, SoupGeometry& mesh);
 ```
 
 Decodes Step geometry from a bounded buffer.
@@ -509,7 +163,7 @@ Decodes Step geometry from a bounded buffer.
 - **参数**　`format` Selected encoding.
 - **参数**　`mesh` Unpublished output.
 
-**内核调用**　[io.cc L195](../../../soup/io/io.cc#L195)
+**内核调用**　[io.cc L233](../../../soup/io/io.cc#L233)
 
 ```cpp
 LoadStep(bytes, format, mesh);

@@ -1,0 +1,1005 @@
+area,id,line,upstream,related_kernel_code,status
+Sketch,sketch.arc.center_point,9,listed,Curve::Arc,partial
+Sketch,sketch.arc.tangent,10,listed,,pending
+Sketch,sketch.arc.three_point,11,listed,,pending
+Sketch,sketch.arc3d,12,listed,Curve::Arc,partial
+Sketch,sketch.auto_constrain,13,listed,,pending
+Sketch,sketch.auto_constrain_from_datum,14,listed,,pending
+Sketch,sketch.auto_project,15,listed,,pending
+Sketch,sketch.blend_curve,16,listed,,pending
+Sketch,sketch.break,17,listed,Curve::Split,partial
+Sketch,sketch.break_link,18,listed,,pending
+Sketch,sketch.brush_3d,19,listed,,pending
+Sketch,sketch.cancel,20,listed,,pending
+Sketch,sketch.centerline,21,listed,,pending
+Sketch,sketch.chain,22,listed,,pending
+Sketch,sketch.chamfer.distance_angle,23,listed,,pending
+Sketch,sketch.chamfer.equal_distance,24,listed,,pending
+Sketch,sketch.chamfer.two_distance,25,listed,,pending
+Sketch,sketch.circle.center,26,listed,Curve::Arc,partial
+Sketch,sketch.circle.three_point,27,listed,,pending
+Sketch,sketch.circle.three_tangent,28,listed,,pending
+Sketch,sketch.circle.two_point,29,listed,,pending
+Sketch,sketch.circle.two_tangent,30,listed,,pending
+Sketch,sketch.conic,31,listed,,pending
+Sketch,sketch.constrainer,32,listed,,pending
+Sketch,sketch.constraint.along_axis,33,listed,,pending
+Sketch,sketch.constraint.coincident,34,listed,,pending
+Sketch,sketch.constraint.collinear,35,listed,,pending
+Sketch,sketch.constraint.concentric,36,listed,,pending
+Sketch,sketch.constraint.curvature,37,listed,,pending
+Sketch,sketch.constraint.equal,38,listed,,pending
+Sketch,sketch.constraint.fix,39,listed,,pending
+Sketch,sketch.constraint.horizontal,40,listed,,pending
+Sketch,sketch.constraint.horizontal_vertical,41,listed,,pending
+Sketch,sketch.constraint.midpoint,42,listed,,pending
+Sketch,sketch.constraint.on_plane,43,listed,,pending
+Sketch,sketch.constraint.parallel,44,listed,,pending
+Sketch,sketch.constraint.perpendicular,45,listed,,pending
+Sketch,sketch.constraint.polygon,46,listed,,pending
+Sketch,sketch.constraint.symmetry,47,listed,,pending
+Sketch,sketch.constraint.tangent,48,listed,,pending
+Sketch,sketch.constraint.vertical,49,listed,,pending
+Sketch,sketch.construction,50,listed,,pending
+Sketch,sketch.construction_line,51,listed,,pending
+Sketch,sketch.construction_line.angle,52,listed,,pending
+Sketch,sketch.construction_line.bisector,53,listed,,pending
+Sketch,sketch.construction_line.horizontal,54,listed,,pending
+Sketch,sketch.construction_line.parallel,55,listed,,pending
+Sketch,sketch.construction_line.perpendicular,56,listed,,pending
+Sketch,sketch.construction_line.tangent_at,57,listed,,pending
+Sketch,sketch.construction_line.tangent_external,58,listed,,pending
+Sketch,sketch.construction_line.tangent_two,59,listed,,pending
+Sketch,sketch.construction_line.vertical,60,listed,,pending
+Sketch,sketch.copy,61,listed,,pending
+Sketch,sketch.create,62,listed,,pending
+Sketch,sketch.create3d,63,listed,,pending
+Sketch,sketch.crosshairs,64,listed,,pending
+Sketch,sketch.cut,65,listed,,pending
+Sketch,sketch.delete,66,listed,,pending
+Sketch,sketch.detach_point,67,listed,,pending
+Sketch,sketch.dimension,68,listed,,pending
+Sketch,sketch.dimension_text,69,listed,,pending
+Sketch,sketch.drag,70,listed,,pending
+Sketch,sketch.drag_end,71,listed,,pending
+Sketch,sketch.draw.dimensioned,72,listed,,pending
+Sketch,sketch.drawing_bounds,73,listed,,pending
+Sketch,sketch.edit,74,listed,,pending
+Sketch,sketch.edit_ink,75,listed,,pending
+Sketch,sketch.edit_text,76,listed,,pending
+Sketch,sketch.ellipse,77,listed,,pending
+Sketch,sketch.equation_curve,78,listed,,pending
+Sketch,sketch.equation_curve.edit,79,listed,,pending
+Sketch,sketch.erase_ink,80,listed,,pending
+Sketch,sketch.export_dxf,81,listed,SaveGeometry,partial
+Sketch,sketch.export_svg,82,listed,,pending
+Sketch,sketch.extend,83,listed,,pending
+Sketch,sketch.fillet,84,listed,,pending
+Sketch,sketch.finish,85,listed,,pending
+Sketch,sketch.finish_auto_constrain,86,listed,,pending
+Sketch,sketch.fit_curves_to_section,87,listed,,pending
+Sketch,sketch.freeze_link,88,listed,,pending
+Sketch,sketch.glyphs,89,listed,,pending
+Sketch,sketch.include_3d,90,listed,,pending
+Sketch,sketch.infinite,91,listed,,pending
+Sketch,sketch.insert_airfoil,92,listed,,pending
+Sketch,sketch.insert_dxf,93,listed,LoadGeometry,partial
+Sketch,sketch.insert_svg,94,listed,,pending
+Sketch,sketch.inspect,95,listed,,pending
+Sketch,sketch.intersect,96,listed,,pending
+Sketch,sketch.intersection_curve,97,listed,,pending
+Sketch,sketch.isoparametric_curve,98,listed,,pending
+Sketch,sketch.line,99,listed,Curve::Line,partial
+Sketch,sketch.line.midpoint,100,listed,,pending
+Sketch,sketch.line3d,101,listed,Curve::Line,partial
+Sketch,sketch.link_visibility,102,listed,,pending
+Sketch,sketch.loose_ends,103,listed,,pending
+Sketch,sketch.loose_ends.tie,104,listed,,pending
+Sketch,sketch.merge_lines,105,listed,,pending
+Sketch,sketch.mirror,106,listed,,pending
+Sketch,sketch.move,107,listed,,pending
+Sketch,sketch.move3d,108,listed,,pending
+Sketch,sketch.move_ink,109,listed,,pending
+Sketch,sketch.move_point,110,listed,,pending
+Sketch,sketch.move_points,111,listed,,pending
+Sketch,sketch.offset,112,listed,,pending
+Sketch,sketch.offset.break,113,listed,,pending
+Sketch,sketch.options,114,listed,,pending
+Sketch,sketch.paste,115,listed,,pending
+Sketch,sketch.paste_ink,116,listed,,pending
+Sketch,sketch.pattern.circular,117,listed,,pending
+Sketch,sketch.pattern.rectangular,118,listed,,pending
+Sketch,sketch.point,119,listed,,pending
+Sketch,sketch.point.divide,120,listed,,pending
+Sketch,sketch.point3d,121,listed,,pending
+Sketch,sketch.polygon.circumscribed,122,listed,,pending
+Sketch,sketch.polygon.edge,123,listed,,pending
+Sketch,sketch.polygon.inscribed,124,listed,,pending
+Sketch,sketch.project,125,listed,,pending
+Sketch,sketch.project_to_surface,126,listed,,pending
+Sketch,sketch.rectangle.center,127,listed,,pending
+Sketch,sketch.rectangle.edge_center,128,listed,,pending
+Sketch,sketch.rectangle.rounded,129,listed,,pending
+Sketch,sketch.rectangle.three_point,130,listed,,pending
+Sketch,sketch.rectangle.two_point,131,listed,,pending
+Sketch,sketch.redefine,132,listed,,pending
+Sketch,sketch.references,133,listed,,pending
+Sketch,sketch.remove_link,134,listed,,pending
+Sketch,sketch.repair_link,135,listed,,pending
+Sketch,sketch.replace,136,listed,,pending
+Sketch,sketch.resume_link,137,listed,,pending
+Sketch,sketch.scale,138,listed,,pending
+Sketch,sketch.scale_ink,139,listed,,pending
+Sketch,sketch.slot.arc_center,140,listed,,pending
+Sketch,sketch.slot.arc_three_point,141,listed,,pending
+Sketch,sketch.slot.center_point,142,listed,,pending
+Sketch,sketch.slot.center_to_center,143,listed,,pending
+Sketch,sketch.slot.overall,144,listed,,pending
+Sketch,sketch.snap,145,listed,,pending
+Sketch,sketch.solve,146,listed,,pending
+Sketch,sketch.spline.control_knots,147,listed,Curve::Create,partial
+Sketch,sketch.spline.control_point,148,listed,Curve::Create,partial
+Sketch,sketch.spline.control_point_5,149,listed,Curve::Create,partial
+Sketch,sketch.spline.control_polygon,150,listed,,pending
+Sketch,sketch.spline.fit_point,151,listed,,pending
+Sketch,sketch.spline.fit_tolerance,152,listed,,pending
+Sketch,sketch.spline.handles,153,listed,,pending
+Sketch,sketch.spline.insert_point,154,listed,Curve::Insert,partial
+Sketch,sketch.spline.remove_point,155,listed,,pending
+Sketch,sketch.spline.reset_handles,156,listed,,pending
+Sketch,sketch.spline.reverse,157,listed,Curve::Reversed,partial
+Sketch,sketch.spline3d,158,listed,,pending
+Sketch,sketch.spline3d.control_point,159,listed,Curve::Create,partial
+Sketch,sketch.spun_profile,160,listed,,pending
+Sketch,sketch.text,161,listed,,pending
+Sketch,sketch.toggle_diameter,162,listed,,pending
+Sketch,sketch.toggle_driven,163,listed,,pending
+Sketch,sketch.transform,164,listed,,pending
+Sketch,sketch.trim,165,listed,,pending
+Sketch,sketch.trim.path,166,listed,,pending
+Sketch,sketch.unlink_curve_group,167,listed,,pending
+Sketch,sketch.update_references,168,listed,,pending
+Solid modelling,solid.align,174,listed,,pending
+Solid modelling,solid.boundary_fill,175,listed,,pending
+Solid modelling,solid.bounding_solid,176,listed,,pending
+Solid modelling,solid.box,177,listed,Box,partial
+Solid modelling,solid.cell_grid,178,listed,,pending
+Solid modelling,solid.chamfer,179,listed,Chamfer and BlendEdges (distances and distance-angle),partial
+Solid modelling,solid.coil,180,listed,,pending
+Solid modelling,solid.combine,181,listed,"Boolean (planar solids, coaxial profiles and full axial tools)",partial
+Solid modelling,solid.cone,182,listed,"Frustum (positive radii), ConeSide",partial
+Solid modelling,solid.cylinder,183,listed,"Cylinder, CylinderSide",partial
+Solid modelling,solid.dogbone,184,listed,,pending
+Solid modelling,solid.dome,185,listed,,pending
+Solid modelling,solid.draft,186,listed,Draft (planar or native axial sides),partial
+Solid modelling,solid.emboss,187,listed,,pending
+Solid modelling,solid.extrude,188,listed,"Extrude(Region or curve loops), ExtrudeMaterial, TaperedExtrude",partial
+Solid modelling,solid.fillet,189,listed,"Fillet, FilletEach and BlendEdges (chord)",partial
+Solid modelling,solid.finger_joint,190,listed,,pending
+Solid modelling,solid.hole,191,listed,,pending
+Solid modelling,solid.loft,192,listed,"Loft, LoftToPoint (straight, tangent or explicit stations)",partial
+Solid modelling,solid.mirror,193,listed,,pending
+Solid modelling,solid.move,194,listed,,pending
+Solid modelling,solid.offset_face,195,listed,"OffsetFaces (planes, cylinder, tube or frustum)",partial
+Solid modelling,solid.pattern.circular,196,listed,,pending
+Solid modelling,solid.pattern.path,197,listed,,pending
+Solid modelling,solid.pattern.rectangular,198,listed,,pending
+Solid modelling,solid.pipe,199,listed,,pending
+Solid modelling,solid.press_pull,200,listed,,pending
+Solid modelling,solid.remove,201,listed,,pending
+Solid modelling,solid.replace_face,202,listed,,pending
+Solid modelling,solid.revolve,203,listed,"Revolve(profile, angle)",partial
+Solid modelling,solid.rib,204,listed,,pending
+Solid modelling,solid.scale,205,listed,,pending
+Solid modelling,solid.shell,206,listed,Shell (open planar or coaxial walls),partial
+Solid modelling,solid.sphere,207,listed,Sphere,partial
+Solid modelling,solid.split_body,208,listed,SplitBody and SplitBodyBySheet (planar tools),partial
+Solid modelling,solid.split_face,209,listed,SplitFaces (planar selections),partial
+Solid modelling,solid.sweep,210,listed,Sweep and SweepStations (capped or closed paths),partial
+Solid modelling,solid.tab_slot,211,listed,,pending
+Solid modelling,solid.thread,212,listed,,pending
+Solid modelling,solid.torus,213,listed,Torus,partial
+Solid modelling,solid.transform_face,214,listed,TransformFace (supporting plane),partial
+Solid modelling,solid.web,215,listed,,pending
+Surfaces,surface.blend,221,listed,,pending
+Surfaces,surface.boundary,222,listed,,pending
+Surfaces,surface.chamfer,223,listed,,pending
+Surfaces,surface.extend,224,listed,,pending
+Surfaces,surface.extrude,225,listed,Extrude,partial
+Surfaces,surface.fair,226,listed,,pending
+Surfaces,surface.fillet,227,listed,,pending
+Surfaces,surface.loft,228,listed,"LoftSurface(compatible curves, degree)",partial
+Surfaces,surface.match,229,listed,,pending
+Surfaces,surface.midsurface,230,listed,,pending
+Surfaces,surface.midsurface_analyze,231,listed,,pending
+Surfaces,surface.morph,232,listed,,pending
+Surfaces,surface.offset,233,listed,,pending
+Surfaces,surface.offset_curve,234,listed,,pending
+Surfaces,surface.patch,235,listed,Coons,partial
+Surfaces,surface.reverse_normal,236,listed,,pending
+Surfaces,surface.revolve,237,listed,Surface::Revolve,partial
+Surfaces,surface.ruled,238,listed,Ruled,partial
+Surfaces,surface.stitch,239,listed,,pending
+Surfaces,surface.sweep,240,listed,"SweepSurface(profile, path) translation",partial
+Surfaces,surface.thicken,241,listed,"Thicken (planar sheets, disks and annuli)",partial
+Surfaces,surface.trim,242,listed,"TrimKeep (planar Region, side point)",partial
+Surfaces,surface.unstitch,243,listed,,pending
+Surfaces,surface.untrim,244,listed,,pending
+Construction geometry,construct.axis,250,listed,,pending
+Construction geometry,construct.axis.edge,251,listed,,pending
+Construction geometry,construct.axis.normal_to_face,252,listed,,pending
+Construction geometry,construct.axis.through_cylinder,253,listed,Body::ExactCylinderFace (cylinder axis only),partial
+Construction geometry,construct.axis.two_planes,254,listed,,pending
+Construction geometry,construct.axis.two_points,255,listed,,pending
+Construction geometry,construct.plane,256,listed,,pending
+Construction geometry,construct.plane.along_path,257,listed,,pending
+Construction geometry,construct.plane.at_angle,258,listed,,pending
+Construction geometry,construct.plane.axis_point,259,listed,,pending
+Construction geometry,construct.plane.midplane,260,listed,,pending
+Construction geometry,construct.plane.offset,261,listed,,pending
+Construction geometry,construct.plane.perpendicular,262,listed,,pending
+Construction geometry,construct.plane.square_to_line,263,listed,,pending
+Construction geometry,construct.plane.tangent,264,listed,,pending
+Construction geometry,construct.plane.three_points,265,listed,,pending
+Construction geometry,construct.plane.two_edges,266,listed,,pending
+Construction geometry,construct.point,267,listed,,pending
+Construction geometry,construct.point.along_path,268,listed,,pending
+Construction geometry,construct.point.average,269,listed,,pending
+Construction geometry,construct.point.center,270,listed,,pending
+Construction geometry,construct.point.edge_plane,271,listed,,pending
+Construction geometry,construct.point.three_planes,272,listed,,pending
+Construction geometry,construct.point.two_edges,273,listed,,pending
+Construction geometry,construct.point.vertex,274,listed,,pending
+Sheet metal,sheet.bead,280,listed,,pending
+Sheet metal,sheet.convert,281,listed,,pending
+Sheet metal,sheet.corner_join,282,listed,,pending
+Sheet metal,sheet.export_bend_table,283,listed,,pending
+Sheet metal,sheet.export_dxf,284,listed,,pending
+Sheet metal,sheet.flange,285,listed,,pending
+Sheet metal,sheet.flat_pattern,286,listed,,pending
+Sheet metal,sheet.fold,287,listed,,pending
+Sheet metal,sheet.hardware,288,listed,,pending
+Sheet metal,sheet.hem,289,listed,,pending
+Sheet metal,sheet.manage_rules,290,listed,,pending
+Sheet metal,sheet.measure_body,291,listed,,pending
+Sheet metal,sheet.path_flange,292,listed,,pending
+Sheet metal,sheet.perforate,293,listed,,pending
+Sheet metal,sheet.recognize,294,listed,,pending
+Sheet metal,sheet.refold,295,listed,,pending
+Sheet metal,sheet.rule_library,296,listed,,pending
+Sheet metal,sheet.rules,297,listed,,pending
+Sheet metal,sheet.tab,298,listed,,pending
+Sheet metal,sheet.unfold,299,listed,,pending
+Plastic parts,plastic.assign_rule,305,listed,,pending
+Plastic parts,plastic.boss,306,listed,,pending
+Plastic parts,plastic.lip,307,listed,,pending
+Plastic parts,plastic.manage_rules,308,listed,,pending
+Plastic parts,plastic.rest,309,listed,,pending
+Plastic parts,plastic.rules,310,listed,,pending
+Plastic parts,plastic.snap_fit,311,listed,,pending
+Components,component.activate,317,listed,,pending
+Components,component.activate.parent,318,listed,,pending
+Components,component.break_link,319,listed,,pending
+Components,component.capture_position,320,listed,,pending
+Components,component.copies,321,listed,,pending
+Components,component.copy_bodies,322,listed,,pending
+Components,component.create,323,listed,,pending
+Components,component.cycle_color,324,listed,,pending
+Components,component.delete,325,listed,,pending
+Components,component.edit_in_place,326,listed,,pending
+Components,component.extract,327,listed,,pending
+Components,component.finish_edit,328,listed,,pending
+Components,component.from_bodies,329,listed,,pending
+Components,component.hide_history,330,listed,,pending
+Components,component.insert_design,331,listed,,pending
+Components,component.links,332,listed,,pending
+Components,component.list,333,listed,,pending
+Components,component.metadata,334,listed,,pending
+Components,component.metadata.set,335,listed,,pending
+Components,component.move_bodies,336,listed,,pending
+Components,component.move_features,337,listed,,pending
+Components,component.move_sketches,338,listed,,pending
+Components,component.move_sketches.to_parts,339,listed,,pending
+Components,component.paste_from_design,340,listed,,pending
+Components,component.paste_new,341,listed,,pending
+Components,component.physical_override,342,listed,,pending
+Components,component.properties,343,listed,,pending
+Components,component.relink,344,listed,,pending
+Components,component.rename,345,listed,,pending
+Components,component.replace_with_link,346,listed,,pending
+Components,component.revert_position,347,listed,,pending
+Components,component.show_history,348,listed,,pending
+Components,component.unlock,349,listed,,pending
+Components,component.update_links,350,listed,,pending
+Assembly joints,joint.as_built,356,listed,,pending
+Assembly joints,joint.cam,357,listed,,pending
+Assembly joints,joint.create,358,listed,,pending
+Assembly joints,joint.delete,359,listed,,pending
+Assembly joints,joint.drive,360,listed,,pending
+Assembly joints,joint.dynamics,361,listed,,pending
+Assembly joints,joint.edit,362,listed,,pending
+Assembly joints,joint.find_limits,363,listed,,pending
+Assembly joints,joint.gear,364,listed,,pending
+Assembly joints,joint.inspect,365,listed,,pending
+Assembly joints,joint.limits,366,listed,,pending
+Assembly joints,joint.list,367,listed,,pending
+Assembly joints,joint.motion_link,368,listed,,pending
+Assembly joints,joint.origin,369,listed,,pending
+Assembly joints,joint.origin_frame,370,listed,,pending
+Assembly joints,joint.rack_pinion,371,listed,,pending
+Assembly joints,joint.reach,372,listed,,pending
+Assembly joints,joint.rigid_group,373,listed,,pending
+Assembly joints,joint.screw,374,listed,,pending
+Assembly joints,joint.solve,375,listed,,pending
+Assembly joints,joint.sweep,376,listed,,pending
+Configurations,config.activate,382,listed,,pending
+Configurations,config.column,383,listed,,pending
+Configurations,config.configure,384,listed,,pending
+Configurations,config.preview,385,listed,,pending
+Configurations,config.row,386,listed,,pending
+Configurations,config.rule,387,listed,,pending
+Configurations,config.rules,388,listed,,pending
+Configurations,config.table,389,listed,,pending
+Configurations,config.update_from_design,390,listed,,pending
+Timeline,timeline.add,396,listed,,pending
+Timeline,timeline.compute_all,397,listed,,pending
+Timeline,timeline.copy,398,listed,,pending
+Timeline,timeline.delete,399,listed,,pending
+Timeline,timeline.dependents,400,listed,,pending
+Timeline,timeline.edit,401,listed,,pending
+Timeline,timeline.export_script,402,listed,,pending
+Timeline,timeline.group,403,listed,,pending
+Timeline,timeline.inspect,404,listed,,pending
+Timeline,timeline.move_many,405,listed,,pending
+Timeline,timeline.move_to_group,406,listed,,pending
+Timeline,timeline.paste,407,listed,,pending
+Timeline,timeline.play,408,listed,,pending
+Timeline,timeline.redefine,409,listed,,pending
+Timeline,timeline.rename,410,listed,,pending
+Timeline,timeline.rename_group,411,listed,,pending
+Timeline,timeline.reorder,412,listed,,pending
+Timeline,timeline.reorder_many,413,listed,,pending
+Timeline,timeline.roll_to,414,listed,,pending
+Timeline,timeline.roll_to_end,415,listed,,pending
+Timeline,timeline.roll_to_start,416,listed,,pending
+Timeline,timeline.rollback,417,listed,,pending
+Timeline,timeline.step_back,418,listed,,pending
+Timeline,timeline.step_forward,419,listed,,pending
+Timeline,timeline.suppress,420,listed,,pending
+Timeline,timeline.ungroup,421,listed,,pending
+Inspect,inspect.accessibility,427,listed,,pending
+Inspect,inspect.analysis,428,listed,,pending
+Inspect,inspect.center_of_mass,429,listed,Body::Centroid (uniform density),partial
+Inspect,inspect.classify_points,430,listed,,pending
+Inspect,inspect.clearance,431,listed,,pending
+Inspect,inspect.colored_components,432,listed,,pending
+Inspect,inspect.compare,433,listed,,pending
+Inspect,inspect.compare_picture,434,listed,,pending
+Inspect,inspect.continuity,435,listed,,pending
+Inspect,inspect.curvature_comb,436,listed,,pending
+Inspect,inspect.curvature_map,437,listed,SurfaceJet::Curvature,partial
+Inspect,inspect.draft,438,listed,,pending
+Inspect,inspect.environment_map,439,listed,,pending
+Inspect,inspect.hole_stacks,440,listed,,pending
+Inspect,inspect.interference,441,listed,,pending
+Inspect,inspect.isocurve,442,listed,Surface::IsoCurve,partial
+Inspect,inspect.measure,443,listed,"Body::Area, Volume, Bounds and Inertia",partial
+Inspect,inspect.minimum_radius,444,listed,,pending
+Inspect,inspect.parameter_sweep,445,listed,,pending
+Inspect,inspect.parameter_variants,446,listed,,pending
+Inspect,inspect.section,447,listed,,pending
+Inspect,inspect.section.delete,448,listed,,pending
+Inspect,inspect.section.list,449,listed,,pending
+Inspect,inspect.section.rename,450,listed,,pending
+Inspect,inspect.section.save,451,listed,,pending
+Inspect,inspect.section.show,452,listed,,pending
+Inspect,inspect.silhouette,453,listed,,pending
+Inspect,inspect.socket_reach,454,listed,,pending
+Inspect,inspect.zebra,455,listed,,pending
+Files,file.copy,461,listed,,pending
+Files,file.export,462,listed,SaveGeometry,partial
+Files,file.export_3mf,463,listed,"SaveGeometry, SaveTagged3mf",partial
+Files,file.export_mjcf,464,listed,,pending
+Files,file.export_obj,465,listed,SaveGeometry,partial
+Files,file.export_sdf,466,listed,,pending
+Files,file.export_step,467,listed,SaveGeometry,partial
+Files,file.export_stl,468,listed,SaveGeometry,partial
+Files,file.export_urdf,469,listed,,pending
+Files,file.export_urdf_options,470,listed,,pending
+Files,file.export_view_dxf,471,listed,,pending
+Files,file.gerber_files,472,listed,,pending
+Files,file.gpg_keys,473,listed,,pending
+Files,file.import,474,listed,,pending
+Files,file.import_cache_clear,475,listed,,pending
+Files,file.insert_gerber,476,listed,,pending
+Files,file.insert_mesh,477,listed,LoadGeometry,partial
+Files,file.insert_step,478,listed,"LoadGeometry, Geometry::Instances",partial
+Files,file.move,479,listed,,pending
+Files,file.new,480,listed,,pending
+Files,file.open_in_easyprint,481,listed,,pending
+Files,file.revert_saved,482,listed,,pending
+Files,file.save,483,listed,,pending
+Files,file.save_as,484,listed,,pending
+Files,file.save_mesh,485,listed,,pending
+Files,file.send_to_slicer,486,listed,,pending
+Files,file.slicers,487,listed,,pending
+Files,file.stl_to_step,488,listed,,pending
+Files,file.trash,489,listed,,pending
+Files,file.verify,490,listed,,pending
+Documents,doc.info,496,listed,,pending
+Documents,doc.open,497,listed,,pending
+Documents,doc.recover,498,listed,,pending
+Documents,doc.recovery_discard,499,listed,,pending
+Documents,doc.recovery_list,500,listed,,pending
+Edit,edit.checkpoint,506,listed,,pending
+Edit,edit.redo,507,listed,,pending
+Edit,edit.repeat,508,listed,,pending
+Edit,edit.restore_checkpoint,509,listed,,pending
+Edit,edit.undo,510,listed,,pending
+appearance.*,appearance.assign,516,listed,,pending
+appearance.*,appearance.chain,517,listed,,pending
+appearance.*,appearance.copy,518,listed,,pending
+appearance.*,appearance.favorite,519,listed,,pending
+appearance.*,appearance.library,520,listed,,pending
+appearance.*,appearance.list,521,listed,,pending
+appearance.*,appearance.paint,522,listed,,pending
+appearance.*,appearance.paste,523,listed,,pending
+appearance.*,appearance.pick_up,524,listed,,pending
+appearance.*,appearance.replace,525,listed,,pending
+assembly.*,assembly.bom,531,listed,,pending
+assembly.*,assembly.bom.item.set,532,listed,,pending
+assembly.*,assembly.bom.renumber,533,listed,,pending
+assembly.*,assembly.constraint.create,534,listed,,pending
+assembly.*,assembly.constraint.edit,535,listed,,pending
+assembly.*,assembly.mass_properties,536,listed,"Geometry::MassProperties (placed closed bodies, no joint groups)",partial
+body.*,body.collision,542,listed,,pending
+body.*,body.edge_lines,543,listed,,pending
+body.*,body.print_face,544,listed,,pending
+body.*,body.print_faces,545,listed,,pending
+body.*,body.remove_history,546,listed,,pending
+body.*,body.rename,547,listed,,pending
+body.*,body.repair,548,listed,,pending
+browser.*,browser.collapse_all,554,listed,,pending
+browser.*,browser.expand_all,555,listed,,pending
+browser.*,browser.find,556,listed,,pending
+browser.*,browser.group,557,listed,,pending
+browser.*,browser.isolate,558,listed,,pending
+browser.*,browser.move,559,listed,,pending
+browser.*,browser.opacity,560,listed,,pending
+browser.*,browser.order,561,listed,,pending
+browser.*,browser.rename_group,562,listed,,pending
+browser.*,browser.reparent,563,listed,,pending
+browser.*,browser.toggle_planes,564,listed,,pending
+browser.*,browser.toggle_reference,565,listed,,pending
+browser.*,browser.ungroup,566,listed,,pending
+browser.*,browser.unisolate,567,listed,,pending
+browser.*,browser.visibility,568,listed,,pending
+canvas.*,canvas.calibrate,574,listed,,pending
+canvas.*,canvas.decal,575,listed,,pending
+canvas.*,canvas.delete,576,listed,,pending
+canvas.*,canvas.edit,577,listed,,pending
+canvas.*,canvas.frame_sketch,578,listed,,pending
+canvas.*,canvas.insert,579,listed,,pending
+canvas.*,canvas.straighten,580,listed,,pending
+canvas.*,canvas.to_sketch,581,listed,,pending
+contact.*,contact.check,587,listed,,pending
+contact.*,contact.create,588,listed,,pending
+contact.*,contact.disable_all,589,listed,,pending
+contact.*,contact.edit,590,listed,,pending
+contact.*,contact.enable_all,591,listed,,pending
+contact.*,contact.enable_sets,592,listed,,pending
+contact.*,contact.list,593,listed,,pending
+diagnostics.*,diagnostics.crash_report,599,listed,,pending
+diagnostics.*,diagnostics.crash_reports,600,listed,,pending
+diagnostics.*,diagnostics.crash_reports.clear,601,listed,,pending
+diagnostics.*,diagnostics.crash_test,602,listed,,pending
+diagnostics.*,diagnostics.profile,603,listed,,pending
+diagnostics.*,diagnostics.report_issue,604,listed,,pending
+diagnostics.*,diagnostics.report_issue_status,605,listed,,pending
+diagnostics.*,diagnostics.validation,606,listed,,pending
+document.*,document.activate,612,listed,,pending
+document.*,document.close,613,listed,,pending
+document.*,document.inspect,614,listed,,pending
+document.*,document.list,615,listed,,pending
+document.*,document.metadata,616,listed,,pending
+document.*,document.metadata.remove,617,listed,,pending
+document.*,document.metadata.set,618,listed,,pending
+document.*,document.revision,619,listed,,pending
+document.*,document.units,620,listed,,pending
+drawing.*,drawing.annotations.align,626,planned,,pending
+drawing.*,drawing.annotations.space,627,planned,,pending
+drawing.*,drawing.auto_center_mark.exclude,628,listed,,pending
+drawing.*,drawing.auto_center_mark.include,629,listed,,pending
+drawing.*,drawing.auto_center_mark.inspect,630,listed,,pending
+drawing.*,drawing.auto_center_mark.set,631,listed,,pending
+drawing.*,drawing.balloon,632,planned,,pending
+drawing.*,drawing.balloon.add,633,listed,,pending
+drawing.*,drawing.balloon.auto,634,planned,,pending
+drawing.*,drawing.balloon.delete,635,listed,,pending
+drawing.*,drawing.balloon.edit,636,listed,,pending
+drawing.*,drawing.balloon.inspect,637,listed,,pending
+drawing.*,drawing.balloon.repair,638,listed,,pending
+drawing.*,drawing.break.preview,639,listed,,pending
+drawing.*,drawing.center_line.add,640,listed,,pending
+drawing.*,drawing.center_line.edit,641,listed,,pending
+drawing.*,drawing.center_line.inspect,642,listed,,pending
+drawing.*,drawing.center_line.remove,643,listed,,pending
+drawing.*,drawing.center_mark.add,644,listed,,pending
+drawing.*,drawing.center_mark.edit,645,listed,,pending
+drawing.*,drawing.center_mark.inspect,646,listed,,pending
+drawing.*,drawing.center_mark.remove,647,listed,,pending
+drawing.*,drawing.centre_mark,648,planned,,pending
+drawing.*,drawing.check,649,listed,,pending
+drawing.*,drawing.check.planned,650,planned,,pending
+drawing.*,drawing.close,651,listed,,pending
+drawing.*,drawing.create,652,listed,,pending
+drawing.*,drawing.datum,653,planned,,pending
+drawing.*,drawing.delete,654,listed,,pending
+drawing.*,drawing.dimension,655,planned,,pending
+drawing.*,drawing.dimension.add,656,listed,,pending
+drawing.*,drawing.dimension.chain,657,planned,,pending
+drawing.*,drawing.dimension.edit,658,listed,,pending
+drawing.*,drawing.dimension.from_model,659,listed,,pending
+drawing.*,drawing.dimension.from_model.planned,660,planned,,pending
+drawing.*,drawing.dimension.inspect,661,listed,,pending
+drawing.*,drawing.dimension.repair,662,listed,,pending
+drawing.*,drawing.dimension.suggest,663,planned,,pending
+drawing.*,drawing.dimension.tidy,664,planned,,pending
+drawing.*,drawing.export,665,listed,,pending
+drawing.*,drawing.fill.delete,666,listed,,pending
+drawing.*,drawing.fill.edit,667,listed,,pending
+drawing.*,drawing.fill.inspect,668,listed,,pending
+drawing.*,drawing.fill.profiles,669,listed,,pending
+drawing.*,drawing.gdt,670,planned,,pending
+drawing.*,drawing.hatch,671,planned,,pending
+drawing.*,drawing.hole_callout,672,listed,,pending
+drawing.*,drawing.hole_callout.planned,673,planned,,pending
+drawing.*,drawing.image,674,planned,,pending
+drawing.*,drawing.image.add,675,listed,,pending
+drawing.*,drawing.inspect,676,listed,,pending
+drawing.*,drawing.leader,677,planned,,pending
+drawing.*,drawing.line,678,planned,,pending
+drawing.*,drawing.list,679,listed,,pending
+drawing.*,drawing.note,680,planned,,pending
+drawing.*,drawing.note.add,681,listed,,pending
+drawing.*,drawing.note.chamfer,682,planned,,pending
+drawing.*,drawing.note.delete,683,listed,,pending
+drawing.*,drawing.note.edit,684,listed,,pending
+drawing.*,drawing.note.inspect,685,listed,,pending
+drawing.*,drawing.open,686,listed,,pending
+drawing.*,drawing.parts_list,687,planned,,pending
+drawing.*,drawing.parts_list.renumber,688,planned,,pending
+drawing.*,drawing.pattern.delete,689,listed,,pending
+drawing.*,drawing.pattern.import,690,listed,,pending
+drawing.*,drawing.pattern.inspect,691,listed,,pending
+drawing.*,drawing.print,692,listed,,pending
+drawing.*,drawing.properties,693,listed,,pending
+drawing.*,drawing.properties.remove,694,listed,,pending
+drawing.*,drawing.properties.set,695,listed,,pending
+drawing.*,drawing.replace_model,696,planned,,pending
+drawing.*,drawing.resources,697,planned,,pending
+drawing.*,drawing.revise,698,listed,,pending
+drawing.*,drawing.revise.planned,699,planned,,pending
+drawing.*,drawing.revision,700,planned,,pending
+drawing.*,drawing.revision.add,701,listed,,pending
+drawing.*,drawing.revision.delete,702,listed,,pending
+drawing.*,drawing.revision.edit,703,listed,,pending
+drawing.*,drawing.revision.tag.add,704,listed,,pending
+drawing.*,drawing.revision.tag.add.planned,705,planned,,pending
+drawing.*,drawing.revision.tag.delete,706,listed,,pending
+drawing.*,drawing.revision.tag.edit,707,listed,,pending
+drawing.*,drawing.revision_table,708,planned,,pending
+drawing.*,drawing.scene,709,listed,,pending
+drawing.*,drawing.scene.hit,710,listed,,pending
+drawing.*,drawing.scene.line,711,listed,,pending
+drawing.*,drawing.set,712,listed,,pending
+drawing.*,drawing.sheet.add,713,listed,,pending
+drawing.*,drawing.sheet.delete,714,listed,,pending
+drawing.*,drawing.sheet.reorder,715,listed,,pending
+drawing.*,drawing.sheet.set,716,listed,,pending
+drawing.*,drawing.sheet_sketch,717,planned,,pending
+drawing.*,drawing.sketch.create,718,listed,,pending
+drawing.*,drawing.sketch.edit,719,listed,,pending
+drawing.*,drawing.sketch.fill,720,listed,,pending
+drawing.*,drawing.sketch.inspect,721,listed,,pending
+drawing.*,drawing.status,722,listed,,pending
+drawing.*,drawing.surface_texture,723,planned,,pending
+drawing.*,drawing.symbol.define,724,listed,,pending
+drawing.*,drawing.symbol.delete,725,listed,,pending
+drawing.*,drawing.symbol.edit,726,listed,,pending
+drawing.*,drawing.table.add,727,listed,,pending
+drawing.*,drawing.table.delete,728,listed,,pending
+drawing.*,drawing.table.edit,729,listed,,pending
+drawing.*,drawing.table.edit.planned,730,planned,,pending
+drawing.*,drawing.table.inspect,731,listed,,pending
+drawing.*,drawing.template.apply,732,listed,,pending
+drawing.*,drawing.template.list,733,listed,,pending
+drawing.*,drawing.template.save,734,listed,,pending
+drawing.*,drawing.title_block.logo,735,listed,,pending
+drawing.*,drawing.update,736,listed,,pending
+drawing.*,drawing.update.planned,737,planned,,pending
+drawing.*,drawing.view.auxiliary,738,listed,,pending
+drawing.*,drawing.view.auxiliary.planned,739,planned,,pending
+drawing.*,drawing.view.base,740,listed,,pending
+drawing.*,drawing.view.base.planned,741,planned,,pending
+drawing.*,drawing.view.break,742,planned,,pending
+drawing.*,drawing.view.copy_to_sheet,743,listed,,pending
+drawing.*,drawing.view.copy_to_sheet.planned,744,planned,,pending
+drawing.*,drawing.view.detail,745,listed,,pending
+drawing.*,drawing.view.detail.planned,746,planned,,pending
+drawing.*,drawing.view.draft,747,planned,,pending
+drawing.*,drawing.view.edit,748,listed,,pending
+drawing.*,drawing.view.flat,749,listed,,pending
+drawing.*,drawing.view.flat_pattern,750,planned,,pending
+drawing.*,drawing.view.inspect,751,listed,,pending
+drawing.*,drawing.view.move,752,listed,,pending
+drawing.*,drawing.view.move_to_sheet,753,listed,,pending
+drawing.*,drawing.view.move_to_sheet.planned,754,planned,,pending
+drawing.*,drawing.view.pictorial,755,planned,,pending
+drawing.*,drawing.view.projected,756,listed,,pending
+drawing.*,drawing.view.projected.planned,757,planned,,pending
+drawing.*,drawing.view.projection_for,758,listed,,pending
+drawing.*,drawing.view.section,759,listed,,pending
+drawing.*,drawing.view.section.planned,760,planned,,pending
+drawing.*,drawing.view.snapshot,761,listed,,pending
+drawing.*,drawing.view.standard,762,listed,,pending
+drawing.*,drawing.views.align,763,planned,,pending
+drawing.*,drawing.weld,764,planned,,pending
+engine.*,engine.commands,770,listed,,pending
+engine.*,engine.describe,771,listed,,pending
+explode.*,explode.create,777,listed,,pending
+explode.*,explode.delete,778,listed,,pending
+explode.*,explode.list,779,listed,,pending
+explode.*,explode.show,780,listed,,pending
+expr.*,expr.evaluate,786,listed,,pending
+face.*,face.delete,792,listed,,pending
+form.*,form.blend.export,798,listed,,pending
+form.*,form.blend.import,799,listed,,pending
+form.*,form.edit,800,listed,,pending
+form.*,form.pipe,801,listed,,pending
+form.*,form.prototype.close,802,listed,,pending
+form.*,form.prototype.commit,803,listed,,pending
+form.*,form.prototype.create,804,listed,,pending
+form.*,form.prototype.extrude_drag,805,listed,,pending
+form.*,form.prototype.finish_options,806,listed,,pending
+form.*,form.prototype.insert_edge,807,listed,,pending
+form.*,form.prototype.insert_loop,808,listed,,pending
+form.*,form.prototype.insert_points,809,listed,,pending
+form.*,form.prototype.inspect,810,listed,,pending
+form.*,form.prototype.match,811,listed,,pending
+form.*,form.prototype.parameters,812,listed,,pending
+form.*,form.prototype.project,813,listed,,pending
+form.*,form.prototype.quality,814,listed,,pending
+form.*,form.prototype.redo,815,listed,,pending
+form.*,form.prototype.refine,816,listed,,pending
+form.*,form.prototype.set_surface_vertices,817,listed,,pending
+form.*,form.prototype.set_vertices,818,listed,,pending
+form.*,form.prototype.symmetry,819,listed,,pending
+form.*,form.prototype.tool.apply,820,listed,,pending
+form.*,form.prototype.tool.begin,821,listed,,pending
+form.*,form.prototype.tool.cancel,822,listed,,pending
+form.*,form.prototype.tool.preview,823,listed,,pending
+form.*,form.prototype.topology,824,listed,,pending
+form.*,form.prototype.transform,825,listed,,pending
+form.*,form.prototype.undo,826,listed,,pending
+form.*,form.prototype.unweld,827,listed,,pending
+form.*,form.prototype.validate,828,listed,,pending
+form.*,form.prototype.weld,829,listed,,pending
+form.*,form.refined_weld,830,listed,,pending
+form.*,form.refined_weld.remove,831,listed,,pending
+form.*,form.repair,832,listed,,pending
+form.*,form.surface,833,listed,,pending
+frame.*,frame.cope,839,listed,,pending
+frame.*,frame.end_cap,840,listed,,pending
+frame.*,frame.export_cope_dxf,841,listed,,pending
+frame.*,frame.gusset,842,listed,,pending
+frame.*,frame.member,843,listed,,pending
+frame.*,frame.multi_trim,844,listed,,pending
+frame.*,frame.plate,845,listed,,pending
+frame.*,frame.profile.insert,846,listed,,pending
+frame.*,frame.profile.list,847,listed,,pending
+frame.*,frame.profile.properties,848,listed,,pending
+frame.*,frame.remove_member,849,listed,,pending
+frame.*,frame.rotate_member,850,listed,,pending
+frame.*,frame.trim,851,listed,,pending
+layout.*,layout.apply,857,listed,,pending
+layout.*,layout.delete,858,listed,,pending
+layout.*,layout.get,859,listed,,pending
+layout.*,layout.reset,860,listed,,pending
+layout.*,layout.save,861,listed,,pending
+layout.*,layout.workspace.select,862,listed,,pending
+library.*,library.apply,868,listed,,pending
+library.*,library.export,869,listed,,pending
+library.*,library.inspect,870,listed,,pending
+material.*,material.assign,876,listed,,pending
+material.*,material.create,877,listed,,pending
+material.*,material.delete,878,listed,,pending
+material.*,material.edit,879,listed,,pending
+material.*,material.inspect,880,listed,,pending
+material.*,material.list,881,listed,,pending
+material.*,material.properties.directional,882,listed,,pending
+material.*,material.properties.validate,883,listed,,pending
+mesh.*,mesh.convert,889,listed,,pending
+mesh.*,mesh.reduce,890,listed,,pending
+mesh.*,mesh.section_stack,891,listed,,pending
+model.*,model.body_features,897,listed,,pending
+model.*,model.edges,898,listed,,pending
+model.*,model.faces,899,listed,,pending
+model.*,model.mesh,900,listed,,pending
+model.*,model.threads,901,listed,,pending
+motion.*,motion.delete,907,listed,,pending
+motion.*,motion.export,908,listed,,pending
+motion.*,motion.export_animation,909,listed,,pending
+motion.*,motion.interference,910,listed,,pending
+motion.*,motion.list,911,listed,,pending
+motion.*,motion.play,912,listed,,pending
+motion.*,motion.plot,913,listed,,pending
+motion.*,motion.simulate,914,listed,,pending
+motion.*,motion.study,915,listed,,pending
+motion.*,motion.trace,916,listed,,pending
+motion.*,motion.trace.edit,917,listed,,pending
+motion.*,motion.trace.keep,918,listed,,pending
+note.*,note.add,924,listed,,pending
+note.*,note.delete,925,listed,,pending
+note.*,note.list,926,listed,,pending
+note.*,note.update,927,listed,,pending
+occurrence.*,occurrence.align,933,listed,,pending
+occurrence.*,occurrence.bom_type,934,listed,,pending
+occurrence.*,occurrence.copy,935,listed,,pending
+occurrence.*,occurrence.drag,936,listed,,pending
+occurrence.*,occurrence.ground,937,listed,,pending
+occurrence.*,occurrence.move,938,listed,,pending
+occurrence.*,occurrence.properties,939,listed,,pending
+occurrence.*,occurrence.reparent,940,listed,,pending
+panel.*,panel.action,946,listed,,pending
+panel.*,panel.activate,947,listed,,pending
+panel.*,panel.close,948,listed,,pending
+panel.*,panel.collapse,949,listed,,pending
+panel.*,panel.dismiss,950,listed,,pending
+panel.*,panel.float,951,listed,,pending
+panel.*,panel.focus,952,listed,,pending
+panel.*,panel.focus.next,953,listed,,pending
+panel.*,panel.focus.previous,954,listed,,pending
+panel.*,panel.list,955,listed,,pending
+panel.*,panel.move,956,listed,,pending
+panel.*,panel.move.next_zone,957,listed,,pending
+panel.*,panel.native_close,958,listed,,pending
+panel.*,panel.open,959,listed,,pending
+panel.*,panel.peek,960,listed,,pending
+panel.*,panel.popout,961,listed,,pending
+panel.*,panel.reset_pair,962,listed,,pending
+panel.*,panel.resize,963,listed,,pending
+panel.*,panel.resize_pair,964,listed,,pending
+panel.*,panel.sash.down,965,listed,,pending
+panel.*,panel.sash.left,966,listed,,pending
+panel.*,panel.sash.reset,967,listed,,pending
+panel.*,panel.sash.right,968,listed,,pending
+panel.*,panel.sash.up,969,listed,,pending
+panel.*,panel.toggle,970,listed,,pending
+parameters.*,parameters.add,976,listed,,pending
+parameters.*,parameters.change,977,listed,,pending
+parameters.*,parameters.comment,978,listed,,pending
+parameters.*,parameters.complete,979,listed,,pending
+parameters.*,parameters.delete,980,listed,,pending
+parameters.*,parameters.export,981,listed,,pending
+parameters.*,parameters.favorite,982,listed,,pending
+parameters.*,parameters.graph,983,listed,,pending
+parameters.*,parameters.import,984,listed,,pending
+parameters.*,parameters.list,985,listed,,pending
+parameters.*,parameters.move,986,listed,,pending
+parameters.*,parameters.rename,987,listed,,pending
+parameters.*,parameters.users,988,listed,,pending
+parts.*,parts.fastener,994,listed,,pending
+parts.*,parts.insert,995,listed,,pending
+parts.*,parts.library,996,listed,,pending
+parts.*,parts.resize,997,listed,,pending
+parts.*,parts.seats,998,listed,,pending
+plugin.*,plugin.check,1004,listed,,pending
+plugin.*,plugin.edit,1005,listed,,pending
+plugin.*,plugin.grants,1006,listed,,pending
+plugin.*,plugin.inspect,1007,listed,,pending
+plugin.*,plugin.install,1008,listed,,pending
+plugin.*,plugin.list,1009,listed,,pending
+plugin.*,plugin.precompile,1010,listed,,pending
+plugin.*,plugin.preview,1011,listed,,pending
+plugin.*,plugin.remove,1012,listed,,pending
+plugin.*,plugin.revoke,1013,listed,,pending
+plugin.*,plugin.run,1014,listed,,pending
+plugin.*,plugin.tools,1015,listed,,pending
+pointcloud.*,pointcloud.delete,1021,listed,,pending
+pointcloud.*,pointcloud.deviation,1022,listed,,pending
+pointcloud.*,pointcloud.edit,1023,listed,,pending
+pointcloud.*,pointcloud.insert,1024,listed,LoadGeometry,partial
+pointcloud.*,pointcloud.list,1025,listed,,pending
+pointcloud.*,pointcloud.reload,1026,listed,,pending
+pulley.*,pulley.insert,1032,listed,,pending
+render.*,render.aging.describe,1038,listed,,pending
+render.*,render.backends,1039,listed,,pending
+render.*,render.batch,1040,listed,,pending
+render.*,render.camera.fit,1041,listed,,pending
+render.*,render.camera.get,1042,listed,,pending
+render.*,render.camera.set,1043,listed,,pending
+render.*,render.cancel,1044,listed,,pending
+render.*,render.coat.bind,1045,listed,,pending
+render.*,render.coat.unbind,1046,listed,,pending
+render.*,render.compare,1047,listed,,pending
+render.*,render.compare.divider,1048,listed,,pending
+render.*,render.effects.describe,1049,listed,,pending
+render.*,render.environment.set,1050,listed,,pending
+render.*,render.export,1051,listed,,pending
+render.*,render.hdr.inspect,1052,listed,,pending
+render.*,render.library.appearance.apply,1053,listed,,pending
+render.*,render.library.describe,1054,listed,,pending
+render.*,render.library.environment.apply,1055,listed,,pending
+render.*,render.library.list,1056,listed,,pending
+render.*,render.library.physical.prepare,1057,listed,,pending
+render.*,render.library.preview,1058,listed,,pending
+render.*,render.library.studio.apply,1059,listed,,pending
+render.*,render.library.studio.prepare,1060,listed,,pending
+render.*,render.library.surface.bind,1061,listed,,pending
+render.*,render.library.surface.prepare,1062,listed,,pending
+render.*,render.library.surface.unbind,1063,listed,,pending
+render.*,render.library.targets,1064,listed,,pending
+render.*,render.lights.add,1065,listed,,pending
+render.*,render.lights.duplicate,1066,listed,,pending
+render.*,render.lights.list,1067,listed,,pending
+render.*,render.lights.mute,1068,listed,,pending
+render.*,render.lights.remove,1069,listed,,pending
+render.*,render.lights.set,1070,listed,,pending
+render.*,render.lights.solo,1071,listed,,pending
+render.*,render.optics.bind,1072,listed,,pending
+render.*,render.optics.unbind,1073,listed,,pending
+render.*,render.output.size,1074,listed,,pending
+render.*,render.preflight,1075,listed,,pending
+render.*,render.preflight.copy,1076,listed,,pending
+render.*,render.preset.apply,1077,listed,,pending
+render.*,render.preset.resolve,1078,listed,,pending
+render.*,render.quality.prepare,1079,listed,,pending
+render.*,render.result.close,1080,listed,,pending
+render.*,render.result.copy,1081,listed,,pending
+render.*,render.result.discard,1082,listed,,pending
+render.*,render.result.pin,1083,listed,,pending
+render.*,render.result.regrade,1084,listed,,pending
+render.*,render.result.select,1085,listed,,pending
+render.*,render.result.view,1086,listed,,pending
+render.*,render.scene,1087,listed,,pending
+render.*,render.settings.apply,1088,listed,,pending
+render.*,render.settings.capture_hdr,1089,listed,,pending
+render.*,render.settings.get,1090,listed,,pending
+render.*,render.settings.set,1091,listed,,pending
+render.*,render.shot.duplicate,1092,listed,,pending
+render.*,render.shot.remove,1093,listed,,pending
+render.*,render.shot.rename,1094,listed,,pending
+render.*,render.stage.backdrop,1095,listed,,pending
+render.*,render.stage.clear,1096,listed,,pending
+render.*,render.stage.ground,1097,listed,,pending
+render.*,render.start,1098,listed,,pending
+render.*,render.status,1099,listed,,pending
+render.*,render.surface.import,1100,listed,,pending
+render.*,render.texture.list,1101,listed,,pending
+render.*,render.texture.remove,1102,listed,,pending
+scan.*,scan.align,1108,listed,,pending
+select.*,select.all,1114,listed,,pending
+select.*,select.boundary,1115,listed,,pending
+select.*,select.clear,1116,listed,,pending
+select.*,select.edge_loop,1117,listed,,pending
+select.*,select.filter,1118,listed,,pending
+select.*,select.invert,1119,listed,,pending
+select.*,select.mode,1120,listed,,pending
+select.*,select.same_look,1121,listed,,pending
+select.*,select.set,1122,listed,,pending
+select.*,select.sharp_edges,1123,listed,,pending
+selection.*,selection.delete,1129,listed,,pending
+selection.*,selection.get,1130,listed,,pending
+settings.*,settings.profile.apply,1136,listed,,pending
+settings.*,settings.profile.delete,1137,listed,,pending
+settings.*,settings.profile.export,1138,listed,,pending
+settings.*,settings.profile.import,1139,listed,,pending
+settings.*,settings.profile.list,1140,listed,,pending
+settings.*,settings.profile.rename,1141,listed,,pending
+settings.*,settings.profile.save,1142,listed,,pending
+shaft_spline.*,shaft_spline.insert,1148,listed,,pending
+storage.*,storage.delete_blob,1154,listed,,pending
+storage.*,storage.get,1155,listed,,pending
+storage.*,storage.list,1156,listed,,pending
+storage.*,storage.patch,1157,listed,,pending
+storage.*,storage.set,1158,listed,,pending
+tab.*,tab.layout.apply,1164,listed,,pending
+tab.*,tab.layout.list,1165,listed,,pending
+tab.*,tab.layout.remove,1166,listed,,pending
+tab.*,tab.layout.rename,1167,listed,,pending
+tab.*,tab.layout.save,1168,listed,,pending
+tab.*,tab.view.activate,1169,listed,,pending
+tab.*,tab.view.beside,1170,listed,,pending
+tab.*,tab.view.close,1171,listed,,pending
+tab.*,tab.view.close_others,1172,listed,,pending
+tab.*,tab.view.close_right,1173,listed,,pending
+tab.*,tab.view.collapse,1174,listed,,pending
+tab.*,tab.view.duplicate,1175,listed,,pending
+tab.*,tab.view.equal_sizes,1176,listed,,pending
+tab.*,tab.view.layout,1177,listed,,pending
+tab.*,tab.view.link,1178,listed,,pending
+tab.*,tab.view.list,1179,listed,,pending
+tab.*,tab.view.move,1180,listed,,pending
+tab.*,tab.view.move_to_window,1181,listed,,pending
+tab.*,tab.view.open,1182,listed,,pending
+tab.*,tab.view.pop_out,1183,listed,,pending
+tab.*,tab.view.rename,1184,listed,,pending
+tab.*,tab.view.reopen,1185,listed,,pending
+tab.*,tab.view.reset_cameras,1186,listed,,pending
+tab.*,tab.window.clean,1187,listed,,pending
+tab.*,tab.window.close,1188,listed,,pending
+tab.*,tab.window.focus,1189,listed,,pending
+tab.*,tab.window.list,1190,listed,,pending
+tab.*,tab.window.move_to_display,1191,listed,,pending
+tab.*,tab.window.options,1192,listed,,pending
+tab.*,tab.window.rename,1193,listed,,pending
+tab.*,tab.window.set_options,1194,listed,,pending
+ui.*,ui.appBarCustomize,1200,listed,,pending
+ui.*,ui.appBarReset,1201,listed,,pending
+ui.*,ui.assistant,1202,listed,,pending
+ui.*,ui.dialog_ok,1203,listed,,pending
+ui.*,ui.palette,1204,listed,,pending
+ui.*,ui.toggle_visibility,1205,listed,,pending
+view.*,view.ambient_occlusion,1211,listed,,pending
+view.*,view.angle_readout,1212,listed,,pending
+view.*,view.apply,1213,listed,,pending
+view.*,view.back,1214,listed,,pending
+view.*,view.bottom,1215,listed,,pending
+view.*,view.browser,1216,listed,,pending
+view.*,view.delete,1217,listed,,pending
+view.*,view.fit,1218,listed,,pending
+view.*,view.frame,1219,listed,,pending
+view.*,view.front,1220,listed,,pending
+view.*,view.graphics_preset,1221,listed,,pending
+view.*,view.grid,1222,listed,,pending
+view.*,view.ground_shadow,1223,listed,,pending
+view.*,view.history_layout,1224,listed,,pending
+view.*,view.home,1225,listed,,pending
+view.*,view.isolate_others,1226,listed,,pending
+view.*,view.isometric,1227,listed,,pending
+view.*,view.layout,1228,listed,,pending
+view.*,view.left,1229,listed,,pending
+view.*,view.list,1230,listed,,pending
+view.*,view.navigate,1231,listed,,pending
+view.*,view.navigation_bar,1232,listed,,pending
+view.*,view.navigator,1233,listed,,pending
+view.*,view.next_tab,1234,listed,,pending
+view.*,view.normal_to,1235,listed,,pending
+view.*,view.orbit_mode,1236,listed,,pending
+view.*,view.origin_axes_across_view,1237,listed,,pending
+view.*,view.pan_mode,1238,listed,,pending
+view.*,view.parts_library,1239,listed,,pending
+view.*,view.perspective,1240,listed,,pending
+view.*,view.pick,1241,listed,,pending
+view.*,view.plane_size,1242,listed,,pending
+view.*,view.previous_tab,1243,listed,,pending
+view.*,view.rename,1244,listed,,pending
+view.*,view.render_browser,1245,listed,,pending
+view.*,view.render_dock,1246,listed,,pending
+view.*,view.render_focus,1247,listed,,pending
+view.*,view.render_frame,1248,listed,,pending
+view.*,view.render_inspector,1249,listed,,pending
+view.*,view.render_live,1250,listed,,pending
+view.*,view.render_select,1251,listed,,pending
+view.*,view.render_stage,1252,listed,,pending
+view.*,view.reset_home,1253,listed,,pending
+view.*,view.ribbon_tabs_only,1254,listed,,pending
+view.*,view.right,1255,listed,,pending
+view.*,view.save,1256,listed,,pending
+view.*,view.scale_bar,1257,listed,,pending
+view.*,view.set_compass,1258,listed,,pending
+view.*,view.set_home,1259,listed,,pending
+view.*,view.shots_strip,1260,listed,,pending
+view.*,view.spin,1261,listed,,pending
+view.*,view.status_details,1262,listed,,pending
+view.*,view.status_items,1263,listed,,pending
+view.*,view.tool,1264,listed,,pending
+view.*,view.tool.zoom,1265,listed,,pending
+view.*,view.toolbar_reset_all,1266,listed,,pending
+view.*,view.top,1267,listed,,pending
+view.*,view.visual_style,1268,listed,,pending
+view.*,view.zoom_mode,1269,listed,,pending
+weld.*,weld.create,1275,listed,,pending
+weld.*,weld.delete,1276,listed,,pending
+window.*,window.options.use_as_default,1282,listed,,pending

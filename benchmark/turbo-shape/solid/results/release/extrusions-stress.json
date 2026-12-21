@@ -1,0 +1,27 @@
+{
+  "cases": 100012,
+  "seed": 671023,
+  "limit": 1e-08,
+  "stats": {
+    "draft_round": 7696,
+    "rectangle": 7693,
+    "notch": 7693,
+    "disc": 7693,
+    "half": 7693,
+    "slot": 7693,
+    "round": 7693,
+    "tube": 7693,
+    "plate": 7693,
+    "arch": 7693,
+    "ellipse": 7693,
+    "draft_box": 7693,
+    "draft_disc": 7693
+  },
+  "failures": [],
+  "worst": {
+    "area": 4.6352610482121856e-14,
+    "volume": 2.123128650362467e-14,
+    "centroid": 7.105427357601002e-14,
+    "inertia": 4.333533784828692e-14
+  }
+}

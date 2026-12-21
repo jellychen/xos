@@ -5,8 +5,6 @@
 
 #include "process/terminal.h"
 
-#include "process/epoll.h"
-
 #include "process/terminal-state.h"
 #include "process/pty.h"
 
@@ -14,17 +12,23 @@
 #include "abi/signal.h"
 #include "abi/syscall.h"
 #include "abi/terminal.h"
-#include "arch/arm-common/virt-interrupt.h"
-#include "arch/arm64/clock.h"
 #include "arch/platform.h"
 #include "process/descriptor.h"
 #include "process/io-wait.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "kernel/console.h"
+#include "process/foreground-clock.h"
+#include "process/foreground/thread.h"
+#else
+#include "arch/arm64/clock.h"
+#include "process/epoll.h"
 #include "process/process.h"
 #include "process/signal.h"
 #include "process/task.h"
 #include "process/thread.h"
+#endif
 
 namespace XOS::MiniOS::Detail {
 
@@ -46,6 +50,34 @@ constexpr unsigned kSigTtou      = 22;
 constexpr uint32_t kLineControl  = 0010002 | 0000060 | 0000200;
 
 constinit Terminal g_terminal{};
+
+/**
+ * @brief Reads the clock used by the calling scheduler for terminal timeouts.
+ * @return Monotonic ticks in the scheduler's own time domain.
+ */
+uint64_t LineNow() noexcept {
+#if defined(MINIOS_FOREGROUND_USER)
+    return ForegroundNow();
+#else
+    return CounterNow();
+#endif
+}
+
+constinit KernelObjectPool<OpenDescription> g_serialFiles;
+
+/**
+ * @brief Matches one absolute device name including the terminator.
+ * @param path Checked user pathname.
+ * @param name Device path to compare.
+ * @return True when both names end at the same byte.
+ */
+bool DevicePath(const char* path, const char* name) noexcept {
+    while (*path && *path == *name) {
+        ++path;
+        ++name;
+    }
+    return *path == *name;
+}
 
 /**
  * @brief Drops readable input and the uncommitted line.
@@ -77,7 +109,7 @@ void Queue(Terminal& terminal, unsigned entry) noexcept {
         const unsigned index   = (terminal.head_ + terminal.count_) % kInputCapacity;
         terminal.input_[index] = static_cast<uint16_t>(entry);
         ++terminal.count_;
-        terminal.input_tick_ = CounterNow();
+        terminal.input_tick_ = LineNow();
     }
 }
 
@@ -100,19 +132,22 @@ void CommitLine(Terminal& terminal, bool boundary, bool eof = false) noexcept {
 
 /**
  * @brief Writes a terminal byte with optional newline translation.
- * @param terminal Target line discipline.
  * @param terminal Destination line discipline.
  * @param byte Byte to transmit.
  * @return True if the sink accepted the complete sequence.
  */
 bool Put(const Terminal& terminal, uint8_t byte) noexcept {
-    constexpr unsigned translate = kOutputPost | kOutputNlToCrNl;
-    const uint8_t      bytes[]   = {'\r', byte};
-    if (byte == '\n' && (terminal.attributes_.output_ & translate) == translate) {
-        return terminal.emit_(terminal.sink_, bytes, 2);
+    const auto output = terminal.attributes_.output_;
+    if (output & kOutputPost) {
+        if (byte == '\n' && (output & kOutputNlToCrNl)) {
+            constexpr uint8_t newline[]{'\r', '\n'};
+            return terminal.emit_(terminal.sink_, newline, sizeof(newline));
+        }
+        if (byte == '\r' && (output & kOutputCrToNl)) {
+            byte = '\n';
+        }
     }
-
-    return terminal.emit_(terminal.sink_, bytes + 1, 1);
+    return terminal.emit_(terminal.sink_, &byte, 1);
 }
 
 /**
@@ -225,6 +260,21 @@ void ReceiveByte(Terminal& terminal, uint8_t byte) noexcept {
     } else if (byte == '\n' && (input & kInputNlToCr) != 0) {
         byte = '\r';
     }
+    if (input & kInputOutputFlow) {
+        if (IsChar(terminal, kStopChar, byte)) {
+            terminal.stopped_ = true;
+            WakeIo();
+            return;
+        }
+        const bool restart = IsChar(terminal, kStartChar, byte);
+        if (restart || (terminal.stopped_ && (input & kInputAnyRestart))) {
+            terminal.stopped_ = false;
+            WakeIo();
+            if (restart) {
+                return;
+            }
+        }
+    }
     if (InterpretSignal(terminal, byte)) {
         return;
     }
@@ -250,7 +300,8 @@ int BackgroundAccess(const Terminal& terminal, Thread& thread, unsigned signal) 
     if (process.session_ != terminal.session_ || process.group_ == terminal.foreground_) {
         return 0;
     }
-    if ((thread.signal_mask_ & SignalBit(signal)) != 0 || IgnoresSignal(process, signal)) {
+    if ((thread.signal_mask_ & (uint64_t{1} << (signal - 1))) != 0 ||
+        IgnoresSignal(process, signal)) {
         return signal == kSigTtou ? 0 : -kIo;
     }
     if (IsOrphanedGroup(process)) {
@@ -283,8 +334,12 @@ bool RawReadReady(const Terminal& terminal, Thread& thread, size_t limit) noexce
         return false;
     }
 
-    const uint64_t now      = CounterNow();
+    const uint64_t now = LineNow();
+#if defined(MINIOS_FOREGROUND_USER)
+    const uint64_t interval = uint64_t{deciseconds} * 100000000;
+#else
     const uint64_t interval = (CounterInterval(deciseconds) + 9) / 10;
+#endif
     if (thread.deadline_ == 0) {
         thread.deadline_ = now + interval;
     } else if (minimum != 0 && terminal.input_tick_ + interval > thread.deadline_) {
@@ -304,6 +359,52 @@ unsigned ReadableBytes(const Terminal& terminal) noexcept {
         bytes += terminal.input_[(terminal.head_ + index) % kInputCapacity] != kEmptyEof;
     }
     return bytes;
+}
+
+/**
+ * @brief Retains unsupported settings and applies independent changes together.
+ * @param terminal Device whose current settings are authoritative.
+ * @param requested Private copy to normalize before any queue or hardware change.
+ * @return False when every requested change is unsupported.
+ */
+bool SelectAttributes(const Terminal& terminal, TerminalAttributes& requested) noexcept {
+    constexpr unsigned input   = kInputStrip | kInputNlToCr | kInputIgnoreCr | kInputCrToNl |
+                                 kInputOutputFlow | kInputAnyRestart;
+    constexpr unsigned output  = kOutputPost | kOutputNlToCrNl | kOutputCrToNl;
+    constexpr unsigned local   = kLocalSignals | kLocalCanonical | kLocalEcho | kLocalEchoErase |
+                                 kLocalEchoKill | kLocalEchoNl | kLocalNoFlush | kLocalStopOutput |
+                                 kLocalExtended;
+    const auto&        current = terminal.attributes_;
+    bool               applied = false;
+    bool               ignored = false;
+    const auto         select  = [&](uint32_t& value, uint32_t prior, unsigned supported) {
+        const auto changed = value ^ prior;
+        applied |= (changed & supported) != 0;
+        ignored |= (changed & ~supported) != 0;
+        value = prior ^ (changed & supported);
+    };
+    select(requested.input_, current.input_, input);
+    select(requested.output_, current.output_, output);
+    select(requested.local_, current.local_, local);
+
+    /*
+     * A physical UART has a fixed configuration. PTYs keep a valid speed pair.
+     */
+    unsigned speeds = 0;
+    if (&terminal != &g_terminal && ValidSpeed(requested.control_ & kBaudMask) &&
+        ValidSpeed((requested.control_ >> kInputShift) & kBaudMask)) {
+        speeds = kBaudMask | (kBaudMask << kInputShift);
+    }
+    select(requested.control_, current.control_, speeds);
+    for (unsigned i = 0; i < kControlChars; ++i) {
+        if (i <= kMinChar || (i >= kStartChar && i <= kEolChar) || i == kSecondEolChar) {
+            applied |= requested.chars_[i] != current.chars_[i];
+        } else {
+            ignored |= requested.chars_[i] != current.chars_[i];
+            requested.chars_[i] = current.chars_[i];
+        }
+    }
+    return applied || !ignored;
 }
 
 /**
@@ -331,11 +432,82 @@ void SetAttributes(Terminal& terminal, const TerminalAttributes& attributes, boo
         }
         terminal.count_ = retained;
     }
+    if ((terminal.attributes_.input_ & kInputOutputFlow) &&
+        !(attributes.input_ & kInputOutputFlow)) {
+        terminal.stopped_ = false;
+    }
     terminal.attributes_ = attributes;
     WakeIo();
 }
 
 }  // namespace
+
+/**
+ * @brief Returns character-device metadata without opening or draining the UART.
+ * @param session Caller session used to resolve the controlling alias.
+ * @param path Absolute device path.
+ * @param output Metadata for a recognized console.
+ * @return True if the path names the serial terminal.
+ */
+bool InspectSerialDevice(unsigned session, const char* path, FileInfo& output) noexcept {
+    if (!DevicePath(path, "/dev/console") &&
+        !(session && session == SerialSession() && DevicePath(path, "/dev/tty"))) {
+        return false;
+    }
+    output         = {};
+    output.mode_   = 0020666;
+    output.device_ = output.raw_ = 0x101;
+    output.inode_ = output.links_ = output.block_size_ = 1;
+    return true;
+}
+
+/**
+ * @brief Opens a console handle with independent status and descriptor flags.
+ * @param process Active descriptor owner.
+ * @param path Absolute device path.
+ * @param flags Open flags including access mode.
+ * @param result New descriptor or negative error.
+ * @return True for the serial device or its controlling alias.
+ */
+bool OpenSerialDevice(Process& process, const char* path, unsigned flags, int& result) noexcept {
+    if (!DevicePath(path, "/dev/console") &&
+        !(process.session_ && process.session_ == SerialSession() &&
+          DevicePath(path, "/dev/tty"))) {
+        return false;
+    }
+    constexpr unsigned allowed = kAccessMask | kOpenNoCtty | kOpenNonblock | kOpenCloseOnExec |
+                                 kOpenCloseOnFork | kOpenNoFollow;
+    if ((flags & ~allowed) || (flags & kAccessMask) == kAccessMask) {
+        result = -kInvalid;
+        return true;
+    }
+
+    auto* file = g_serialFiles.Create();
+    if (!file) {
+        result = -kNoMemory;
+        return true;
+    }
+    file->kind_    = (flags & kAccessMask) == kWriteOnly ? DescriptorKind::CONSOLE_OUT
+                                                         : DescriptorKind::CONSOLE_IN;
+    file->status_  = flags & (kAccessMask | kOpenNonblock);
+    file->release_ = [](OpenDescription& description) noexcept {
+        g_serialFiles.Destroy(description);
+        WakeIo();
+    };
+    result = ClaimDescriptor(process, *file, InheritanceFlags(flags));
+    if (result < 0) {
+        g_serialFiles.Destroy(*file);
+    }
+    return true;
+}
+
+/**
+ * @brief Checks the output state shared by console aliases.
+ * @return True when the serial line can transmit.
+ */
+bool TerminalWritable() noexcept {
+    return !g_terminal.stopped_;
+}
 
 /**
  * @brief Initializes default serial byte mode or interactive pseudoterminal mode.
@@ -344,6 +516,7 @@ void SetAttributes(Terminal& terminal, const TerminalAttributes& attributes, boo
  */
 void InitializeLine(Terminal& terminal, bool pseudo) noexcept {
     FlushInput(terminal);
+    terminal.stopped_     = false;
     terminal.session_     = 0;
     terminal.foreground_  = 0;
     terminal.geometry_[0] = 24;
@@ -376,7 +549,9 @@ void BeginTerminalSession(unsigned leader) noexcept {
         }
         return true;
     };
+#if !defined(MINIOS_FOREGROUND_USER)
     ArmConsoleInterrupt();
+#endif
 }
 
 /**
@@ -423,13 +598,19 @@ void ReceiveTerminalInterrupt() noexcept {
     }
     unsigned received = 0;
     for (; received < kTransferSize; ++received) {
+#if defined(MINIOS_FOREGROUND_USER)
+        const int value = HasConsoleByte() ? ReadByte() : -1;
+#else
         const int value = TryReadConsoleByte();
+#endif
         if (value < 0) {
             break;
         }
         ReceiveByte(g_terminal, static_cast<uint8_t>(value));
     }
+#if !defined(MINIOS_FOREGROUND_USER)
     ArmConsoleInterrupt();
+#endif
     if (received != 0) {
         WakeIo();
     }
@@ -534,6 +715,9 @@ int64_t WriteLineOutput(
             return status;
         }
     }
+    if (terminal.stopped_) {
+        return nonblocking ? -kAgain : kWaitForIo;
+    }
     uint8_t      bytes[kTransferSize];
     const size_t length = size < sizeof(bytes) ? size : sizeof(bytes);
     if (!thread.process_->space_.Read(bytes, input, length)) {
@@ -580,11 +764,17 @@ int64_t ReadTerminal(
  * @brief Sends process bytes through the terminal output discipline.
  * @param thread Calling thread.
  * @param input Source user buffer.
+ * @param nonblocking Return immediately while flow control suspends output.
  * @param size Number of bytes to send.
  * @return Bytes consumed, an error or the internal I/O wait marker.
  */
-int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept {
-    return WriteLineOutput(g_terminal, thread, input, size, false);
+int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size, bool nonblocking) noexcept {
+#if defined(MINIOS_FOREGROUND_USER)
+    if (g_terminal.stopped_) {
+        ReceiveTerminalInterrupt();
+    }
+#endif
+    return WriteLineOutput(g_terminal, thread, input, size, nonblocking);
 }
 
 /**
@@ -611,6 +801,9 @@ int64_t ControlLine(
         return space.Write(value, terminal.geometry_, sizeof(terminal.geometry_)) ? 0 : -kFault;
     }
     if (request == kTtySetSize) {
+        if (const int status = BackgroundAccess(terminal, thread, kSigTtou); status != 0) {
+            return status;
+        }
         uint16_t geometry[4];
         if (!space.Read(geometry, value, sizeof(geometry))) {
             return -kFault;
@@ -629,6 +822,18 @@ int64_t ControlLine(
     if (request == kTtyBytes) {
         const int bytes = static_cast<int>(ReadableBytes(terminal));
         return space.Write(value, &bytes, sizeof(bytes)) ? 0 : -kFault;
+    }
+    /*
+     * Only raw master ioctls can inspect a peer's controlling session.
+     */
+    if (request == kControlGetGroup || request == kControlGetSession ||
+        request == kControlSetGroup) {
+        if (master) {
+            return -kNotTty;
+        }
+        request = request == kControlGetGroup     ? kTtyGetGroup
+                  : request == kControlGetSession ? kTtyGetSession
+                                                  : kTtySetGroup;
     }
     if (request == kTtyGetGroup || request == kTtyGetSession || request == kTtySetGroup) {
         if (terminal.session_ == 0 || (!master && process.session_ != terminal.session_)) {
@@ -661,11 +866,26 @@ int64_t ControlLine(
     }
 
     if (request != kTcSet && request != kTcSetDrain && request != kTcSetFlush &&
-        request != kTcFlush && request != kTcBreak) {
+        request != kTcFlush && request != kTcBreak && request != kTcFlow) {
         return -kNotTty;
     }
     if (const int status = BackgroundAccess(terminal, thread, kSigTtou); status != 0) {
         return status;
+    }
+    if (request == kTcFlow) {
+        if (value > 3) {
+            return -kInvalid;
+        }
+        if (value <= 1) {
+            terminal.stopped_ = value == 0;
+        } else {
+            const auto byte = terminal.attributes_.chars_[value == 2 ? kStopChar : kStartChar];
+            if (byte && !terminal.emit_(terminal.sink_, &byte, 1)) {
+                return kWaitForIo;
+            }
+        }
+        WakeIo();
+        return 0;
     }
     if (request == kTcFlush) {
         if (value > 2) {
@@ -679,10 +899,10 @@ int64_t ControlLine(
     }
     if (request == kTcBreak) {
         if (value != 1) {
-            return -kUnsupported;
+            return &terminal == &g_terminal ? -kUnsupported : 0;
         }
         if (&terminal == &g_terminal) {
-            DrainVirtConsole();
+            DrainConsoleOutput();
         }
         return 0;
     }
@@ -691,12 +911,11 @@ int64_t ControlLine(
     if (!space.Read(&attributes, value, sizeof(attributes))) {
         return -kFault;
     }
-    if (attributes.line_ != 0 ||
-        (&terminal == &g_terminal && attributes.control_ != kLineControl)) {
-        return -kUnsupported;
+    if (attributes.line_ != 0 || !SelectAttributes(terminal, attributes)) {
+        return -kInvalid;
     }
     if (request != kTcSet && &terminal == &g_terminal) {
-        DrainVirtConsole();
+        DrainConsoleOutput();
     }
     SetAttributes(terminal, attributes, request == kTcSetFlush);
     return 0;
@@ -713,24 +932,32 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
     if (slot == nullptr) {
         return -kBadDescriptor;
     }
+#if MINIOS_MODULE_local_sockets
     if (slot->Get()->kind_ == DescriptorKind::LOCAL_SOCKET && args[1] == kTtyBytes) {
         const int available = static_cast<int>(LocalAvailable(*slot->Get(), true));
         return thread.process_->space_.Write(args[2], &available, sizeof(available)) ? 0 : -kFault;
     }
-#if MINIOS_MODULE_epoll
+#endif
+#if MINIOS_MODULE_epoll && !defined(MINIOS_FOREGROUND_USER)
     if (slot->Get()->kind_ == DescriptorKind::EPOLL) {
         return ControlEpollPolling(*thread.process_, *slot->Get(), args[1], args[2]);
     }
 #endif
 
     const OpenDescription& description = *slot->Get();
+#if MINIOS_MODULE_pty
     if (description.kind_ == DescriptorKind::PTY_MASTER ||
         description.kind_ == DescriptorKind::PTY_SLAVE) {
         return ControlPty(thread, description, args[1], args[2]);
     }
+#endif
     if (description.kind_ != DescriptorKind::CONSOLE_IN &&
         description.kind_ != DescriptorKind::CONSOLE_OUT) {
         return -kNotTty;
+    }
+    if (args[1] == kTtyIdentity) {
+        const int id = kSerialIdentity;
+        return thread.process_->space_.Write(args[2], &id, sizeof(id)) ? 0 : -kFault;
     }
     if (args[1] == kTtyBytes || args[1] == kTcFlush || args[1] == kTcSet ||
         args[1] == kTcSetDrain || args[1] == kTcSetFlush) {

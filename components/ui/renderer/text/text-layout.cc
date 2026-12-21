@@ -5,7 +5,7 @@
 
 #include "text-layout.h"
 
-#include "platform/system-fonts.h"
+#include "backend/system-fonts.h"
 
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
@@ -15,6 +15,8 @@
 #include "modules/skparagraph/include/TextStyle.h"
 #include "modules/skunicode/include/SkUnicode_icu.h"
 
+#include "view/attr/attributes.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -22,7 +24,7 @@
 namespace XOS::UI::Detail {
 
 /**
- * @brief Apply one font-family, font-weight or font-style property.
+ * @brief Apply a shared font or paragraph property.
  * @param appearance Writable optional control typography.
  * @param name Case-sensitive property name.
  * @param value Resolved theme or XML value.
@@ -31,15 +33,32 @@ namespace XOS::UI::Detail {
 std::optional<bool> SetTextAppearance(
     std::unique_ptr<TextAppearance>& appearance,
     std::string_view                 name,
-    std::string_view                 value) {
-    const auto ensure = [&]() -> TextAppearance& {
-        if (!appearance) {
-            appearance = std::make_unique<TextAppearance>();
-        }
-        return *appearance;
+    std::string_view                 value,
+    bool* changed) {
+    if (changed) *changed = false;
+    const auto assign = [&](auto member, const auto& next) {
+        if (appearance && (*appearance).*member == next) return;
+        if (!appearance) appearance = std::make_unique<TextAppearance>();
+        (*appearance).*member = next;
+        if (changed) *changed = true;
     };
     if (name == "font-family") {
-        ensure().family_ = value;
+        assign(&TextAppearance::family_, value);
+        return true;
+    }
+    if (name == "letter-spacing" || name == "line-height") {
+        const bool line = name == "line-height";
+        const bool percent = line && value.ends_with('%');
+        const bool normal = value == "normal";
+        if (percent || value.ends_with("px")) value.remove_suffix(percent ? 1 : 2);
+        const auto amount = normal ? std::optional(0.f) : ParseNumber(value);
+        if (!amount || (line && !normal && *amount <= 0)) return false;
+        if (line) {
+            assign(&TextAppearance::line_height_, percent ? *amount / 100 : *amount);
+            assign(&TextAppearance::relative_height_, percent);
+        } else {
+            assign(&TextAppearance::letter_spacing_, *amount);
+        }
         return true;
     }
     if (name == "font-weight") {
@@ -52,16 +71,16 @@ std::optional<bool> SetTextAppearance(
         if (parsed.ec != std::errc{} || parsed.ptr != end || weight < 1 || weight > 1000) {
             return false;
         }
-        ensure().weight_ = weight;
+        assign(&TextAppearance::weight_, weight);
         return true;
     }
     if (name == "font-style") {
         if (value == "normal") {
-            ensure().slant_ = SkFontStyle::kUpright_Slant;
+            assign(&TextAppearance::slant_, SkFontStyle::kUpright_Slant);
         } else if (value == "italic") {
-            ensure().slant_ = SkFontStyle::kItalic_Slant;
+            assign(&TextAppearance::slant_, SkFontStyle::kItalic_Slant);
         } else if (value == "oblique") {
-            ensure().slant_ = SkFontStyle::kOblique_Slant;
+            assign(&TextAppearance::slant_, SkFontStyle::kOblique_Slant);
         } else {
             return false;
         }
@@ -80,6 +99,17 @@ void ApplyTextAppearance(skia::textlayout::TextStyle& style, const TextAppearanc
         if (!appearance->family_.empty()) {
             style.setTypeface(nullptr);
             style.setFontFamilies({SkString(appearance->family_.c_str())});
+        }
+        style.setLetterSpacing(appearance->letter_spacing_);
+        if (appearance->line_height_ > 0 && style.getFontSize() > 0) {
+            const float scale = appearance->relative_height_
+                                    ? appearance->line_height_
+                                    : appearance->line_height_ / style.getFontSize();
+            if (std::isfinite(scale)) {
+                style.setHeight(scale);
+                style.setHeightOverride(true);
+                style.setHalfLeading(true);
+            }
         }
         style.setFontStyle(
             SkFontStyle(appearance->weight_, SkFontStyle::kNormal_Width, appearance->slant_));

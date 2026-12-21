@@ -1,0 +1,56 @@
+{
+  "count": 1024,
+  "absolute_limit": 1e-08,
+  "maxima": {
+    "area_mm2": {
+      "absolute": 1.4210854715202004e-13,
+      "index": 904
+    },
+    "volume_mm3": {
+      "absolute": 1.2789769243681803e-13,
+      "index": 746
+    },
+    "centroid_component_mm": {
+      "absolute": 5.329070518200751e-15,
+      "index": 172
+    },
+    "inertia_mm5": {
+      "absolute": 2.0463630789890885e-12,
+      "index": 82
+    },
+    "face_area_mm2": {
+      "absolute": 5.684341886080802e-14,
+      "index": 800
+    },
+    "bounds_component_mm": {
+      "absolute": 9.942249246108759e-10,
+      "index": 190
+    },
+    "axis_point_mm": {
+      "absolute": 0.0,
+      "index": 0
+    },
+    "axis_direction": {
+      "absolute": 3.3306690738754696e-16,
+      "index": 336
+    },
+    "radius_mm": {
+      "absolute": 0.0,
+      "index": 0
+    },
+    "extent_mm": {
+      "absolute": 6.217248937900877e-15,
+      "index": 167
+    },
+    "orientation": {
+      "absolute": 0.0,
+      "index": 0
+    }
+  },
+  "model": "tube",
+  "topology": [
+    8,
+    12,
+    6
+  ]
+}

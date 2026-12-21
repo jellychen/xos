@@ -5,8 +5,8 @@
 
 #include "layout-window.h"
 
-#include "attr/theme-package.h"
-#include "attr/theme-session.h"
+#include "view/attr/theme-package.h"
+#include "view/attr/theme-session.h"
 
 #include <utility>
 

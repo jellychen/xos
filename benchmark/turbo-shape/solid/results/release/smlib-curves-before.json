@@ -1,0 +1,104 @@
+{
+  "samples": {
+    "point": 100000,
+    "zero": 100000,
+    "basis": 200000,
+    "jet": 200000,
+    "uv": 200000,
+    "sides": 200000,
+    "insert": 10000,
+    "split_left": 10000,
+    "split_right": 10000,
+    "segment": 10000
+  },
+  "components": {
+    "point": 300000,
+    "zero": 300000,
+    "basis": 9700000,
+    "jet": 3000000,
+    "uv": 2000000,
+    "sides": 600000,
+    "insert": 881328,
+    "split_left": 469426,
+    "split_right": 509181,
+    "segment": 832730
+  },
+  "rejected": {
+    "insert": 1323,
+    "split_left": 2848,
+    "split_right": 2848
+  },
+  "different": {
+    "basis": 188193,
+    "jet": 197822,
+    "uv": 197751,
+    "sides": 185543,
+    "point": 62035,
+    "zero": 62035,
+    "split_left": 5696,
+    "split_right": 5696
+  },
+  "first": {
+    "basis": {
+      "curve": 0,
+      "block": 22,
+      "field": 1,
+      "native": 0.9999999999999999,
+      "smlib": 1.0
+    },
+    "jet": {
+      "curve": 0,
+      "block": 23,
+      "field": 3,
+      "native": 8.514781399548326e-05,
+      "smlib": 8.514781399548324e-05
+    },
+    "uv": {
+      "curve": 0,
+      "block": 24,
+      "field": 2,
+      "native": 8.514781399548326e-05,
+      "smlib": 8.514781399548324e-05
+    },
+    "sides": {
+      "curve": 0,
+      "block": 25,
+      "field": 0,
+      "native": 8.514781399548326e-05,
+      "smlib": 8.514781399548324e-05
+    },
+    "point": {
+      "curve": 0,
+      "block": 40,
+      "field": 0,
+      "native": -7.51054376402122e-05,
+      "smlib": -7.510543764021219e-05
+    },
+    "zero": {
+      "curve": 0,
+      "block": 41,
+      "field": 0,
+      "native": -7.51054376402122e-05,
+      "smlib": -7.510543764021219e-05
+    },
+    "split_left": {
+      "curve": 32,
+      "block": 101,
+      "field": 0,
+      "native": 6.0,
+      "smlib": 5.0
+    },
+    "split_right": {
+      "curve": 32,
+      "block": 102,
+      "field": 1,
+      "native": 0.14428892987628442,
+      "smlib": 0.14428891425128443
+    }
+  },
+  "sha256": "12309aab2a3e7021c2625d5ac8f3f52acf62fc0eb6491621f729721979747498",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 10000,
+  "seed": 60017,
+  "input_sha256": "be3fa5fccc373cec337d5cc49ebf115d98e54600dcec13e862e8a78e78d12ddf"
+}

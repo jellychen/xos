@@ -1,6 +1,6 @@
 /**
  * @file page-pool.h
- * @brief Fixed, page-aligned memory reserved with the kernel image.
+ * @brief Page-aligned kernel memory and board-specific capacity.
  */
 
 #ifndef MINIOS_KERNEL_PAGE_POOL_H
@@ -11,7 +11,7 @@
 namespace XOS::MiniOS::Detail {
 
 /*
- * Page bytes and the number of pages reserved for kernel-owned data.
+ * Page size and default fixed pool capacity, also used for RAM file directory slots.
  */
 constexpr size_t kPageSize  = 4096;
 constexpr size_t kPageCount = 16;
@@ -40,9 +40,21 @@ void ReleasePage(Page& page) noexcept;
 
 /**
  * @brief Counts pages that can currently be allocated.
- * @return Free page count, in the range zero through kPageCount.
+ * @return Free page count, bounded by the active pool capacity.
  */
 [[nodiscard]] size_t CountFreePages() noexcept;
+
+/**
+ * @brief Returns the total page count available to the active board allocator.
+ * @return Runtime capacity on adaptive boards, or the fixed pool size.
+ */
+#if defined(MINIOS_COMPACT_ARM)
+[[nodiscard]] size_t PageCapacity() noexcept;
+#else
+[[nodiscard]] constexpr size_t PageCapacity() noexcept {
+    return kPageCount;
+}
+#endif
 
 }  // namespace XOS::MiniOS::Detail
 

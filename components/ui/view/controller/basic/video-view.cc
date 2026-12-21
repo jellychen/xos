@@ -5,7 +5,7 @@
 
 #include "video-view.h"
 #include "../../../system-support.h"
-#include "../../../attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "../../../renderer/fit-rect.h"
 #include "../../../renderer/video/video-presenter.h"
 #include "common/thread/event-looper.h"

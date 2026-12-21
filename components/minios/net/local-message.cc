@@ -13,7 +13,8 @@ namespace XOS::MiniOS::Detail {
 
 using namespace Abi;
 
-static_assert(sizeof(msghdr) == 56 && sizeof(cmsghdr) == 16);
+static_assert(sizeof(msghdr) == sizeof(uintptr_t) * 7);
+static_assert(sizeof(cmsghdr) == sizeof(size_t) + 2 * sizeof(int));
 
 /**
  * @brief Private alias held from send until consumption, discard or final close.
@@ -32,12 +33,12 @@ struct LocalRight {
     /**
      * @brief Half-open ring sequence range of the associated send.
      */
-    size_t start_;
+    uint64_t start_;
 
     /**
      * @brief Exclusive stream position after the associated payload.
      */
-    size_t end_;
+    uint64_t end_;
 
     /**
      * @brief Pins a description independently of its sending descriptor number.
@@ -147,7 +148,7 @@ int LocalMessage::Import(Process& process) noexcept {
  * @param start Absolute ring sequence.
  * @param bytes Committed byte count.
  */
-void LocalMessage::Append(LocalMessage& source, size_t start, size_t bytes) noexcept {
+void LocalMessage::Append(LocalMessage& source, uint64_t start, size_t bytes) noexcept {
     if (!source.first_) {
         return;
     }
@@ -170,7 +171,7 @@ void LocalMessage::Append(LocalMessage& source, size_t start, size_t bytes) noex
  * @param bytes Payload available.
  * @return Bytes through the next control boundary.
  */
-size_t LocalMessage::Prefix(size_t head, size_t bytes) const noexcept {
+size_t LocalMessage::Prefix(uint64_t head, size_t bytes) const noexcept {
     return first_ && first_->end_ - head < bytes ? first_->end_ - head : bytes;
 }
 
@@ -181,7 +182,7 @@ size_t LocalMessage::Prefix(size_t head, size_t bytes) const noexcept {
  * @param output Optional receive buffers.
  * @return True if the control copy can complete.
  */
-bool LocalMessage::Prepare(Process& process, size_t end, LocalMessage* output) const noexcept {
+bool LocalMessage::Prepare(Process& process, uint64_t end, LocalMessage* output) const noexcept {
     if (!output || !first_ || first_->start_ >= end) {
         return true;
     }
@@ -203,7 +204,11 @@ bool LocalMessage::Prepare(Process& process, size_t end, LocalMessage* output) c
  * @param output Optional destination.
  * @param peek Retain queued references for the next call.
  */
-void LocalMessage::Deliver(Process& process, size_t end, LocalMessage* output, bool peek) noexcept {
+void LocalMessage::Deliver(
+    Process&      process,
+    uint64_t      end,
+    LocalMessage* output,
+    bool          peek) noexcept {
     const size_t capacity  = output ? output->header_.msg_controllen : 0;
     const auto   address   = output ? reinterpret_cast<uintptr_t>(output->header_.msg_control) : 0;
     size_t       bytes     = 0;
@@ -232,7 +237,11 @@ void LocalMessage::Deliver(Process& process, size_t end, LocalMessage* output, b
     if (output) {
         output->header_.msg_controllen = 0;
         if (bytes) {
-            const cmsghdr header{CMSG_LEN(bytes), kSocketLevel, SCM_RIGHTS};
+            cmsghdr header;
+            __builtin_memset(&header, 0, sizeof(header));
+            header.cmsg_len   = static_cast<socklen_t>(CMSG_LEN(bytes));
+            header.cmsg_level = kSocketLevel;
+            header.cmsg_type  = SCM_RIGHTS;
             static_cast<void>(process.space_.WriteDirect(address, &header, sizeof(header)));
             output->header_.msg_controllen =
                 capacity < CMSG_SPACE(bytes) ? capacity : CMSG_SPACE(bytes);
@@ -263,7 +272,7 @@ int TransferMessage(
     if (!process.space_.Read(&header, args[1], sizeof(header))) {
         return -kFault;
     }
-    if (header.msg_iovlen > IoVectors::kLimit) {
+    if (static_cast<unsigned>(header.msg_iovlen) > IoVectors::kLimit) {
         return -kMessageSize;
     }
     IoVectors vectors;
@@ -274,8 +283,8 @@ int TransferMessage(
         }
     }
     size_t length = 0;
-    for (unsigned i = 0; i < header.msg_iovlen; ++i) {
-        if (vectors[i].size_ > INT64_MAX - length) {
+    for (int i = 0; i < header.msg_iovlen; ++i) {
+        if (vectors[i].size_ > INTPTR_MAX - length) {
             return -kInvalid;
         }
         length += vectors[i].size_;
@@ -293,8 +302,9 @@ int TransferMessage(
             return -kFault;
         }
 
-        message.flags_ = flags & MSG_CMSG_CLOEXEC ? kCloseOnExec : 0;
-        flags &= ~static_cast<uint64_t>(MSG_CMSG_CLOEXEC);
+        message.flags_ = (flags & MSG_CMSG_CLOEXEC ? kCloseOnExec : 0) |
+                         (flags & MSG_CMSG_CLOFORK ? kCloseOnFork : 0);
+        flags &= ~static_cast<uint64_t>(MSG_CMSG_CLOEXEC | MSG_CMSG_CLOFORK);
         header.msg_namelen = 0;
         header.msg_flags   = 0;
     } else if (header.msg_name && header.msg_namelen) {

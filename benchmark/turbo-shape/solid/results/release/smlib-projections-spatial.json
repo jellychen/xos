@@ -1,0 +1,33 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 65659,
+  "count": 10000,
+  "samples": {
+    "global": 10000
+  },
+  "accepted": {
+    "global": 10000
+  },
+  "different": {},
+  "by_category": {},
+  "examples": {},
+  "shape": {
+    "failed": {},
+    "maximum_scaled": {
+      "global": 5.236242185820679e-16
+    }
+  },
+  "dataset": "varied_arcs",
+  "statuses": {},
+  "sampled_minimum": {
+    "misses": {},
+    "indices": {
+      "native": [],
+      "reference": []
+    },
+    "examples": {}
+  },
+  "input_sha256": "febbc8d0f437499c05919f18966c9d1b5c278d1b3d3448e727e3323af9b77d40",
+  "reference_sha256": "d1124cf2e4128f0633e010cfe374abe675f2119057002898e7f3dbf229ff86d8",
+  "native_sha256": "d1124cf2e4128f0633e010cfe374abe675f2119057002898e7f3dbf229ff86d8"
+}

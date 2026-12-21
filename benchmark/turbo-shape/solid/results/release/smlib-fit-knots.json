@@ -1,0 +1,101 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 53017,
+  "count": 11520,
+  "input_sha256": "11b88fb7004b18500e1c18e65b178e7817d9312a2c3a89594d3960c83d081592",
+  "reference_sha256": "9a5d5960f623633cb763d0ba2275b6c067031a9bd823c532e072fa0c590bbcad",
+  "native": {
+    "groups": {
+      "curve": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      },
+      "u": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      },
+      "v": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      },
+      "curve_weighted": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      },
+      "u_weighted": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      },
+      "v_weighted": {
+        "calls": 1920,
+        "different": 0,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 0
+      }
+    },
+    "sha256": "9a5d5960f623633cb763d0ba2275b6c067031a9bd823c532e072fa0c590bbcad"
+  },
+  "before": {
+    "groups": {
+      "curve": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      },
+      "u": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      },
+      "v": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      },
+      "curve_weighted": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      },
+      "u_weighted": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      },
+      "v_weighted": {
+        "calls": 1920,
+        "different": 1920,
+        "rejected": 960,
+        "reference_rejected": 960,
+        "status": 1920
+      }
+    },
+    "sha256": "391f101be39ca83b7b3c170a1bad89cec765d55579a006955ae9ad6bfbd1099b"
+  }
+}

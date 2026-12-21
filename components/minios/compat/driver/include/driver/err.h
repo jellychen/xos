@@ -14,4 +14,11 @@
 #define IS_ERR(pointer) ((uintptr_t)(pointer) >= (uintptr_t)-4095)
 #define IS_ERR_OR_NULL(pointer) (!(pointer) || IS_ERR(pointer))
 
+/**
+ * @brief Converts a single evaluated error pointer to errno, or zero on success.
+ */
+static inline int PTR_ERR_OR_ZERO(const void* pointer) {
+    return IS_ERR(pointer) ? (int)PTR_ERR(pointer) : 0;
+}
+
 #endif

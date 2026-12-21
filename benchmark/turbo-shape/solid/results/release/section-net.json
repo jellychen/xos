@@ -1,0 +1,61 @@
+{
+  "rounds": 5,
+  "median": [
+    {
+      "controls": 64,
+      "retraced": false,
+      "before_ns": 11588.2109375,
+      "candidate_ns": 819.984375,
+      "speedup": 14.132
+    },
+    {
+      "controls": 64,
+      "retraced": true,
+      "before_ns": 13417.640625,
+      "candidate_ns": 877.2734375,
+      "speedup": 15.295
+    },
+    {
+      "controls": 512,
+      "retraced": false,
+      "before_ns": 114375.0,
+      "candidate_ns": 6289.0625,
+      "speedup": 18.186
+    },
+    {
+      "controls": 512,
+      "retraced": true,
+      "before_ns": 98908.875,
+      "candidate_ns": 6286.4375,
+      "speedup": 15.734
+    },
+    {
+      "controls": 4096,
+      "retraced": false,
+      "before_ns": 795187.5,
+      "candidate_ns": 48708.5,
+      "speedup": 16.325
+    },
+    {
+      "controls": 4096,
+      "retraced": true,
+      "before_ns": 730666.5,
+      "candidate_ns": 48729.0,
+      "speedup": 14.994
+    },
+    {
+      "controls": 16384,
+      "retraced": false,
+      "before_ns": 3391292.0,
+      "candidate_ns": 205583.0,
+      "speedup": 16.496
+    },
+    {
+      "controls": 16384,
+      "retraced": true,
+      "before_ns": 3335250.0,
+      "candidate_ns": 202208.0,
+      "speedup": 16.494
+    }
+  ]
+}

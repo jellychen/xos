@@ -1,0 +1,30 @@
+{
+  "seed": 347291,
+  "operations": 100000,
+  "families": {
+    "chamfer": 10000,
+    "round": 10000,
+    "chord": 10000,
+    "distances": 10000,
+    "angle": 10000,
+    "each": 10000,
+    "rim": 10000,
+    "torus": 10000,
+    "angle_flip": 10000,
+    "distances_flip": 10000
+  },
+  "failures": {},
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      2.220446049250313e-15,
+      1.7763568394002505e-15,
+      1.687538997430238e-14
+    ]
+  },
+  "witnesses": []
+}

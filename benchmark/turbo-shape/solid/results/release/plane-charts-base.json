@@ -1,0 +1,134 @@
+{
+  "seed": 64702,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcore": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "totals": {
+    "patches": 4096,
+    "accepted": 3328,
+    "composed": 0,
+    "rust_decision": 0,
+    "rust_frame": 517
+  },
+  "groups": {
+    "bilinear": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "tilted": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "reverse": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "shifted": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "cubic": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "high": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 42
+    },
+    "nonuniform": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 219
+    },
+    "repeated": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 256
+    },
+    "far": {
+      "patches": 256,
+      "accepted": 0,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "small": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "constant-weight": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "rational": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "shear": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "twist": {
+      "patches": 256,
+      "accepted": 0,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "bubble": {
+      "patches": 256,
+      "accepted": 0,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    },
+    "fold": {
+      "patches": 256,
+      "accepted": 256,
+      "composed": 0,
+      "rust_decision": 0,
+      "rust_frame": 0
+    }
+  },
+  "peak_rust_frame_difference": 1.8092471965047707e-13,
+  "examples": [],
+  "sha256": {
+    "input": "54eeebd63f2060b24c9107649989020c267871209f8da0a233ab0c93a5394a15",
+    "native": "b6e53959e76b5f4a77b4e4838165ba94475905feda7ff1a54ffcdda3675bb9bf",
+    "composed": "b6e53959e76b5f4a77b4e4838165ba94475905feda7ff1a54ffcdda3675bb9bf",
+    "solidcore": "95f5aa7027cdd951bfc75da296265baf083d6a02b0724a4dec94a0b5572a8dec"
+  }
+}

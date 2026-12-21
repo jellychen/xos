@@ -8,6 +8,9 @@
 #include "compat/driver/include/driver/platform_device.h"
 #include "kernel/console.h"
 #include "kernel/text.h"
+#if MINIOS_MODULE_driver_modules && defined(__aarch64__)
+#include "drivers/module.h"
+#endif
 
 namespace XOS::MiniOS::Detail {
 
@@ -25,6 +28,14 @@ void InitializeCompatDrivers() noexcept {
 }
 
 void ListCompatDrivers() noexcept {
+#if MINIOS_MODULE_driver_modules && defined(__aarch64__)
+    if (const char* name = LoadedDriver()) {
+        WriteText(name);
+        WriteText(" dynamic ");
+        WriteNumber(CompatBindingCount(FindCompatDriver(name)));
+        WriteCharacter('\n');
+    }
+#endif
     for (auto entry = __platform_drivers; entry != __platform_drivers_end; ++entry) {
         auto* driver = *entry;
         WriteText(driver->driver.name);
@@ -39,6 +50,14 @@ void ListCompatDrivers() noexcept {
 }
 
 bool ControlCompatDriver(const char* operation, const char* name) noexcept {
+#if MINIOS_MODULE_driver_modules && defined(__aarch64__)
+    if (MatchesText(operation, "insert")) {
+        return LoadDriver(name) == 0;
+    }
+    if (MatchesText(operation, "unload") && LoadedDriver() && MatchesText(name, LoadedDriver())) {
+        return UnloadDriver(name) == 0;
+    }
+#endif
     if (MatchesText(operation, "retry") && !*name) {
         RetryCompatDrivers();
         return true;

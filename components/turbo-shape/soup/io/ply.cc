@@ -94,7 +94,7 @@ void LoadPly(Text bytes, SoupFormat format, Geometry& mesh) {
         if (record == "element") {
             const auto name  = Word(line);
             const auto count = Number<uint32_t>(Word(line));
-            Check(count <= mesh.limits_.max_elements_);
+            Check(count <= mesh.max_elements_);
             elements.emplace_back(name, count, Schema{});
         } else if (record == "property") {
             Check(!elements.empty());
@@ -127,11 +127,9 @@ void LoadPly(Text bytes, SoupFormat format, Geometry& mesh) {
                 const auto key = field.name_;
                 if (!field.length_.empty()) {
                     const auto n = index(field.length_);
-                    Check(n <= mesh.limits_.max_elements_);
+                    Check(n <= mesh.max_elements_);
                     if (name == "face" && (key == "vertex_indices" || key == "vertex_index")) {
-                        Check(
-                            n >= 3 && mesh.indices_.size() + n <= mesh.limits_.max_elements_ &&
-                            !face);
+                        Check(n >= 3 && mesh.indices_.size() + n <= mesh.max_elements_ && !face);
                         mesh.sizes_.push_back(n);
                         for (size_t j = 0; j < n; ++j) {
                             mesh.indices_.push_back(index(field.type_));

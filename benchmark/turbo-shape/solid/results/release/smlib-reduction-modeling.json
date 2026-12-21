@@ -1,0 +1,124 @@
+{
+  "groups": {
+    "once": {
+      "calls": 4096,
+      "rejected": 2747,
+      "checked_accepted": 1206,
+      "checked_changed": 1206,
+      "samples": 41477,
+      "checked_rejected": 143,
+      "zero_budget": 36,
+      "nonpositive": 15,
+      "shape_failed": 15
+    },
+    "repeated": {
+      "calls": 4096,
+      "checked_rejected": 721,
+      "zero_budget": 586,
+      "unchanged": 2783,
+      "checked_accepted": 3375,
+      "checked_changed": 1178,
+      "samples": 40265,
+      "nonpositive": 35,
+      "shape_failed": 35
+    },
+    "planar": {
+      "calls": 4096,
+      "rejected": 820,
+      "samples": 110012
+    }
+  },
+  "worst": {
+    "repeated": {
+      "index": 1468,
+      "distance": 11.327079607810372,
+      "degree": 5,
+      "tolerance": 1e+30
+    },
+    "planar": {
+      "index": 1709,
+      "distance": 497.56264845986215,
+      "degree": 5,
+      "tolerance": 1.7976931348623157e+308
+    },
+    "once": {
+      "index": 11187,
+      "distance": 93.5187179912967,
+      "degree": 5,
+      "tolerance": 100000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    433,
+    1359,
+    1360,
+    1363,
+    1468,
+    1566,
+    1567,
+    2053,
+    2199,
+    2200,
+    2203,
+    2560,
+    2620,
+    2683,
+    3357,
+    3358
+  ],
+  "checked_sha256": "47490ab43da95c8e64d746ba4993872dd043c050606532eedafe2cf0c50830e6",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 13313,
+  "count": 4096,
+  "stress": false,
+  "modeling": true,
+  "boundaries": false,
+  "joints": null,
+  "input_sha256": "5ef2aaf4316c5ce3c69e2451a250c55100368ad3036a5e32b758308882499a48",
+  "native_sha256": "eb15535891501dd86d8463a9b13c7491defe224f420d1ad7c1b2b1e3e380aa18",
+  "reference_sha256": "eb15535891501dd86d8463a9b13c7491defe224f420d1ad7c1b2b1e3e380aa18",
+  "milliseconds": {
+    "native": [
+      16.19832,
+      16.523398,
+      16.573167,
+      16.420182,
+      16.646224,
+      16.238864,
+      16.239965,
+      16.271547,
+      16.269566,
+      16.239772
+    ],
+    "reference": [
+      101.721961,
+      101.060977,
+      106.830276,
+      99.651804,
+      106.947856,
+      104.935834,
+      98.068381,
+      103.452582,
+      104.675521,
+      104.21808
+    ],
+    "checked": [
+      21.522388,
+      21.600214,
+      21.631886,
+      21.363799,
+      21.344916,
+      21.308134,
+      21.726471,
+      21.735926,
+      21.86866,
+      21.763715
+    ]
+  },
+  "median_ms": {
+    "native": 16.271547,
+    "reference": 104.21808,
+    "checked": 21.631886
+  }
+}

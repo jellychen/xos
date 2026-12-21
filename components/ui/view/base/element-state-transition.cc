@@ -5,7 +5,7 @@
 
 #include "element.h"
 
-#include "animation/state-transition.h"
+#include "view/animation/state-transition.h"
 
 #include <algorithm>
 #include <cmath>
@@ -129,7 +129,7 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
     }
     const auto previousMatrix = GetVisualTransform(previous);
     auto*      transition     = state_transition_.get();
-    if (!transition || !IsPresented() || bounds_.isEmpty() || !HasDisplayClock() ||
+    if (!transition || !CanStartAnimation() || bounds_.isEmpty() || !HasDisplayClock() ||
         GetWindowAppearance().reduced_motion_) {
         StopStateTransition();
         InvalidateStateStyle(previousMatrix);

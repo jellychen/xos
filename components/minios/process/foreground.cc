@@ -7,16 +7,38 @@
 #if defined(MINIOS_FOREGROUND_SMP)
 #include "arch/foreground-smp.h"
 #endif
+#include "process/foreground/resources.h"
+#include "process/foreground/address-space.h"
+#if defined(MINIOS_LINE_DISCIPLINE)
+#include "abi/terminal.h"
+#include "process/foreground/thread.h"
+#include "process/io-wait.h"
+#include "process/pipe.h"
+#include "process/pty.h"
+#include "process/terminal.h"
+#endif
+#if MINIOS_MODULE_local_sockets
+#include "process/foreground/socket.h"
+#include "net/socket-options.h"
+#include "net/socket.h"
+#include "net/local-socket.h"
+#include "process/pipe.h"
+#endif
+#include "process/message-queue.h"
 #include "process/foreground-channel.h"
 #include "process/foreground/memory.h"
-#include "process/foreground-process.h"
-#if defined(__arm__)
-#include "arch/arm-common/foreground-frame.h"
-#elif defined(__mips__)
-#include "arch/mips-common/foreground-frame.h"
-#else
-#include "arch/pc-common/foreground-frame.h"
+#if MINIOS_MODULE_named_semaphore
+#include "process/semaphore-names.h"
 #endif
+#include "process/priority.h"
+#include "process/foreground-process.h"
+#include "process/foreground/continuation.h"
+#include "abi/foreground-delivery.h"
+#include "abi/foreground-readiness.h"
+#include "process/descriptor-selection.h"
+#include "abi/signal-stack.h"
+#include "user/include/sigaction.h"
+#include "user/include/signal-stack.h"
 
 #include "abi/file.h"
 #include "abi/memory-sync.h"
@@ -40,6 +62,7 @@
 #include "abi/syscall.h"
 #include "fs/vfs.h"
 #include "kernel/frame-allocator.h"
+#include "kernel/user-text.h"
 #include "process/descriptor-table.h"
 #include "process/io-vector.h"
 #include "arch/alarm.h"
@@ -88,8 +111,10 @@ using namespace Abi;
 /*
  * Writable supervisor aliases are outside the user window.
  */
+#if !defined(MINIOS_COMPACT_ARM)
 alignas(kForegroundPageBytes) constinit unsigned char g_frames[kForegroundPageCount]
                                                               [kForegroundPageBytes]{};
+#endif
 constinit ForegroundImage  g_original{};
 constinit ForegroundImage* g_image = &g_original;
 
@@ -125,7 +150,9 @@ constinit KernelObjectPool<Handle> g_handles;
 /*
  * Bound time in the UART syscall while the watchdog interrupt is masked.
  */
+#if !defined(MINIOS_LINE_DISCIPLINE)
 constexpr size_t kMaximumConsoleWrite = 512;
+#endif
 
 /**
  * @brief Returns the persistent supervisor alias used by the first executable.
@@ -133,7 +160,12 @@ constexpr size_t kMaximumConsoleWrite = 512;
  * @return Static frame address, never returned to the physical allocator.
  */
 [[nodiscard]] uintptr_t StaticPage(unsigned page) noexcept {
+#if defined(MINIOS_COMPACT_ARM)
+    static_cast<void>(page);
+    return 0;
+#else
     return reinterpret_cast<uintptr_t>(g_frames[page]);
+#endif
 }
 
 /**
@@ -154,6 +186,10 @@ void ReleaseSlot(ForegroundImage& image, unsigned page) noexcept {
     auto*           shared = image.shared_[page];
     image.frames_[page]    = 0;
     image.shared_[page]    = nullptr;
+#if MINIOS_MODULE_named_semaphore
+    image.semaphore_opens_[page] = 0;
+#endif
+    image.anonymous_ &= ~(uint32_t{1} << page);
     image.locked_ &= ~(uint32_t{1} << page);
     image.mapped_[page]    = false;
     image.read_only_[page] = false;
@@ -223,14 +259,59 @@ void ResetUserMemory() noexcept {
 }
 
 /**
- * @brief Clears and maps a worker stack page in the initial address window.
- * @param page Free page index.
+ * @brief Counts charged pages without a target-specific population count helper.
+ * @param mask One bit per page of the foreground window.
+ * @return Number of occupied pages.
  */
-void MapStackPage(unsigned page) noexcept {
-    __builtin_memset(g_frames[page], 0, kForegroundPageBytes);
-    g_image->frames_[page]   = StaticPage(page);
+unsigned ChargedPages(uint32_t mask) noexcept {
+    unsigned count = 0;
+    while (mask) {
+        mask &= mask - 1;
+        ++count;
+    }
+    return count;
+}
+
+/**
+ * @brief Checks address reservations and resident frames before allocating backing.
+ * @param image Address window being extended or prepared for exec.
+ * @param pages Number of new occupied slots.
+ * @return True when the current limits allow the entire range.
+ */
+bool CanExtend(const ForegroundImage& image, unsigned pages) noexcept {
+    const auto&      limits  = ForegroundLimits();
+    constexpr size_t kWindow = kForegroundPageCount * kForegroundPageBytes;
+    if (limits.address_space_.rlim_cur >= kWindow && limits.rss_.rlim_cur >= kWindow) {
+        return true;
+    }
+    unsigned mapped   = pages;
+    unsigned resident = pages;
+    for (unsigned i = 0; i < kForegroundPageCount; ++i) {
+        mapped += image.frames_[i] || image.mapped_[i];
+        resident += image.frames_[i] != 0;
+    }
+    return mapped * kForegroundPageBytes <= limits.address_space_.rlim_cur &&
+           resident * kForegroundPageBytes <= limits.rss_.rlim_cur;
+}
+
+/**
+ * @brief Installs a cleared worker page, borrowing static storage when available.
+ * @param page Free slot in the initial address window.
+ * @return False on exhaustion without installing a translation.
+ */
+[[nodiscard]] bool MapStackPage(unsigned page) noexcept {
+    const uintptr_t fixed = StaticPage(page);
+    const uintptr_t frame = fixed ? fixed : ClaimKernelFrame();
+    if (!frame) {
+        return false;
+    }
+    if (fixed) {
+        __builtin_memset(reinterpret_cast<void*>(frame), 0, kForegroundPageBytes);
+    }
+    g_image->frames_[page]   = frame;
     g_image->writable_[page] = true;
-    SetForegroundPage(page, StaticPage(page), true, false);
+    SetForegroundPage(page, frame, true, false);
+    return true;
 }
 
 /**
@@ -244,7 +325,8 @@ void MapStackPage(unsigned page) noexcept {
     if (g_staged.frames_[page]) {
         return -kExecFormat;
     }
-    const uintptr_t storage = initial ? StaticPage(page) : ClaimKernelFrame();
+    const uintptr_t fixed   = initial ? StaticPage(page) : 0;
+    const uintptr_t storage = fixed ? fixed : ClaimKernelFrame();
     if (!storage) {
         return -kNoMemory;
     }
@@ -323,6 +405,11 @@ LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial)
         elf.count_ > 8) {
         return -kExecFormat;
     }
+#if defined(__riscv)
+    if (!ForegroundFrame::SupportsExecutable(file.bytes_) || (elf.entry_ & 1)) {
+        return -kExecFormat;
+    }
+#endif
     uintptr_t codeEntry = elf.entry_;
 #if defined(__arm__)
     codeEntry &= ~uintptr_t{1};
@@ -350,6 +437,12 @@ LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial)
             return error;
         }
         __builtin_memset(reinterpret_cast<void*>(g_staged.frames_[page]), 0, kForegroundPageBytes);
+    }
+    if (!initial &&
+        (!CanExtend(g_staged, 0) ||
+         ForegroundLimits().stack_.rlim_cur <
+             (kForegroundPageCount - kForegroundStackFirstPage) * kForegroundPageBytes)) {
+        return -kNoMemory;
     }
     entry = elf.entry_;
     return 0;
@@ -426,6 +519,41 @@ public:
     uint64_t shared_identity_;
 
     /**
+     * @brief Signals blocked by this thread, inherited at creation and preserved across exec.
+     */
+    uint64_t signal_mask_;
+
+    /**
+     * @brief Occurrences that only this thread may accept.
+     */
+    ForegroundSignals signals_;
+
+    /**
+     * @brief Innermost interrupted context, kept in trusted kernel memory.
+     */
+    ForegroundContinuation* continuation_;
+
+    /**
+     * @brief Alternate signal stack registered by this thread.
+     */
+    stack_t alternate_;
+
+    /**
+     * @brief Mask to reinstate after returning from a suspended wait.
+     */
+    uint64_t original_mask_;
+
+    /**
+     * @brief A pause or temporary-mask wait has not yet caught a signal.
+     */
+    bool suspended_;
+
+    /**
+     * @brief Nonzero while waiting for signals. The unqueueable kill bit marks an empty set.
+     */
+    uint64_t signal_wait_;
+
+    /**
      * @brief Monotonic expiration for a sleep or word wait, zero if untimed.
      */
     uint64_t deadline_;
@@ -436,17 +564,26 @@ public:
     ForegroundProcess* process_;
 
     /**
-     * @brief Whether any child can satisfy the current wait.
-     */
-    bool any_;
-
-    /**
-     * @brief Deferred read or poll, UART interest and remaining timer ticks.
+     * @brief A blocked operation must recheck its conditions before returning.
      */
     bool pending_;
 
+#if MINIOS_MODULE_local_sockets
     /**
-     * @brief Whether the pending operation watches pipe state changes.
+     * @brief Bytes already published by a restarted MSG_WAITALL stream receive.
+     */
+    size_t received_;
+#endif
+
+#if MINIOS_MODULE_mqueue
+    /**
+     * @brief Queue with a parked receiver that takes precedence over notifications.
+     */
+    const NamedObject* receiving_;
+#endif
+
+    /**
+     * @brief Whether the pending operation watches channel or queue state changes.
      */
     bool channel_;
 
@@ -461,9 +598,10 @@ public:
     bool input_;
 
     /**
-     * @brief Timeout steps remaining for the pending call.
+     * @brief Readiness deadline in monotonic nanoseconds. Zero means no scan, one a snapshot,
+     * UINT64_MAX no timeout.
      */
-    int remaining_;
+    uint64_t io_deadline_;
 
     /**
      * @brief User result pointer for join, exit value, identity and stack page.
@@ -519,12 +657,12 @@ public:
      * @brief Zero for ordinary scheduling or the fixed round-robin priority.
      */
     uint8_t priority_;
-#if defined(MINIOS_FOREGROUND_SMP)
 
     /**
      * @brief Whether the scheduler must postpone this thread.
      */
     bool deferred_;
+#if defined(MINIOS_FOREGROUND_SMP)
 
     /**
      * @brief Whether a CPU is currently executing the thread.
@@ -538,20 +676,75 @@ public:
  */
 constinit bool g_detachedExit = false;
 
+/*
+ * The initial process keeps its own queue even when its main thread exits.
+ */
+constinit ForegroundJob g_parentJob{};
+
+/*
+ * Keep the fast round-robin path until a program changes its nice value.
+ */
+constinit bool     g_weighted = false;
+constinit uint64_t g_runStart = 0;
+
 /**
  * @brief Only the initial thread needs storage before a program creates peers.
  */
-constinit ForegroundThread                   g_main{};
-constinit ForegroundThread*                  g_current = &g_main;
-constinit KernelObjectPool<ForegroundThread> g_threads;
-constinit unsigned                           g_nextId = 2;
-constinit unsigned                           g_ticks  = 0;
+constinit ForegroundThread                         g_main{};
+constinit ForegroundThread*                        g_current = &g_main;
+constinit KernelObjectPool<ForegroundThread>       g_threads;
+constinit KernelObjectPool<ForegroundContinuation> g_continuations;
+constinit unsigned                                 g_nextId = 2;
+constinit unsigned                                 g_ticks  = 0;
+
+/**
+ * @brief Computes asynchronous eligibility before handing a frame to a worker.
+ * @param thread Candidate thread.
+ * @return Unblocked pending signals outside a synchronous wait set.
+ */
+uint64_t Deliverable(const ForegroundThread& thread) noexcept {
+    const auto& job = thread.process_ ? thread.process_->job_ : g_parentJob;
+    return (thread.signals_.pending_ | job.signals_.pending_) &
+           ~(thread.signal_mask_ | thread.signal_wait_);
+}
+
+/**
+ * @brief Releases interrupted register snapshots when an image or thread is discarded.
+ * @param thread Thread whose old continuations cannot be resumed.
+ */
+void ClearContinuations(ForegroundThread& thread) noexcept {
+    while (auto* saved = thread.continuation_) {
+        thread.continuation_ = saved->outer_;
+        g_continuations.Destroy(*saved);
+    }
+    thread.alternate_ = {};
+}
 
 /*
  * Count fixed-priority records until collection. Ordinary programs retain
  * the first-ready fast path and do not scan the entire list on each yield.
  */
 constinit unsigned g_ranked = 0;
+
+/**
+ * @brief Tests whether adding a live worker or direct child would exceed the task limit.
+ * @return True before any slot, address space or descriptor references are acquired.
+ */
+[[nodiscard]] bool TaskLimitReached() noexcept {
+    const auto limit = ForegroundLimits().nproc_.rlim_cur;
+    if (limit == RLIM_INFINITY) {
+        return false;
+    }
+    rlim_t used = 0;
+    auto*  peer = &g_main;
+    do {
+        if ((!peer->exited_ || peer->process_) && ++used >= limit) {
+            return true;
+        }
+        peer = peer->next_;
+    } while (peer != &g_main);
+    return limit == 0;
+}
 
 /**
  * @brief Updates the scheduler's priority count at publication, change or removal.
@@ -566,10 +759,15 @@ void SetPriority(ForegroundThread& thread, unsigned priority) noexcept {
 
 /**
  * @brief Distinguishes discarded object pages from holes and protected mappings.
- * @param address Fault address saved by the board, zero for other exceptions.
+ * @param reason Two for a memory fault or three for an illegal instruction.
+ * @param address Fault address saved by the board, ignored for illegal instructions.
  * @return Signal encoded in the wait status of the terminating process.
  */
-unsigned ForegroundFaultSignal(uintptr_t address) noexcept {
+unsigned ForegroundFaultSignal(unsigned reason, uintptr_t address) noexcept {
+    if (reason == 3) {
+        return kSigIll;
+    }
+
     const auto index = (address - kForegroundBase) / kForegroundPageBytes;
     if (index < kForegroundPageCount && g_image->mapped_[index] && !g_image->frames_[index] &&
         !g_image->hidden_[index]) {
@@ -593,8 +791,9 @@ constinit unsigned          g_nextWorker = 1;
  * @return True if no wait, trap or prior worker owns its next transition.
  */
 bool CanLend(const ForegroundThread& thread) noexcept {
-    return !thread.running_ && !thread.deadline_ && !thread.word_ && !thread.waiting_ &&
-           !thread.exited_ && !thread.pending_ && !thread.deferred_;
+    return !thread.running_ && !thread.suspended_ && !Deliverable(thread) && !thread.signal_wait_ &&
+           !thread.deadline_ && !thread.word_ && !thread.waiting_ && !thread.exited_ &&
+           !thread.pending_ && !thread.deferred_;
 }
 
 /**
@@ -703,8 +902,8 @@ unsigned CollectPeers(bool readyOnly) noexcept {
         const unsigned reason = FinishForegroundSlice(cpu);
         g_running[cpu]        = nullptr;
         peer->running_        = false;
-        if (reason == 2) {
-            signal = ForegroundFaultSignal(peer->frame_[0]);
+        if (reason == 2 || reason == 3) {
+            signal = ForegroundFaultSignal(reason, peer->frame_[0]);
         } else if (reason == 0) {
             using namespace ForegroundFrame;
             const auto call = static_cast<Syscall>(peer->frame_[kNumber]);
@@ -779,7 +978,13 @@ int ManageResidentPages(Syscall call, uintptr_t address, size_t length, uintptr_
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
         }
     } else if (call == Syscall::MLOCK) {
-        g_image->locked_ |= mask;
+        const auto limit    = ForegroundLimits().memlock_.rlim_cur;
+        const auto combined = g_image->locked_ | mask;
+        if (combined != g_image->locked_ && limit != RLIM_INFINITY &&
+            ChargedPages(combined) * kForegroundPageBytes > limit) {
+            return -kNoMemory;
+        }
+        g_image->locked_ = combined;
     } else {
         g_image->locked_ &= ~mask;
     }
@@ -844,6 +1049,14 @@ intptr_t MapWindow(
     const VfsNode* node,
     size_t         offset,
     bool           readOnly) noexcept {
+    const bool anonymous = !shared && !node;
+    const auto bound     = ForegroundLimits().data_.rlim_cur;
+    if (!CanExtend(*g_image, count) ||
+        (anonymous && bound != RLIM_INFINITY &&
+         (ChargedPages(g_image->anonymous_) + count) * kForegroundPageBytes > bound)) {
+        return -kNoMemory;
+    }
+
     /*
      * Fill gaps from the bottom so new workers can continue growing down from the top.
      */
@@ -872,6 +1085,9 @@ intptr_t MapWindow(
             }
         }
         for (unsigned index = start; index <= page; ++index) {
+            if (anonymous) {
+                g_image->anonymous_ |= uint32_t{1} << index;
+            }
             g_image->mapped_[index]    = true;
             g_image->read_only_[index] = readOnly;
             ProtectPage(index, protection);
@@ -1076,6 +1292,8 @@ int CurrentPath(uintptr_t address, size_t capacity) noexcept {
  * @param child Unpublished or inactive child address space.
  */
 void ReleaseChild(ForegroundProcess& child) noexcept {
+    child.job_.actions_.Clear();
+    child.job_.signals_.Clear();
     ReleaseDirectory(child.working_directory_);
     auto& files = child.files_;
     for (unsigned fd = files.Find(0, true); fd < kDescriptorCount; fd = files.Find(fd + 1, true)) {
@@ -1115,6 +1333,9 @@ void Activate(ForegroundProcess* child) noexcept {
             return -kBusy;
         }
     }
+    if (TaskLimitReached()) {
+        return -kAgain;
+    }
     auto* child = g_children.Create();
     if (!child) {
         return -kNoMemory;
@@ -1124,6 +1345,9 @@ void Activate(ForegroundProcess* child) noexcept {
             ReleaseChild(*child);
             return error;
         }
+    }
+    if (clone) {
+        child->image_.anonymous_ = g_image->anonymous_;
     }
     for (unsigned i = 0; clone && i < kForegroundPageCount; ++i) {
 #if MINIOS_MODULE_named_memory
@@ -1149,8 +1373,11 @@ void Activate(ForegroundProcess* child) noexcept {
          */
         if (auto* owner = g_image->shared_[i]) {
             ++owner->references_;
-            child->image_.frames_[i]    = source;
-            child->image_.shared_[i]    = owner;
+            child->image_.frames_[i] = source;
+            child->image_.shared_[i] = owner;
+#if MINIOS_MODULE_named_semaphore
+            child->image_.semaphore_opens_[i] = g_image->semaphore_opens_[i];
+#endif
             child->image_.writable_[i]  = g_image->writable_[i];
             child->image_.mapped_[i]    = true;
             child->image_.read_only_[i] = g_image->read_only_[i];
@@ -1192,8 +1419,36 @@ void Activate(ForegroundProcess* child) noexcept {
         return -kNoMemory;
     }
 
-    thread->process_ = child;
-    output           = thread;
+    if (!child->job_.actions_.Inherit(g_parentJob.actions_, clone)) {
+        ReleaseChild(*child);
+        g_threads.Destroy(*thread);
+        return -kNoMemory;
+    }
+    if (clone) {
+        thread->alternate_ = g_current->alternate_;
+        auto** slot        = &thread->continuation_;
+        for (auto* saved = g_current->continuation_; saved; saved = saved->outer_) {
+            *slot = g_continuations.Create();
+            if (!*slot) {
+                ClearContinuations(*thread);
+                ReleaseChild(*child);
+                g_threads.Destroy(*thread);
+                return -kNoMemory;
+            }
+            **slot = *saved;
+            slot   = &(*slot)->outer_;
+            *slot  = nullptr;
+        }
+    }
+    child->job_.limits_   = g_parentJob.limits_;
+    child->job_.nice_     = g_parentJob.nice_;
+    child->job_.service_  = g_parentJob.service_;
+    child->job_.session_  = g_parentJob.session_;
+    child->job_.group_    = g_parentJob.group_;
+    child->job_.executed_ = !clone;
+    thread->signal_mask_  = g_current->signal_mask_;
+    thread->process_      = child;
+    output                = thread;
     return 0;
 }
 
@@ -1242,6 +1497,8 @@ void Reap(ForegroundThread& child) noexcept {
     }
     previous->next_ = child.next_;
     SetPriority(child, 0);
+    ClearContinuations(child);
+    child.signals_.Clear();
     if (child.process_) {
         ReleaseChild(*child.process_);
         g_threads.Destroy(child);
@@ -1256,22 +1513,176 @@ void Reap(ForegroundThread& child) noexcept {
 }
 
 /**
+ * @brief Selects the shared state of a process without changing the active address space.
+ * @param thread A member of the target process.
+ * @return Process-wide job and signal state.
+ */
+ForegroundJob& Job(ForegroundThread& thread) noexcept {
+    return thread.process_ ? thread.process_->job_ : g_parentJob;
+}
+
+/**
+ * @brief Looks up a process by PID, skipping same-address-space worker records.
+ * @param pid Native identifier or zero for the caller.
+ * @return Process anchor, or null for a process that is no longer visible.
+ */
+ForegroundThread* FindProcessAnchor(int pid) noexcept {
+    if (pid == 0) {
+        return g_private ? g_current : &g_main;
+    }
+    if (pid == 1) {
+        return &g_main;
+    }
+    for (auto* child = g_main.next_; child != &g_main; child = child->next_) {
+        if (child->process_ && child->id_ == static_cast<unsigned>(pid)) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
+#if defined(MINIOS_LINE_DISCIPLINE)
+/**
+ * @brief Borrows the currently installed tables and captures the process job identity.
+ * @return Process view valid until the scheduler switches contexts.
+ */
+Process TerminalCaller() noexcept {
+    const auto& job = Job(*g_current);
+    return {*g_files, {}, g_private ? g_current->id_ : 1, job.session_, job.group_};
+}
+#endif
+
+/**
+ * @brief Checks membership before admitting a new process to an existing group.
+ * @param session Session that the caller must not leave.
+ * @param group Desired process group.
+ * @return True if a live member is present in the same session.
+ */
+bool HasForegroundGroup(unsigned session, unsigned group) noexcept {
+    auto* peer = &g_main;
+    do {
+        const auto& job = Job(*peer);
+        if (!peer->exited_ && job.group_ == group && job.session_ == session) {
+            return true;
+        }
+        peer = peer->next_;
+    } while (peer != &g_main);
+    return false;
+}
+
+/**
+ * @brief Queries or changes process group membership under the scheduler gate.
+ * @param call Group or session operation.
+ * @param pid Target process, zero means the caller.
+ * @param group New process group for setpgid.
+ * @return Positive ID for a query or setsid, zero for setpgid, or a negative error.
+ */
+int GroupControl(Syscall call, int pid, int group) noexcept {
+    if (call == Syscall::SETPGID && (pid < 0 || group < 0)) {
+        return -kInvalid;
+    }
+    auto* target = FindProcessAnchor(call == Syscall::SETSID ? 0 : pid);
+    if (!target) {
+        return -kNoThread;
+    }
+    auto& job = Job(*target);
+    if (call == Syscall::GETSID || call == Syscall::GETPGID) {
+        return call == Syscall::GETSID ? job.session_ : job.group_;
+    }
+    if (call == Syscall::SETSID) {
+        if (HasForegroundGroup(job.session_, target->id_)) {
+            return -kPermission;
+        }
+        job.group_   = target->id_;
+        job.session_ = target->id_;
+        return target->id_;
+    }
+
+    const auto& caller = Job(*g_current);
+    if ((target->process_ && target->exited_) || (&job != &caller && g_private)) {
+        return -kNoThread;
+    }
+    if (&job != &caller && job.executed_) {
+        return -kAccess;
+    }
+    const unsigned desired = group ? static_cast<unsigned>(group) : target->id_;
+    if (caller.session_ != job.session_ || target->id_ == job.session_ ||
+        (desired != target->id_ && !HasForegroundGroup(job.session_, desired))) {
+        return -kPermission;
+    }
+    job.group_ = desired;
+    return 0;
+}
+
+/**
+ * @brief Interprets PID and process group selectors for kill and waitpid.
+ * @param target Process anchor.
+ * @param selector Positive PID, minus one for any, zero for own group or negative group.
+ * @param ownGroup Process group of the caller at entry.
+ * @return True if this process matches the requested selector.
+ */
+bool MatchesJob(ForegroundThread& target, int selector, unsigned ownGroup) noexcept {
+    if (selector > 0) {
+        return target.id_ == static_cast<unsigned>(selector);
+    }
+    const unsigned group = selector ? 0u - static_cast<unsigned>(selector) : ownGroup;
+    return selector == -1 || Job(target).group_ == group;
+}
+
+/*
+ * Only the initial process can have children. Save its group at wait entry,
+ * even if another child changes membership before the parent is scheduled.
+ */
+constinit int      g_waitSelector = 0;
+constinit unsigned g_waitGroup    = 0;
+constinit unsigned g_waitOptions  = 0;
+
+/**
+ * @brief Rechecks the parent's selector without consuming a transition.
+ * @param selected Receives the first ready child or any matching child while parked.
+ * @return True if there is a reportable change or no matching child remains.
+ */
+bool ChildReady(ForegroundThread*& selected) noexcept {
+    selected = nullptr;
+    for (auto* child = g_main.next_; child != &g_main; child = child->next_) {
+        if (!child->process_ || child->detached_ ||
+            !MatchesJob(*child, g_waitSelector, g_waitGroup)) {
+            continue;
+        }
+        selected         = child;
+        const auto event = Job(*child).event_;
+        if (child->exited_ ||
+            (event && (g_waitOptions & (event == 0xffff ? kWaitContinued : kWaitStopped)))) {
+            return true;
+        }
+    }
+    return !selected;
+}
+
+/**
  * @brief Copies the join result after checking the destination at wake time.
- * @param child Exited thread, including its retained result.
+ * @param child Exited thread or child with a reportable status.
  * @param output Optional user return slot.
  * @return Zero for a thread, a child PID for waitpid, or a retryable copy error.
  */
 intptr_t Collect(ForegroundThread& child, uintptr_t output) noexcept {
     if (child.process_) {
-        const unsigned status = child.value_;
+        const unsigned status = child.exited_ ? child.value_ : Job(child).event_;
         const unsigned id     = child.id_;
         if (output) {
             if (!UserRange(output, sizeof(status), true)) {
                 return -kFault;
             }
-            __builtin_memcpy(Alias(output), &status, sizeof(status));
+            const auto* bytes = reinterpret_cast<const unsigned char*>(&status);
+            for (size_t i = 0; i < sizeof(status); ++i) {
+                *Alias(output + i) = bytes[i];
+            }
         }
-        Reap(child);
+        if (child.exited_) {
+            Reap(child);
+        } else {
+            Job(child).event_ = 0;
+        }
         return id;
     }
     if (output) {
@@ -1292,35 +1703,29 @@ intptr_t Collect(ForegroundThread& child, uintptr_t output) noexcept {
 }
 
 /**
- * @brief Waits for a direct child or reports its status without sleeping.
- * @param id Specific child ID or all bits set to wait for any child.
- * @param output Optional 32-bit wait status.
- * @param flags Zero or the nonblocking wait option.
- * @return Reaped PID, zero for no result yet, or a negative error.
+ * @brief Waits for a matching exit, stop or continuation.
+ * @param id Child PID or process group selector.
+ * @param output Optional destination for a 32-bit wait status.
+ * @param flags Nonblocking and job-control options.
+ * @return PID, zero for no status or a pending operation, or a negative error.
  */
 intptr_t WaitChild(uintptr_t id, uintptr_t output, uintptr_t flags) noexcept {
-    if (flags & ~uintptr_t{kWaitNoHang}) {
+    if (flags & ~uintptr_t{kWaitNoHang | kWaitStopped | kWaitContinued}) {
         return -kInvalid;
     }
     if (g_current != &g_main) {
         return -kNoChild;
     }
+    g_waitSelector          = static_cast<int>(id);
+    g_waitGroup             = g_parentJob.group_;
+    g_waitOptions           = flags;
     ForegroundThread* match = nullptr;
-    for (auto* child = g_main.next_; child != &g_main; child = child->next_) {
-        if (child->process_ && (child->id_ == id || id == UINTPTR_MAX)) {
-            if (child->exited_) {
-                return Collect(*child, output);
-            }
-            match = child;
-        }
+    if (ChildReady(match)) {
+        return match ? Collect(*match, output) : -kNoChild;
     }
-    if (!match) {
-        return -kNoChild;
-    }
-    if (!flags) {
+    if (!(flags & kWaitNoHang)) {
         g_main.waiting_ = match;
         g_main.output_  = output;
-        g_main.any_     = id == UINTPTR_MAX;
     }
     return 0;
 }
@@ -1335,7 +1740,15 @@ void ReapDetached() noexcept {
         while (peer != &g_main) {
             auto* following = peer->next_;
             if (peer->detached_ && peer->exited_) {
-                Reap(*peer);
+                if (peer->process_ && g_main.waiting_ == peer) {
+                    /*
+                     * Keep the selector anchor alive until the parent has rechecked
+                     * the wait or saved it for restart in an interrupted context.
+                     */
+                    g_detachedExit = true;
+                } else {
+                    Reap(*peer);
+                }
             }
             peer = following;
         }
@@ -1370,6 +1783,9 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
     if (g_private || (g_main.next_ != &g_main && g_main.next_->process_)) {
         return -kBusy;
     }
+    if (TaskLimitReached() || ForegroundLimits().stack_.rlim_cur < 2 * kForegroundPageBytes) {
+        return -kAgain;
+    }
     unsigned page = FreeStack();
 #if defined(MINIOS_FOREGROUND_SMP)
     if (!page) {
@@ -1383,7 +1799,7 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
         page = FreeStack();
     }
 #endif
-    if (!page || !g_nextId) {
+    if (!page || !g_nextId || !CanExtend(*g_image, 2)) {
         return -kAgain;
     }
 
@@ -1409,6 +1825,9 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
         if (encoded) {
             priority = static_cast<unsigned>(encoded - 1);
         }
+        if (priority > g_current->priority_ && priority > ForegroundLimits().rtprio_.rlim_cur) {
+            return -kPermission;
+        }
         if (payload.callback_ >= kForegroundCodeEnd || !UserRange(payload.callback_, 1)) {
             return -kFault;
         }
@@ -1418,14 +1837,24 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
     if (!thread) {
         return -kNoMemory;
     }
+    if (!MapStackPage(page)) {
+        g_threads.Destroy(*thread);
+        return -kNoMemory;
+    }
+    if (!MapStackPage(page + 1)) {
+        SetForegroundPage(page, 0, false, false);
+        ReleaseSlot(*g_image, page);
+        g_threads.Destroy(*thread);
+        return -kNoMemory;
+    }
     g_image->guard_[page - 1] = true;
-    MapStackPage(page);
-    MapStackPage(page + 1);
-    thread->id_    = g_nextId++;
-    thread->stack_ = page;
+    thread->id_               = g_nextId++;
+    thread->stack_            = page;
+    thread->signal_mask_      = g_current->signal_mask_;
     SetPriority(*thread, priority);
-    uintptr_t top   = kForegroundBase + (page + 2) * kForegroundPageBytes;
-    auto*     alias = g_frames[page + 1] + kForegroundPageBytes;
+    uintptr_t top = kForegroundBase + (page + 2) * kForegroundPageBytes;
+    auto*     alias =
+        reinterpret_cast<unsigned char*>(g_image->frames_[page + 1]) + kForegroundPageBytes;
     if (native) {
         /*
          * Reserve startup bytes above the downward-growing stack. The caller
@@ -1471,17 +1900,276 @@ ForegroundThread* FindThread(uintptr_t id) noexcept {
 }
 
 /**
- * @brief Copies a scheduler result to a prevalidated range, even across page boundaries.
+ * @brief Copies a fixed-size result to a prevalidated range, even across page boundaries.
  * @tparam T Fixed-size ABI value.
  * @param address Destination user address.
  * @param value Fully initialized result.
  */
 template <typename T>
-void WriteSchedulingValue(uintptr_t address, const T& value) noexcept {
+void ExportObject(uintptr_t address, const T& value) noexcept {
     const auto* bytes = reinterpret_cast<const unsigned char*>(&value);
     for (size_t i = 0; i < sizeof(value); ++i) {
         *Alias(address + i) = bytes[i];
     }
+}
+
+/**
+ * @brief Finds the process queue without switching address spaces.
+ * @param thread A thread belonging to the target process.
+ * @return The shared pending set of that process.
+ */
+ForegroundSignals& ProcessSignals(ForegroundThread& thread) noexcept {
+    return Job(thread).signals_;
+}
+
+/**
+ * @brief Combines pending signals visible to one thread.
+ * @param thread Candidate recipient.
+ * @return Process and private pending bits.
+ */
+uint64_t PendingFor(ForegroundThread& thread) noexcept {
+    return thread.signals_.pending_ | ProcessSignals(thread).pending_;
+}
+
+/**
+ * @brief Completes one wait in the recipient's address space, including after rescheduling.
+ * @param thread Current owner of the wait.
+ * @return Signal number or a negative timeout or address error.
+ */
+int AcceptSignal(ForegroundThread& thread) noexcept {
+    const auto available = PendingFor(thread) & thread.signal_wait_;
+    thread.signal_wait_  = 0;
+    thread.deadline_     = 0;
+    if (!available) {
+        return -kAgain;
+    }
+    if (thread.output_ && !UserRange(thread.output_, sizeof(siginfo_t), true)) {
+        return -kFault;
+    }
+
+    /*
+     * Waiters compete at this point on the scheduler CPU. Never remove
+     * an occurrence until its entire destination has been revalidated.
+     */
+    const unsigned number = __builtin_ctzll(available) + 1;
+    auto& queue = thread.signals_.pending_ & (uint64_t{1} << (number - 1)) ? thread.signals_
+                                                                           : ProcessSignals(thread);
+    siginfo_t info{};
+    queue.Take(number, info);
+    if (thread.output_) {
+        ExportObject(thread.output_, info);
+    }
+    return number;
+}
+
+/**
+ * @brief Publishes a child transition and applies the parent's exit collection policy.
+ * @param child Direct child, or the initial process when no parent exists.
+ * @param code Exit, termination, stop or continuation reason.
+ * @param detail Exit code or associated signal.
+ */
+void NotifyParent(ForegroundThread& child, int code, unsigned detail) noexcept {
+    if (!child.process_) {
+        return;
+    }
+    const auto action     = g_parentJob.actions_.Get(kSigChild);
+    const bool transition = code == 5 || code == 6;
+    if (action.handler_ > kSigIgnore && (!transition || !(action.flags_ & kSaNoChildStop))) {
+        static_cast<void>(g_parentJob.signals_.Post(kSigChild, child.id_, code, detail));
+    }
+    if (!transition && (action.handler_ == kSigIgnore || (action.flags_ & kSaNoChildWait))) {
+        child.detached_ = true;
+        g_detachedExit  = true;
+    }
+}
+
+/**
+ * @brief Stops a process or handles a default terminating action.
+ * @param target Member of the destination process.
+ * @param number Unmasked signal number.
+ */
+void DefaultSignal(ForegroundThread& target, unsigned number) noexcept {
+    auto& job = Job(target);
+    if (number >= kSigStop && number <= kSigTerminalOutput) {
+        if (!job.stopped_) {
+            job.stopped_ = true;
+            job.event_   = (number << 8) | 0x7f;
+            NotifyParent(target, 5, number);
+        }
+        return;
+    }
+    if (!target.process_) {
+        MiniOSLeaveForeground(128 + number);
+    }
+    NotifyParent(target, 2, number);
+    target.value_  = number;
+    target.exited_ = true;
+    job.stopped_   = false;
+    job.signals_.Clear();
+    target.signals_.Clear();
+#if MINIOS_MODULE_pty
+    ReleasePtySession(target.id_);
+#endif
+    auto& files = target.process_->files_;
+    for (unsigned fd = files.Find(0, true); fd < kDescriptorCount; fd = files.Find(fd + 1, true)) {
+        files.Reset(fd);
+    }
+}
+
+/**
+ * @brief Determines whether an asynchronous occurrence can be discarded.
+ * @param number Signal number.
+ * @param handler Native handler address or a special disposition.
+ * @return True for an explicit ignore or a default ignored action.
+ */
+bool Ignored(unsigned number, uintptr_t handler) noexcept {
+    return handler == kSigIgnore || (!handler && (number == kSigChild || number == kSigUrgent ||
+                                                  number == kSigWindow || number == kSigContinue));
+}
+
+/**
+ * @brief Applies pending default actions before the selected thread returns to userspace.
+ * @param thread Thread that just resumed or changed its blocked set.
+ */
+void DeliverPending(ForegroundThread& thread) noexcept {
+    const auto available = PendingFor(thread) & ~thread.signal_mask_;
+    if (available && !Job(thread).stopped_) {
+        const unsigned number = __builtin_ctzll(available) + 1;
+        if (Job(thread).actions_.Get(number).handler_ || number == kSigContinue ||
+            number == kSigChild || number == kSigUrgent || number == kSigWindow) {
+            return;
+        }
+        auto&     queue = thread.signals_.pending_ & (uint64_t{1} << (number - 1))
+                              ? thread.signals_
+                              : ProcessSignals(thread);
+        siginfo_t discarded{};
+        queue.Take(number, discarded);
+        DefaultSignal(thread, number);
+    }
+}
+
+/**
+ * @brief Delivers one validated request to a selected process or thread.
+ * @param target Thread or process anchor.
+ * @param call Sender operation.
+ * @param number Signal number or zero for a lookup.
+ * @param value Opaque queued payload.
+ * @param defer Deliver at the user return boundary so a terminal callback cannot close itself.
+ * @return Zero or a negative queue allocation error.
+ */
+int PostSignal(
+    ForegroundThread& target,
+    Syscall           call,
+    unsigned          number,
+    uintptr_t         value,
+    bool              defer = false) noexcept {
+    const bool local = call == Syscall::TGKILL;
+    if (!number || (target.exited_ && (local || target.process_))) {
+        return 0;
+    }
+    auto& job = Job(target);
+    if (number == kSigContinue) {
+        job.signals_.DiscardStops();
+        auto* peer = &target;
+        do {
+            if (peer->process_ == target.process_) {
+                peer->signals_.DiscardStops();
+            }
+            peer = peer->next_;
+        } while (peer != &target);
+        if (job.stopped_) {
+            job.stopped_ = false;
+            job.event_   = 0xffff;
+#if defined(MINIOS_LINE_DISCIPLINE)
+            WakeIo();
+#endif
+            NotifyParent(target, 6, kSigContinue);
+            if (!defer) {
+                DeliverPending(target);
+            }
+        }
+    } else if (number >= kSigStop && number <= kSigTerminalOutput) {
+        job.signals_.Discard(kSigContinue);
+        auto* peer = &target;
+        do {
+            if (peer->process_ == target.process_) {
+                peer->signals_.Discard(kSigContinue);
+            }
+            peer = peer->next_;
+        } while (peer != &target);
+    }
+    const auto action = job.actions_.Get(number);
+    if (Ignored(number, action.handler_) || (target.process_ && target.exited_)) {
+        return 0;
+    }
+
+    const auto bit  = uint64_t{1} << (number - 1);
+    auto*      peer = &target;
+    do {
+        if (!defer && !action.handler_ && !peer->exited_ && peer->process_ == target.process_ &&
+            (!job.stopped_ || number == kSigKill) && !(peer->signal_mask_ & bit)) {
+            DefaultSignal(*peer, number);
+            return 0;
+        }
+        peer = peer->next_;
+    } while (!local && peer != &target);
+
+    if (number >= kFirstRealtimeSignal && job.limits_.sigpending_.rlim_cur != RLIM_INFINITY) {
+        uint64_t used   = job.signals_.realtime_;
+        auto*    member = &target;
+        do {
+            if (member->process_ == target.process_) {
+                used += member->signals_.realtime_;
+            }
+            member = member->next_;
+        } while (member != &target);
+        if (used >= job.limits_.sigpending_.rlim_cur) {
+            return -kAgain;
+        }
+    }
+    auto&     queue = local ? target.signals_ : job.signals_;
+    const int code  = local                        ? kSiThread
+                      : call == Syscall::SIGQUEUE  ? kSiQueue
+                      : call == Syscall::MQ_NOTIFY ? kSiMessageQueue
+                                                   : 0;
+    return queue.Post(number, g_private ? g_current->id_ : 1, code, value);
+}
+
+/**
+ * @brief Resolves a process selector or a caller-local thread identifier.
+ * @param call Process, queued process or thread delivery selector.
+ * @param id Destination identifier or process group selector.
+ * @param number Signal to send or zero for a lookup.
+ * @param value Native payload for queued signals.
+ * @return Zero if accepted for any target, otherwise a negative error.
+ */
+int SendForegroundSignal(Syscall call, uintptr_t id, uintptr_t number, uintptr_t value) noexcept {
+    const int pid = static_cast<int>(id);
+    if (number > kSignalCount || (call == Syscall::SIGQUEUE && pid <= 0)) {
+        return -kInvalid;
+    }
+    if (call == Syscall::TGKILL || pid > 0) {
+        auto* target = call == Syscall::TGKILL ? FindThread(id) : FindProcessAnchor(pid);
+        return target ? PostSignal(*target, call, number, value) : -kNoThread;
+    }
+
+    const auto group  = Job(*g_current).group_;
+    int        result = -kNoThread;
+    for (auto* child = g_main.next_; child != &g_main; child = child->next_) {
+        if (child->process_ && MatchesJob(*child, pid, group)) {
+            const int error = PostSignal(*child, call, number, value);
+            if (result) {
+                result = error;
+            }
+        }
+    }
+    if (MatchesJob(g_main, pid, group)) {
+        const int error = PostSignal(g_main, call, number, value);
+        if (result) {
+            result = error;
+        }
+    }
+    return result;
 }
 
 /**
@@ -1527,9 +2215,9 @@ intptr_t ScheduleControl(
             (third && !UserRange(third, sizeof(policy), true))) {
             return -kFault;
         }
-        WriteSchedulingValue(second, priority);
+        ExportObject(second, priority);
         if (third) {
-            WriteSchedulingValue(third, policy);
+            ExportObject(third, policy);
         }
         return 0;
     }
@@ -1541,7 +2229,7 @@ intptr_t ScheduleControl(
         if (!UserRange(second, sizeof(interval), true)) {
             return -kFault;
         }
-        WriteSchedulingValue(second, interval);
+        ExportObject(second, interval);
         return 0;
     }
 
@@ -1558,12 +2246,30 @@ intptr_t ScheduleControl(
     if (!IsSchedulingPriority(changePolicy ? static_cast<int>(second) : policy, priority)) {
         return -kInvalid;
     }
+    if (priority > target->priority_ &&
+        static_cast<unsigned>(priority) > Job(*target).limits_.rtprio_.rlim_cur) {
+        return -kPermission;
+    }
     if (target->priority_ != priority) {
         reschedule = (target == g_current && priority < target->priority_) ||
                      (target != g_current && priority > g_current->priority_);
         SetPriority(*target, priority);
     }
     return changePolicy ? policy : 0;
+}
+
+/**
+ * @brief Finishes a wait or cancels it before running any user cleanup callbacks.
+ * @param thread Owner of the optional saved mask and deadline.
+ */
+void FinishReadiness(ForegroundThread& thread) noexcept {
+    if (thread.io_deadline_) {
+        thread.signal_mask_ = thread.original_mask_;
+        thread.io_deadline_ = 0;
+#if MINIOS_MODULE_mqueue
+        thread.receiving_ = nullptr;
+#endif
+    }
 }
 
 /**
@@ -1574,6 +2280,21 @@ intptr_t ScheduleControl(
  */
 bool CancellationPoint(Syscall call, uintptr_t operation) noexcept {
     switch (call) {
+#if MINIOS_MODULE_local_sockets
+    case Syscall::ACCEPT:
+    case Syscall::ACCEPT4:
+    case Syscall::CONNECT:
+    case Syscall::SEND:
+    case Syscall::SENDTO:
+    case Syscall::SENDMSG:
+    case Syscall::RECV:
+    case Syscall::RECVFROM:
+    case Syscall::RECVMSG:
+#endif
+#if MINIOS_MODULE_mqueue
+    case Syscall::MQ_SEND:
+    case Syscall::MQ_RECEIVE:
+#endif
     case Syscall::READ:
     case Syscall::WRITE:
     case Syscall::READV:
@@ -1586,11 +2307,18 @@ bool CancellationPoint(Syscall call, uintptr_t operation) noexcept {
     case Syscall::FSYNC:
     case Syscall::MSYNC:
     case Syscall::POLL:
+    case Syscall::PPOLL:
+    case Syscall::PSELECT:
     case Syscall::CLOCK_NANOSLEEP:
+    case Syscall::SIGTIMEDWAIT:
+    case Syscall::SIGSUSPEND:
     case Syscall::WAITPID:
     case Syscall::JOIN_THREAD:     return true;
-    case Syscall::FUTEX:           return (operation & kForegroundCancellable) != 0;
-    default:                       return false;
+#if defined(MINIOS_LINE_DISCIPLINE)
+    case Syscall::TERMINAL: return operation == kTcBreak;
+#endif
+    case Syscall::FUTEX: return (operation & kForegroundCancellable) != 0;
+    default:             return false;
     }
 }
 
@@ -1600,9 +2328,17 @@ bool CancellationPoint(Syscall call, uintptr_t operation) noexcept {
  * @param frame Live trap frame for the caller or saved context for a peer.
  */
 void DeliverCancellation(ForegroundThread& target, uintptr_t* frame) noexcept {
-    target.waiting_         = nullptr;
-    target.any_             = false;
+    target.waiting_ = nullptr;
+    FinishReadiness(target);
+    if (target.suspended_) {
+        target.signal_mask_ = target.original_mask_;
+    }
+#if MINIOS_MODULE_local_sockets
+    target.received_ = 0;
+#endif
     target.pending_         = false;
+    target.signal_wait_     = 0;
+    target.suspended_       = false;
     target.word_            = 0;
     target.deadline_        = 0;
     target.cancel_disabled_ = true;
@@ -1651,7 +2387,8 @@ intptr_t ChangeCancellation(
         auto*          flag =
             Alias(kForegroundBase + page * kForegroundPageBytes + kCancellationPendingOffset);
         __atomic_store_n(flag, 1, __ATOMIC_RELEASE);
-        const bool blocked = peer->pending_ || peer->waiting_ ||
+        const bool blocked = peer->pending_ || peer->waiting_ || peer->suspended_ ||
+                             peer->signal_wait_ ||
                              (peer->word_ ? peer->cancel_wait_ : peer->deadline_ != 0);
         if (!peer->cancel_disabled_ && (peer->cancel_async_ || blocked)) {
             DeliverCancellation(*peer, peer == g_current ? frame : peer->frame_);
@@ -1807,10 +2544,10 @@ void ReleaseChannel(OpenDescription& file) noexcept {
         return -kFault;
     }
 
-    const unsigned readFd = g_files->Find(0, false);
-    const unsigned writeFd =
-        readFd < kDefaultDescriptors ? g_files->Find(readFd + 1, false) : kDefaultDescriptors;
-    if (writeFd >= kDefaultDescriptors) {
+    const unsigned limit   = ForegroundDescriptorLimit();
+    const unsigned readFd  = g_files->Find(0, false);
+    const unsigned writeFd = readFd < limit ? g_files->Find(readFd + 1, false) : limit;
+    if (writeFd >= limit) {
         return -kFileLimit;
     }
     auto* channel = g_channels.Create();
@@ -1863,28 +2600,15 @@ void ReleaseChannel(OpenDescription& file) noexcept {
 }
 
 /**
- * @brief Advances all parked poll deadlines by one scheduler tick.
- */
-void AdvanceWaits() noexcept {
-    auto* peer = &g_main;
-    do {
-        if (peer->pending_ && peer->remaining_ > 0) {
-            --peer->remaining_;
-        }
-        peer = peer->next_;
-    } while (peer != &g_main);
-}
-
-/**
  * @brief Returns the next runnable task, idling only when all live peers are parked.
  * @return A ready task. Termination transfers control directly to the shell.
  */
 ForegroundThread* SelectPeer() noexcept {
+    const bool weighted = g_weighted && g_main.next_->process_;
     for (;;) {
         uint64_t          nearest = 0;
         uint64_t          sampled = 0;
         bool              parked  = false;
-        bool              timed   = false;
         bool              input   = false;
         ForegroundThread* best    = nullptr;
 #if defined(MINIOS_FOREGROUND_SMP)
@@ -1898,10 +2622,34 @@ ForegroundThread* SelectPeer() noexcept {
                 continue;
             }
 #endif
-            if (next->exited_ || (next->waiting_ && !next->waiting_->exited_)) {
+            if (next->exited_) {
                 continue;
             }
-            if (next->deadline_) {
+            if (Job(*next).stopped_) {
+                parked = true;
+                continue;
+            }
+            if (Deliverable(*next)) {
+                return next;
+            }
+            if (next->suspended_) {
+                parked = true;
+                continue;
+            }
+            if (next->waiting_) {
+                if (next->waiting_->process_) {
+                    if (!ChildReady(next->waiting_)) {
+                        continue;
+                    }
+                    if (!next->waiting_) {
+                        next->frame_[ForegroundFrame::kResult] = -kNoChild;
+                    }
+                } else if (!next->waiting_->exited_) {
+                    continue;
+                }
+            }
+            const bool ready = next->signal_wait_ && (PendingFor(*next) & next->signal_wait_);
+            if (!ready && next->deadline_) {
                 if (!sampled) {
                     sampled = ForegroundNow();
                 }
@@ -1911,26 +2659,35 @@ ForegroundThread* SelectPeer() noexcept {
                     }
                     continue;
                 }
-            } else if (next->word_) {
+            } else if (next->word_ || (next->signal_wait_ && !ready)) {
                 parked = true;
                 continue;
             } else if (
-                next->pending_ && next->remaining_ && !(next->input_ && HasConsoleByte()) &&
+                next->pending_ && !(next->input_ && HasConsoleByte()) &&
                 !(next->channel_ && next->generation_ != g_channelGeneration)) {
-                parked |= next->channel_;
-                timed |= next->remaining_ > 0;
-                input |= next->input_;
-                continue;
+                if (next->io_deadline_ && !sampled) {
+                    sampled = ForegroundNow();
+                }
+                if (!next->io_deadline_ || sampled < next->io_deadline_) {
+                    if (next->io_deadline_ && (!nearest || next->io_deadline_ < nearest)) {
+                        nearest = next->io_deadline_;
+                    }
+                    parked |= next->channel_;
+                    input |= next->input_;
+                    continue;
+                }
             }
 
-            if (!g_ranked) {
+            if (!g_ranked && !weighted) {
                 return next;
             }
             /*
              * Start at the successor so ties rotate in list order. Remember
              * completions that cannot be processed by an idle worker.
              */
-            if (!best || next->priority_ > best->priority_) {
+            if (!best || next->priority_ > best->priority_ ||
+                (weighted && !next->priority_ && !best->priority_ &&
+                 Job(*next).service_ < Job(*best).service_)) {
                 best = next;
             }
 #if defined(MINIOS_FOREGROUND_SMP)
@@ -1947,14 +2704,11 @@ ForegroundThread* SelectPeer() noexcept {
 #endif
             return best;
         }
-        if (!timed && !input && !nearest) {
+        if (!input && !nearest) {
             MiniOSLeaveForeground(parked ? 124 : 0);
         }
         DisarmForegroundTimer();
-        if (timed) {
-            SleepKernel(1);
-            AdvanceWaits();
-        } else if (nearest) {
+        if (nearest) {
             const auto now = ForegroundNow();
             if (nearest > now) {
                 const auto     delta = nearest - now;
@@ -1985,7 +2739,14 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
 #if defined(MINIOS_FOREGROUND_SMP)
     DrainPeers(yielding);
 #endif
+    if (g_weighted && !g_current->priority_ && g_main.next_->process_) {
+        auto& job = Job(*g_current);
+        job.service_ += ServiceCost(job.nice_, ForegroundNow() - g_runStart);
+    }
     if (g_current->exited_ && g_private) {
+#if MINIOS_MODULE_pty
+        ReleasePtySession(g_current->id_);
+#endif
         /*
          * A zombie retains its status but must not keep a pipe writer alive.
          */
@@ -1996,10 +2757,7 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
     }
     for (;;) {
         auto* previous = g_current;
-        if (previous->exited_ && previous->process_ && g_main.any_) {
-            g_main.waiting_ = previous;
-        }
-        auto* next = SelectPeer();
+        auto* next     = SelectPeer();
 #if defined(MINIOS_FOREGROUND_SMP)
         /*
          * A voluntary yield always has a local fallback. Synchronize before
@@ -2019,32 +2777,35 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
             Activate(next->process_);
             g_current = next;
         }
+        if (g_weighted) {
+            g_runStart = ForegroundNow();
+        }
         ReapDetached();
 
-        if (next->deadline_) {
+        if (Deliverable(*next)) {
+            return;
+        }
+        if (next->signal_wait_) {
+            frame[ForegroundFrame::kResult] = AcceptSignal(*next);
+        } else if (next->deadline_) {
             frame[ForegroundFrame::kResult] = next->word_ ? -kTimedOut : 0;
             next->word_                     = 0;
             next->deadline_                 = 0;
         }
         if (next->pending_) {
             using namespace ForegroundFrame;
-            next->pending_       = false;
-            const bool polling   = frame[kNumber] == static_cast<uintptr_t>(Syscall::POLL);
-            const int  remaining = next->remaining_;
-            next->channel_       = false;
-            const auto value     = MiniOSForegroundSyscall(
-                frame[kNumber],
-                frame[kFirst],
-                frame[kSecond],
-                polling ? static_cast<uintptr_t>(remaining) : frame[kThird]);
+            next->pending_   = false;
+            next->channel_   = false;
+            const auto value = MiniOSForegroundSyscall(
+                frame[kNumber], frame[kFirst], frame[kSecond], frame[kThird]);
             if (next->pending_) {
                 /*
-                 * Another reader may win the data. Preserve the original arguments
-                 * even on targets where the return register aliases the first one.
+                 * A competing reader may win. Keep the original argument registers,
+                 * mask and deadline until a scan can commit.
                  */
-                if (polling) {
-                    next->remaining_ = remaining;
-                }
+                continue;
+            }
+            if (next->exited_) {
                 continue;
             }
             frame[kResult] = value;
@@ -2052,7 +2813,6 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
         if (next->waiting_) {
             auto* child                     = next->waiting_;
             next->waiting_                  = nullptr;
-            next->any_                      = false;
             frame[ForegroundFrame::kResult] = Collect(*child, next->output_);
         }
         return;
@@ -2060,101 +2820,390 @@ void Rotate(uintptr_t* frame, [[maybe_unused]] bool yielding = false) noexcept {
 }
 
 /**
- * @brief Samples an unaligned user pollfd array after validating the full writable range.
- * @param address Array in user memory, possibly spanning noncontiguous pages.
- * @param count Record count, bounded by the descriptor namespace.
- * @param input Whether one or more entries watch the console.
- * @param channel Whether any entry observes pipe changes.
- * @return Ready count or a negative ABI error.
+ * @brief Copies an unaligned ABI object from possibly discontiguous user pages.
+ * @tparam T Trivially copyable native record.
+ * @param address Caller address.
+ * @param value Receives the validated object.
+ * @return True if all bytes are readable.
  */
-intptr_t SampleForeground(uintptr_t address, uintptr_t count, bool& input, bool& channel) noexcept {
-    if (count > kDefaultDescriptors) {
+template <typename T>
+[[nodiscard]] bool ImportObject(uintptr_t address, T& value) noexcept {
+    if (!UserRange(address, sizeof(value))) {
+        return false;
+    }
+    auto* data = reinterpret_cast<unsigned char*>(&value);
+    for (size_t i = 0; i < sizeof(value); ++i) {
+        data[i] = *Alias(address + i);
+    }
+    return true;
+}
+
+/**
+ * @brief Exchanges one limit pair through the caller's current user mappings.
+ * @param pid Visible child or parent PID, or zero for the caller.
+ * @param resource Limit selector.
+ * @param address Two optional pointers, source followed by old value destination.
+ * @return Zero on success or a negative error with the target unchanged.
+ */
+int ExchangeLimit(uintptr_t pid, uintptr_t resource, uintptr_t address) noexcept {
+    if (pid > INT32_MAX) {
         return -kInvalid;
     }
+    auto* target = FindProcessAnchor(static_cast<int>(pid));
+    if (!target || (target->process_ && target->exited_)) {
+        return -kNoThread;
+    }
+    const auto member = ResourceLimits::Find(resource);
+    if (!member) {
+        return -kInvalid;
+    }
+    uintptr_t pair[2]{};
+    if (!ImportObject(address, pair)) {
+        return -kFault;
+    }
+    auto&  limit = Job(*target).limits_.*member;
+    rlimit value{};
+    if (pair[0]) {
+        if (!ImportObject(pair[0], value)) {
+            return -kFault;
+        }
+        if (const int error = ValidateLimit(limit, value)) {
+            return error;
+        }
+    }
+    if (pair[1]) {
+        if (!UserRange(pair[1], sizeof(limit), true)) {
+            return -kFault;
+        }
+        ExportObject(pair[1], limit);
+    }
+    if (pair[0]) {
+        limit = value;
+    }
+    return 0;
+}
+
+/**
+ * @brief Selects live process anchors once per process, including a parent with worker threads.
+ * @param call Query, set or increment the scheduling adjustment.
+ * @param which Process, process group or effective user.
+ * @param who Selector value, zero for the caller's identity.
+ * @param value Requested absolute or relative adjustment.
+ * @return Encoded adjustment, zero for assignment or a negative ABI error.
+ */
+int ProcessPriority(Syscall call, uintptr_t which, uintptr_t who, int value) noexcept {
+    const auto visit = [&](auto apply) {
+        if (which == PRIO_PROCESS) {
+            auto* target = FindProcessAnchor(static_cast<int>(who));
+            if (target && (!target->process_ || !target->exited_)) {
+                apply(Job(*target));
+            }
+            return;
+        }
+        const auto group  = Job(*g_current).group_;
+        auto*      target = &g_main;
+        do {
+            if (target == &g_main || (target->process_ && !target->exited_)) {
+                auto& job = Job(*target);
+                if (MatchesPriority(which, who, job.group_, group)) {
+                    apply(job);
+                }
+            }
+            target = target->next_;
+        } while (target != &g_main);
+    };
+    const int result = ChangePriority(call, which, who, value, visit);
+    if (!g_weighted && result >= 0 && call != Syscall::GET_PRIORITY) {
+        g_weighted = true;
+        g_runStart = ForegroundNow();
+    }
+    return result;
+}
+
+/**
+ * @brief Looks up readiness without consuming data or installing a wait.
+ * @param fd Descriptor number, negative for an ignored poll entry.
+ * @param interest Poll events requested by the program.
+ * @param selecting Whether native descriptor-set rules apply to regular files.
+ * @param input Receives interest in console input.
+ * @param channel Receives interest in pipe state changes.
+ * @return Visible events, including unconditional error and hangup bits.
+ */
+uint16_t
+ForegroundEvents(int fd, uint16_t interest, bool selecting, bool& input, bool& channel) noexcept {
+    if (fd < 0) {
+        return 0;
+    }
+    if (!g_files->Contains(fd)) {
+        return kPollInvalid;
+    }
+    auto& file = *(*g_files)[fd].Get();
+#if MINIOS_MODULE_local_sockets
+    if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
+        channel = true;
+        return LocalSocketEvents(file) & (interest | kPollAlways);
+    }
+#endif
+    if (IsChannel(file)) {
+        channel = true;
+        return ChannelEvents(file) & (interest | kPollAlways);
+    }
+#if MINIOS_MODULE_mqueue
+    if (file.kind_ == DescriptorKind::MESSAGE_QUEUE) {
+        channel = true;
+        return MessageEvents(file) & (interest | kPollAlways);
+    }
+#endif
+    switch (file.kind_) {
+#if defined(MINIOS_LINE_DISCIPLINE)
+#if MINIOS_MODULE_pty
+    case DescriptorKind::PTY_MASTER:
+    case DescriptorKind::PTY_SLAVE:
+        channel = true;
+        return PtyEvents(file) & (interest | kPollAlways);
+#endif
+    case DescriptorKind::CONSOLE_IN:
+    case DescriptorKind::CONSOLE_OUT: {
+        channel        = true;
+        uint16_t ready = (file.status_ & kAccessMask) != kReadOnly && TerminalWritable()
+                             ? interest & kPollWriteMask
+                             : 0;
+        if ((file.status_ & kAccessMask) != kWriteOnly && (interest & kPollReadMask)) {
+            input = true;
+            if (TerminalReadable()) {
+                ready |= interest & kPollReadMask;
+            }
+        }
+        return ready;
+    }
+#else
+    case DescriptorKind::CONSOLE_IN:
+        if (interest & kPollReadMask) {
+            input = true;
+            return HasConsoleByte() ? interest & kPollReadMask : 0;
+        }
+        return 0;
+    case DescriptorKind::CONSOLE_OUT: return interest & kPollWriteMask;
+#endif
+    case DescriptorKind::FILE:
+    case DescriptorKind::MEDIA:
+        return interest & (kPollReadMask | kPollWriteMask | (selecting ? kPollPriority : 0));
+    default: return 0;
+    }
+}
+
+/**
+ * @brief Records a blocked readiness scan without publishing partial results.
+ * @param input Whether console input can wake the wait.
+ * @param channel Whether a change to a pipe can wake the wait.
+ * @return True if the scheduler must handle a signal or resume this call later.
+ */
+bool ParkReadiness(bool input, bool channel) noexcept {
+    auto& thread = *g_current;
+    if (!Deliverable(thread) &&
+        (thread.io_deadline_ == 1 ||
+         (thread.io_deadline_ != UINT64_MAX && ForegroundNow() >= thread.io_deadline_))) {
+        return false;
+    }
+    thread.pending_    = true;
+    thread.input_      = input;
+    thread.channel_    = channel;
+    thread.generation_ = g_channelGeneration;
+    return true;
+}
+
+/**
+ * @brief Samples poll entries without changing revents while the caller remains blocked.
+ * @param address Array in user memory, possibly spanning noncontiguous pages.
+ * @param count Validated number of entries.
+ * @return Ready count or a negative ABI error.
+ */
+intptr_t SampleForeground(uintptr_t address, uintptr_t count) noexcept {
     if (!UserRange(address, count * sizeof(PollEntry), true)) {
         return -kFault;
     }
-    intptr_t ready = 0;
-    for (uintptr_t i = 0; i < count; ++i, address += sizeof(PollEntry)) {
-        PollEntry entry{};
-        auto*     bytes = reinterpret_cast<unsigned char*>(&entry);
-        for (size_t j = 0; j < offsetof(PollEntry, result_); ++j) {
-            bytes[j] = *Alias(address + j);
+    bool           input     = false;
+    bool           channel   = false;
+    intptr_t       ready     = 0;
+    uintptr_t      published = 0;
+    constexpr auto offset    = offsetof(PollEntry, result_);
+    for (uintptr_t i = 0; i < count; ++i) {
+        const auto current = address + i * sizeof(PollEntry);
+        PollEntry  entry{};
+        auto*      bytes = reinterpret_cast<unsigned char*>(&entry);
+        for (size_t j = 0; j < offset; ++j) {
+            bytes[j] = *Alias(current + j);
         }
-        if (entry.fd_ >= 0) {
-            if (!g_files->Contains(entry.fd_)) {
-                entry.result_ = kPollInvalid;
-            } else {
-                const auto& file = *(*g_files)[entry.fd_].Get();
-                if (IsChannel(file)) {
-                    channel       = true;
-                    entry.result_ = ChannelEvents(file) & (entry.events_ | kPollAlways);
-                } else {
-                    const auto kind = file.kind_;
-                    const bool watch =
-                        kind == DescriptorKind::CONSOLE_IN && (entry.events_ & kPollReadMask);
-                    input |= watch;
-                    const unsigned events =
-                        watch && HasConsoleByte() ? kPollReadMask
-                        : kind == DescriptorKind::FILE || kind == DescriptorKind::MEDIA
-                            ? kPollReadMask | kPollWriteMask
-                        : kind == DescriptorKind::CONSOLE_OUT ? kPollWriteMask
-                                                              : 0;
-                    entry.result_ = entry.events_ & events;
-                }
-            }
-        }
-        for (size_t j = offsetof(PollEntry, result_); j < sizeof(PollEntry); ++j) {
-            *Alias(address + j) = bytes[j];
-        }
+        entry.result_ = ForegroundEvents(entry.fd_, entry.events_, false, input, channel);
         ready += entry.result_ != 0;
+        if (!ready && i + 1 != count) {
+            continue;
+        }
+        if (!ready && ParkReadiness(input, channel)) {
+            return 0;
+        }
+        while (published < i) {
+            ExportObject(address + published * sizeof(PollEntry) + offset, uint16_t{0});
+            ++published;
+        }
+        ExportObject(current + offset, entry.result_);
+        ++published;
+    }
+    if (!count) {
+        static_cast<void>(ParkReadiness(false, false));
     }
     return ready;
 }
 
+#if MINIOS_MODULE_select
 /**
- * @brief Borrow the watchdog only while blocked, then resume a fresh user slice.
+ * @brief Transfers a checked set by page, including unaligned sets crossing a mapping boundary.
+ * @tparam Publish True when returning the selected bits to the caller.
+ * @param address First byte of the previously validated user object.
+ * @param words Kernel scratch words in native byte order.
+ * @param bytes Number of bytes to transfer.
  */
-bool WaitForeground(bool input, int timeout) noexcept {
-    DisarmForegroundTimer();
-    bool received = false;
-    if (input) {
-        received = WaitKernelInput(timeout);
-    } else {
-        SleepKernel(static_cast<unsigned>(timeout));
+template <bool Publish>
+void TransferSet(uintptr_t address, uint64_t* words, size_t bytes) noexcept {
+    auto* data = reinterpret_cast<unsigned char*>(words);
+    while (bytes) {
+        const size_t page  = kForegroundPageBytes - address % kForegroundPageBytes;
+        const size_t chunk = bytes < page ? bytes : page;
+        if constexpr (Publish) {
+            __builtin_memcpy(Alias(address), data, chunk);
+        } else {
+            __builtin_memcpy(data, Alias(address), chunk);
+        }
+        data += chunk;
+        address += chunk;
+        bytes -= chunk;
     }
-    RefreshForegroundClock();
-    static_cast<void>(ArmKernelAlarm(g_ticks ? 1 : 50));
-    return received;
 }
 
 /**
- * @brief Resolves all aliases again after a UART interrupt, without consuming input.
+ * @brief Scans native 64-bit sets using checked byte copies on either target byte order.
+ * @param request Optional user set addresses.
+ * @param count Exclusive descriptor limit.
+ * @return Total ready bits or a negative error. A parked caller retains all original sets.
  */
-intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcept {
-    bool           input   = false;
-    bool           channel = false;
-    const intptr_t ready   = SampleForeground(address, count, input, channel);
-    if (ready || !timeout) {
+intptr_t SelectForeground(const ForegroundReadiness& request, unsigned count) noexcept {
+    const uintptr_t     addresses[]{request.readers_, request.writers_, request.exceptions_};
+    DescriptorSelection sets{};
+    for (unsigned i = 0; i < DescriptorSelection::kSets; ++i) {
+        if (!addresses[i]) {
+            continue;
+        }
+        if (!UserRange(addresses[i], sizeof(sets.bits_[i]), true)) {
+            return -kFault;
+        }
+        const size_t words = (count + kSelectWordBits - 1) / kSelectWordBits;
+        TransferSet<false>(addresses[i], sets.bits_[i], words * sizeof(uint64_t));
+    }
+    bool      input   = false;
+    bool      channel = false;
+    const int ready   = sets.Scan(count, [&](unsigned fd, uint16_t events) {
+        return ForegroundEvents(fd, events, true, input, channel);
+    });
+    if (ready < 0 || (!ready && ParkReadiness(input, channel))) {
         return ready;
     }
-    if (!input && !channel && timeout < 0) {
-        /*
-         * No signal source exists in the single foreground address space.
-         */
-        return -kUnsupported;
+    for (unsigned i = 0; i < DescriptorSelection::kSets; ++i) {
+        if (addresses[i]) {
+            TransferSet<true>(addresses[i], sets.bits_[i], sizeof(sets.bits_[i]));
+        }
     }
-    if (g_ticks) {
-        g_current->pending_    = true;
-        g_current->input_      = input;
-        g_current->channel_    = channel;
-        g_current->generation_ = g_channelGeneration;
-        g_current->remaining_  = timeout > 0 && timeout < INT32_MAX ? timeout + 1 : timeout;
-        return 0;
-    }
-
-    return WaitForeground(input, timeout) ? SampleForeground(address, count, input, channel) : 0;
+    return ready;
 }
+#endif
+
+/**
+ * @brief Saves the mask and one absolute monotonic deadline for all readiness retries.
+ * @param request User timeout and mask for ppoll or pselect.
+ * @param polling True for poll's integer timeout.
+ * @param timeout Milliseconds or a negative value to wait indefinitely.
+ * @return Zero or a negative validation error, leaving the original mask intact.
+ */
+int BeginReadiness(const ForegroundReadiness& request, bool polling, int timeout) noexcept {
+    timespec duration{};
+    uint64_t deadline = UINT64_MAX;
+    if (polling && timeout >= 0) {
+        duration = {timeout / 1000, (timeout % 1000) * 1000000L};
+    } else if (request.timeout_ && !ImportObject(request.timeout_, duration)) {
+        return -kFault;
+    }
+    if (request.timeout_ || (polling && timeout >= 0)) {
+        if (!duration.tv_sec && !duration.tv_nsec) {
+            deadline = 1;
+        } else {
+            const int error = ForegroundDeadline(kClockMonotonic, 0, duration, deadline);
+            if (error == -kOverflow) {
+                deadline = UINT64_MAX - 1;
+            } else if (error) {
+                return error;
+            }
+        }
+    }
+    auto& thread = *g_current;
+    auto  mask   = thread.signal_mask_;
+    if (request.mask_ && !ImportObject(request.mask_, mask)) {
+        return -kFault;
+    }
+    thread.original_mask_ = thread.signal_mask_;
+    thread.signal_mask_   = mask & ~kUnblockableSignals;
+    thread.io_deadline_   = deadline;
+    return 0;
+}
+
+/**
+ * @brief Shares validation, wait registration and signal masking across native multiplexers.
+ * @param call Poll, ppoll or pselect selector.
+ * @param address Raw poll array or a native readiness request.
+ * @param count Entry count or exclusive descriptor limit.
+ * @param timeout Milliseconds for plain poll.
+ * @return Ready count, zero for a timeout or a pending operation, or a negative error.
+ */
+intptr_t PollForeground(Syscall call, uintptr_t address, uintptr_t count, int timeout) noexcept {
+    ForegroundReadiness request{address, 0, 0, 0, 0};
+    if (count > (call == Syscall::PSELECT ? kSelectSetSize : ForegroundDescriptorLimit())) {
+        FinishReadiness(*g_current);
+        return -kInvalid;
+    }
+    if (call != Syscall::POLL && !ImportObject(address, request)) {
+        FinishReadiness(*g_current);
+        return -kFault;
+    }
+    if (!g_current->io_deadline_) {
+        if (const auto error = BeginReadiness(request, call == Syscall::POLL, timeout)) {
+            return error;
+        }
+    }
+    intptr_t result;
+#if MINIOS_MODULE_select
+    if (call == Syscall::PSELECT) {
+        result = SelectForeground(request, count);
+    } else
+#endif
+    {
+        result = SampleForeground(request.readers_, count);
+    }
+    if (!g_current->pending_) {
+        FinishReadiness(*g_current);
+    }
+    return result;
+}
+
+#if !defined(MINIOS_LINE_DISCIPLINE)
+/**
+ * @brief Waits for serial input when a program has no other schedulable context.
+ */
+void WaitForConsole() noexcept {
+    DisarmForegroundTimer();
+    static_cast<void>(WaitKernelInput(-1));
+    RefreshForegroundClock();
+    static_cast<void>(ArmKernelAlarm(50));
+}
+
+#endif
 
 /**
  * @brief Closes the backend only when the last descriptor alias goes away.
@@ -2285,10 +3334,24 @@ int DescriptorStatus(const OpenDescription& file, uintptr_t address) noexcept {
         return PublishStatus(address, MediaInfo(static_cast<const MediaFile&>(file).entry_));
     }
 #endif
+#if MINIOS_MODULE_pty
+    if (file.kind_ == DescriptorKind::PTY_MASTER || file.kind_ == DescriptorKind::PTY_SLAVE) {
+        return PublishStatus(address, DescribePty(file));
+    }
+#endif
     FileInfo info{};
     info.device_ = info.raw_ = 0x101;
     info.inode_              = 1;
     info.links_              = 1;
+#if MINIOS_MODULE_local_sockets
+    if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
+        info.device_     = 0x103;
+        info.raw_        = 0;
+        info.mode_       = S_IFSOCK | 0600;
+        info.block_size_ = kForegroundPageBytes;
+        return PublishStatus(address, info);
+    }
+#endif
     if (IsChannel(file)) {
         info.device_     = 0x102;
         info.raw_        = 0;
@@ -2326,13 +3389,15 @@ int DirectoryName(uintptr_t fd, const char*& name) noexcept {
  * @param directory Base descriptor, ignored for absolute paths.
  * @param call Operation used to distinguish creation from lookup.
  * @param destination Optional rename destination trailing slash output.
+ * @param followFinal Follow the last link when no slash demands directory traversal.
  * @return Zero or an error without changing the descriptor table.
  */
 int PrefixDirectory(
     char (&path)[64],
     intptr_t directory,
     Syscall  call,
-    bool*    destination = nullptr) noexcept {
+    bool*    destination = nullptr,
+    bool     followFinal = true) noexcept {
     if (!path[0]) {
         return -kNoEntry;
     }
@@ -2357,6 +3422,11 @@ int PrefixDirectory(
         }
     }
 
+#if MINIOS_MODULE_symlinks
+    unsigned links = 0;
+#else
+    static_cast<void>(followFinal);
+#endif
     const char* leaf = path;
     while (*leaf) {
         while (*leaf == '/') {
@@ -2392,6 +3462,9 @@ int PrefixDirectory(
         if (length >= sizeof(dirent::d_name)) {
             return -kNameTooLong;
         }
+#if MINIOS_MODULE_symlinks
+        const size_t parent = used;
+#endif
         const size_t separator = used > 1 ? 1 : 0;
         if (used + separator + length >= sizeof(path)) {
             return -kNameTooLong;
@@ -2418,6 +3491,57 @@ int PrefixDirectory(
             break;
         }
 #endif
+#if MINIOS_MODULE_symlinks
+        /*
+         * Mutations of the directory entry must not reach through its link,
+         * even for a directory target. A trailing slash on a lookup instead
+         * requires the target itself to be a directory.
+         */
+        const bool entry = call == Syscall::UNLINK || call == Syscall::RMDIR ||
+                           call == Syscall::RENAMEAT || call == Syscall::SYMLINKAT ||
+                           call == Syscall::MKDIR;
+        if (*leaf || (!entry && (followFinal || trailing))) {
+            if (const char* target = RamLinkTarget(resolved + 1)) {
+                if (++links > 40) {
+                    return -kLinkLoop;
+                }
+                if (!*target) {
+                    return -kNoEntry;
+                }
+
+                /*
+                 * Preserve the original suffix before overwriting the pending
+                 * path. Only an absolute target discards the link's parent.
+                 */
+                char        expanded[sizeof(path)];
+                size_t      count  = 0;
+                const char* suffix = start + length;
+                used               = *target == '/' ? 1 : parent;
+                resolved[used]     = 0;
+                while (*target && count < sizeof(expanded) - 1) {
+                    expanded[count++] = *target++;
+                }
+                while (*suffix && count < sizeof(expanded) - 1) {
+                    expanded[count++] = *suffix++;
+                }
+                if (*target || *suffix) {
+                    return -kNameTooLong;
+                }
+                expanded[count] = 0;
+                __builtin_memcpy(path, expanded, count + 1);
+                leaf = path;
+                continue;
+            }
+        } else if (trailing && RamLinkTarget(resolved + 1)) {
+            return -kNotDirectory;
+        }
+#endif
+#if defined(MINIOS_LINE_DISCIPLINE)
+        if (*leaf && (call == Syscall::OPEN || call == Syscall::STAT) &&
+            (MatchesText(resolved, "/dev") || MatchesText(resolved, "/dev/pts"))) {
+            continue;
+        }
+#endif
         if (destination && !*leaf) {
             *destination = trailing;
         } else if (*leaf || (trailing && call != Syscall::MKDIR)) {
@@ -2426,6 +3550,9 @@ int PrefixDirectory(
                 return error;
             }
             ReleaseDirectory(prefix);
+            if (!*leaf && call == Syscall::SYMLINKAT) {
+                return -kNotDirectory;
+            }
         }
     }
     __builtin_memcpy(path, resolved, used + 1);
@@ -2463,6 +3590,30 @@ int OpenHandle(unsigned fd, unsigned flags, Open open) noexcept {
     return fd;
 }
 
+#if MINIOS_MODULE_named_memory || MINIOS_MODULE_named_semaphore
+/**
+ * @brief Imports a namespace component across potentially noncontiguous pages.
+ * @param address User pointer to a slash-prefixed name.
+ * @param name Kernel snapshot, terminated on success.
+ * @return Zero or a negative address, length or syntax error.
+ */
+int ImportIpcName(uintptr_t address, char (&name)[64]) noexcept {
+    for (unsigned i = 0; i < sizeof(name); ++i) {
+        if (!UserRange(address + i, 1)) {
+            return -kFault;
+        }
+        name[i] = *Alias(address + i);
+        if (!name[i]) {
+            return i >= 2 ? 0 : -kInvalid;
+        }
+        if ((name[i] == '/') != (i == 0)) {
+            return -kInvalid;
+        }
+    }
+    return -kNameTooLong;
+}
+#endif
+
 #if MINIOS_MODULE_named_memory
 /**
  * @brief Resolves a single shared memory name without filesystem path normalization.
@@ -2474,35 +3625,132 @@ int OpenHandle(unsigned fd, unsigned flags, Open open) noexcept {
  */
 int NamedMemory(uintptr_t address, unsigned flags, unsigned mode, bool remove) noexcept {
     char name[64];
-    for (unsigned i = 0; i < sizeof(name); ++i) {
-        if (!UserRange(address + i, 1)) {
-            return -kFault;
-        }
-
-        name[i] = *Alias(address + i);
-        if (!name[i]) {
-            if (i < 2) {
-                return -kInvalid;
-            }
-            if (remove) {
-                return AccessForegroundMemory(name, 0, 0, nullptr);
-            }
-
-            const unsigned fd = g_files->Find(0, false);
-            if (fd >= kDefaultDescriptors) {
-                return -kFileLimit;
-            }
-            return OpenHandle(fd, flags | kOpenCloseOnExec, [&](VfsNode& node) {
-                return AccessForegroundMemory(name, flags, mode, &node);
-            });
-        }
-        if ((name[i] == '/') != (i == 0)) {
-            return -kInvalid;
-        }
+    if (const int error = ImportIpcName(address, name)) {
+        return error;
     }
-    return -kNameTooLong;
+    if (remove) {
+        return AccessForegroundMemory(name, 0, 0, nullptr);
+    }
+    const unsigned fd = g_files->Find(0, false);
+    if (fd >= ForegroundDescriptorLimit()) {
+        return -kFileLimit;
+    }
+    return OpenHandle(fd, flags | kOpenCloseOnExec, [&](VfsNode& node) {
+        return AccessForegroundMemory(name, flags, mode, &node);
+    });
 }
 #endif
+
+#if MINIOS_MODULE_named_semaphore
+/**
+ * @brief Allocates one shared wait identity and initializes the native atomic layout.
+ * @param initial Validated token count.
+ * @return Name-owned page or null on exhaustion.
+ */
+ForegroundSharedPage* CreateSemaphorePage(unsigned initial) noexcept {
+    auto* page = CreateSharedPage();
+    if (page) {
+        InitializeSemaphore(*reinterpret_cast<sem_t*>(page->frame_), true, initial);
+    }
+    return page;
+}
+
+/**
+ * @brief Drops the reference owned by a removed semaphore name.
+ * @param page Backing still retained by any surviving user mappings.
+ */
+void DropSemaphorePage(ForegroundSharedPage* page) noexcept {
+    ReleaseSharedPage(*page);
+}
+
+constinit SemaphoreNames<ForegroundSharedPage*, CreateSemaphorePage, DropSemaphorePage>
+    g_semaphores;
+
+/**
+ * @brief Reuses an existing mapping or installs a first shared page below the stack guard.
+ * @param page Name-owned backing with a unique shared wait key.
+ * @return Local semaphore address or a negative resource error.
+ */
+intptr_t AttachSemaphore(ForegroundSharedPage* page) noexcept {
+    constexpr unsigned first  = (kForegroundCodeEnd - kForegroundBase) / kForegroundPageBytes;
+    constexpr unsigned end    = kForegroundStackFirstPage - 1;
+    unsigned           vacant = end;
+    for (unsigned i = first; i < end; ++i) {
+        if (g_image->shared_[i] == page) {
+            auto& count = g_image->semaphore_opens_[i];
+            if (count == UINT32_MAX) {
+                return -kFileLimit;
+            }
+            ++count;
+            return kForegroundBase + i * kForegroundPageBytes;
+        }
+        if (vacant == end && !g_image->frames_[i] && !g_image->mapped_[i] && !g_image->guard_[i]) {
+            vacant = i;
+        }
+    }
+    if (vacant == end || !CanExtend(*g_image, 1)) {
+        return -kNoMemory;
+    }
+#if defined(MINIOS_FOREGROUND_SMP)
+    DrainPeers();
+#endif
+    ++page->references_;
+    g_image->shared_[vacant]          = page;
+    g_image->frames_[vacant]          = page->frame_;
+    g_image->mapped_[vacant]          = true;
+    g_image->semaphore_opens_[vacant] = 1;
+    ProtectPage(vacant, kProtRead | kProtWrite);
+    return kForegroundBase + vacant * kForegroundPageBytes;
+}
+
+/**
+ * @brief Closes a local handle or acts on the persistent semaphore namespace.
+ * @param call Native semaphore operation.
+ * @param address User name or page-aligned handle.
+ * @param flags Packed open flags and creation mode.
+ * @param initial Initial token count.
+ * @return Handle address, zero or a negative error.
+ */
+intptr_t
+NamedSemaphore(Syscall call, uintptr_t address, unsigned flags, uintptr_t initial) noexcept {
+    if (call == Syscall::SEM_CLOSE) {
+        const auto index = (address - kForegroundBase) / kForegroundPageBytes;
+        if (address < kForegroundBase || address % kForegroundPageBytes ||
+            index >= kForegroundPageCount || !g_image->semaphore_opens_[index]) {
+            return -kInvalid;
+        }
+        if (!--g_image->semaphore_opens_[index]) {
+#if defined(MINIOS_FOREGROUND_SMP)
+            DrainPeers();
+#endif
+            SetForegroundPage(index, 0, false, false);
+            ReleaseSlot(*g_image, index);
+        }
+        return 0;
+    }
+    char name[64];
+    if (const int error = ImportIpcName(address, name)) {
+        return error;
+    }
+    return g_semaphores.Access(
+        0, name, flags, initial, call == Syscall::SEM_UNLINK, AttachSemaphore);
+}
+#endif
+
+/**
+ * @brief Copies literal bytes across user pages before resolving any names.
+ * @tparam Capacity Destination capacity including the terminator.
+ * @param address User address of the first byte.
+ * @param path Kernel buffer including space for a terminator.
+ * @return Zero or negative errno without changing any filesystem object.
+ */
+template <size_t Capacity>
+int ImportLiteral(uintptr_t address, char (&path)[Capacity]) noexcept {
+    return CopyUserText<kForegroundPageBytes>(
+        address, path, Capacity, kNameTooLong, [](uintptr_t start, size_t count) noexcept {
+            return UserRange(start, count) ? Alias(start) : nullptr;
+        });
+}
 
 /**
  * @brief Snapshots one pathname across discontiguous user mappings.
@@ -2511,6 +3759,7 @@ int NamedMemory(uintptr_t address, unsigned flags, unsigned mode, bool remove) n
  * @param directory Relative origin or AT_FDCWD.
  * @param call Operation controlling final component validation.
  * @param destination Optional rename destination trailing slash output.
+ * @param followFinal Follow the last link when no slash demands directory traversal.
  * @return Zero or negative errno before any namespace change.
  */
 int ImportPath(
@@ -2518,20 +3767,12 @@ int ImportPath(
     char (&path)[64],
     intptr_t directory,
     Syscall  call,
-    bool*    destination = nullptr) noexcept {
-    for (unsigned i = 0; i < sizeof(path); ++i) {
-        if (!UserRange(address + i, 1)) {
-            return -kFault;
-        }
-        path[i] = *Alias(address + i);
-        if (!path[i]) {
-            break;
-        }
-        if (i == sizeof(path) - 1) {
-            return -kNameTooLong;
-        }
+    bool*    destination = nullptr,
+    bool     followFinal = true) noexcept {
+    if (const int error = ImportLiteral(address, path)) {
+        return error;
     }
-    return PrefixDirectory(path, directory, call, destination);
+    return PrefixDirectory(path, directory, call, destination, followFinal);
 }
 
 /**
@@ -2540,26 +3781,26 @@ int ImportPath(
 int PathOperation(Syscall call, uintptr_t address, uintptr_t flags, uintptr_t extra) noexcept {
     intptr_t directory = kAtCurrentDirectory;
     if (call == Syscall::OPENAT || call == Syscall::FSTATAT || call == Syscall::MKDIRAT ||
-        call == Syscall::UNLINKAT || call == Syscall::RENAMEAT) {
+        call == Syscall::UNLINKAT || call == Syscall::RENAMEAT || call == Syscall::SYMLINKAT ||
+        call == Syscall::READLINKAT) {
         directory = static_cast<intptr_t>(address);
         address   = flags;
-        if (call == Syscall::OPENAT || call == Syscall::FSTATAT || call == Syscall::RENAMEAT) {
+        if (call == Syscall::OPENAT || call == Syscall::FSTATAT || call == Syscall::RENAMEAT ||
+            call == Syscall::READLINKAT) {
             PathArguments args{};
-            if (!UserRange(extra, sizeof(args))) {
+            if (!ImportObject(extra, args)) {
                 return -kFault;
-            }
-            auto* bytes = reinterpret_cast<unsigned char*>(&args);
-            for (size_t i = 0; i < sizeof(args); ++i) {
-                bytes[i] = *Alias(extra + i);
             }
             flags = args.value_;
             extra = args.options_;
             if (call == Syscall::FSTATAT && extra && extra != kAtNoFollow) {
                 return -kInvalid;
             }
-            if (call != Syscall::RENAMEAT) {
+            if (call == Syscall::OPENAT || call == Syscall::FSTATAT) {
                 call = call == Syscall::OPENAT ? Syscall::OPEN : Syscall::STAT;
             }
+        } else if (call == Syscall::SYMLINKAT) {
+            flags = extra;
         } else if (call == Syscall::MKDIRAT) {
             call  = Syscall::MKDIR;
             flags = extra;
@@ -2571,10 +3812,92 @@ int PathOperation(Syscall call, uintptr_t address, uintptr_t flags, uintptr_t ex
         }
     }
 
-    char path[64];
-    if (const int error = ImportPath(address, path, directory, call)) {
+    /*
+     * Exclusive creation tests the name itself, including dangling links.
+     * Other creates may follow a missing target and instantiate it.
+     */
+    const bool exclusive = (flags & (kCreate | kExclusive)) == (kCreate | kExclusive);
+    const bool follow    = call != Syscall::READLINKAT &&
+                           !(call == Syscall::STAT && extra == kAtNoFollow) &&
+                           !(call == Syscall::OPEN && (exclusive || (flags & kOpenNoFollow)));
+    char       path[64];
+    if (const int error = ImportPath(address, path, directory, call, nullptr, follow)) {
         return error;
     }
+#if defined(MINIOS_LINE_DISCIPLINE)
+    if (call == Syscall::OPEN) {
+        Process caller = TerminalCaller();
+        int     result;
+        if (OpenSerialDevice(caller, path, flags, result)) {
+            return result;
+        }
+#if MINIOS_MODULE_pty
+        if (OpenPtyDevice(caller, path, flags, result)) {
+            return result;
+        }
+#endif
+    }
+    if (call == Syscall::STAT) {
+        FileInfo info{};
+        if (InspectSerialDevice(Job(*g_current).session_, path, info)) {
+            return PublishStatus(flags, info);
+        }
+#if MINIOS_MODULE_pty
+        if (const int found = InspectPtyDevice(Job(*g_current).session_, path, info)) {
+            return found < 0 ? found : PublishStatus(flags, info);
+        }
+#endif
+    }
+#endif
+#if MINIOS_MODULE_symlinks
+    if (call == Syscall::SYMLINKAT) {
+        char target[256];
+        if (const int error = ImportLiteral(flags, target)) {
+            return error;
+        }
+        return CreateRamLink(path + 1, target);
+    }
+    if (call == Syscall::READLINKAT || (call == Syscall::STAT && !follow)) {
+        VfsNode     link{};
+        const char* target = RamLinkTarget(path + 1, &link);
+        if (target && call == Syscall::STAT) {
+            return PublishStatus(flags, DescribeNode(link));
+        }
+        if (call == Syscall::READLINKAT) {
+            if (!extra) {
+                return -kInvalid;
+            }
+            if (!target) {
+                /*
+                 * A missing name and an existing non-link have different
+                 * errors. Release the temporary probe on every success.
+                 */
+#if defined(MINIOS_MEDIA)
+                if (MediaPath(path)) {
+                    MediaEntry entry{};
+                    const int  error = LookupMedia(path, entry);
+                    return error ? error : -kInvalid;
+                }
+#endif
+                VfsNode node{};
+                if (const int error = OpenVfs(path, kReadOnly, node)) {
+                    return error;
+                }
+                ReleaseDirectory(node);
+                return -kInvalid;
+            }
+            const size_t size  = link.size_(link.object_);
+            const size_t count = extra < size ? extra : size;
+            if (count && !UserRange(flags, count, true)) {
+                return -kFault;
+            }
+            for (size_t i = 0; i < count; ++i) {
+                *Alias(flags + i) = target[i];
+            }
+            return static_cast<int>(count);
+        }
+    }
+#endif
     if (call == Syscall::RENAMEAT) {
         char target[64];
         bool trailing = false;
@@ -2645,15 +3968,23 @@ int PathOperation(Syscall call, uintptr_t address, uintptr_t flags, uintptr_t ex
         if (const int error = OpenVfs(path, kWriteOnly, node)) {
             return error;
         }
-        const int result = node.resize_ ? node.resize_(node.object_, flags) : -kReadOnlyFs;
+        const bool exceeded = node.resize_ && flags > ForegroundLimits().file_size_.rlim_cur &&
+                              flags > node.size_(node.object_);
+        const int  result   = !node.resize_ ? -kReadOnlyFs
+                              : exceeded    ? -kFileTooLarge
+                                            : node.resize_(node.object_, flags);
         if (node.close_) {
             node.close_(node.object_);
+        }
+        if (exceeded) {
+            static_cast<void>(
+                SendForegroundSignal(Syscall::TGKILL, g_current->id_, kSigFileSize, 0));
         }
         return result;
     }
 
     const unsigned fd = g_files->Find(0, false);
-    if (fd >= kDefaultDescriptors) {
+    if (fd >= ForegroundDescriptorLimit()) {
         return -kFileLimit;
     }
 #if defined(MINIOS_MEDIA)
@@ -2669,26 +4000,334 @@ int PathOperation(Syscall call, uintptr_t address, uintptr_t flags, uintptr_t ex
         return fd;
     }
 #endif
-    return OpenHandle(fd, flags, [&](VfsNode& node) { return OpenVfs(path, flags, node, extra); });
+    return OpenHandle(fd, flags, [&](VfsNode& node) {
+        const int error = OpenVfs(path, flags, node, extra);
+#if MINIOS_MODULE_local_sockets
+        if (!error && S_ISSOCK(node.mode_)) {
+            return -kInvalid;
+        }
+#endif
+        return error;
+    });
 }
 
 /**
- * @brief Copies an unaligned ABI object from possibly discontiguous user pages.
- * @tparam T Trivially copyable native record.
- * @param address Caller address.
- * @param value Receives the validated object.
- * @return True if all bytes are readable.
+ * @brief Tests the live stack pointer rather than inferring activation from handler depth.
+ * @param frame Interrupted user register state.
+ * @return True inside the caller's registered alternate range.
  */
-template <typename T>
-[[nodiscard]] bool ImportObject(uintptr_t address, T& value) noexcept {
-    if (!UserRange(address, sizeof(value))) {
+bool OnAlternate(const uintptr_t* frame) noexcept {
+    const auto& stack = g_current->alternate_;
+    return frame[ForegroundFrame::kStackPointer] - reinterpret_cast<uintptr_t>(stack.ss_sp) <
+           stack.ss_size;
+}
+
+/**
+ * @brief Exchanges alternate stack settings after validating both user ranges.
+ * @param frame Live user register state.
+ * @param input Optional replacement stack.
+ * @param output Optional destination for the previous stack.
+ * @return Zero or a negative permission, address, size or flag error.
+ */
+int ConfigureAlternate(const uintptr_t* frame, uintptr_t input, uintptr_t output) noexcept {
+    stack_t previous  = g_current->alternate_;
+    previous.ss_flags = OnAlternate(frame) ? kOnSignalStack
+                        : previous.ss_size ? 0
+                                           : kDisableSignalStack;
+    stack_t next{};
+    if (input) {
+        if (previous.ss_flags == kOnSignalStack) {
+            return -kPermission;
+        }
+        if (!ImportObject(input, next)) {
+            return -kFault;
+        }
+        if (next.ss_flags == kDisableSignalStack) {
+            next = {};
+        } else if (next.ss_flags) {
+            return -kInvalid;
+        } else if (next.ss_size < kMinimumSignalStack) {
+            return -kNoMemory;
+        } else if (!UserRange(reinterpret_cast<uintptr_t>(next.ss_sp), next.ss_size, true)) {
+            return -kFault;
+        }
+    }
+    if (output) {
+        if (!UserRange(output, sizeof(previous), true)) {
+            return -kFault;
+        }
+        ExportObject(output, previous);
+    }
+    if (input) {
+        g_current->alternate_ = next;
+    }
+    return 0;
+}
+
+/**
+ * @brief Commits a validated action and drops pending instances when switching to ignore.
+ * @param number One-based native signal.
+ * @param address Pair of optional input and output pointers.
+ * @param dispatcher Native callback trampoline in the current user image.
+ * @return Zero on success, otherwise a negative error with no observable update.
+ */
+int ConfigureAction(uintptr_t number, uintptr_t address, uintptr_t dispatcher) noexcept {
+    if (!number || number > kSignalCount) {
+        return -kInvalid;
+    }
+    uintptr_t pair[2]{};
+    if (!ImportObject(address, pair)) {
+        return -kFault;
+    }
+    auto&      job      = Job(*g_current);
+    const auto previous = job.actions_.Get(number);
+    if (pair[1] && !UserRange(pair[1], sizeof(struct sigaction), true)) {
+        return -kFault;
+    }
+    if (pair[0]) {
+        if (number == kSigKill || number == kSigStop) {
+            return -kInvalid;
+        }
+        struct sigaction replacement{};
+        if (!ImportObject(pair[0], replacement)) {
+            return -kFault;
+        }
+        constexpr unsigned supported = kSaNoChildStop | kSaNoChildWait | kSaSigInfo | kSaOnStack |
+                                       kSaRestart | kSaNodefer | kSaResetHand;
+        if (replacement.sa_flags & ~supported) {
+            return -kInvalid;
+        }
+        const auto handler = replacement.sa_flags & kSaSigInfo
+                                 ? reinterpret_cast<uintptr_t>(replacement.sa_sigaction)
+                                 : reinterpret_cast<uintptr_t>(replacement.sa_handler);
+        if (handler > kSigIgnore &&
+            (dispatcher >= kForegroundCodeEnd || !UserRange(dispatcher, 1) ||
+             handler >= kForegroundCodeEnd || !UserRange(handler, 1))) {
+            return -kFault;
+        }
+        if (!job.actions_.Set(
+                number,
+                {handler,
+                 replacement.sa_flags,
+                 dispatcher,
+                 replacement.sa_mask & ~kUnblockableSignals})) {
+            return -kNoMemory;
+        }
+        if (Ignored(number, handler)) {
+            job.signals_.Discard(number);
+            auto* thread = g_current;
+            do {
+                if (thread->process_ == g_current->process_) {
+                    thread->signals_.Discard(number);
+                }
+                thread = thread->next_;
+            } while (thread != g_current);
+        }
+    }
+    if (pair[1]) {
+        struct sigaction old{};
+        old.sa_mask  = previous.mask_;
+        old.sa_flags = previous.flags_;
+        if (previous.flags_ & kSaSigInfo) {
+            old.sa_sigaction = reinterpret_cast<decltype(old.sa_sigaction)>(
+                static_cast<uintptr_t>(previous.handler_));
+        } else {
+            old.sa_handler =
+                reinterpret_cast<minios_sighandler_t>(static_cast<uintptr_t>(previous.handler_));
+        }
+        ExportObject(pair[1], old);
+    }
+    return 0;
+}
+
+/**
+ * @brief Creates a checked user call frame and pushes its trusted kernel continuation.
+ * @param frame Live context of the selected thread.
+ * @param action Disposition snapshot taken before reset-on-entry.
+ * @param info Fully initialized signal metadata.
+ * @return False when no safe user frame or continuation can be allocated.
+ */
+bool EnterHandler(uintptr_t* frame, const SignalAction& action, const siginfo_t& info) noexcept {
+    using namespace ForegroundFrame;
+    auto&       thread    = *g_current;
+    const auto& stack     = thread.alternate_;
+    const bool  alternate = OnAlternate(frame);
+    const bool  change    = (action.flags_ & kSaOnStack) && stack.ss_size && !alternate;
+    const auto  base      = reinterpret_cast<uintptr_t>(stack.ss_sp);
+    /*
+     * Preserve the interrupted red zone, then reserve callback data and the
+     * ABI call area. Never assume adjacent user pages are contiguous in RAM.
+     */
+    const uintptr_t limit = change ? base + stack.ss_size : frame[kStackPointer] - 128;
+    const auto top = (limit - sizeof(ForegroundDelivery) - sizeof(thread.frame_)) & ~uintptr_t{15};
+    if ((alternate || change) && top < base + 256) {
         return false;
     }
-    auto* data = reinterpret_cast<unsigned char*>(&value);
-    for (size_t i = 0; i < sizeof(value); ++i) {
-        data[i] = *Alias(address + i);
+    if (!UserRange(top - 256, limit - top + 256, true)) {
+        return false;
     }
+    auto* saved = g_continuations.Create();
+    if (!saved) {
+        return false;
+    }
+    saved->outer_ = thread.continuation_;
+    saved->mask_ =
+        (thread.suspended_ || thread.io_deadline_) ? thread.original_mask_ : thread.signal_mask_;
+    thread.continuation_ = saved;
+    const bool child     = thread.waiting_ && thread.waiting_->process_;
+    const bool io        = thread.pending_ && !thread.io_deadline_;
+    saved->restart_ =
+        ((io || child) && (action.flags_ & kSaRestart)) || (thread.waiting_ && !child);
+    if (thread.pending_ || thread.waiting_ || thread.deadline_ || thread.signal_wait_ ||
+        thread.suspended_ || thread.word_) {
+        if (!saved->restart_) {
+            frame[kResult] = thread.word_ ? 0 : -kInterrupted;
+        }
+#if MINIOS_MODULE_local_sockets
+        /*
+         * A handler must see committed bytes exactly once even with SA_RESTART.
+         */
+        if (thread.received_) {
+            saved->restart_  = false;
+            frame[kResult]   = thread.received_;
+            thread.received_ = 0;
+        }
+#endif
+        thread.waiting_     = nullptr;
+        thread.io_deadline_ = 0;
+#if MINIOS_MODULE_mqueue
+        thread.receiving_ = nullptr;
+#endif
+        thread.pending_     = false;
+        thread.deadline_    = 0;
+        thread.word_        = 0;
+        thread.signal_wait_ = 0;
+        thread.suspended_   = false;
+    }
+    __builtin_memcpy(saved->frame_, frame, sizeof(saved->frame_));
+    const auto number = static_cast<unsigned>(info.si_signo);
+    if (action.flags_ & kSaResetHand) {
+        static_cast<void>(Job(thread).actions_.Set(number, {}));
+    }
+    thread.signal_mask_ |= action.mask_;
+    if (!(action.flags_ & kSaNodefer)) {
+        thread.signal_mask_ |= uint64_t{1} << (number - 1);
+    }
+    const ForegroundDelivery delivery{
+        static_cast<uintptr_t>(action.handler_), static_cast<uintptr_t>(action.flags_), info};
+    ExportObject(top, delivery);
+    ExportObject(top + sizeof(delivery), saved->frame_);
+    __builtin_memset(frame, 0, sizeof(thread.frame_));
+    Initialize(frame, action.restorer_, top, top, Alias(top - 1) + 1);
     return true;
+}
+
+/**
+ * @brief Restores only the kernel snapshot, never user-supplied privilege or instruction fields.
+ * @param frame Live context to replace with the interrupted one.
+ */
+void ReturnFromHandler(uintptr_t* frame) noexcept {
+    auto* saved = g_current->continuation_;
+    if (!saved) {
+        frame[ForegroundFrame::kResult] = -kInvalid;
+        return;
+    }
+    g_current->continuation_ = saved->outer_;
+    g_current->signal_mask_  = saved->mask_;
+    g_current->deferred_     = saved->restart_;
+    __builtin_memcpy(frame, saved->frame_, sizeof(saved->frame_));
+    g_continuations.Destroy(*saved);
+}
+
+/**
+ * @brief Takes the first eligible signal immediately before returning to user mode.
+ * @param frame Register state belonging to the current process and address space.
+ * @return True if termination or suspension requires scheduling a different context.
+ */
+bool DeliverHandler(uintptr_t* frame) noexcept {
+    auto& thread = *g_current;
+    while (const auto bits = Deliverable(thread)) {
+        const unsigned number = __builtin_ctzll(bits) + 1;
+        const auto     action = Job(thread).actions_.Get(number);
+        auto&          queue  = (thread.signals_.pending_ & (uint64_t{1} << (number - 1)))
+                                    ? thread.signals_
+                                    : ProcessSignals(thread);
+        siginfo_t      info{};
+        queue.Take(number, info);
+        if (Ignored(number, action.handler_)) {
+            continue;
+        }
+        if (!action.handler_) {
+            DefaultSignal(thread, number);
+        } else if (!EnterHandler(frame, action, info)) {
+            DefaultSignal(thread, kSigSegv);
+        }
+        return thread.exited_ || Job(thread).stopped_;
+    }
+    return false;
+}
+
+/**
+ * @brief Validates both user ranges before changing the current thread's blocked set.
+ * @param operation Mask operation, ignored for queries.
+ * @param input Optional address of a replacement set or delta.
+ * @param output Optional address for the original set.
+ * @return Zero on success or a negative error without changing the mask.
+ */
+[[nodiscard]] int
+ChangeForegroundMask(uintptr_t operation, uintptr_t input, uintptr_t output) noexcept {
+    if (input && operation > 2) {
+        return -kInvalid;
+    }
+
+    uint64_t incoming = 0;
+    if ((input && !ImportObject(input, incoming)) ||
+        (output && !UserRange(output, sizeof(incoming), true))) {
+        return -kFault;
+    }
+
+    const auto previous = g_current->signal_mask_;
+    if (output) {
+        ExportObject(output, previous);
+    }
+    if (input) {
+        g_current->signal_mask_ = UpdatedSignalMask(operation, previous, incoming);
+        DeliverPending(*g_current);
+    }
+    return 0;
+}
+
+/**
+ * @brief Waits on a stable set and a single monotonic deadline.
+ * @param input Signal set supplied by the caller.
+ * @param output Optional siginfo_t destination.
+ * @param interval Optional relative timeout.
+ * @return Signal number, a negative error or zero while parked.
+ */
+int AwaitSignal(uintptr_t input, uintptr_t output, uintptr_t interval) noexcept {
+    uint64_t set = 0;
+    if (!ImportObject(input, set) || (output && !UserRange(output, sizeof(siginfo_t), true))) {
+        return -kFault;
+    }
+    uint64_t deadline = 0;
+    if (interval) {
+        timespec duration{};
+        if (!ImportObject(interval, duration)) {
+            return -kFault;
+        }
+        if (const int error = ForegroundDeadline(kClockMonotonic, 0, duration, deadline)) {
+            return error;
+        }
+    }
+
+    set &= ~kUnblockableSignals;
+    g_current->signal_wait_ = set ? set : uint64_t{1} << (kSigKill - 1);
+    g_current->output_      = output;
+    if ((PendingFor(*g_current) & set) || (interval && !deadline)) {
+        return AcceptSignal(*g_current);
+    }
+    g_current->deadline_ = deadline;
+    return 0;
 }
 
 /**
@@ -2841,25 +4480,35 @@ void CloseOnExec(DescriptorTable& files) noexcept {
         return error > 0 ? -error : error;
     }
 
+    ClearContinuations(*g_current);
+    Job(*g_current).actions_.Clear(true);
     if (!g_private) {
+        ClearContinuations(g_main);
         /*
          * The caller may have been a worker. Its live trap frame is outside
          * the old stacks, so promote it to the permanent process anchor.
          * Direct child contexts survive replacement of the parent image.
          */
-        const unsigned priority = g_current->priority_;
-        g_current               = &g_main;
+        const unsigned priority   = g_current->priority_;
+        const auto     signalMask = g_current->signal_mask_;
+        const auto     pending    = g_current->signals_;
+        g_current->signals_       = {};
+        g_main.signals_.Clear();
+        g_current = &g_main;
         while (g_main.next_ != &g_main && !g_main.next_->process_) {
             Reap(*g_main.next_);
         }
         auto* next = g_main.next_;
         SetPriority(g_main, 0);
-        g_main       = {};
-        g_main.next_ = next;
-        g_main.id_   = 1;
+        g_main              = {};
+        g_main.next_        = next;
+        g_main.id_          = 1;
+        g_main.signal_mask_ = signalMask;
+        g_main.signals_     = pending;
         SetPriority(g_main, priority);
         g_detachedExit = false;
     }
+    Job(*g_current).executed_ = true;
     CloseOnExec(*g_files);
     g_current->cancel_entry_    = 0;
     g_current->cancel_disabled_ = false;
@@ -2882,7 +4531,7 @@ void CloseOnExec(DescriptorTable& files) noexcept {
     const unsigned fd     = action.fd_;
     const unsigned target = action.target_;
     if (action.operation_ == MINIOS_SPAWN_CLOSE) {
-        if (fd >= kDefaultDescriptors) {
+        if (fd >= ForegroundDescriptorLimit() && !g_files->Contains(fd)) {
             return -kBadDescriptor;
         }
         if (g_files->Contains(fd)) {
@@ -2890,7 +4539,8 @@ void CloseOnExec(DescriptorTable& files) noexcept {
         }
         return 0;
     }
-    if (target >= kDefaultDescriptors) {
+    if (target >= ForegroundDescriptorLimit() &&
+        (action.operation_ != MINIOS_SPAWN_DUP2 || target != fd)) {
         return -kBadDescriptor;
     }
     if (action.operation_ == MINIOS_SPAWN_DUP2) {
@@ -2963,14 +4613,28 @@ void CloseOnExec(DescriptorTable& files) noexcept {
     if ((output && !UserRange(output, sizeof(int), true)) || !ImportObject(address, request)) {
         return -kFault;
     }
-    unsigned priority = g_current->priority_;
+    unsigned              priority   = g_current->priority_;
+    uint64_t              signalMask = g_current->signal_mask_;
+    MiniOSSpawnAttributes attributes{};
     if (request.attributes_) {
-        MiniOSSpawnAttributes attributes{};
         if (!ImportObject(request.attributes_, attributes)) {
             return -kFault;
         }
-        if (attributes.flags_ & ~MINIOS_SPAWN_SCHED_FLAGS) {
+        if (attributes.flags_ &
+            ~(MINIOS_SPAWN_SCHED_FLAGS | MINIOS_SPAWN_SET_MASK | MINIOS_SPAWN_SET_DEFAULT |
+              MINIOS_SPAWN_SET_SESSION | MINIOS_SPAWN_SET_GROUP)) {
             return -kUnsupported;
+        }
+        if (attributes.flags_ & MINIOS_SPAWN_SET_GROUP) {
+            if (attributes.group_ < 0 || (attributes.flags_ & MINIOS_SPAWN_SET_SESSION)) {
+                return -kInvalid;
+            }
+            if (attributes.group_ && !HasForegroundGroup(g_parentJob.session_, attributes.group_)) {
+                return -kPermission;
+            }
+        }
+        if (attributes.flags_ & MINIOS_SPAWN_SET_MASK) {
+            signalMask = attributes.mask_ & ~kUnblockableSignals;
         }
         if (attributes.flags_ & MINIOS_SPAWN_SCHED_FLAGS) {
             const int policy = (attributes.flags_ & MINIOS_SPAWN_SET_SCHED_POLICY)
@@ -2978,6 +4642,11 @@ void CloseOnExec(DescriptorTable& files) noexcept {
                                    : SchedulingPolicy(priority);
             if (!IsSchedulingPriority(policy, attributes.sched_priority_)) {
                 return -kInvalid;
+            }
+            if (attributes.sched_priority_ > g_current->priority_ &&
+                static_cast<unsigned>(attributes.sched_priority_) >
+                    ForegroundLimits().rtprio_.rlim_cur) {
+                return -kPermission;
             }
             priority = attributes.sched_priority_;
         }
@@ -2997,6 +4666,17 @@ void CloseOnExec(DescriptorTable& files) noexcept {
         return error;
     }
     CloseOnExec(child->process_->files_);
+    auto& job = Job(*child);
+    if (attributes.flags_ & MINIOS_SPAWN_SET_DEFAULT) {
+        job.actions_.Clear(true, attributes.defaults_);
+    }
+    if (attributes.flags_ & MINIOS_SPAWN_SET_SESSION) {
+        job.session_ = g_nextId;
+        job.group_   = g_nextId;
+    } else if (attributes.flags_ & MINIOS_SPAWN_SET_GROUP) {
+        job.group_ = attributes.group_ ? static_cast<unsigned>(attributes.group_) : g_nextId;
+    }
+    child->signal_mask_     = signalMask;
     child->process_->image_ = g_staged;
     g_staged                = {};
     const int pid           = static_cast<int>(PublishChild(child, priority));
@@ -3026,18 +4706,28 @@ int ControlDescriptor(Descriptor& slot, uintptr_t command, uintptr_t argument) n
         slot.SetFlags(argument);
         return 0;
     case kFcntlGetFl: return file.status_;
-    case kFcntlSetFl:
-        file.status_ = (file.status_ & ~kMutableStatus) | (argument & kMutableStatus);
+    case kFcntlSetFl: file.status_ = (file.status_ & ~kMutableStatus) | (argument & kMutableStatus);
+#if defined(MINIOS_LINE_DISCIPLINE)
+        if (file.kind_ == DescriptorKind::PTY_MASTER || file.kind_ == DescriptorKind::PTY_SLAVE ||
+            file.kind_ == DescriptorKind::CONSOLE_IN || file.kind_ == DescriptorKind::CONSOLE_OUT) {
+            WakeIo();
+        }
+#endif
+#if MINIOS_MODULE_local_sockets
+        if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
+            WakeSocketWaiters();
+        }
+#endif
         return 0;
     case kFcntlDuplicate:
     case kFcntlDuplicateCloexec:
     case kFcntlDuplicateClofork: {
-        if (argument >= kDefaultDescriptors) {
+        if (argument >= ForegroundDescriptorLimit()) {
             return -kInvalid;
         }
 
         const unsigned target = g_files->Find(argument, false);
-        if (target >= kDefaultDescriptors) {
+        if (target >= ForegroundDescriptorLimit()) {
             return -kFileLimit;
         }
         return g_files->Install(target, file, DuplicateFlags(command)) ? static_cast<int>(target)
@@ -3073,6 +4763,16 @@ Transfer(Handle& file, Syscall call, uintptr_t address, size_t count, intptr_t p
         count                  = count < available ? count : available;
     } else if (!node.write_) {
         return -kReadOnlyFs;
+    } else if (count) {
+        const auto limit = ForegroundLimits().file_size_.rlim_cur;
+        if (offset >= limit) {
+            static_cast<void>(
+                SendForegroundSignal(Syscall::TGKILL, g_current->id_, kSigFileSize, 0));
+            return -kFileTooLarge;
+        }
+        if (count > limit - offset) {
+            count = static_cast<size_t>(limit - offset);
+        }
     }
     if (!UserRange(address, count, !write)) {
         return -kFault;
@@ -3135,6 +4835,7 @@ template <typename Ranges>
     }
     auto& channel = *static_cast<ChannelEnd&>(file).channel_;
     if (!reading && !channel.reader_.references_) {
+        static_cast<void>(SendForegroundSignal(Syscall::TGKILL, g_current->id_, kSigPipe, 0));
         return -kBrokenPipe;
     }
     if (reading && !channel.used_ && !channel.writer_.references_) {
@@ -3150,7 +4851,6 @@ template <typename Ranges>
         g_current->channel_    = true;
         g_current->generation_ = g_channelGeneration;
         g_current->input_      = false;
-        g_current->remaining_  = -1;
         return 0;
     }
 
@@ -3206,6 +4906,169 @@ template <typename Ranges>
     return transfer;
 }
 
+#if defined(MINIOS_LINE_DISCIPLINE)
+/**
+ * @brief Checks whether scalar and vector I/O use the shared terminal path.
+ * @param file Open description borrowed during dispatch.
+ * @return True for either end of a pseudoterminal or a console descriptor.
+ */
+bool IsTerminal(const OpenDescription& file) noexcept {
+    return file.kind_ == DescriptorKind::PTY_MASTER || file.kind_ == DescriptorKind::PTY_SLAVE ||
+           file.kind_ == DescriptorKind::CONSOLE_IN || file.kind_ == DescriptorKind::CONSOLE_OUT;
+}
+
+/**
+ * @brief Performs one line operation and keeps its absolute timeout across retries.
+ * @param call Device control, read or write.
+ * @param fd Descriptor in the current table.
+ * @param value Buffer address or device request.
+ * @param size Byte count or request argument.
+ * @param vectors Optional complete scatter destinations for a read.
+ * @param count Number of captured ranges.
+ * @param partial Return immediately when an earlier vector already made progress.
+ * @return Byte count, control result, negative error or zero when parked.
+ */
+intptr_t ForegroundTerminal(
+    Syscall          call,
+    uintptr_t        fd,
+    uintptr_t        value,
+    uintptr_t        size,
+    const IoVectors* vectors = nullptr,
+    unsigned         count   = 0,
+    bool             partial = false) noexcept {
+    auto&          current = *g_current;
+    Process        process = TerminalCaller();
+    Thread         thread{&process, current.signal_mask_, current.io_deadline_};
+    const uint64_t args[]{fd, value, size};
+    const auto&    file    = *process.descriptors_[fd].Get();
+    const bool     reading = call == Syscall::READ;
+    const bool     console =
+        file.kind_ == DescriptorKind::CONSOLE_IN || file.kind_ == DescriptorKind::CONSOLE_OUT;
+    const bool nonblocking = (file.status_ & kOpenNonblock) != 0;
+    intptr_t   result      = -kBadDescriptor;
+    if (call == Syscall::TERMINAL) {
+        result = ControlTerminal(thread, args);
+    } else if ((file.status_ & kAccessMask) != (reading ? kWriteOnly : kReadOnly)) {
+        if (!vectors && !UserRange(value, size, reading)) {
+            result = -kFault;
+        } else if (console) {
+            result = reading ? ReadTerminal(thread, value, size, nonblocking, vectors, count)
+                             : WriteTerminal(thread, value, size, nonblocking);
+#if MINIOS_MODULE_pty
+        } else {
+            result = TransferPty(thread, args, reading, vectors, count);
+#endif
+        }
+    }
+    if (result == kWaitForIo && !partial) {
+        if (!current.io_deadline_) {
+            current.original_mask_ = current.signal_mask_;
+        }
+        current.io_deadline_ = thread.deadline_;
+        current.pending_     = true;
+        current.input_       = console && (reading || !TerminalWritable());
+        current.channel_     = true;
+        current.generation_  = g_channelGeneration;
+        return 0;
+    }
+
+    FinishReadiness(current);
+    return result;
+}
+#endif
+
+#if MINIOS_MODULE_local_sockets
+/**
+ * @brief Parks a socket operation with one deadline across spurious wakeups.
+ * @param result Completed byte count, error or wait marker.
+ * @param timeout Configured interval in microseconds. Zero means no deadline.
+ * @param suppress Suppress SIGPIPE for this send only.
+ * @return Result for the saved frame or zero while an operation remains pending.
+ */
+intptr_t FinishSocket(int result, uint64_t timeout, bool suppress) noexcept {
+    auto& thread = *g_current;
+    if (result == kWaitForIo) {
+        if (timeout && !thread.io_deadline_) {
+            const uint64_t seconds = DivideDuration(timeout, 1000000);
+            const timespec duration{
+                static_cast<time_t>(seconds),
+                static_cast<long>((timeout - seconds * 1000000) * 1000)};
+            uint64_t deadline = 0;
+            result            = ForegroundDeadline(kClockMonotonic, 0, duration, deadline);
+            if (!result) {
+                thread.io_deadline_   = deadline;
+                thread.original_mask_ = thread.signal_mask_;
+                result                = kWaitForIo;
+            }
+        }
+
+        if (result == kWaitForIo) {
+            if (!thread.io_deadline_) {
+                /*
+                 * Untimed operations can be restarted by the signal handler.
+                 */
+                thread.pending_    = true;
+                thread.channel_    = true;
+                thread.generation_ = g_channelGeneration;
+                thread.input_      = false;
+                return 0;
+            }
+            if (ParkReadiness(false, true)) {
+                return 0;
+            }
+            result = -kAgain;
+        }
+    }
+
+    FinishReadiness(thread);
+    if (thread.received_) {
+        const size_t prefix = thread.received_;
+        thread.received_    = 0;
+        return prefix + (result > 0 ? result : 0);
+    }
+    if (result == -kBrokenPipe && !suppress) {
+        static_cast<void>(SendForegroundSignal(Syscall::TGKILL, thread.id_, kSigPipe, 0));
+    }
+    return result;
+}
+
+/**
+ * @brief Resolves native socket arguments while the current table is stable.
+ * @param call Socket operation, including scalar descriptor reads and writes.
+ * @param args Six register values widened from the native pointer width.
+ * @return Signed result or zero when the scheduler must retry.
+ */
+intptr_t ForegroundSocket(Syscall call, const uint64_t* args) noexcept {
+    Process process{*g_files};
+    if (call == Syscall::SOCKETPAIR) {
+        return OpenLocalPair(process, args);
+    }
+    if (call == Syscall::SOCKET) {
+        return args[0] == kUnix ? OpenLocalSocket(process, args) : -kFamilyUnsupported;
+    }
+
+    auto* slot = ResolveDescriptor(process, args[0]);
+    if (!slot || slot->Get()->kind_ != DescriptorKind::LOCAL_SOCKET) {
+        return FinishSocket(slot ? -kNotSocket : -kBadDescriptor, 0, true);
+    }
+    auto& socket = static_cast<SocketDescription&>(*slot->Get());
+    if ((call == Syscall::SETSOCKOPT || call == Syscall::GETSOCKOPT) && args[1] == kSocketLevel &&
+        (args[2] == kReceiveTimeout || args[2] == kSendTimeout)) {
+        return TimeoutOption(process.space_, socket, args, call == Syscall::SETSOCKOPT);
+    }
+
+    const bool receive =
+        call == Syscall::RECV || call == Syscall::RECVFROM || call == Syscall::RECVMSG;
+    const bool reading =
+        receive || call == Syscall::READ || call == Syscall::ACCEPT || call == Syscall::ACCEPT4;
+    const auto flags    = args[call == Syscall::RECVMSG || call == Syscall::SENDMSG ? 2 : 3];
+    auto*      progress = receive && (flags & kWaitAll) ? &g_current->received_ : nullptr;
+    const int  result   = DispatchLocalSocket(process, socket, call, args, progress);
+    return FinishSocket(
+        result, reading ? socket.receive_timeout_ : socket.send_timeout_, flags & kNoSignal);
+}
+#endif
+
 /**
  * @brief Snapshots all vector metadata under the foreground scheduler gate.
  * @param fd Validated descriptor index.
@@ -3247,12 +5110,26 @@ intptr_t TransferVectors(unsigned fd, uintptr_t address, uintptr_t count, bool r
     }
 
     auto& file = *(*g_files)[fd].Get();
+#if MINIOS_MODULE_local_sockets
+    if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
+        Process   process{*g_files};
+        auto&     socket = static_cast<SocketDescription&>(file);
+        const int result = TransferLocal(process, file, vectors, count, length, reading);
+        return FinishSocket(
+            result, reading ? socket.receive_timeout_ : socket.send_timeout_, false);
+    }
+#endif
     if (IsChannel(file)) {
         return TransferChannel(file, vectors, count, length, reading);
     }
     if ((file.status_ & kAccessMask) == (reading ? kWriteOnly : kReadOnly)) {
         return -kBadDescriptor;
     }
+#if defined(MINIOS_LINE_DISCIPLINE)
+    if (reading && IsTerminal(file) && file.kind_ != DescriptorKind::PTY_MASTER) {
+        return ForegroundTerminal(Syscall::READ, fd, 0, length, &vectors, count);
+    }
+#endif
     const auto scalar = static_cast<uintptr_t>(reading ? Syscall::READ : Syscall::WRITE);
     intptr_t   done   = 0;
     for (unsigned index = 0; index < count; ++index) {
@@ -3260,10 +5137,23 @@ intptr_t TransferVectors(unsigned fd, uintptr_t address, uintptr_t count, bool r
         if (!span.size_) {
             continue;
         }
+#if defined(MINIOS_LINE_DISCIPLINE)
+        const auto result = IsTerminal(file)
+                                ? ForegroundTerminal(
+                                      static_cast<Syscall>(scalar),
+                                      fd,
+                                      span.address_,
+                                      span.size_,
+                                      nullptr,
+                                      0,
+                                      done != 0)
+                                : MiniOSForegroundSyscall(scalar, fd, span.address_, span.size_);
+#else
         if (done && file.kind_ == DescriptorKind::CONSOLE_IN && !HasConsoleByte()) {
             break;
         }
         const auto result = MiniOSForegroundSyscall(scalar, fd, span.address_, span.size_);
+#endif
         if (result <= 0) {
             return done ? done : result;
         }
@@ -3300,6 +5190,243 @@ intptr_t Seek(Handle& file, intptr_t delta, uintptr_t origin) noexcept {
 
 }  // namespace
 
+#if defined(MINIOS_LINE_DISCIPLINE)
+/**
+ * @brief Forces parked device and readiness calls to resample the shared line.
+ * @param process Optional table restriction. All foreground callers share one generation.
+ */
+void WakeIo(const Process* process) noexcept {
+    static_cast<void>(process);
+    ++g_channelGeneration;
+}
+
+/**
+ * @brief Checks the active job's signal disposition under the scheduler gate.
+ * @param process Current process view.
+ * @param number Signal number being tested.
+ * @return True when the calling job ignores this signal.
+ */
+bool IgnoresSignal(const Process& process, unsigned number) noexcept {
+    static_cast<void>(process);
+    return Job(*g_current).actions_.Get(number).handler_ == kSigIgnore;
+}
+
+/**
+ * @brief Checks live group membership before transferring terminal ownership.
+ * @param session Controlling session ID.
+ * @param group Proposed foreground group.
+ * @return True when at least one member is alive in the session.
+ */
+bool TerminalGroupExists(unsigned session, unsigned group) noexcept {
+    return HasForegroundGroup(session, group);
+}
+
+/**
+ * @brief Checks the parent relationship of a foreground job.
+ * @param process Borrowed active process.
+ * @return True if no group member has a parent in a different group of its session.
+ */
+bool IsOrphanedGroup(const Process& process) noexcept {
+    return process.session_ != g_parentJob.session_ || process.group_ == g_parentJob.group_;
+}
+
+/**
+ * @brief Queues a line signal once per process, outside the interrupted user mappings.
+ * @param session Session that controls the terminal.
+ * @param group Foreground or offending background group.
+ * @param number Signal generated by the line discipline.
+ */
+void SignalTerminalGroup(unsigned session, unsigned group, unsigned number) noexcept {
+    if (!session || !group) {
+        return;
+    }
+    auto* peer = &g_main;
+    do {
+        const auto& job = Job(*peer);
+        if ((peer == &g_main || peer->process_) && job.session_ == session && job.group_ == group &&
+            !peer->exited_) {
+            static_cast<void>(PostSignal(*peer, Syscall::KILL, number, 0, true));
+        }
+        peer = peer->next_;
+    } while (peer != &g_main);
+    WakeIo();
+}
+#endif
+
+#if MINIOS_MODULE_local_sockets
+/**
+ * @brief Finds or creates a socket path relative to the active working directory.
+ * @param process Active caller.
+ * @param path Terminated path from the address snapshot.
+ * @param bind Create and pin an exclusive entry rather than looking one up.
+ * @return Stable RAM inode or negative error.
+ */
+int LocalSocketNode(const Process& process, const char* path, bool bind) noexcept {
+    static_cast<void>(process);
+    char absolute[64]{};
+    for (size_t i = 0; path[i]; ++i) {
+        if (i + 1 >= sizeof(absolute)) {
+            return -kNameTooLong;
+        }
+        absolute[i] = path[i];
+    }
+    if (const int error = PrefixDirectory(
+            absolute,
+            kAtCurrentDirectory,
+            bind ? Syscall::BIND : Syscall::CONNECT,
+            nullptr,
+            !bind)) {
+        return error;
+    }
+
+    if (absolute[1] == 0 || (absolute[1] == 'b' && absolute[2] == 'i' && absolute[3] == 'n' &&
+                             (!absolute[4] || absolute[4] == '/'))) {
+        return bind ? -kAddressInUse : -kConnectionRefused;
+    }
+    return RamSocketNode(absolute + 1, bind);
+}
+
+/**
+ * @brief Causes blocked transfers and multiplexed waits to rescan socket state.
+ */
+void WakeSocketWaiters() noexcept {
+    ++g_channelGeneration;
+}
+
+#endif
+
+#if MINIOS_MODULE_mqueue || MINIOS_MODULE_local_sockets || defined(MINIOS_LINE_DISCIPLINE)
+/**
+ * @brief Copies a complete range from the active address space.
+ * @param target Kernel buffer.
+ * @param source First user byte.
+ * @param size Bytes to import.
+ * @return False without copying if any page is inaccessible.
+ */
+bool AddressSpace::Read(void* target, uintptr_t source, size_t size) const noexcept {
+    if (!UserRange(source, size)) {
+        return false;
+    }
+    auto* bytes = static_cast<unsigned char*>(target);
+    while (size) {
+        const size_t left  = kForegroundPageBytes - source % kForegroundPageBytes;
+        const size_t count = size < left ? size : left;
+        __builtin_memcpy(bytes, Alias(source), count);
+        bytes += count;
+        source += count;
+        size -= count;
+    }
+    return true;
+}
+
+/**
+ * @brief Checks or writes a foreground output range before consuming a message.
+ * @param target First user byte.
+ * @param source Kernel buffer, or null to check only.
+ * @param size Bytes to publish.
+ * @return True when every destination page is writable.
+ */
+bool AddressSpace::WriteDirect(uintptr_t target, const void* source, size_t size) const noexcept {
+    if (!UserRange(target, size, true)) {
+        return false;
+    }
+    auto* bytes = static_cast<const unsigned char*>(source);
+    while (bytes && size) {
+        const size_t left  = kForegroundPageBytes - target % kForegroundPageBytes;
+        const size_t count = size < left ? size : left;
+        __builtin_memcpy(Alias(target), bytes, count);
+        bytes += count;
+        target += count;
+        size -= count;
+    }
+    return true;
+}
+
+#endif
+
+#if MINIOS_MODULE_mqueue
+/**
+ * @brief Parks a foreground sender or receiver until readiness or expiry.
+ * @param receiver Queue identity for a blocked receive, null for a blocked send.
+ * @param timeout Optional user address of an absolute realtime deadline.
+ * @return Zero when parked or a negative error.
+ */
+int WaitForMessage(const NamedObject* receiver, uintptr_t timeout) noexcept {
+    auto& thread = *g_current;
+    if (!thread.io_deadline_) {
+        uint64_t expiration = UINT64_MAX;
+        if (timeout) {
+            timespec request{};
+            if (!ImportObject(timeout, request)) {
+                return -kFault;
+            }
+            if (const int error =
+                    ForegroundDeadline(kClockRealtime, kTimerAbsolute, request, expiration)) {
+                return error;
+            }
+            if (!expiration) {
+                return -kTimedOut;
+            }
+        }
+        thread.original_mask_ = thread.signal_mask_;
+        thread.io_deadline_   = expiration;
+    }
+    if (!ParkReadiness(false, true)) {
+        return -kTimedOut;
+    }
+    thread.receiving_ = receiver;
+    return 0;
+}
+
+/**
+ * @brief Queries the receivers currently parked on the queue.
+ * @param queue Queue whose empty-to-nonempty transition is being published.
+ * @return True when a receiver takes precedence over notification.
+ */
+bool HasMessageReceiver(const NamedObject& queue) noexcept {
+    auto* peer = &g_main;
+    do {
+        if (peer->pending_ && peer->receiving_ == &queue) {
+            return true;
+        }
+        peer = peer->next_;
+    } while (peer != &g_main);
+    return false;
+}
+
+/**
+ * @brief Triggers another descriptor scan after an arrival, removal or close.
+ */
+void WakeMessageWaiters() noexcept {
+    ++g_channelGeneration;
+}
+
+/**
+ * @brief Queues an asynchronous one-shot arrival signal.
+ * @param sender Caller publishing the first message.
+ * @param owner Process that registered the notification.
+ * @param number Validated signal number.
+ * @param value Native signal payload.
+ */
+void SignalMessageArrival(
+    MessageCaller& sender,
+    MessageOwner&  owner,
+    unsigned       number,
+    uintptr_t      value) noexcept {
+    static_cast<void>(sender);
+    auto* peer = &g_main;
+    do {
+        auto* table = peer->process_ ? &peer->process_->files_ : &g_table;
+        if (table == &owner && !peer->exited_) {
+            static_cast<void>(PostSignal(*peer, Syscall::MQ_NOTIFY, number, value));
+            return;
+        }
+        peer = peer->next_;
+    } while (peer != &g_main);
+}
+
+#endif
+
 #if MINIOS_MODULE_named_memory
 /**
  * @brief Stops worker slices before changing live translations during a resize.
@@ -3310,6 +5437,24 @@ ForegroundImage& QuiesceForegroundMemory() noexcept {
     DrainPeers();
 #endif
     return *g_image;
+}
+#endif
+
+const ResourceLimits& ForegroundLimits() noexcept {
+    return g_private ? g_private->job_.limits_ : g_parentJob.limits_;
+}
+
+#if MINIOS_MODULE_mqueue
+unsigned ForegroundChargeId() noexcept {
+    static constinit unsigned generation = 0;
+    auto&                     id         = Job(*g_current).charge_id_;
+    if (!id) {
+        if (!++generation) {
+            ++generation;
+        }
+        id = generation;
+    }
+    return id;
 }
 #endif
 
@@ -3357,6 +5502,9 @@ void RunForegroundProgram(const char* name) noexcept {
     g_main         = {};
     g_main.next_   = &g_main;
     g_main.id_     = 1;
+    g_parentJob    = {{}, 1, 1, 0, false, true, {}, kInitialLimits};
+    g_weighted     = false;
+    g_runStart     = 0;
     g_current      = &g_main;
     g_nextId       = 2;
     g_ticks        = 0;
@@ -3364,13 +5512,31 @@ void RunForegroundProgram(const char* name) noexcept {
     RefreshForegroundClock();
     SynchronizeForegroundCode();
     static_cast<void>(ArmKernelAlarm(50));
-    constexpr uintptr_t stack  = kForegroundBase + kForegroundPageCount * kForegroundPageBytes;
-    const unsigned      status = MiniOSEnterForeground(entry, stack);
+    constexpr uintptr_t stack = kForegroundBase + kForegroundPageCount * kForegroundPageBytes;
+#if defined(MINIOS_LINE_DISCIPLINE)
+    BeginTerminalSession(1);
+#endif
+    const unsigned status = MiniOSEnterForeground(entry, stack);
     DisarmForegroundTimer();
 #if defined(MINIOS_FOREGROUND_SMP)
     static_cast<void>(CollectPeers(false));
 #endif
+#if defined(MINIOS_LINE_DISCIPLINE)
+    EndTerminalSession();
+#endif
+#if MINIOS_MODULE_pty
+    for (auto* peer = g_main.next_; peer != &g_main; peer = peer->next_) {
+        if (peer->process_) {
+            peer->exited_ = true;
+            ReleasePtySession(peer->id_);
+        }
+    }
+#endif
     Activate(nullptr);
+    ClearContinuations(g_main);
+    g_parentJob.actions_.Clear();
+    g_parentJob.signals_.Clear();
+    g_main.signals_.Clear();
     g_current = &g_main;
     while (g_main.next_ != &g_main) {
         Reap(*g_main.next_);
@@ -3405,6 +5571,56 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     using namespace XOS::MiniOS::Abi;
     const auto call = static_cast<Syscall>(number);
     switch (call) {
+#if MINIOS_MODULE_local_sockets
+    case Syscall::SOCKET:
+    case Syscall::SOCKETPAIR:
+    case Syscall::BIND:
+    case Syscall::CONNECT:
+    case Syscall::LISTEN:
+    case Syscall::ACCEPT:
+    case Syscall::ACCEPT4:
+    case Syscall::GETSOCKNAME:
+    case Syscall::GETPEERNAME:
+    case Syscall::GETSOCKOPT:
+    case Syscall::SETSOCKOPT:
+    case Syscall::SHUTDOWN:
+    case Syscall::SEND:
+    case Syscall::SENDTO:
+    case Syscall::SENDMSG:
+    case Syscall::RECV:
+    case Syscall::RECVFROM:
+    case Syscall::RECVMSG:     {
+        uintptr_t words[6]{};
+        if (!ImportObject(first, words)) {
+            return FinishSocket(-kFault, 0, true);
+        }
+        const uint64_t args[]{words[0], words[1], words[2], words[3], words[4], words[5]};
+        return ForegroundSocket(call, args);
+    }
+#endif
+#if MINIOS_MODULE_mqueue
+    case Syscall::MQ_OPEN:
+    case Syscall::MQ_UNLINK:
+    case Syscall::MQ_CLOSE:
+    case Syscall::MQ_ATTR:
+    case Syscall::MQ_NOTIFY:
+    case Syscall::MQ_SEND:
+    case Syscall::MQ_RECEIVE: {
+        uintptr_t args[5]{};
+        g_current->receiving_ = nullptr;
+        const auto result =
+            ImportObject(first, args) ? DispatchMessages(*g_files, call, args) : -kFault;
+        if (!g_current->pending_) {
+            FinishReadiness(*g_current);
+        }
+        return result;
+    }
+#endif
+#if MINIOS_MODULE_named_semaphore
+    case Syscall::SEM_OPEN:
+    case Syscall::SEM_UNLINK:
+    case Syscall::SEM_CLOSE:  return NamedSemaphore(call, first, second, third);
+#endif
 #if MINIOS_MODULE_named_memory
     case Syscall::SHM_OPEN:   return NamedMemory(first, second, third, false);
     case Syscall::SHM_UNLINK: return NamedMemory(first, 0, 0, true);
@@ -3418,7 +5634,11 @@ extern "C" intptr_t MiniOSForegroundSyscall(
         return ChangeDirectory(WorkingDirectory(), name);
     }
     case Syscall::PIPE2: return OpenChannel(first, second);
-    case Syscall::POLL:  return PollForeground(first, second, static_cast<int>(third));
+#if MINIOS_MODULE_select
+    case Syscall::PSELECT:
+#endif
+    case Syscall::PPOLL:
+    case Syscall::POLL:  return PollForeground(call, first, second, static_cast<int>(third));
 #if MINIOS_MODULE_tmpfs
     case Syscall::MOUNT:
     case Syscall::UMOUNT:
@@ -3431,10 +5651,14 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     case Syscall::OPENAT:
     case Syscall::MKDIRAT:
     case Syscall::RENAMEAT:
+#if MINIOS_MODULE_symlinks
+    case Syscall::SYMLINKAT:
+    case Syscall::READLINKAT:
+#endif
     case Syscall::UNLINKAT:
     case Syscall::TRUNCATE:
     case Syscall::OPEN:
-    case Syscall::UNLINK:    return PathOperation(call, first, second, third);
+    case Syscall::UNLINK:   return PathOperation(call, first, second, third);
     case Syscall::FSTAT:
     case Syscall::READV:
     case Syscall::WRITEV:
@@ -3449,13 +5673,22 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     case Syscall::PREAD:
     case Syscall::PWRITE:
     case Syscall::READ:
-    case Syscall::WRITE:     break;
-    default:                 return -kNotImplemented;
+#if defined(MINIOS_LINE_DISCIPLINE)
+    case Syscall::TERMINAL:
+#endif
+    case Syscall::WRITE: break;
+    default:             return -kNotImplemented;
     }
     if (!g_files->Contains(first)) {
         return -kBadDescriptor;
     }
 
+#if defined(MINIOS_LINE_DISCIPLINE)
+    if (call == Syscall::TERMINAL || ((call == Syscall::READ || call == Syscall::WRITE) &&
+                                      IsTerminal(*(*g_files)[first].Get()))) {
+        return ForegroundTerminal(call, first, second, third);
+    }
+#endif
     if (call == Syscall::FCNTL) {
         return ControlDescriptor((*g_files)[first], second, third);
     }
@@ -3484,6 +5717,12 @@ extern "C" intptr_t MiniOSForegroundSyscall(
             return file.kind_ == DescriptorKind::MEDIA ? -kUnsupported : -kInvalid;
         }
         const auto& node = static_cast<Handle&>(file).node_;
+        if (node.resize_ && second > ForegroundLimits().file_size_.rlim_cur &&
+            second > node.size_(node.object_)) {
+            static_cast<void>(
+                SendForegroundSignal(Syscall::TGKILL, g_current->id_, kSigFileSize, 0));
+            return -kFileTooLarge;
+        }
         return node.resize_ ? node.resize_(node.object_, second) : -kReadOnlyFs;
     }
     if (call == Syscall::CLOSE) {
@@ -3492,7 +5731,7 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     }
     if (call == Syscall::DUP || call == Syscall::DUP2) {
         const uintptr_t target = call == Syscall::DUP ? g_files->Find(0, false) : second;
-        if (target >= kDefaultDescriptors) {
+        if (target != first && target >= ForegroundDescriptorLimit()) {
             return call == Syscall::DUP ? -kFileLimit : -kBadDescriptor;
         }
         if (target != first) {
@@ -3505,6 +5744,13 @@ extern "C" intptr_t MiniOSForegroundSyscall(
         return target;
     }
 
+#if MINIOS_MODULE_local_sockets
+    if (file.kind_ == DescriptorKind::LOCAL_SOCKET &&
+        (call == Syscall::READ || call == Syscall::WRITE)) {
+        const uint64_t args[]{first, second, third, 0, 0, 0};
+        return ForegroundSocket(call, args);
+    }
+#endif
     if (IsChannel(file) && (call == Syscall::READ || call == Syscall::WRITE)) {
         const IoVector range[] = {
             {second, third}
@@ -3559,6 +5805,9 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     if (file.kind_ == DescriptorKind::FILE) {
         return Transfer(static_cast<Handle&>(file), call, second, request.count_, request.offset_);
     }
+#if defined(MINIOS_LINE_DISCIPLINE)
+    return -kBadDescriptor;
+#else
     if (file.kind_ == DescriptorKind::CONSOLE_IN && call == Syscall::READ) {
         if (!UserRange(second, third, true)) {
             return -kFault;
@@ -3571,12 +5820,11 @@ extern "C" intptr_t MiniOSForegroundSyscall(
                 return -kAgain;
             }
             if (g_ticks) {
-                g_current->pending_   = true;
-                g_current->input_     = true;
-                g_current->remaining_ = -1;
+                g_current->pending_ = true;
+                g_current->input_   = true;
                 return 0;
             }
-            WaitForeground(true, -1);
+            WaitForConsole();
         }
         size_t count = 0;
         do {
@@ -3596,22 +5844,25 @@ extern "C" intptr_t MiniOSForegroundSyscall(
         WriteCharacter(*Alias(second + i));
     }
     return count;
+#endif
 }
 
 /**
  * @brief Dispatches native traps with interrupts masked, rotating only at safe boundaries.
  * @param frame Integer context. A fault replaces the first word with the data address or zero.
- * @param tick Zero for syscalls, one for timer ticks and two for user faults.
+ * @param tick Trap code 0 for syscalls, 1 for ticks, 2 for memory faults, 3 for illegal
+ * instructions.
  */
 static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
     using namespace XOS::MiniOS::Detail;
     using namespace XOS::MiniOS::Detail::ForegroundFrame;
     using namespace XOS::MiniOS::Abi;
-    if (tick == 2) {
-        const unsigned signal = ForegroundFaultSignal(frame[0]);
+    if (tick == 2 || tick == 3) {
+        const unsigned signal = ForegroundFaultSignal(tick, frame[0]);
         if (!g_private) {
             MiniOSLeaveForeground(128 + signal);
         }
+        NotifyParent(*g_current, 2, signal);
         g_current->value_  = signal;
         g_current->exited_ = true;
         Rotate(frame);
@@ -3621,7 +5872,6 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         if (!g_ticks || !--g_ticks) {
             MiniOSLeaveForeground(124);
         }
-        AdvanceWaits();
         Rotate(frame);
         static_cast<void>(ArmKernelAlarm(1));
         return;
@@ -3652,6 +5902,58 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         }
         break;
     }
+    case Syscall::GETPGID:
+    case Syscall::GETSID:
+    case Syscall::SETSID:
+    case Syscall::SETPGID:
+        result = GroupControl(call, static_cast<int>(first), static_cast<int>(second));
+        return;
+    case Syscall::FOREGROUND_LOCAL_BASE:
+        result =
+            kForegroundBase + (g_current->stack_ ? g_current->stack_ : kForegroundStackFirstPage) *
+                                  kForegroundPageBytes;
+        return;
+    case Syscall::SIGACTION:   result = ConfigureAction(first, second, third); return;
+    case Syscall::SIGALTSTACK: result = ConfigureAlternate(frame, first, second); return;
+    case Syscall::SIGRETURN:   ReturnFromHandler(frame); return;
+    case Syscall::SIGSUSPEND:  {
+        uint64_t mask = g_current->signal_mask_;
+        if (second && !ImportObject(first, mask)) {
+            result = -kFault;
+            return;
+        }
+        g_current->original_mask_ = g_current->signal_mask_;
+        g_current->signal_mask_   = mask & ~kUnblockableSignals;
+        g_current->suspended_     = true;
+        if (Deliverable(*g_current)) {
+            return;
+        }
+        break;
+    }
+    case Syscall::SIGPENDING:
+        if (!UserRange(first, sizeof(uint64_t), true)) {
+            result = -kFault;
+            return;
+        }
+        ExportObject(first, PendingFor(*g_current) & g_current->signal_mask_);
+        result = 0;
+        return;
+    case Syscall::SIGTIMEDWAIT:
+        result = AwaitSignal(first, second, third);
+        if (!g_current->signal_wait_) {
+            return;
+        }
+        break;
+    case Syscall::KILL:
+    case Syscall::TGKILL:
+    case Syscall::SIGQUEUE:
+    case Syscall::SIGMASK:
+        result = call == Syscall::SIGMASK ? ChangeForegroundMask(first, second, third)
+                                          : SendForegroundSignal(call, first, second, third);
+        if (!g_current->exited_ && !Job(*g_current).stopped_) {
+            return;
+        }
+        break;
     case Syscall::THREAD_CANCEL: result = ChangeCancellation(frame, first, second, third); return;
     case Syscall::EXECVE:        {
         if (const int error = ReplaceProgram(frame, first, second, third)) {
@@ -3666,19 +5968,28 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
     case Syscall::MUNMAP:
     case Syscall::MPROTECT:        result = ChangeMapping(call, first, second, third); return;
     case Syscall::SPAWN_CANDIDATE: result = SpawnProgram(first, second, third); return;
-    case Syscall::GETPPID:         result = g_private ? 1 : 0; return;
-    case Syscall::GETPID:          result = g_private ? g_current->id_ : 1; return;
-    case Syscall::FORK:            result = Fork(frame); return;
-    case Syscall::WAITPID:
-        result = WaitChild(first, second, third);
+    case Syscall::PRLIMIT:         result = ExchangeLimit(first, second, third); return;
+    case Syscall::NICE:
+    case Syscall::GET_PRIORITY:
+    case Syscall::SET_PRIORITY:
+        result = ProcessPriority(call, first, second, static_cast<int>(third));
+        return;
+    case Syscall::GETPPID: result = g_private ? 1 : 0; return;
+    case Syscall::GETPID:  result = g_private ? g_current->id_ : 1; return;
+    case Syscall::FORK:    result = Fork(frame); return;
+    case Syscall::WAITPID: {
+        const auto status = WaitChild(first, second, third);
         if (!g_current->waiting_) {
+            result = status;
             return;
         }
         break;
+    }
     case Syscall::EXIT_PROCESS:
         if (!g_private) {
             MiniOSLeaveForeground(first & 255);
         }
+        NotifyParent(*g_current, 1, first & 255);
         g_current->value_  = (first & 255) << 8;
         g_current->exited_ = true;
         break;
@@ -3700,7 +6011,8 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
     case Syscall::DETACH_THREAD: result = Detach(first); return;
     case Syscall::EXIT_THREAD:
         g_current->exited_ = true;
-        g_current->value_  = g_private ? 0 : first;
+        NotifyParent(*g_current, 1, 0);
+        g_current->value_ = g_private ? 0 : first;
         g_detachedExit |= g_current->detached_;
         break;
     case Syscall::CLOCK_GETTIME:
@@ -3845,16 +6157,18 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         }
         break;
     }
-    case Syscall::JOIN_THREAD:
-        result = Join(first, second);
+    case Syscall::JOIN_THREAD: {
+        const auto status = Join(first, second);
         if (!g_current->waiting_) {
+            result = status;
             return;
         }
         break;
+    }
     case Syscall::YIELD: result = 0; break;
     default:             {
         const auto value = MiniOSForegroundSyscall(frame[kNumber], first, second, third);
-        if (!g_current->pending_) {
+        if (!g_current->pending_ && !g_current->exited_) {
             result = value;
             return;
         }
@@ -3871,12 +6185,21 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
  */
 extern "C" void MiniOSForegroundGate(uintptr_t* frame, unsigned tick) noexcept {
     HandleForegroundTrap(frame, tick);
-#if defined(MINIOS_FOREGROUND_SMP)
     using namespace XOS::MiniOS::Detail;
-    while (g_current->deferred_) {
-        g_current->deferred_ = false;
-        HandleForegroundTrap(frame, 0);
+    for (;;) {
+        if (g_current->deferred_) {
+            g_current->deferred_ = false;
+            HandleForegroundTrap(frame, 0);
+        } else if (DeliverHandler(frame)) {
+            Rotate(frame);
+        } else {
+            break;
+        }
     }
+    if (g_detachedExit && g_current == &g_main && g_main.next_->process_) {
+        ReapDetached();
+    }
+#if defined(MINIOS_FOREGROUND_SMP)
     DispatchPeers();
 #endif
 }

@@ -108,6 +108,11 @@ ViewFactory::ViewFactory() {
     Register<DoubleSpinBox>("DoubleSpinBox", {.accepts_children_ = false});
 #endif
     Register<ElementGroup>("Flex");
+    Register<ElementGroup>("Column");
+    Register("Row", []() -> std::shared_ptr<Element> {
+        auto row = std::make_shared<ElementGroup>();
+        return row->SetAttribute("flex-direction", "row") ? row : nullptr;
+    });
 #if !defined(XOS_UI_DISABLE_VIEW_GIF)
     Register<GifView>("GifView", {.after_configuration_ = {"src"}, .accepts_children_ = false});
     Register<GifView>("gif-view", {.after_configuration_ = {"src"}, .accepts_children_ = false});
@@ -117,6 +122,7 @@ ViewFactory::ViewFactory() {
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_LABEL)
     Register<Label>("Label");
+    Register<Label>("Text");
 #endif
     Register<ElementGroup>("LinearLayout");
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
@@ -199,6 +205,11 @@ ViewFactory::ViewFactory() {
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TEXT_FIELD)
     Register<TextField>("TextField");
+    Register<TextField>("Input");
+    Register("Password", []() -> std::shared_ptr<Element> {
+        auto field = std::make_shared<TextField>();
+        return field->SetInputType(TextField::InputType::PASSWORD) ? field : nullptr;
+    });
     Register<TextField>("EditText");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SUBLIME_EDITOR)

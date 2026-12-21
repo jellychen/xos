@@ -1,6 +1,6 @@
 /**
  * @file types.h
- * @brief Public POSIX scalar types for the AArch64 MiniOS runtime.
+ * @brief Public POSIX scalar types for the native MiniOS runtime.
  */
 
 #ifndef MINIOS_USER_SYS_TYPES_H
@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 
+typedef unsigned int  id_t;
 typedef int           pid_t;
 typedef long          ssize_t;
 typedef long          off_t;

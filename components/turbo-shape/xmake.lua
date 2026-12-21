@@ -1,6 +1,9 @@
 local standalone = os.projectdir() == os.scriptdir()
 if standalone then
     set_project("turbo-shape")
+    if os.isfile(path.join(os.scriptdir(), "../../common/build-options.lua")) then
+        includes("../../common/build-options.lua")
+    end
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
     if os.isfile(path.join(os.scriptdir(), "../interpreter-py/options.lua")) then
@@ -29,8 +32,10 @@ for name, _ in pairs(TURBO_SHAPE_COMPONENTS) do
     enabled[name] = has_config("turbo_shape_" .. name)
 end
 
+enabled.solid = enabled.solid and enabled.base
 enabled.tessellation = enabled.tessellation and enabled.base
 enabled.bvh = enabled.bvh and enabled.base
+enabled.occlusion = enabled.occlusion and enabled.base
 enabled.boolean = enabled.boolean and enabled.bvh and enabled.tessellation
 enabled.subdivision = enabled.subdivision and enabled.base
 enabled.soup = enabled.soup and enabled.tessellation
@@ -94,6 +99,46 @@ local function add_conversions()
     end
 end
 
+-- A kernel-only build needs just Common's synchronous range dispatcher.
+-- Other builds share the Common target already configured by the application.
+local solid_tbb = enabled.solid and has_config("turbo_shape_threads") and has_config("common_onetbb")
+local isolated = standalone or has_config("turbo_shape_only") or
+    not (XOS_COMPONENTS and XOS_COMPONENTS.common) or get_config("common") == false
+if solid_tbb and isolated then
+    local sdk = get_config("tbb_root") or ""
+    if sdk == "" then
+        add_requires("tbb 2022.1.0")
+    end
+    target("ts-solid-threading")
+        set_kind("static")
+        set_languages("cxx20")
+        set_exceptions("cxx")
+        add_files("../../common/threading/parallel.cc")
+        add_defines("COMMON_HAS_ONETBB")
+        if sdk == "" then
+            add_packages("tbb", {public = true})
+            on_load(function (target)
+                local package = target:pkg("tbb")
+                if package and package:enabled() and not target:is_plat("windows", "mingw") then
+                    target:add("rpathdirs", path.join(package:get("installdir"), "lib"),
+                               {interface = true})
+                end
+            end)
+        else
+            local lib = path.join(sdk, "lib")
+            add_sysincludedirs(path.join(sdk, "include"))
+            add_linkdirs(lib, {public = true})
+            if is_plat("windows", "mingw") then
+                add_defines("__TBB_NO_IMPLICIT_LINKAGE")
+            else
+                add_rpathdirs(lib, {public = true})
+            end
+            local tbb12 = os.isfile(path.join(lib, "tbb12.lib")) or os.isfile(path.join(lib, "libtbb12.dll.a"))
+            add_links(tbb12 and "tbb12" or "tbb", {public = true})
+        end
+    target_end()
+end
+
 if enabled.base then
     add_requires("glm 1.0.3", {configs = {header_only = true}})
 
@@ -104,6 +149,11 @@ if enabled.base then
         add_packages("glm", {public = true})
         add_includedirs(".", {public = true})
         add_defines("GLM_ENABLE_EXPERIMENTAL", {public = true})
+        if solid_tbb then
+            add_defines("TS_SOLID_ONETBB=1")
+            add_includedirs("../..")
+            add_deps(isolated and "ts-solid-threading" or "common")
+        end
 
         if enabled.surface then
             add_packages("eigen", {public = true})
@@ -122,7 +172,7 @@ if enabled.base then
                     and name ~= "scripter" then
                     add_files(name .. "/**.cc")
                 end
-                if enabled.scripter then
+                if enabled.scripter and name ~= "solid" and name ~= "occlusion" then
                     local binding = name == "uv_unfold" and "unfold" or name
                     add_files("scripter/" .. binding .. "*.cc")
                 end
@@ -135,6 +185,7 @@ if enabled.base then
         if enabled.convert then
             add_conversions()
         end
+        exclude_unavailable("base/io/mesh/**.cc", enabled.soup or enabled.solid)
         if enabled.subdivision then
             exclude_unavailable("subdivision/soup-topology.cc", enabled.soup)
         end

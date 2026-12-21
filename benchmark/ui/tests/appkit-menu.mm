@@ -3,10 +3,10 @@
  * @brief Verifies nonactivating multilevel menus through real AppKit window and event handlers.
  */
 
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/interaction/menu-window.h"
+#include "ui/view/x/menu-window.h"
 
 #include "../../../common/functional/scope-exit.h"
 

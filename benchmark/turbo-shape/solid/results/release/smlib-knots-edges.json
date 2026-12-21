@@ -1,0 +1,61 @@
+{
+  "groups": {
+    "single": {
+      "calls": 12288,
+      "certified": 4096,
+      "unchanged": 4096,
+      "removed": 8192,
+      "samples": 73728
+    },
+    "global": {
+      "calls": 12288,
+      "certified": 4096,
+      "unchanged": 4096,
+      "removed": 8192,
+      "samples": 73728
+    },
+    "constrained": {
+      "calls": 12288,
+      "certified": 4096,
+      "unchanged": 4096,
+      "removed": 8192,
+      "samples": 81920,
+      "point_checks": 8192
+    }
+  },
+  "worst": {
+    "single": {
+      "index": 36822,
+      "distance": 65496.0,
+      "degree": 1,
+      "tolerance": 65496.0
+    },
+    "global": {
+      "index": 36823,
+      "distance": 65496.0,
+      "degree": 1,
+      "tolerance": 65496.0
+    },
+    "constrained": {
+      "index": 36824,
+      "distance": 65496.0,
+      "degree": 1,
+      "tolerance": 65496.0
+    }
+  },
+  "guarded_joints": {},
+  "different_examples": [],
+  "shape_examples": [],
+  "constraint_examples": [],
+  "checked_sha256": "01b6e140945cb9cdc652bd3bc4fc42ed6da5dfe516d0d19418bc0059c4d52547",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 55201,
+  "count": 4096,
+  "stress": false,
+  "modeling": false,
+  "edges": true,
+  "joints": null,
+  "input_sha256": "a4aed7f4cb2d54b3454edd7923c28de998d41070ed815467a003ac22366946bd",
+  "native_sha256": "443a6568f639027baef10cc0dfd56b0fe583400726843fa81c2ce8bfd69fce7d",
+  "reference_sha256": "443a6568f639027baef10cc0dfd56b0fe583400726843fa81c2ce8bfd69fce7d"
+}

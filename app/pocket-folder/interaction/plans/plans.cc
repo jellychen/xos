@@ -6,7 +6,7 @@
 #include "../main/pages.h"
 #include "../dialog/modal.h"
 #include "../dialog/fields.h"
-#include <components/ui/platform/external-link.h>
+#include <components/ui/backend/external-link.h>
 
 namespace XOS::PocketFolder {
 

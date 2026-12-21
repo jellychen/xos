@@ -6,7 +6,11 @@
 #include "process/pipe-buffer.h"
 
 #include "abi/syscall.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "process/foreground/address-space.h"
+#else
 #include "arch/arm64/mmu.h"
+#endif
 #include "process/io-vector.h"
 
 namespace XOS::MiniOS::Detail {

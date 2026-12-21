@@ -8,11 +8,17 @@
 
 #include "abi/file.h"
 #include "abi/syscall.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "process/foreground/socket.h"
+#else
 #include "process/task.h"
+#endif
 #include "process/descriptor.h"
 #include "process/io-vector.h"
 
 namespace XOS::MiniOS::Detail {
+
+struct Thread;
 
 /**
  * @brief Timeout intervals in microseconds shared across aliases of the socket.
@@ -41,7 +47,8 @@ struct SocketDescription : OpenDescription {
 /*
  * Creation flags encoded in the user socket type alongside its protocol.
  */
-constexpr uint64_t kSocketCreationFlags = Abi::kOpenNonblock | Abi::kOpenCloseOnExec;
+constexpr uint64_t kSocketCreationFlags =
+    Abi::kOpenNonblock | Abi::kOpenCloseOnExec | Abi::kOpenCloseOnFork;
 
 /**
  * @brief Performs one supported socket syscall for a process.

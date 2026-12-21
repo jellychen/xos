@@ -7,8 +7,8 @@
 
 #include "anchored-popup-state.h"
 #include "common/container/inlined-vector.h"
-#include "platform/application.h"
-#include "platform/window-options.h"
+#include "backend/application.h"
+#include "backend/window-options.h"
 
 #include "include/core/SkCanvas.h"
 
@@ -175,6 +175,7 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         return;
     }
     previous->content_->SetHost(nullptr);
+    previous->content_->StopAnimationTree();
     InvalidateAccessibilityTree();
     const auto isInside = [&](const Element* leaf) {
         for (auto* view = leaf; view; view = view->parent_) {

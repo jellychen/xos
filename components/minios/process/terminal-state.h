@@ -38,6 +38,11 @@ struct Terminal {
     unsigned foreground_;
 
     /**
+     * @brief Transmission paused by software flow control or an explicit stop.
+     */
+    bool stopped_;
+
+    /**
      * @brief First readable queue entry.
      */
     unsigned head_;

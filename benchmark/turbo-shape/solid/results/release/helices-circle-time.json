@@ -1,0 +1,53 @@
+{
+  "seed": 443191,
+  "operations": 32,
+  "families": {
+    "circle": 32
+  },
+  "failures": {},
+  "expected_counts_checked": true,
+  "topology_count_differences": {},
+  "maximum_error": {
+    "cpp": [
+      6.702529353752595e-08,
+      3.552713678800501e-15,
+      1.2212453270876722e-14
+    ],
+    "rust": [
+      6.702529353752595e-08,
+      2.1094237467877974e-15,
+      2.6645352591003757e-15
+    ]
+  },
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "witnesses": [],
+  "maximum_pair_difference": [
+    5.551115123125783e-16,
+    1.9984014443252818e-15,
+    1.1657341758564144e-14
+  ],
+  "timings_ms": {
+    "cpp": [
+      95.931124,
+      96.057584,
+      95.800002,
+      96.537329,
+      97.863583
+    ],
+    "rust": [
+      349.999333,
+      350.133416,
+      344.094413,
+      340.414751,
+      350.520004
+    ]
+  },
+  "medians_ms": {
+    "cpp": 96.057584,
+    "rust": 349.999333
+  }
+}

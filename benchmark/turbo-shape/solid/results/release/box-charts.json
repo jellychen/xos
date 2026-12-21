@@ -1,0 +1,14 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 59443,
+  "boxes": 20000,
+  "faces": 120000,
+  "fields": 71,
+  "differences": {},
+  "examples": {},
+  "sha256": {
+    "input": "627ae5a36d484cf244456f3093ef7b2e751d92b09d844cc7b78dd3501a41d0fa",
+    "native": "34fd3b43ca9f72d613aa803dda264f49858d433137572fa6e082cce7b208d15e",
+    "smlib": "34fd3b43ca9f72d613aa803dda264f49858d433137572fa6e082cce7b208d15e"
+  }
+}

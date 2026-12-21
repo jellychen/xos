@@ -187,7 +187,7 @@ bool ValidateNodes(unsigned limit, const FileArena& data) noexcept {
         }
 
         if (node.kind_ == kSymbolicLink) {
-            if (node.size_ == 0 || node.size_ >= kLinkBytes) {
+            if (node.size_ >= kLinkBytes) {
                 return false;
             }
             for (unsigned byte = 0; byte < node.size_; ++byte) {

@@ -5,7 +5,7 @@
 
 #include "lottie.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 namespace XOS::UI {
 namespace {

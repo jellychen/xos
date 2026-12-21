@@ -11,6 +11,15 @@ end
 
 includes("motion.lua")
 
+target("ui_update_tests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("cxx20")
+    add_deps("ui")
+    add_files("tests/updates.cc", "tests/render-parity.cc")
+    add_tests("updates")
+target_end()
+
 local function has_views(...)
     for _, name in ipairs({...}) do
         if not XOS_UI_ENABLED_VIEWS[name] then
@@ -18,6 +27,42 @@ local function has_views(...)
         end
     end
     return true
+end
+
+if has_views("list_view", "label") then
+    target("ui_stability_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("tests/stability.cc")
+    target_end()
+end
+
+if has_views("label", "text_field", "button", "check_box") then
+    target("ui_studio")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("samples/studio/main.cc", "samples/design/png-proof.cc")
+        add_tests("studio", {runargs = {"--check"}})
+    target_end()
+    for _, name in ipairs({"ui_quick_start", "ui_layout_tests"}) do
+        target(name)
+            set_kind("binary")
+            set_default(false)
+            set_languages("cxx20")
+            add_deps("ui")
+            add_defines('UI_PROFILE_DIRECTORY="' ..
+                path.join(os.scriptdir(), "samples", "quick-start"):gsub("\\", "/") .. '"')
+            add_installfiles("samples/quick-start/(profile.xml)", {prefixdir = "share/nxr-ui/quick-start"})
+            if name == "ui_quick_start" then
+                add_files("samples/quick-start/main.cc")
+            else
+                add_files("tests/layout-parity.cc")
+                add_tests("layout-parity")
+            end
+        target_end()
+    end
 end
 
 local all_views = true
@@ -144,6 +189,22 @@ if has_views("button", "combo_box", "image", "scroll_view", "svg", "text_field")
             path.join(os.scriptdir(), "samples", "design", "assets"):gsub("\\", "/") .. '"')
         add_defines('NXR_UI_FIGMA_DASHBOARD="' ..
             path.join(os.scriptdir(), "samples", "design", "dashboard"):gsub("\\", "/") .. '"')
+    target_end()
+end
+
+if has_views("canvas", "image", "label", "svg") then
+    target("ui_figma")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("samples/figma/*.cc", "samples/design/png-proof.cc")
+        if is_plat("macosx") then
+            add_files("samples/figma/*.mm")
+            add_mxflags("-fobjc-arc", {force = true})
+        end
+        add_defines('NXR_UI_FIGMA_ASSETS="' ..
+            path.join(os.scriptdir(), "samples", "figma", "assets"):gsub("\\", "/") .. '"')
+        add_tests("artboards", {runargs = {"--check"}})
     target_end()
 end
 

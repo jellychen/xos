@@ -19,6 +19,21 @@ namespace {
 
 constinit mqd_t g_queue = -1;
 
+/**
+ * @brief Verifies two status changes and a fresh attribute read on the same description.
+ */
+void FlagsCycle() noexcept {
+    mq_attr next{}, previous{}, current{};
+    next.mq_flags = O_NONBLOCK;
+    if (mq_setattr(g_queue, &next, &previous) || previous.mq_flags || previous.mq_maxmsg != 1 ||
+        previous.mq_msgsize != 16 || previous.mq_curmsgs ||
+        mq_setattr(g_queue, &previous, &current) || current.mq_flags != O_NONBLOCK ||
+        mq_getattr(g_queue, &current) || current.mq_flags || current.mq_maxmsg != 1 ||
+        current.mq_msgsize != 16 || current.mq_curmsgs) {
+        _exit(112);
+    }
+}
+
 void RoundTrip() noexcept {
     constexpr timespec expired{};
     char               data[16]{};
@@ -41,6 +56,7 @@ extern "C" void MeasureTimedQueue(void (*measure)(const char*, void (*)())) noex
     if (g_queue < 0 || mq_unlink("/timed-bench")) {
         _exit(110);
     }
+    measure("mq-flags-cycle", FlagsCycle);
     measure("mq-deadline-cycle", RoundTrip);
     if (mq_close(g_queue)) {
         _exit(111);

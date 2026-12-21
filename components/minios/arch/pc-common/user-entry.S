@@ -49,7 +49,8 @@ MiniOSEnterForeground:
     mov %cr0, %eax
     or $8, %eax
     mov %eax, %cr0
-    sub $4, %edx
+    /* Match Initialize() on i386. Keep argc, argv and envp in the cleared stack page. */
+    sub $20, %edx
     pushl $0x23
     push %edx
     pushl $0x202

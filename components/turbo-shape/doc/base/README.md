@@ -14,6 +14,7 @@
 
 - [容器与内存视图](./containers/README.md)　`containers`
 - [图与流](./graph/README.md)　`graph`
+- [模型读写](./io/README.md)　`io`
 - [数学库](./math/README.md)　`math`
 - [内存与写时复制](./mem/README.md)　`mem`
 - [并行任务](./parallel/README.md)　`parallel`

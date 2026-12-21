@@ -6,9 +6,9 @@
 #ifndef APP_POCKET_FOLDER_PLATFORM_DIALOG_H
 #define APP_POCKET_FOLDER_PLATFORM_DIALOG_H
 
-#include <components/ui/platform/window-options.h>
+#include <components/ui/backend/window-options.h>
 #ifdef __APPLE__
-#include <components/ui/view/interaction/file-picker-window.h>
+#include <components/ui/view/x/file-picker-window.h>
 #endif
 
 namespace XOS::PocketFolder::Platform {

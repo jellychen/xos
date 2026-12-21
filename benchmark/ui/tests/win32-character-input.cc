@@ -3,7 +3,7 @@
  * @brief Verifies the character stream used by the Win32 window procedure.
  */
 
-#include "ui/platform/backend/windows/win32-character-input.h"
+#include "ui/backend/platform/windows/win32-character-input.h"
 
 namespace XOS::UI {
 

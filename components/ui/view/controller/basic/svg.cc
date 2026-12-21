@@ -6,8 +6,10 @@
 #include "svg.h"
 
 #include "renderer/fit-rect.h"
+#include "renderer/canvas-layer.h"
+#include "view/attr/attributes.h"
 
-#include "platform/system-fonts.h"
+#include "backend/system-fonts.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkStream.h"
@@ -46,6 +48,19 @@ SvgView::SvgView() : Element(true, false) {
  */
 SvgView::~SvgView() = default;
 
+void SvgView::ResetLayer(bool candidate) noexcept {
+    if (layer_) layer_->Reset();
+    painted_ = false;
+    cache_candidate_ = candidate;
+}
+
+void SvgView::SetLayerCachingEnabled(std::optional<bool> enabled) {
+    if (enabled == cache_override_) return;
+    cache_override_ = enabled;
+    ResetLayer(cache_candidate_);
+    Invalidate();
+}
+
 /**
  * @brief Apply properties for this view.
  * @param name Declarative property.
@@ -53,6 +68,15 @@ SvgView::~SvgView() = default;
  * @return True if recognized and valid.
  */
 bool SvgView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "layer-cache") {
+        if (value == "auto") {
+            SetLayerCachingEnabled();
+            return true;
+        }
+        const auto enabled = Detail::ParseBoolean(value);
+        if (enabled) SetLayerCachingEnabled(*enabled);
+        return enabled.has_value();
+    }
     if (name == kSvgAttribute) {
         return SetSvg(value);
     }
@@ -98,12 +122,13 @@ bool SvgView::LoadFile(std::string_view path) {
  */
 bool SvgView::LoadBundledFile(std::string_view path) {
     constexpr std::size_t kMaxIcons = 128;
-    using Asset = std::pair<sk_sp<SkSVGDOM>, SkSize>;
+    struct Asset { sk_sp<SkSVGDOM> document; SkSize size; bool candidate; };
     static thread_local std::unordered_map<std::string, Asset> icons;
     std::string key(path);
     if (const auto it = icons.find(key); it != icons.end()) {
-        document_ = it->second.first;
-        natural_  = it->second.second;
+        ResetLayer(it->second.candidate);
+        document_ = it->second.document;
+        natural_  = it->second.size;
         InvalidateMeasurement();
         return true;
     }
@@ -111,7 +136,7 @@ bool SvgView::LoadBundledFile(std::string_view path) {
         return false;
     }
     if (icons.size() < kMaxIcons && !natural_.isEmpty()) {
-        icons.emplace(std::move(key), Asset{document_, natural_});
+        icons.emplace(std::move(key), Asset{document_, natural_, cache_candidate_});
     }
     return true;
 }
@@ -142,6 +167,9 @@ bool SvgView::Load(SkStream& stream, std::string_view directory) {
             natural_ = SkSize::Make(box->width(), box->height());
         }
     }
+    // Source size is a cheap first filter. Avoid a second parse or profiling timer on every icon.
+    constexpr std::size_t kMinVectorBytes = 8 * 1024;
+    ResetLayer(!natural_.isEmpty() && stream.getLength() >= kMinVectorBytes);
     document_ = std::move(document);
     InvalidateMeasurement();
     return true;
@@ -172,8 +200,31 @@ void SvgView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         canvas.translate(target.left(), target.top());
         canvas.scale(target.width() / natural_.width(), target.height() / natural_.height());
         document_->setContainerSize(natural_);
+        if (IsLayerCachingEnabled()) {
+            // Assets replaced every frame and one-shot exports never acquire an automatic layer.
+            if ((std::exchange(painted_, true) || cache_override_ == true) && PaintLayer(canvas)) {
+                return;
+            }
+        }
     }
     document_->render(&canvas);
+}
+
+bool SvgView::PaintLayer(SkCanvas& canvas) {
+    using Status = Detail::CanvasLayer::Status;
+    if (!layer_) layer_ = std::make_unique<Detail::CanvasLayer>();
+    const auto status = layer_->PrepareScaled(canvas, natural_);
+    if (status == Status::UNAVAILABLE) return false;
+    if (status == Status::CREATED) {
+        auto& target = layer_->BeginUpdate();
+        SkAutoCanvasRestore guard(&target, true);
+        const auto density = layer_->GetMetrics().pixel_ratio_;
+        target.clear(SK_ColorTRANSPARENT);
+        target.scale(density.width(), density.height());
+        document_->render(&target);
+    }
+    layer_->Paint(canvas, SkRect::MakeSize(natural_));
+    return true;
 }
 
 }

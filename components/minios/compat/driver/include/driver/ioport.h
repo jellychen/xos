@@ -18,6 +18,11 @@
     {.start = (base), .end = (base) + (size) - 1, .name = NULL, .flags = IORESOURCE_IO}
 #define DEFINE_RES_IRQ(number) \
     {.start = (number), .end = (number), .name = NULL, .flags = IORESOURCE_IRQ}
+#define DEFINE_RES_MEM_NAMED(base, size, label) \
+    {.start = (base), .end = (base) + (size) - 1, .name = (label), .flags = IORESOURCE_MEM}
+#define DEFINE_RES_IRQ_NAMED(number, label) \
+    {.start = (number), .end = (number), .name = (label), .flags = IORESOURCE_IRQ}
+#define resource_type(res) ((res)->flags & IORESOURCE_TYPE_BITS)
 #define resource_size(res) ((res)->end - (res)->start + 1)
 
 /**

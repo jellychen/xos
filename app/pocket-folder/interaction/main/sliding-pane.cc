@@ -6,7 +6,7 @@
 #include "sliding-pane.h"
 #include "desktop.h"
 #include "../shared/hairline.h"
-#include <components/ui/view/container/sliding-pane.h>
+#include <components/ui/view/controller/container/sliding-pane.h>
 
 namespace XOS::PocketFolder {
 

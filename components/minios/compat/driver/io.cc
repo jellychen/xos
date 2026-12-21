@@ -52,3 +52,21 @@ extern "C" void writeb(u8 value, volatile void* address) {
     Barrier();
     *static_cast<volatile u8*>(address) = value;
 }
+
+extern "C" u16 readw(const volatile void* address) {
+    const auto value = *static_cast<const volatile u16*>(address);
+    Barrier();
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return __builtin_bswap16(value);
+#else
+    return value;
+#endif
+}
+
+extern "C" void writew(u16 value, volatile void* address) {
+    Barrier();
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    value = __builtin_bswap16(value);
+#endif
+    *static_cast<volatile u16*>(address) = value;
+}

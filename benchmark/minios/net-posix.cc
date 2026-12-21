@@ -696,6 +696,20 @@ void SocketLimits() noexcept {
     Check(!close(sender) && !close(reader));
 }
 
+/**
+ * @brief Validates a complete integer socket option.
+ * @param fd Live socket.
+ * @param option Read-only SOL_SOCKET option.
+ * @param expected Required value for this endpoint.
+ * @return True when the value and output size match.
+ */
+bool Option(int fd, int option, int expected) noexcept {
+    int       value  = -1;
+    socklen_t length = sizeof(value);
+    return !getsockopt(fd, SOL_SOCKET, option, &value, &length) && length == sizeof(value) &&
+           value == expected;
+}
+
 void Transfer(int family, bool stream) noexcept {
     addrinfo h{};
     h.ai_family    = family;
@@ -706,6 +720,10 @@ void Transfer(int family, bool stream) noexcept {
     const int server = socket(family, h.ai_socktype, 0);
     const int client = socket(family, h.ai_socktype, 0);
     Check(server >= 0 && client >= 0 && !bind(server, list->ai_addr, list->ai_addrlen));
+    Check(
+        Option(server, SO_DOMAIN, family) &&
+        Option(client, SO_PROTOCOL, stream ? IPPROTO_TCP : IPPROTO_UDP));
+    Check(Option(server, SO_ACCEPTCONN, 0));
     int peer = server;
     if (stream) {
         SetLimit(server, SO_RCVTIMEO, kTimeoutUs);
@@ -713,8 +731,24 @@ void Transfer(int family, bool stream) noexcept {
         Check(!listen(server, 2));
         Timeout([&] { return accept(server, nullptr, nullptr); });
         Check(!connect(client, list->ai_addr, list->ai_addrlen));
-        peer = accept(server, nullptr, nullptr);
-        Check(peer >= 0);
+        Check(Option(server, SO_ACCEPTCONN, 1));
+        Check(accept4(server, nullptr, nullptr, -1) == -1 && errno == EINVAL);
+        peer = accept4(server, nullptr, nullptr, SOCK_CLOEXEC | SOCK_CLOFORK | SOCK_NONBLOCK);
+        Check(peer >= 0 && Option(peer, SO_ACCEPTCONN, 0) && Option(peer, SO_DOMAIN, family));
+        Check(
+            fcntl(peer, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
+            (fcntl(peer, F_GETFL) & O_NONBLOCK));
+        const auto child = fork();
+        if (!child) {
+            _exit(fcntl(peer, F_GETFD) == -1 && errno == EBADF ? 0 : 1);
+        }
+        int status = -1;
+        Check(child > 0 && waitpid(child, &status, 0) == child && !status);
+
+        /*
+         * WaitStream uses an inherited reader to observe its parent's receive progress.
+         */
+        Check(!fcntl(peer, F_SETFD, FD_CLOEXEC) && !fcntl(peer, F_SETFL, 0));
         VerifyLimit(peer, SO_RCVTIMEO, kTimeoutUs);
         VerifyLimit(peer, SO_SNDTIMEO, kTimeoutUs);
         SetLimit(peer, SO_SNDTIMEO, 0);

@@ -115,8 +115,7 @@ std::string Language() {
  * @param options Client size and native window flags.
  */
 void Configure(UI::WindowOptions& options) {
-    options.borderless_                   = false;
-    options.extend_content_into_titlebar_ = true;
+    options.custom_title_bar_             = true;
     options.titlebar_button_center_       = 23;
     NSApp.appearance                      = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     const auto path                       = Assets() / "images/pocket-folder.png";

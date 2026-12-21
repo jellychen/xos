@@ -15,7 +15,7 @@
 #define FD_SETSIZE 1024
 
 /**
- * @brief Fixed-size native descriptor set using AArch64 ABI words.
+ * @brief Fixed-size native descriptor set using 64-bit words on all native targets.
  */
 typedef struct {
     /**

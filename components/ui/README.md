@@ -2,15 +2,32 @@
 
 `XOS::UI` 提供原生桌面窗口和一套独立的 Skia 组件。XML 和 C++ 创建的组件使用同一个 View 树。Yoga 执行布局，Skia 绘制控件、文字、SVG 和 Lottie。
 
-各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。
+各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。安装 SDK、使用检查器和执行性能门槛测试见[候选版本验收](commercial-checks.md)。
 
-- `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
-- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。对话框、弹出层、菜单、消息框、文件选择器和颜色选择器位于 `view/interaction`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
-- `ui` 通过公开构建依赖获取 Yoga 的头文件和静态库。 [flexbox-layouter](../flexbox-layouter/README.md)
-- `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
+- `backend` 提供窗口、输入和显示等跨平台接口。`backend/platform` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
+- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/controller/container`。对话框、弹出层、菜单、消息框、文件选择器和颜色选择器位于 `view/x`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
+- `ui` 通过公开构建依赖获取 Yoga 的头文件和静态库。 [css-flexbox](../css-flexbox/README.md)
+- `view/animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`view/attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
-- `builder` 负责 XML 构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
-- `i18n` 管理启动语言和本地化文本模板。
+- `builder` 负责 C++ 和 XML 声明式构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
+- `intl` 管理启动语言和本地化文本模板。
+
+## 用 C++ 或 XML 创建同一个界面
+
+引入 `<ui/ui.h>`，用 `Window::Content` 传入 C++ 声明，或用 `Window::Xml`、`Window::File` 加载 XML。两者经过同一套组件注册、属性校验、布局、主题和事件绑定。查看[两种写法与模板复用](component-api.md#用-c-或-xml-声明界面)和可运行的名片示例（[入口](../../benchmark/ui/samples/quick-start/main.cc)、[C++](../../benchmark/ui/samples/quick-start/profile.h)、[XML](../../benchmark/ui/samples/quick-start/profile.xml)）。
+
+完成下方构建配置后，可用同一程序切换实现。去掉 `--cpu` 就会使用窗口的默认渲染策略。
+
+```sh
+xmake build ui_quick_start ui_layout_tests
+xmake run ui_quick_start
+xmake run ui_quick_start --xml --cpu
+xmake run ui_layout_tests
+xmake run ui_layout_tests --native cpu
+xmake run ui_layout_tests --native gpu
+```
+
+原生测试需要图形桌面，测试会检查实际提交帧的渲染模式。Linux 可在末尾追加 `--x11` 或 `--wayland` 指定后端。
 
 ## 构建
 
@@ -270,7 +287,60 @@ xmake run ui_gallery --check
 
 默认请求 GPU 渲染，窗口顶栏显示实际使用的后端。`--cpu` 强制使用 CPU，Linux 可用 `--x11` 或 `--wayland` 选择桌面后端。用 `--component TextField` 启动时可直接打开输入框样例。样例的 XML、主题和控件定义位于 [benchmark/ui/samples/gallery](../../benchmark/ui/samples/gallery)。
 
+## 设计稿的颜色、描边与图层
+
+单色背景直接使用 `SetBackground`。需要多个画笔时，`SetBackgroundFills` 按从底到顶的顺序替换填充。渐变坐标相对当前组件宽高归一化，允许超出边界。第三个点 `axis_` 控制第二根轴。连续相同的位置可以产生硬切，单个色标按纯色绘制。色标位置须在 0 到 1 之间且不可递减。校验失败保留原有画笔。空列表恢复原有纯色。仅在样式变更时设置画笔，缩放后复用已经编译的渐变。
+
+```cpp
+using namespace XOS::UI;
+card->SetBackgroundFills({
+    {.color_ = 0xff111827},
+    {.kind_ = BackgroundFill::Kind::RADIAL,
+     .from_ = {0.18f, 0.12f}, .to_ = {0.94f, 0.12f}, .axis_ = SkPoint{0.18f, 1},
+     .stops_ = {{0, 0xff3469bc}, {0.45f, 0x66246bd3}, {1, 0x00246bd3}}}
+});
+card->SetOutlineStrokes({
+    {.width_ = 1, .paint_ = {.color_ = 0x55ffffff}, .align_ = OutlineStroke::Align::INSIDE}
+});
+```
+
+| 效果 | 接口 | 使用范围 |
+| --- | --- | --- |
+| 复杂填充 | `BackgroundFill::Kind` | SOLID、LINEAR、RADIAL、ANGULAR、DIAMOND，画笔透明度和混合模式 |
+| 多重描边 | `SetOutlineStrokes` | 内、居中、外描边。虚线接受成对的正数长度与相位。不会扩大布局或点击范围，祖先仍可裁剪 |
+| 几何裁剪 | `SetClipPath`、`ClearClipPath` | 使用本地逻辑坐标的 SkPath，同时影响子树绘制和命中。尺寸变化时根据需要更新路径 |
+| 透明度蒙版 | `SetAlphaMask` | 使用局部 SkShader 的 Alpha，传空指针移除。只影响绘制 |
+| 图层合成 | `SetLayerBlendMode`、`SetLayerBlur` | 模糊本组内容，限制在绘制范围内。XML 使用 `layer-blur`，取值 0 至 64 或 none。`SetBackdropBlur` 采样先前绘制的背景 |
+| 排版 | `letter-spacing`、`line-height` | Label、TextField 和 RichText 支持逻辑像素与 normal。行高还接受相对字号的百分比 |
+| 图片 | `ImageView::SetFit`、`SetObjectPosition`、`SetColorFilter` | object-fit 支持 contain、cover、fill、tile。位置取 0 到 1，默认居中 |
+
+复杂合成可能引入离屏图层。仅在需要时设置模糊、遮罩或非默认的混合模式。图层效果作用于 Skia 绘制树，操作系统独立合成的 WebView 需要在相应平台单独验证。
+
+### CPU 和 GPU 的一致性回归
+
+颜色、渐变、描边、蒙版、滤镜、文本和图像共用组件接口。窄过渡或重合色标在 32 个色标以内优先走共用浮点插值，其他渐变沿用 Skia。着色器绑定在样式上，尺寸变化只调整局部矩阵。图层或描边使用目标颜色时，上层分块缓存会绕过隔离绘制，避免在透明底上做混合。
+
+```sh
+xmake build ui_update_tests ui_motion_tests ui_tests
+xmake run ui_update_tests
+xmake run ui_update_tests --parity
+xmake run ui_motion_tests --native cpu
+xmake run ui_motion_tests --native gpu
+xmake run ui_tests --native-web-view --cpu
+xmake run ui_tests --native-web-view
+```
+
+`--parity` 需要图形桌面。它先检查真实的 Ganesh 上下文和提交模式，检测到软件回退就失败。默认比较同一棵组件树在 BGRA、RGBA 软件表面和 GPU 离屏表面的像素，启用 Image 与 Label 时覆盖 34 个场景。每个场景按 CPU、GPU、GPU、CPU 顺序绘制，同一后端的两次结果要求逐字节相同。操作系统单独合成的 WebView 另用上面的实窗测试。可选的 NerionView 依赖共享 GPU 宿主。
+
+`scene` 每行记录 CPU 像素格式、场景、有效像素数、峰值、平均误差、超过 3 的像素数和超过场景门限的像素数。比较预乘通道，取每像素最大差。普通填充上限 3，滤镜和图像上限 8。几何抗锯齿、阴影或字形的边缘允许更大差值，超过 8 的部分不得超过 CPU 参考像素与 3 × 3 邻域的最大通道差，峰值上限 96。有效区域平均误差不得超过 3。这些是回归标准，保留原始偏差供人工复核。测试回读不会进入正常渲染循环。
+
+可选的样本包解压后，`ui_update_tests --parity probes.txt points.txt` 追加全部 64 × 48 渐变和 PNG 内部点对照。渐变全像素和参考点的 CPU 与 GPU 误差上限均为 3，参考点还要求两端对 PNG 的判定一致。PNG 本身的超差单独报告。`--figma probes.txt` 和 `--reference points.txt` 可在没有桌面时仅执行 CPU 检查。
+
+在 Linux 上分别指定 `ui_update_tests --parity --x11` 和 `ui_update_tests --parity --wayland`。可在参数后追加两个样本路径。`ui_motion_tests --native cpu` 与 `ui_motion_tests --native gpu` 也接受这两个后端选项。WebView 使用 `ui_tests --native-web-view x11` 或 `ui_tests --native-web-view wayland`，追加 `--cpu` 验证软件渲染。
+
 ## 设计稿预览与像素对照
+
+[五张原生画板](../../benchmark/ui/samples/figma/README.md)可用 `xmake run ui_figma --blender` 打开。预览标题显示当前提交帧的实际渲染方式。`--resize` 在 CPU 和 GPU 上使用同一组尺寸，macOS 还可以用 `--fullscreen` 校验原生全屏切换。参见[动画与生命周期](component-api.md#动画与生命周期)和[自动绘制优化](component-api.md#自动绘制优化)。
 
 `ui_design_preview` 自带原创的 Proof Desk 桌面样例，包含 SVG、主题、渐变、文件名输入和像素倍率下拉选择。默认在原生窗口中打开，可以调整窗口大小和复制规格。通过 `--layout` 和 `--theme` 可以预览自己的 XML。如果布局使用相对资源路径，以布局文件所在目录为准。
 
@@ -339,18 +409,49 @@ auto tool = app->OpenWindow({
 
 ### 系统窗体材质
 
-打开窗口时用 `WindowOptions::backdrop_` 选择系统材质。`WINDOW` 用于普通窗口，`SIDEBAR` 用于侧边栏风格的窗口，`TRANSIENT` 用于临时窗口，`TABBED` 用于带标签页的窗口。使用默认窗口样式时，标题栏、窗口按钮和系统缩放行为由平台提供。Skia 根布局和希望露出材质的区域应使用透明或半透明背景。`GetBackdrop()` 返回后端接受的材质角色，系统可以根据外观和辅助功能设置将材质显示为实色。
-
-macOS 使用 AppKit 的 `NSVisualEffectView`，覆盖普通窗口、侧边栏和弹出面板材质。Windows 11 Build 22621 起使用 DWM，`WINDOW` 对应 Mica，`TRANSIENT` 对应 Desktop Acrylic，`SIDEBAR` 和 `TABBED` 对应 Mica Alt。Windows 显式启用 `layered_` 时沿用原有逐像素透明窗口。较早的 Windows 与 Linux 使用普通背景。 [AppKit 视觉效果视图](https://developer.apple.com/documentation/appkit/nsvisualeffectview) · [DWM 窗体材质](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)
+在窗口创建前调用 `.Glass()` 就会请求普通窗体材质。`.Glass(UI::WindowBackdrop::SIDEBAR)` 指定侧边栏材质。保留根布局的透明或半透明区域才能看到系统背景。CPU 和 GPU 使用同一套配置，应用无需判断操作系统。
 
 ```cpp
-auto window = app->OpenWindow({
-    .title_ = "工具",
-    .width_ = 900,
-    .height_ = 600,
-    .backdrop_ = XOS::UI::WindowBackdrop::SIDEBAR,
-});
+#include <ui/ui.h>
+namespace UI = XOS::UI::Builder;
+
+int main() {
+    return UI::Window("工具", 900, 600)
+        .Glass(UI::WindowBackdrop::SIDEBAR)
+        .Content(UI::Column().Background("#40ffffff").Padding(20)
+                     .Children(UI::Text("工具")))
+        .Show();
+}
 ```
+
+同样的内容可用 `Window::Xml` 或 `Window::File` 加载。
+
+```xml
+<Column window-backdrop="sidebar" background="#40ffffff" padding="20">
+  <Text text="工具"/>
+</Column>
+```
+
+| 角色 | XML | 用途 |
+| --- | --- | --- |
+| `NONE` | `none` | 关闭系统材质 |
+| `WINDOW` | `window` | 普通窗口，调用 `.Glass()` 时的默认值 |
+| `SIDEBAR` | `sidebar` | 侧边栏 |
+| `TRANSIENT` | `transient` | 临时面板 |
+| `TABBED` | `tabbed` | 多标签窗口 |
+
+未指定时默认关闭。XML 属性只接受未挂载的根节点。`.Glass(...)` 显式覆盖布局声明，包括 `.Glass(UI::WindowBackdrop::NONE)`。也可直接传 `WindowOptions::backdrop_`，非空角色优先于布局。`ElementHost::OpenWindow` 在创建原生窗口前读取该声明。`ElementHost::Attach` 接入已有的原生窗口，保留创建时的材质。修改已挂载节点的材质会返回失败。
+
+`window->GetBackdropState()` 同时返回请求角色 `requested_`、后端安装的角色 `effective_`、提供者 `provider_` 和客户区透明标志 `transparent_`。`IsFallback()` 表示请求过材质但未能安装。已有的 `GetBackdrop()` 等于 `effective_`。用户的辅助功能、系统节能设置及桌面合成器仍可将材质显示为实色。调用方可在回退时选用不透明的主题色。
+
+| 平台 | 提供者与行为 |
+| --- | --- |
+| macOS | `APPKIT` 使用 [NSVisualEffectView](https://developer.apple.com/documentation/appkit/nsvisualeffectview) 的窗口、侧边栏和弹出面板材质。保留系统按钮和原生缩放。 |
+| Windows | `DWM` 在支持的系统上选择 [Mica、Desktop Acrylic 或 Mica Alt](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)。显式 `layered_` 优先，保留逐像素透明。 |
+| X11 | `X11_KDE` 要求合成器公布 [KWin 模糊属性](https://github.com/KDE/kde-workspace/blob/master/kwin/effects/blur/blur.cpp)，且有 ARGB visual。创建时请求整窗模糊，玻璃本身不移除标题栏。 |
+| Wayland | 有模糊能力时优先用 [ext-background-effect-v1](https://wayland.app/protocols/ext-background-effect-v1)（`WAYLAND_EXT`），其次使用 [KDE blur](https://wayland.app/protocols/kde-blur)（`WAYLAND_KDE`）。协议或能力发生变化时刷新已打开的窗口。 |
+
+Linux 将各角色映射到合成器的整窗模糊。不支持材质时保留普通背景或显式指定的透明模式。玻璃与自定义标题栏分别配置。应用绘制的局部背景滤镜与系统桌面材质彼此独立。
 
 运行 `xmake run ui_gallery --backdrop sidebar` 可在组件调试台查看效果。追加 `--cpu` 可验证 CPU 绘制。macOS 可用 `xmake run ui_tests --native-appkit-visual-effects` 检查材质层、原生窗口按钮、外观切换和调整大小。Windows 用 `xmake run ui_tests --native-win32-window` 检查 DWM 材质和最大化后的原生提交。
 
@@ -369,6 +470,8 @@ Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。只改�
 Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。存在 ANGLE 或 Vulkan 绘制子窗口时，测试会在绘制前核对其尺寸，检查空的内部绘制和真实暴露分别触发零次和一次提交，再销毁子窗口并验证同一个主窗口能恢复提交。有 DXGI 输出时，测试会让一次垂直空白等待报告失败，只分发 Win32 消息，验证待重绘画面能通过 `WM_PAINT` 提交、失效回调及时释放，以及 `WM_DISPLAYCHANGE` 后能重新取得 DXGI 节拍。完整的 `xmake run ui_tests --native` 还会校验 DXGI 正常显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。 [DXGI 垂直空白等待](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgioutput-waitforvblank)
 
 `--native-win32-window` 也会验证滚轮位置从屏幕坐标转换到逻辑坐标、取消捕获后丢弃对应的抬键，以及自定义拖动区域把原始按下坐标交给系统标题栏。滚轮测试读取当前系统设置。 [Win32 鼠标捕获状态](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-capturechanged)
+
+普通主窗口设置 `WindowOptions::custom_title_bar_ = true` 可以统一启用自定义标题区。macOS 保留有框窗口、AppKit 系统按钮和原生缩放，使用 `GetTitleBarButtonsBounds()` 查询按钮占用的客户区逻辑矩形。Windows、X11 和 Wayland 请求客户端绘制标题栏，应用负责放置标题和按钮，保留原生拖动与边缘缩放。按 `GetAppearance().client_title_bar_required_` 及外观变化通知决定是否显示自绘按钮，Wayland 的最终装饰归属由合成器协商。透明分层窗、工具窗、定位弹出窗或显式隐藏系统按钮时继续使用原有底层选项，与此快捷开关冲突会导致创建失败。默认窗口样式不变。
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。子元素用 `window-drag="false"` 排除拖动区域，用 `window-drag="auto"` 恢复继承。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。Wayland 在同一次配置中应用尺寸、最大化状态和装饰模式。普通的可缩放客户端装饰窗口把边缘按下交给合成器，弹出层、最大化及全屏窗口不触发边缘缩放。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
 
@@ -427,7 +530,7 @@ UI 与工作线程之间通过任务传递数据。工作线程处理独立的�
 
 ```cpp
 #include <ui/builder/layout-window.h>
-#include <ui/platform/application.h>
+#include <ui/backend/application.h>
 #include <iostream>
 
 int main() {
@@ -1478,9 +1581,15 @@ macOS ARM64 Release 的 2,000 批滚动更新中，已知行高和估算行高�
 
 在 C++ 中可把 `AnimationOptions` 传给 `Animate()`、`AnimateOpacity()` 或 `AnimateTransform()`。`delay_` 设置延迟，`iterations_` 设置总遍历次数，其中 `0` 表示循环，`reversed_` 控制初始方向，`alternate_` 每轮反转方向。例如 `iterations_ = 2, alternate_ = true` 会播放一次往返。`PauseAnimation()` 保留已显示值及剩余延迟，`ResumeAnimation()` 从原进度继续，`RestartAnimation(id)` 重置到起点并重新播放，`FinishAnimation()` 应用终点并触发一次完成回调。延迟播放只登记下一次有效绘制的期限，动画帧仍由原生显示时钟驱动。
 
-`ui/animation/animate.h` 提供直接接收目标属性的 `Animate()`，`ui/animation/timeline.h` 提供 `CreateTimeline()`。直接动画和时间线都可以通过 `AnimationHandle` 控制，支持 `Play()`、`Pause()`、`Seek()`、`Restart()`、`Complete()` 和 `Cancel()`。句柄通过弱引用访问组件。直接动画可用 `autoplay_ = false` 预先配置，之后用 `Play()` 启动。 [Anime.js 动画接口](https://animejs.com/documentation/animation/)
+`ui/view/animation/animate.h` 提供直接接收目标属性的 `Animate()`，`ui/view/animation/timeline.h` 提供 `CreateTimeline()`。直接动画和时间线都可以通过 `AnimationHandle` 控制，支持 `Play()`、`Resume()`、`Pause()`、`Seek()`、`Reset()`、`Restart()`、`Complete()` 和 `Cancel()`。句柄通过弱引用访问组件。直接动画可用 `autoplay_ = false` 预先配置，之后用 `Play()` 启动。 [Anime.js 动画接口](https://animejs.com/documentation/animation/)
 
 `Seek(120ms)` 立即应用该时刻的属性，保留暂停状态，可用于进度预览。直接动画的位置从初始延迟结束后起算，时间线的位置与 `Add()` 一致。定位到末尾时完成回调由后续播放或 `Complete()` 触发。`Restart()` 用同一组已解析端点恢复初始姿态，并从原始延迟重新播放。完成或取消会释放句柄对应的轨道，再次播放时可重新调用 `Animate()` 或 `Timeline::Play()`。 [Anime.js Seek](https://animejs.com/documentation/animation/animation-methods/seek/) · [Anime.js Restart](https://animejs.com/documentation/animation/animation-methods/restart/)
+
+布局动画直接写入未取整的逻辑尺寸，使用 Yoga 排版并在设备像素网格上统一对齐边缘。可把 `width_`、`height_`、`from_width_`、`from_height_` 与透明度、变换一起提交，关键帧支持 `width_` 与 `height_`。中途反向从上一帧的逻辑值继续。百分比与自动尺寸读取最近一次布局结果，首次布局前请显式给出起始尺寸。播放后保留最终的固定点值，需要响应式尺寸时重新设置相应属性。`Reset()` 暂停并返回起点，`Resume()` 继续。接口参考 [Anime.js 动画方法](https://animejs.com/documentation/animation/animation-methods/)，执行使用框架的原生帧时钟。
+
+```cpp
+auto expand = Animate(*panel, {.width_ = 280, .height_ = 180}, {.duration_ = 220ms});
+```
 
 滑块或手势可以直接调用 `SeekProgress(fraction)` 预览有限动画或时间线，`0.5` 对应全部播放时长的中点，包含重复和交错播放。`IsPaused()` 可查询轨道是否已暂停或正在等待显式播放。先调用 `Pause()` 可把控制交给手势，释放时用 `Play()` 从预览位置继续。`GetDuration()` 返回不含初始延迟的总时长，无限循环可以用 `Seek()` 按时间定位。
 

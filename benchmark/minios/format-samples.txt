@@ -1,0 +1,1333 @@
+MiniOS 2026-12-19 formatted output
+Initial target probes
+arm64 SMP=1 format FAIL ns []
+arm64 SMP=1 format errors [(0, b'posix: status 23552, timer preemptions 0', 9941541)]
+mips SMP=1 format-cycle ns/op [4546]
+mips SMP=1 format PASS ns [18563708]
+x64 SMP=1 format-cycle ns/op [5312]
+x64 SMP=1 format PASS ns [8683125]
+armv6 SMP=1 format-cycle ns/op [6015]
+armv6 SMP=1 format PASS ns [8096583]
+armv7 SMP=1 format-cycle ns/op [4422]
+armv7 SMP=1 format PASS ns [8048250]
+armv7-thumb SMP=1 format-cycle ns/op [5968]
+armv7-thumb SMP=1 format PASS ns [7818500]
+x86 SMP=1 format FAIL ns []
+x86 SMP=1 format errors [(0, b'user: status 139', 4223167)]
+mipsel SMP=1 format-cycle ns/op [4109]
+mipsel SMP=1 format PASS ns [18675834]
+AArch64 default user ABI and x86 x87 exclusion
+arm64 SMP=1 format-cycle ns/op [3000]
+arm64 SMP=1 format PASS ns [9047666]
+x86 SMP=1 format-cycle ns/op [5250]
+x86 SMP=1 format PASS ns [9665791]
+Host hex observations before independent rounding model
+Subnormal: +0x1.b4p-103... vs +0x0.02p-102... for a truncated destination. Normalized subnormals before rounding.
+Case 37: host +0x1.1661fp-1022 and target +0x1.16620p-1022, input 0x1.1661f8c98597fp-1022.
+Final host independent conversion checks
+Formatted output host comparisons 49130 PASS
+UBSan
+Formatted output host comparisons 49130 PASS
+ASan runtime initialization stalled before main, stopped with SIGTERM. No ASan result.
+Shared SDK verification exit 0
+armv6: common=362/443 missing=81 extra=0
+armv7: common=362/443 missing=81 extra=0
+armv7-thumb: common=362/443 missing=81 extra=0
+arm64: common=443/443 missing=0 extra=0
+x86: common=362/443 missing=81 extra=0
+x64: common=362/443 missing=81 extra=0
+mips: common=362/443 missing=81 extra=0
+mipsel: common=362/443 missing=81 extra=0
+Targets: armv6, armv7, armv7-thumb, x86, x64, mips, mipsel
+| sys/socket.h | 19 | accept, accept4, bind, connect, getpeername, getsockname, getsockopt, listen, minios_sendfileto, recv, recvfrom, recvmsg, send, sendmsg, sendto, setsockopt, shutdown, socket, socketpair |
+| unistd.h | 11 | close_range, getentropy, isatty, minios_container_fork, minios_suspend, readlink, readlinkat, symlink, symlinkat, tcgetpgrp, tcsetpgrp |
+| mqueue.h | 10 | mq_close, mq_getattr, mq_notify, mq_open, mq_receive, mq_send, mq_setattr, mq_timedreceive, mq_timedsend, mq_unlink |
+| sys/epoll.h | 6 | epoll_create, epoll_create1, epoll_ctl, epoll_pwait, epoll_pwait2, epoll_wait |
+| sys/resource.h | 5 | getpriority, getrlimit, prlimit, setpriority, setrlimit |
+| stdlib.h | 5 | grantpt, posix_openpt, ptsname, ptsname_r, unlockpt |
+| termios.h | 5 | tcdrain, tcflush, tcgetattr, tcgetsid, tcsetattr |
+| dlfcn.h | 4 | dlclose, dlerror, dlopen, dlsym |
+| sys/eventfd.h | 3 | eventfd, eventfd_read, eventfd_write |
+| sys/io_uring.h | 3 | io_uring_enter, io_uring_register, io_uring_setup |
+| sys/timerfd.h | 3 | timerfd_create, timerfd_gettime, timerfd_settime |
+| sys/event.h | 2 | kevent, kqueue |
+| fcntl.h | 2 | splice, tee |
+| sys/ioctl.h | 1 | ioctl |
+| sys/mman.h | 1 | madvise |
+| sys/sysctl.h | 1 | sysctlbyname |
+Strict SDK verification exit 1
+71601d6bfd38bba9838a5644daf4928892fb627fa481e26762734ac6a2c1963c  functions.html
+armv6: common=362/443 missing=81 extra=0
+armv6: index-names=357/1227 unmatched=870 (symbol comparison only)
+armv7: common=362/443 missing=81 extra=0
+armv7: index-names=357/1227 unmatched=870 (symbol comparison only)
+armv7-thumb: common=362/443 missing=81 extra=0
+armv7-thumb: index-names=357/1227 unmatched=870 (symbol comparison only)
+arm64: common=443/443 missing=0 extra=0
+arm64: index-names=411/1227 unmatched=816 (symbol comparison only)
+x86: common=362/443 missing=81 extra=0
+x86: index-names=357/1227 unmatched=870 (symbol comparison only)
+x64: common=362/443 missing=81 extra=0
+x64: index-names=357/1227 unmatched=870 (symbol comparison only)
+mips: common=362/443 missing=81 extra=0
+mips: index-names=357/1227 unmatched=870 (symbol comparison only)
+mipsel: common=362/443 missing=81 extra=0
+mipsel: index-names=357/1227 unmatched=870 (symbol comparison only)
+Module gates, dependencies, legacy configuration and invalid inputs: PASS
+MiniOS system image: 2156432 bytes
+Disabled [network tmpfs epoll ext4 exfat fat12 fat16 fat32 named_memory stdio] PASS
+MiniOS system image: 2253280 bytes
+Disabled [printf snapshot minivol entropy io_uring kqueue ext2 profile select named_semaphore fnmatch] PASS
+MiniOS system image: 2063144 bytes
+Disabled [filesystem utilities splice desktop file_locks glob] PASS
+MiniOS system image: 1992848 bytes
+Disabled [@formats @io @networking] PASS
+MiniOS system image: 1504864 bytes
+Disabled [*] PASS
+MiniOS system image: 2535728 bytes
+Disabled [] PASS
+x86 USB linked True PASS
+x86 USB linked False PASS
+x64 USB linked True PASS
+x64 USB linked False PASS
+MiniOS style: 639 files, 1596 field declarations checked
+arm64 SMP=1 atfork ns [248992, 312000, 478000, 403008, 212992]
+arm64 SMP=1 pthread-group ns [4406992, 2384000, 5592000, 2618000, 4658000]
+arm64 SMP=4 atfork ns [684992, 730992, 1279008, 562000, 639008]
+arm64 SMP=4 pthread-group ns [32424000, 33534992, 32495008, 31088000, 34086000]
+arm64 shell status ns [6660250, 5197791, 6063875, 6274000, 2712833]
+arm64 shell expansion ns [1694750, 1077125, 905959, 2876292, 2768458]
+arm64 net-database ns [470992, 67008, 65008, 64992, 64992]
+arm64 addrinfo ns [272000, 61008, 61008, 60000, 60000]
+arm64 dual-dns ns [4295008, 4100992, 3154000, 4120000, 4489008]
+arm64 reverse-dns ns [5408000, 4648000, 3604000, 2125008, 4988000]
+arm64 tcp-message ns [608000, 562000, 552992, 564000, 542000]
+arm64 socket-expiry ns [3620000, 4704000, 3463008, 3224000, 5521008]
+arm64 environment ns [526992, 60000, 59008, 58000, 58000]
+arm64 shared-memory ns [54992, 45008, 40000, 40000, 39008]
+arm64 queue-wait ns [2814992, 3186000, 3198000, 2425008, 3198000]
+arm64 resident-limit ns [228992, 34000, 32000, 31008, 30992]
+arm64 pin-limit ns [2332992, 166000, 140992, 142000, 140000]
+arm64 nice-limit ns [236992, 33008, 33008, 32000, 32000]
+arm64 file-lock-limit ns [1424992, 428000, 384000, 392992, 368000]
+arm64 core-limit ns [1886000, 1216992, 1037008, 1161008, 1070000]
+arm64 descriptor-inheritance ns [4268992, 1539008, 874000, 499008, 473008]
+arm64 spawnp ns [312000, 345008, 762000, 840000, 638000]
+arm64 fork-execvp ns [1023008, 1090000, 1141008, 1342992, 970000]
+arm64 POSIX subset SMP=1 8 MiB: PASS
+arm64 shell status ns [8779250, 7162583, 9348125, 10241875, 8287625]
+arm64 shell expansion ns [1902791, 2500458, 3327875, 3877416, 4082709]
+arm64 net-database ns [472000, 66000, 65008, 64992, 64000]
+arm64 addrinfo ns [288000, 60000, 60000, 60000, 60000]
+arm64 dual-dns ns [5695008, 6537008, 5701008, 7106000, 6068000]
+arm64 reverse-dns ns [6286992, 7171008, 6692000, 6710000, 5834000]
+arm64 tcp-message ns [1636992, 1179008, 1784000, 630000, 568000]
+arm64 socket-expiry ns [4608000, 4716992, 4968000, 4661008, 4695008]
+arm64 environment ns [537008, 61008, 58992, 58992, 58992]
+arm64 shared-memory ns [54992, 45008, 43008, 40992, 40000]
+arm64 queue-wait ns [3296000, 3266000, 3203008, 3184000, 3214000]
+arm64 resident-limit ns [172992, 24000, 64992, 52000, 48992]
+arm64 pin-limit ns [2514992, 264992, 254992, 249008, 225008]
+arm64 nice-limit ns [250000, 37008, 36000, 37008, 36000]
+arm64 file-lock-limit ns [1732000, 705008, 578000, 841008, 538992]
+arm64 core-limit ns [2018992, 1714000, 1315008, 1306000, 1314000]
+arm64 descriptor-inheritance ns [6177008, 1543008, 1458992, 1637008, 1593008]
+arm64 spawnp ns [589008, 1163008, 924000, 1066000, 1026992]
+arm64 fork-execvp ns [1213008, 1282000, 1337008, 1240992, 1200000]
+arm64 POSIX subset SMP=4 8 MiB: PASS
+console PASS
+Full native matrix before additional mixed varargs checks
+armv6 SMP=1 lifecycle PASS ns [12867458, 9500917, 8496375]
+armv6 SMP=1 sync PASS ns [4614375, 2758542, 2448833]
+armv6 SMP=1 keys PASS ns [4981792, 2968333, 3031334]
+armv6 SMP=1 sem PASS ns [3593375, 2087209, 1725625]
+armv6 SMP=1 clock PASS ns [25690500, 24053333, 24122541]
+armv6 SMP=1 fork PASS ns [4638875, 2386583, 2430209]
+armv6 SMP=1 cancel PASS ns [12042792, 9230583, 8899584]
+armv6 SMP=1 policy PASS ns [4318542, 2507208, 2097959]
+armv6 SMP=1 pipe PASS ns [7148000, 3928666, 3241042]
+armv6 SMP=1 exec PASS ns [18292334, 14431333, 13525208]
+armv6 SMP=1 inet PASS ns [5997000, 6361000, 5480834]
+armv6 SMP=1 heap PASS ns [7151958, 5877625, 5194708]
+armv6 SMP=1 shared PASS ns [15306250, 8641875, 8380333]
+armv6 SMP=1 named PASS ns [7730459, 3997916, 3690083]
+armv6 SMP=1 truncate PASS ns [6914667, 2912333, 2696458]
+armv6 SMP=1 residency PASS ns [4230708, 3326000, 1419125]
+armv6 SMP=1 sigmask PASS ns [4347250, 1782542, 1796334]
+armv6 SMP=1 sigwait PASS ns [12290084, 8741791, 8647917]
+armv6 SMP=1 jobs PASS ns [4910541, 1817417, 1471959]
+armv6 SMP=1 handlers PASS ns [5580833, 2500959, 2148041]
+armv6 SMP=1 interrupt PASS ns [9842334, 6030250, 5854625]
+armv6 SMP=1 sigstack PASS ns [5052541, 2503416, 1670292]
+armv6 SMP=1 mux PASS ns [4912000, 1570250, 1407583]
+armv6 SMP=1 muxwait PASS ns [24219500, 20367667, 20339500]
+armv6 SMP=1 gate-cycle ns/op [78906, 81750, 109500]
+armv6 SMP=1 gate PASS ns [26583750, 15588416, 15216083]
+armv6 SMP=1 paths-cycle ns/op [174812, 93250, 71312]
+armv6 SMP=1 paths PASS ns [14823417, 14112958, 10508958]
+armv6 SMP=1 streams-cycle ns/op [15812, 22875, 9750]
+armv6 SMP=1 streams PASS ns [12134125, 10686917, 8420375]
+armv6 SMP=1 format-cycle ns/op [6187, 2906, 2812]
+armv6 SMP=1 format PASS ns [8792833, 6958500, 6358084]
+armv7 SMP=1 lifecycle PASS ns [7298500, 4902792, 5302791]
+armv7 SMP=1 sync PASS ns [3866541, 3094500, 3301083]
+armv7 SMP=1 keys PASS ns [4476875, 3612000, 3256125]
+armv7 SMP=1 sem PASS ns [3507875, 2355667, 2317625]
+armv7 SMP=1 clock PASS ns [26079500, 25540833, 24778875]
+armv7 SMP=1 fork PASS ns [5044292, 2841833, 2331250]
+armv7 SMP=1 cancel PASS ns [10910834, 10038750, 9654125]
+armv7 SMP=1 policy PASS ns [3976000, 2621167, 2538083]
+armv7 SMP=1 pipe PASS ns [6790334, 4211583, 4142958]
+armv7 SMP=1 exec PASS ns [17002500, 14626000, 14239042]
+armv7 SMP=1 inet PASS ns [5844708, 6901584, 6700542]
+armv7 SMP=1 heap PASS ns [6859250, 6025083, 5985042]
+armv7 SMP=1 shared PASS ns [6466166, 6269708, 5979375]
+armv7 SMP=1 named PASS ns [8042166, 4988458, 4604166]
+armv7 SMP=1 truncate PASS ns [6223500, 3543666, 3014500]
+armv7 SMP=1 residency PASS ns [3463000, 1452750, 1310916]
+armv7 SMP=1 sigmask PASS ns [4012667, 2120083, 1894542]
+armv7 SMP=1 sigwait PASS ns [12130500, 9505792, 9319583]
+armv7 SMP=1 jobs PASS ns [4806041, 2052958, 1782167]
+armv7 SMP=1 handlers PASS ns [5216542, 2381750, 2312375]
+armv7 SMP=1 interrupt PASS ns [9072708, 6033042, 5710416]
+armv7 SMP=1 sigstack PASS ns [4673458, 1860875, 1716666]
+armv7 SMP=1 mux PASS ns [4674291, 1747833, 1525917]
+armv7 SMP=1 muxwait PASS ns [24955375, 20543417, 20480292]
+armv7 SMP=1 gate-cycle ns/op [37062, 29469, 30594]
+armv7 SMP=1 gate PASS ns [12621416, 9752916, 9292625]
+armv7 SMP=1 paths-cycle ns/op [56063, 35125, 34687]
+armv7 SMP=1 paths PASS ns [8509250, 8157792, 7465209]
+armv7 SMP=1 streams-cycle ns/op [26687, 11812, 12062]
+armv7 SMP=1 streams PASS ns [7894375, 7932458, 7867250]
+armv7 SMP=1 format-cycle ns/op [4218, 2843, 3203]
+armv7 SMP=1 format PASS ns [7634041, 8487709, 8599750]
+armv7 SMP=4 lifecycle PASS ns [10216917, 8503834, 8058875]
+armv7 SMP=4 sync PASS ns [6383791, 6037791, 5323166]
+armv7 SMP=4 keys PASS ns [6650917, 5990750, 5533041]
+armv7 SMP=4 sem PASS ns [7322750, 5002541, 5189416]
+armv7 SMP=4 clock PASS ns [26907083, 26699125, 26379625]
+armv7 SMP=4 fork PASS ns [6373834, 4298333, 4123792]
+armv7 SMP=4 cancel PASS ns [11624000, 11782792, 11630458]
+armv7 SMP=4 policy PASS ns [6968958, 5201917, 4638084]
+armv7 SMP=4 pipe PASS ns [9876292, 6668834, 6501750]
+armv7 SMP=4 exec PASS ns [22608292, 20951875, 20970167]
+armv7 SMP=4 inet PASS ns [7267291, 12327208, 11915041]
+armv7 SMP=4 heap PASS ns [8330208, 8664750, 8438250]
+armv7 SMP=4 shared PASS ns [8144334, 7943000, 6985834]
+armv7 SMP=4 named PASS ns [8847333, 6282458, 5689542]
+armv7 SMP=4 truncate PASS ns [7681250, 5494417, 4820333]
+armv7 SMP=4 residency PASS ns [3877125, 2154416, 1737959]
+armv7 SMP=4 sigmask PASS ns [5469625, 3352250, 3136292]
+armv7 SMP=4 sigwait PASS ns [13289541, 10721542, 10404834]
+armv7 SMP=4 jobs PASS ns [5078542, 2608875, 2441208]
+armv7 SMP=4 handlers PASS ns [7213250, 3712667, 3428084]
+armv7 SMP=4 interrupt PASS ns [10131292, 6433875, 6410167]
+armv7 SMP=4 sigstack PASS ns [5516667, 2764791, 2342750]
+armv7 SMP=4 mux PASS ns [5014792, 2443208, 2145041]
+armv7 SMP=4 muxwait PASS ns [25820666, 21032250, 21626208]
+armv7 SMP=4 gate-cycle ns/op [28312, 29093, 29094]
+armv7 SMP=4 gate PASS ns [11949375, 10849000, 10522750]
+armv7 SMP=4 paths-cycle ns/op [46500, 33625, 33625]
+armv7 SMP=4 paths PASS ns [9269208, 9843667, 10064708]
+armv7 SMP=4 streams-cycle ns/op [16563, 11062, 10250]
+armv7 SMP=4 streams PASS ns [8334917, 10796291, 10507500]
+armv7 SMP=4 format-cycle ns/op [4500, 2937, 2890]
+armv7 SMP=4 format PASS ns [8976666, 11826292, 11867041]
+armv7 SMP=8 lifecycle PASS ns [12871167, 11052208, 12168125]
+armv7 SMP=8 sync PASS ns [6298000, 6817042, 6552750]
+armv7 SMP=8 keys PASS ns [6238709, 6534792, 6140041]
+armv7 SMP=8 sem PASS ns [8156834, 6698083, 6974333]
+armv7 SMP=8 clock PASS ns [28160541, 28572667, 28446208]
+armv7 SMP=8 fork PASS ns [7401458, 4613625, 4723459]
+armv7 SMP=8 cancel PASS ns [14246667, 14167625, 14015709]
+armv7 SMP=8 policy PASS ns [7309875, 6101458, 5893375]
+armv7 SMP=8 pipe PASS ns [8452209, 6738917, 5997417]
+armv7 SMP=8 exec PASS ns [27624041, 27892750, 27132375]
+armv7 SMP=8 inet PASS ns [7655250, 14196500, 14729916]
+armv7 SMP=8 heap PASS ns [9902375, 12190333, 11008958]
+armv7 SMP=8 shared PASS ns [8187292, 9710541, 8808750]
+armv7 SMP=8 named PASS ns [10640209, 8711250, 8384959]
+armv7 SMP=8 truncate PASS ns [8834791, 6250000, 6257958]
+armv7 SMP=8 residency PASS ns [5442667, 3210792, 2922250]
+armv7 SMP=8 sigmask PASS ns [13574791, 8374291, 8565250]
+armv7 SMP=8 sigwait PASS ns [22149084, 16627167, 17063833]
+armv7 SMP=8 jobs PASS ns [7766792, 4031833, 3661834]
+armv7 SMP=8 handlers PASS ns [6799833, 4250708, 4017333]
+armv7 SMP=8 interrupt PASS ns [11336375, 7208292, 7063042]
+armv7 SMP=8 sigstack PASS ns [6823708, 3381375, 3424792]
+armv7 SMP=8 mux PASS ns [6165333, 2997709, 2780208]
+armv7 SMP=8 muxwait PASS ns [27040792, 22577542, 22744834]
+armv7 SMP=8 gate-cycle ns/op [31843, 31094, 32406]
+armv7 SMP=8 gate PASS ns [13199833, 12607583, 13219583]
+armv7 SMP=8 paths-cycle ns/op [46812, 32875, 33187]
+armv7 SMP=8 paths PASS ns [9694041, 13504875, 12694167]
+armv7 SMP=8 streams-cycle ns/op [18125, 11813, 11500]
+armv7 SMP=8 streams PASS ns [11071709, 16750083, 16259500]
+armv7 SMP=8 format-cycle ns/op [5015, 3234, 3296]
+armv7 SMP=8 format PASS ns [11707458, 18192417, 18363875]
+armv7-thumb SMP=1 lifecycle PASS ns [7164583, 4817500, 4618666]
+armv7-thumb SMP=1 sync PASS ns [4130542, 2996000, 2852125]
+armv7-thumb SMP=1 keys PASS ns [6501375, 9408958, 8221833]
+armv7-thumb SMP=1 sem PASS ns [4069583, 2415083, 2286667]
+armv7-thumb SMP=1 clock PASS ns [25557791, 24783708, 24526500]
+armv7-thumb SMP=1 fork PASS ns [4829000, 2652292, 2488459]
+armv7-thumb SMP=1 cancel PASS ns [10324459, 9601667, 9399084]
+armv7-thumb SMP=1 policy PASS ns [4068792, 2593334, 2665666]
+armv7-thumb SMP=1 pipe PASS ns [11437291, 6830417, 6142875]
+armv7-thumb SMP=1 exec PASS ns [15369375, 11729416, 11509292]
+armv7-thumb SMP=1 inet PASS ns [5882292, 7871792, 8062167]
+armv7-thumb SMP=1 heap PASS ns [7746000, 6049958, 6194250]
+armv7-thumb SMP=1 shared PASS ns [7191875, 5625167, 5500458]
+armv7-thumb SMP=1 named PASS ns [8562750, 4954083, 4391250]
+armv7-thumb SMP=1 truncate PASS ns [6594792, 3251625, 2923125]
+armv7-thumb SMP=1 residency PASS ns [3591791, 1353541, 1285375]
+armv7-thumb SMP=1 sigmask PASS ns [4245167, 1909583, 1699917]
+armv7-thumb SMP=1 sigwait PASS ns [12926291, 9319458, 9529417]
+armv7-thumb SMP=1 jobs PASS ns [4972917, 2200208, 1621542]
+armv7-thumb SMP=1 handlers PASS ns [6048250, 3690416, 3708250]
+armv7-thumb SMP=1 interrupt PASS ns [11021083, 7428041, 6327791]
+armv7-thumb SMP=1 sigstack PASS ns [5368833, 1828875, 1631291]
+armv7-thumb SMP=1 mux PASS ns [4374917, 2040000, 1389791]
+armv7-thumb SMP=1 muxwait PASS ns [24818667, 20953917, 20767500]
+armv7-thumb SMP=1 gate-cycle ns/op [25000, 23375, 22781]
+armv7-thumb SMP=1 gate PASS ns [10387583, 7471791, 7769167]
+armv7-thumb SMP=1 paths-cycle ns/op [108625, 92125, 36063]
+armv7-thumb SMP=1 paths PASS ns [16042209, 12828458, 11624208]
+armv7-thumb SMP=1 streams-cycle ns/op [18250, 11875, 10750]
+armv7-thumb SMP=1 streams PASS ns [8123625, 7757000, 7480417]
+armv7-thumb SMP=1 format-cycle ns/op [6625, 3156, 3218]
+armv7-thumb SMP=1 format PASS ns [8726792, 9171542, 9263583]
+armv7-thumb SMP=4 lifecycle PASS ns [10637084, 9131958, 8411708]
+armv7-thumb SMP=4 sync PASS ns [5597208, 5542500, 4742667]
+armv7-thumb SMP=4 keys PASS ns [5940459, 5280834, 4808250]
+armv7-thumb SMP=4 sem PASS ns [5877250, 4418208, 4462416]
+armv7-thumb SMP=4 clock PASS ns [26819666, 26629500, 26252458]
+armv7-thumb SMP=4 fork PASS ns [5464958, 3982458, 3417750]
+armv7-thumb SMP=4 cancel PASS ns [12014417, 11918041, 11825583]
+armv7-thumb SMP=4 policy PASS ns [13385208, 9005542, 11035417]
+armv7-thumb SMP=4 pipe PASS ns [7958417, 5539625, 5371583]
+armv7-thumb SMP=4 exec PASS ns [18806333, 15249375, 15336708]
+armv7-thumb SMP=4 inet PASS ns [6697125, 10830708, 10318708]
+armv7-thumb SMP=4 heap PASS ns [7932625, 8217542, 7715708]
+armv7-thumb SMP=4 shared PASS ns [7744375, 6913167, 6989875]
+armv7-thumb SMP=4 named PASS ns [9345083, 6123208, 5592125]
+armv7-thumb SMP=4 truncate PASS ns [8734417, 5466667, 4726083]
+armv7-thumb SMP=4 residency PASS ns [4189541, 2281250, 2166667]
+armv7-thumb SMP=4 sigmask PASS ns [7390750, 3032167, 2760375]
+armv7-thumb SMP=4 sigwait PASS ns [16701125, 13954458, 10785416]
+armv7-thumb SMP=4 jobs PASS ns [9084209, 5439542, 4601000]
+armv7-thumb SMP=4 handlers PASS ns [12312125, 6304958, 4694083]
+armv7-thumb SMP=4 interrupt PASS ns [10301708, 6433000, 6073125]
+armv7-thumb SMP=4 sigstack PASS ns [5453375, 2524084, 2240333]
+armv7-thumb SMP=4 mux PASS ns [5519500, 2329042, 1942500]
+armv7-thumb SMP=4 muxwait PASS ns [23896708, 21185291, 20097916]
+armv7-thumb SMP=4 gate-cycle ns/op [27750, 26906, 27062]
+armv7-thumb SMP=4 gate PASS ns [11802208, 10611750, 10517625]
+armv7-thumb SMP=4 paths-cycle ns/op [45938, 32875, 33125]
+armv7-thumb SMP=4 paths PASS ns [8874500, 9757917, 9830708]
+armv7-thumb SMP=4 streams-cycle ns/op [39812, 12250, 15437]
+armv7-thumb SMP=4 streams PASS ns [11073666, 12964000, 12054667]
+armv7-thumb SMP=4 format-cycle ns/op [5687, 3343, 3234]
+armv7-thumb SMP=4 format PASS ns [12443250, 15076250, 13096167]
+armv7-thumb SMP=8 lifecycle PASS ns [18337167, 13584208, 17073542]
+armv7-thumb SMP=8 sync PASS ns [7556667, 7831542, 7707500]
+armv7-thumb SMP=8 keys PASS ns [18323375, 13562167, 13806541]
+armv7-thumb SMP=8 sem PASS ns [10152792, 8564875, 8511542]
+armv7-thumb SMP=8 clock PASS ns [28067708, 28404333, 29361458]
+armv7-thumb SMP=8 fork PASS ns [12827916, 9727416, 8132125]
+armv7-thumb SMP=8 cancel PASS ns [16067209, 14337500, 15291625]
+armv7-thumb SMP=8 policy PASS ns [20098208, 9177750, 11741375]
+armv7-thumb SMP=8 pipe PASS ns [9879000, 6823333, 6595084]
+armv7-thumb SMP=8 exec PASS ns [47268584, 35302500, 41892542]
+armv7-thumb SMP=8 inet PASS ns [23382458, 31257000, 29027708]
+armv7-thumb SMP=8 heap PASS ns [14697667, 17424875, 22228750]
+armv7-thumb SMP=8 shared PASS ns [8690084, 9318583, 9133666]
+armv7-thumb SMP=8 named PASS ns [16516375, 9763000, 15626167]
+armv7-thumb SMP=8 truncate PASS ns [9218958, 6241125, 6081375]
+armv7-thumb SMP=8 residency PASS ns [12470125, 7378667, 6108083]
+armv7-thumb SMP=8 sigmask PASS ns [8481959, 5586708, 6597625]
+armv7-thumb SMP=8 sigwait PASS ns [15370209, 12345875, 11602000]
+armv7-thumb SMP=8 jobs PASS ns [31520917, 12474542, 6130417]
+armv7-thumb SMP=8 handlers PASS ns [8776292, 4261708, 3916125]
+armv7-thumb SMP=8 interrupt PASS ns [21180209, 13331459, 23838167]
+armv7-thumb SMP=8 sigstack PASS ns [14429250, 9986333, 9256291]
+armv7-thumb SMP=8 mux PASS ns [7648625, 5895334, 4194375]
+armv7-thumb SMP=8 muxwait PASS ns [48407209, 28985375, 36632209]
+armv7-thumb SMP=8 gate-cycle ns/op [31625, 28062, 26687]
+armv7-thumb SMP=8 gate PASS ns [13656375, 13274834, 13093542]
+armv7-thumb SMP=8 paths-cycle ns/op [45563, 66813, 33375]
+armv7-thumb SMP=8 paths PASS ns [15861583, 14773667, 14733208]
+armv7-thumb SMP=8 streams-cycle ns/op [19438, 12562, 13062]
+armv7-thumb SMP=8 streams PASS ns [10760625, 16427583, 16702958]
+armv7-thumb SMP=8 format-cycle ns/op [4734, 3343, 3234]
+armv7-thumb SMP=8 format PASS ns [10762417, 19096334, 17892583]
+arm64 SMP=1 lifecycle PASS ns [10342083, 7369584, 7314375]
+arm64 SMP=1 sync PASS ns [5665167, 3577916, 3615667]
+arm64 SMP=1 keys PASS ns [6052292, 3867500, 3734000]
+arm64 SMP=1 sem PASS ns [5254250, 3676750, 3406250]
+arm64 SMP=1 clock PASS ns [27382334, 25291458, 25472875]
+arm64 SMP=1 fork PASS ns [6200458, 3233667, 3261916]
+arm64 SMP=1 cancel PASS ns [37257666, 38144833, 34602291]
+arm64 SMP=1 policy PASS ns [5909250, 3639791, 3436125]
+arm64 SMP=1 pipe PASS ns [12061333, 7853542, 7781333]
+arm64 SMP=1 exec PASS ns [13522083, 10303458, 9522000]
+arm64 SMP=1 inet PASS ns [7179500, 7837750, 7974875]
+arm64 SMP=1 heap PASS ns [8737917, 6204708, 5822875]
+arm64 SMP=1 shared PASS ns [9734708, 7345292, 7630417]
+arm64 SMP=1 named PASS ns [13217292, 8294417, 8261042]
+arm64 SMP=1 truncate PASS ns [9869708, 5509792, 4767291]
+arm64 SMP=1 residency PASS ns [5632500, 2704333, 2143834]
+arm64 SMP=1 sigmask PASS ns [6110250, 2998709, 2859750]
+arm64 SMP=1 sigwait PASS ns [14417250, 10443792, 10379875]
+arm64 SMP=1 jobs PASS ns [7334292, 3202916, 3171875]
+arm64 SMP=1 handlers PASS ns [6737875, 3421541, 3313083]
+arm64 SMP=1 interrupt PASS ns [11088625, 6773625, 6959791]
+arm64 SMP=1 sigstack PASS ns [5953083, 2674583, 2753042]
+arm64 SMP=1 mux PASS ns [5173500, 2016666, 2008791]
+arm64 SMP=1 muxwait PASS ns [25064875, 21737875, 20804666]
+arm64 SMP=1 gate-cycle ns/op [15375, 13469, 12750]
+arm64 SMP=1 gate PASS ns [12337958, 8363125, 8158750]
+arm64 SMP=1 paths-cycle ns/op [110312, 99938, 101250]
+arm64 SMP=1 paths PASS ns [11414625, 8995125, 10607792]
+arm64 SMP=1 streams-cycle ns/op [34500, 28437, 31750]
+arm64 SMP=1 streams PASS ns [10422375, 8147000, 8257708]
+arm64 SMP=1 format-cycle ns/op [3453, 2656, 3000]
+arm64 SMP=1 format PASS ns [9976834, 9007209, 9341459]
+arm64 SMP=4 lifecycle PASS ns [22387709, 21307041, 22166750]
+arm64 SMP=4 sync PASS ns [8760042, 7221958, 7476542]
+arm64 SMP=4 keys PASS ns [8343416, 7090167, 6680209]
+arm64 SMP=4 sem PASS ns [9023458, 7742041, 6790792]
+arm64 SMP=4 clock PASS ns [29406833, 27320375, 27726709]
+arm64 SMP=4 fork PASS ns [8260791, 5074500, 5101875]
+arm64 SMP=4 cancel PASS ns [13283375, 11367292, 11457209]
+arm64 SMP=4 policy PASS ns [7610334, 5575500, 5975875]
+arm64 SMP=4 pipe PASS ns [13961167, 10603542, 10352500]
+arm64 SMP=4 exec PASS ns [17953208, 13613417, 14087791]
+arm64 SMP=4 inet PASS ns [9512000, 12214125, 12042042]
+arm64 SMP=4 heap PASS ns [11675667, 10692875, 10685000]
+arm64 SMP=4 shared PASS ns [16829875, 13395542, 14276959]
+arm64 SMP=4 named PASS ns [15788917, 11851042, 11518000]
+arm64 SMP=4 truncate PASS ns [12268625, 8148917, 7989709]
+arm64 SMP=4 residency PASS ns [7461209, 4244500, 4388875]
+arm64 SMP=4 sigmask PASS ns [7644334, 5238833, 5043083]
+arm64 SMP=4 sigwait PASS ns [16502958, 13881167, 13397041]
+arm64 SMP=4 jobs PASS ns [8629959, 5875541, 5439458]
+arm64 SMP=4 handlers PASS ns [8548334, 5152084, 5094041]
+arm64 SMP=4 interrupt PASS ns [13191583, 9796083, 9282375]
+arm64 SMP=4 sigstack PASS ns [8992666, 5287000, 5483250]
+arm64 SMP=4 mux PASS ns [6416583, 3296959, 3034041]
+arm64 SMP=4 muxwait PASS ns [27074084, 23786542, 23273375]
+arm64 SMP=4 gate-cycle ns/op [28375, 24875, 25593]
+arm64 SMP=4 gate PASS ns [14910584, 11996125, 11921084]
+arm64 SMP=4 paths-cycle ns/op [130563, 116750, 120250]
+arm64 SMP=4 paths PASS ns [14100083, 13369458, 13478459]
+arm64 SMP=4 streams-cycle ns/op [34625, 31687, 29875]
+arm64 SMP=4 streams PASS ns [13726458, 14969458, 14460875]
+arm64 SMP=4 format-cycle ns/op [3328, 2671, 2781]
+arm64 SMP=4 format PASS ns [12598041, 14765250, 14277000]
+arm64 SMP=8 lifecycle PASS ns [24538042, 24581792, 25656333]
+arm64 SMP=8 sync PASS ns [10002834, 10369166, 10209791]
+arm64 SMP=8 keys PASS ns [9931125, 10351292, 9632458]
+arm64 SMP=8 sem PASS ns [9363084, 8812542, 8857209]
+arm64 SMP=8 clock PASS ns [29720000, 29481375, 30674208]
+arm64 SMP=8 fork PASS ns [9544167, 7461625, 7306500]
+arm64 SMP=8 cancel PASS ns [15093208, 14602541, 15323250]
+arm64 SMP=8 policy PASS ns [8990291, 8233500, 8008667]
+arm64 SMP=8 pipe PASS ns [15244500, 13053167, 13292125]
+arm64 SMP=8 exec PASS ns [23295000, 21049416, 20406250]
+arm64 SMP=8 inet PASS ns [10507500, 17522334, 17642375]
+arm64 SMP=8 heap PASS ns [13717084, 14216333, 13948958]
+arm64 SMP=8 shared PASS ns [15659792, 16045500, 15910625]
+arm64 SMP=8 named PASS ns [16717709, 13553667, 13569709]
+arm64 SMP=8 truncate PASS ns [12341625, 9755208, 9567916]
+arm64 SMP=8 residency PASS ns [8134708, 5710209, 5587209]
+arm64 SMP=8 sigmask PASS ns [9288125, 7202375, 7095084]
+arm64 SMP=8 sigwait PASS ns [17604208, 16025292, 15623125]
+arm64 SMP=8 jobs PASS ns [10119125, 7435375, 7345750]
+arm64 SMP=8 handlers PASS ns [9989667, 7251209, 7183292]
+arm64 SMP=8 interrupt PASS ns [14498167, 10751834, 10212584]
+arm64 SMP=8 sigstack PASS ns [9934916, 7725083, 7597750]
+arm64 SMP=8 mux PASS ns [6828292, 4611625, 4118959]
+arm64 SMP=8 muxwait PASS ns [27992042, 25247833, 24684459]
+arm64 SMP=8 gate-cycle ns/op [36000, 35062, 40406]
+arm64 SMP=8 gate PASS ns [16399459, 16693125, 17005708]
+arm64 SMP=8 paths-cycle ns/op [135812, 132000, 129563]
+arm64 SMP=8 paths PASS ns [15076125, 19333125, 18231625]
+arm64 SMP=8 streams-cycle ns/op [32375, 32250, 31125]
+arm64 SMP=8 streams PASS ns [16391583, 20245917, 19772417]
+arm64 SMP=8 format-cycle ns/op [3718, 2906, 2890]
+arm64 SMP=8 format PASS ns [15358333, 22262166, 21455625]
+x86 SMP=1 lifecycle PASS ns [9716667, 5896458, 6791708]
+x86 SMP=1 sync PASS ns [4810833, 3276791, 3303292]
+x86 SMP=1 keys PASS ns [5617375, 3599250, 3681375]
+x86 SMP=1 sem PASS ns [4519208, 2762917, 2614750]
+x86 SMP=1 clock PASS ns [26903875, 25023667, 24366208]
+x86 SMP=1 fork PASS ns [5947833, 2735666, 2956792]
+x86 SMP=1 cancel PASS ns [11308709, 8545125, 9466792]
+x86 SMP=1 policy PASS ns [5307417, 2915042, 2841541]
+x86 SMP=1 pipe PASS ns [8321667, 4410958, 4329875]
+x86 SMP=1 exec PASS ns [24881208, 20022500, 19853958]
+x86 SMP=1 inet PASS ns [6987250, 8240875, 8194791]
+x86 SMP=1 heap PASS ns [8320000, 6580209, 6237625]
+x86 SMP=1 shared PASS ns [7520541, 5553583, 5343584]
+x86 SMP=1 named PASS ns [9957500, 5173375, 4902125]
+x86 SMP=1 truncate PASS ns [8498750, 4048917, 4050000]
+x86 SMP=1 residency PASS ns [5132875, 1754584, 1656916]
+x86 SMP=1 sigmask PASS ns [5890792, 2600000, 2529292]
+x86 SMP=1 sigwait PASS ns [13573458, 9770000, 9958208]
+x86 SMP=1 jobs PASS ns [6027250, 2068583, 2155541]
+x86 SMP=1 handlers PASS ns [6988083, 2694750, 2617542]
+x86 SMP=1 interrupt PASS ns [10339042, 6787708, 6883667]
+x86 SMP=1 sigstack PASS ns [5952125, 2041500, 2040792]
+x86 SMP=1 mux PASS ns [5479958, 1928750, 1922166]
+x86 SMP=1 muxwait PASS ns [25577375, 21044750, 21107000]
+x86 SMP=1 gate-cycle ns/op [33750, 30093, 30906]
+x86 SMP=1 gate PASS ns [12678209, 8843750, 8856042]
+x86 SMP=1 paths-cycle ns/op [48562, 35250, 34125]
+x86 SMP=1 paths PASS ns [9484917, 8020000, 7944750]
+x86 SMP=1 streams-cycle ns/op [25000, 11375, 10750]
+x86 SMP=1 streams PASS ns [9825125, 8511042, 8401541]
+x86 SMP=1 format-cycle ns/op [6390, 3484, 3578]
+x86 SMP=1 format PASS ns [10090125, 10242667, 10270209]
+x86 SMP=4 lifecycle PASS ns [10888541, 7906875, 8195834]
+x86 SMP=4 sync PASS ns [5709833, 4931709, 4908042]
+x86 SMP=4 keys PASS ns [6598625, 5169375, 4910458]
+x86 SMP=4 sem PASS ns [5811209, 4182000, 4155291]
+x86 SMP=4 clock PASS ns [27565625, 26703833, 26870333]
+x86 SMP=4 fork PASS ns [6734333, 3520959, 3453917]
+x86 SMP=4 cancel PASS ns [12243000, 11452583, 11228125]
+x86 SMP=4 policy PASS ns [7177458, 5343834, 4993208]
+x86 SMP=4 pipe PASS ns [9160083, 5445000, 5391542]
+x86 SMP=4 exec PASS ns [28670334, 24320000, 24420875]
+x86 SMP=4 inet PASS ns [7960625, 12061500, 11912709]
+x86 SMP=4 heap PASS ns [9637708, 9016667, 8795083]
+x86 SMP=4 shared PASS ns [8808000, 7614583, 7308875]
+x86 SMP=4 named PASS ns [10481333, 6268625, 6251292]
+x86 SMP=4 truncate PASS ns [9452292, 5567125, 5160416]
+x86 SMP=4 residency PASS ns [5236792, 2373542, 2269708]
+x86 SMP=4 sigmask PASS ns [7219250, 4077667, 3699625]
+x86 SMP=4 sigwait PASS ns [14306583, 11221166, 11052458]
+x86 SMP=4 jobs PASS ns [6617791, 3084375, 3085667]
+x86 SMP=4 handlers PASS ns [7615875, 3804083, 3526417]
+x86 SMP=4 interrupt PASS ns [11755667, 6951625, 6758542]
+x86 SMP=4 sigstack PASS ns [6678042, 2888917, 2719500]
+x86 SMP=4 mux PASS ns [6064750, 2372416, 2314625]
+x86 SMP=4 muxwait PASS ns [25970000, 21275584, 21876750]
+x86 SMP=4 gate-cycle ns/op [34593, 30468, 32281]
+x86 SMP=4 gate PASS ns [13531209, 10697666, 10962792]
+x86 SMP=4 paths-cycle ns/op [49250, 35562, 34937]
+x86 SMP=4 paths PASS ns [10383333, 10575000, 10445583]
+x86 SMP=4 streams-cycle ns/op [21062, 11062, 11812]
+x86 SMP=4 streams PASS ns [10560125, 12521709, 12614625]
+x86 SMP=4 format-cycle ns/op [5046, 3421, 3515]
+x86 SMP=4 format PASS ns [10765583, 13704834, 13710917]
+x86 SMP=8 lifecycle PASS ns [11091041, 10455166, 9988375]
+x86 SMP=8 sync PASS ns [6217167, 6530458, 6538959]
+x86 SMP=8 keys PASS ns [6908375, 6584084, 6401375]
+x86 SMP=8 sem PASS ns [6415916, 5458583, 5759375]
+x86 SMP=8 clock PASS ns [27269375, 28198833, 28097500]
+x86 SMP=8 fork PASS ns [6775958, 4646250, 4561417]
+x86 SMP=8 cancel PASS ns [14049167, 13251333, 13424333]
+x86 SMP=8 policy PASS ns [7688250, 6568917, 6425958]
+x86 SMP=8 pipe PASS ns [9400083, 6916625, 7326625]
+x86 SMP=8 exec PASS ns [34737917, 32465584, 33042792]
+x86 SMP=8 inet PASS ns [8992125, 16620666, 16373500]
+x86 SMP=8 heap PASS ns [10074209, 11835958, 11064292]
+x86 SMP=8 shared PASS ns [8467416, 8908917, 8794625]
+x86 SMP=8 named PASS ns [10687125, 7369875, 7435584]
+x86 SMP=8 truncate PASS ns [9883416, 6823458, 6946417]
+x86 SMP=8 residency PASS ns [5811916, 3157458, 3027083]
+x86 SMP=8 sigmask PASS ns [7090500, 4945208, 4975000]
+x86 SMP=8 sigwait PASS ns [14706250, 12646792, 12538250]
+x86 SMP=8 jobs PASS ns [7376584, 4164458, 4359250]
+x86 SMP=8 handlers PASS ns [9272875, 5612167, 5803792]
+x86 SMP=8 interrupt PASS ns [11857750, 7364708, 7570250]
+x86 SMP=8 sigstack PASS ns [7216334, 3719000, 3552208]
+x86 SMP=8 mux PASS ns [6557083, 3418833, 3269750]
+x86 SMP=8 muxwait PASS ns [27360333, 23234500, 22387291]
+x86 SMP=8 gate-cycle ns/op [34343, 31500, 30625]
+x86 SMP=8 gate PASS ns [13655459, 12502208, 12522958]
+x86 SMP=8 paths-cycle ns/op [48000, 35375, 34062]
+x86 SMP=8 paths PASS ns [10759208, 13919542, 13769458]
+x86 SMP=8 streams-cycle ns/op [19062, 12000, 13687]
+x86 SMP=8 streams PASS ns [11410167, 16758417, 17683666]
+x86 SMP=8 format-cycle ns/op [5125, 3578, 3656]
+x86 SMP=8 format PASS ns [11265916, 18618250, 18404583]
+x64 SMP=1 lifecycle PASS ns [7638459, 4108792, 3789125]
+x64 SMP=1 sync PASS ns [4661292, 2701833, 2524208]
+x64 SMP=1 keys PASS ns [4922250, 2867834, 2793084]
+x64 SMP=1 sem PASS ns [4336083, 2127583, 2050875]
+x64 SMP=1 clock PASS ns [26699500, 24172958, 24192875]
+x64 SMP=1 fork PASS ns [5310750, 2055125, 1823542]
+x64 SMP=1 cancel PASS ns [10748500, 8849000, 8350875]
+x64 SMP=1 policy PASS ns [4745750, 2266625, 2187125]
+x64 SMP=1 pipe PASS ns [7511625, 3389208, 3295208]
+x64 SMP=1 exec PASS ns [14522291, 9130250, 8991084]
+x64 SMP=1 inet PASS ns [6676625, 6727042, 6651000]
+x64 SMP=1 heap PASS ns [6936875, 4313250, 4188375]
+x64 SMP=1 shared PASS ns [6970708, 4140625, 4058708]
+x64 SMP=1 named PASS ns [8372375, 3699000, 3314834]
+x64 SMP=1 truncate PASS ns [7012000, 2545833, 2514542]
+x64 SMP=1 residency PASS ns [4550417, 1436583, 1340375]
+x64 SMP=1 sigmask PASS ns [5150125, 2052291, 1917458]
+x64 SMP=1 sigwait PASS ns [12739667, 9056750, 9292708]
+x64 SMP=1 jobs PASS ns [5598459, 1698833, 1506834]
+x64 SMP=1 handlers PASS ns [6151958, 2077750, 1905500]
+x64 SMP=1 interrupt PASS ns [10696375, 6669500, 6743708]
+x64 SMP=1 sigstack PASS ns [5520750, 1547959, 1492459]
+x64 SMP=1 mux PASS ns [4876666, 1426875, 1321083]
+x64 SMP=1 muxwait PASS ns [25128375, 20925541, 20643875]
+x64 SMP=1 gate-cycle ns/op [11343, 9281, 9000]
+x64 SMP=1 gate PASS ns [11043083, 7164500, 7105166]
+x64 SMP=1 paths-cycle ns/op [30500, 25062, 24562]
+x64 SMP=1 paths PASS ns [8533417, 6195333, 6466959]
+x64 SMP=1 streams-cycle ns/op [15625, 9937, 9562]
+x64 SMP=1 streams PASS ns [8592083, 6694417, 6590333]
+x64 SMP=1 format-cycle ns/op [5812, 3250, 3125]
+x64 SMP=1 format PASS ns [9282750, 8079667, 8174000]
+x64 SMP=4 lifecycle PASS ns [10755208, 7073209, 6513958]
+x64 SMP=4 sync PASS ns [5556958, 4205750, 4073500]
+x64 SMP=4 keys PASS ns [6148833, 4348625, 4264167]
+x64 SMP=4 sem PASS ns [5385000, 3504166, 3340833]
+x64 SMP=4 clock PASS ns [27614083, 25781167, 25552083]
+x64 SMP=4 fork PASS ns [6499750, 2790583, 2730208]
+x64 SMP=4 cancel PASS ns [11904959, 10377334, 10057875]
+x64 SMP=4 policy PASS ns [7054958, 4457875, 4247375]
+x64 SMP=4 pipe PASS ns [8716416, 4873541, 4413167]
+x64 SMP=4 exec PASS ns [18595875, 14535916, 13976625]
+x64 SMP=4 inet PASS ns [7322416, 10160250, 9961167]
+x64 SMP=4 heap PASS ns [8533667, 6788125, 6681958]
+x64 SMP=4 shared PASS ns [7472125, 6020417, 5868458]
+x64 SMP=4 named PASS ns [8543834, 4511667, 4343042]
+x64 SMP=4 truncate PASS ns [8671125, 3984833, 3777750]
+x64 SMP=4 residency PASS ns [5244583, 2047000, 1936959]
+x64 SMP=4 sigmask PASS ns [6047792, 3092583, 2898375]
+x64 SMP=4 sigwait PASS ns [14267459, 10293959, 9561084]
+x64 SMP=4 jobs PASS ns [6040917, 2548333, 2395875]
+x64 SMP=4 handlers PASS ns [7006042, 2937334, 2831583]
+x64 SMP=4 interrupt PASS ns [13498709, 7528167, 7349459]
+x64 SMP=4 sigstack PASS ns [6181750, 2334666, 2350750]
+x64 SMP=4 mux PASS ns [5845583, 2516167, 2497958]
+x64 SMP=4 muxwait PASS ns [26503250, 21523666, 21712917]
+x64 SMP=4 gate-cycle ns/op [11281, 8906, 8968]
+x64 SMP=4 gate PASS ns [11844625, 8648584, 8752791]
+x64 SMP=4 paths-cycle ns/op [30500, 25500, 25250]
+x64 SMP=4 paths PASS ns [9482834, 9418500, 9105083]
+x64 SMP=4 streams-cycle ns/op [20562, 10437, 10125]
+x64 SMP=4 streams PASS ns [10326709, 10872125, 10700750]
+x64 SMP=4 format-cycle ns/op [4375, 3203, 3187]
+x64 SMP=4 format PASS ns [10504416, 12271125, 12090250]
+x64 SMP=8 lifecycle PASS ns [10900625, 9335667, 8960584]
+x64 SMP=8 sync PASS ns [6767666, 6609375, 6289375]
+x64 SMP=8 keys PASS ns [6625541, 6204667, 5922834]
+x64 SMP=8 sem PASS ns [5941542, 4979084, 4944416]
+x64 SMP=8 clock PASS ns [29074084, 26974416, 27937208]
+x64 SMP=8 fork PASS ns [6620125, 4024459, 4204208]
+x64 SMP=8 cancel PASS ns [12774542, 12712833, 12189333]
+x64 SMP=8 policy PASS ns [7910500, 6091875, 6478042]
+x64 SMP=8 pipe PASS ns [8771500, 6532375, 6217875]
+x64 SMP=8 exec PASS ns [23991167, 21985167, 21775375]
+x64 SMP=8 inet PASS ns [8024333, 15174458, 14741250]
+x64 SMP=8 heap PASS ns [9236792, 9769750, 9659625]
+x64 SMP=8 shared PASS ns [8973625, 7820917, 7951417]
+x64 SMP=8 named PASS ns [9580000, 6109167, 6213625]
+x64 SMP=8 truncate PASS ns [9086959, 5549334, 5840583]
+x64 SMP=8 residency PASS ns [5349833, 2929000, 2929042]
+x64 SMP=8 sigmask PASS ns [6858625, 4394167, 4288416]
+x64 SMP=8 sigwait PASS ns [14923333, 12469750, 12353667]
+x64 SMP=8 jobs PASS ns [7074167, 3629958, 3588166]
+x64 SMP=8 handlers PASS ns [7272584, 4245833, 3975500]
+x64 SMP=8 interrupt PASS ns [12341542, 6864292, 7084917]
+x64 SMP=8 sigstack PASS ns [6317500, 3247792, 3240167]
+x64 SMP=8 mux PASS ns [6062125, 2700250, 2737792]
+x64 SMP=8 muxwait PASS ns [27038750, 22620042, 22351083]
+x64 SMP=8 gate-cycle ns/op [11281, 9281, 8937]
+x64 SMP=8 gate PASS ns [12869208, 11364541, 11132708]
+x64 SMP=8 paths-cycle ns/op [30562, 28000, 25812]
+x64 SMP=8 paths PASS ns [10572041, 12835125, 13255167]
+x64 SMP=8 streams-cycle ns/op [23375, 10812, 10062]
+x64 SMP=8 streams PASS ns [10451083, 15525583, 15284459]
+x64 SMP=8 format-cycle ns/op [4781, 3187, 3265]
+x64 SMP=8 format PASS ns [11461459, 17424125, 17483084]
+mips SMP=1 lifecycle PASS ns [17514333, 4783167, 4637208]
+mips SMP=1 sync PASS ns [14675084, 3047250, 2962166]
+mips SMP=1 keys PASS ns [15300750, 3449875, 3319917]
+mips SMP=1 sem PASS ns [14381542, 2214791, 2245583]
+mips SMP=1 clock PASS ns [35928083, 24100208, 24958417]
+mips SMP=1 fork PASS ns [15276125, 2411459, 2367250]
+mips SMP=1 cancel PASS ns [25610084, 10572208, 11831583]
+mips SMP=1 policy PASS ns [15095542, 3068250, 2952625]
+mips SMP=1 pipe PASS ns [17295875, 3501875, 4266625]
+mips SMP=1 exec PASS ns [35340208, 22062959, 22467042]
+mips SMP=1 inet PASS ns [16775041, 7685292, 7354708]
+mips SMP=1 heap PASS ns [17417333, 5655042, 5492875]
+mips SMP=1 shared PASS ns [17040458, 4739333, 4697042]
+mips SMP=1 named PASS ns [18395917, 3892334, 4185542]
+mips SMP=1 truncate PASS ns [17253042, 3078958, 3308417]
+mips SMP=1 residency PASS ns [14111000, 1465916, 1599292]
+mips SMP=1 sigmask PASS ns [15151167, 2015958, 1870500]
+mips SMP=1 sigwait PASS ns [23297750, 10047542, 9142167]
+mips SMP=1 jobs PASS ns [15195084, 1808167, 1883250]
+mips SMP=1 handlers PASS ns [16894584, 2588292, 2253500]
+mips SMP=1 interrupt PASS ns [20273250, 6652834, 6994708]
+mips SMP=1 sigstack PASS ns [15620541, 1804542, 1861500]
+mips SMP=1 mux PASS ns [15074333, 1636500, 1539709]
+mips SMP=1 muxwait PASS ns [34537750, 20049417, 20779917]
+mips SMP=1 gate-cycle ns/op [20250, 23906, 19406]
+mips SMP=1 gate PASS ns [21441208, 7538375, 9661000]
+mips SMP=1 paths-cycle ns/op [30500, 23562, 23937]
+mips SMP=1 paths PASS ns [18690041, 6215375, 6252583]
+mips SMP=1 streams-cycle ns/op [17750, 8687, 8687]
+mips SMP=1 streams PASS ns [18883833, 7848959, 7532750]
+mips SMP=1 format-cycle ns/op [4859, 2421, 2421]
+mips SMP=1 format PASS ns [19022875, 8878959, 8908125]
+mips SMP=4 lifecycle PASS ns [23390334, 10572125, 11107792]
+mips SMP=4 sync PASS ns [16984333, 5646417, 6125833]
+mips SMP=4 keys PASS ns [16632417, 4206458, 4705834]
+mips SMP=4 sem PASS ns [16457083, 4130458, 4233166]
+mips SMP=4 clock PASS ns [39021292, 26647542, 26240541]
+mips SMP=4 fork PASS ns [19188959, 6081333, 6186417]
+mips SMP=4 cancel PASS ns [22291250, 14607791, 14368750]
+mips SMP=4 policy PASS ns [18398834, 6539625, 6722209]
+mips SMP=4 pipe PASS ns [22454542, 6562750, 6743417]
+mips SMP=4 exec PASS ns [37274666, 22472042, 21991250]
+mips SMP=4 inet PASS ns [17646625, 10186333, 8612917]
+mips SMP=4 heap PASS ns [19141833, 6669291, 8651417]
+mips SMP=4 shared PASS ns [17338709, 4838166, 5245958]
+mips SMP=4 named PASS ns [18884917, 4169583, 4657292]
+mips SMP=4 truncate PASS ns [18709167, 3692750, 4094500]
+mips SMP=4 residency PASS ns [15287333, 1675541, 1580542]
+mips SMP=4 sigmask PASS ns [17015917, 3984041, 3842125]
+mips SMP=4 sigwait PASS ns [25971125, 11536500, 11810125]
+mips SMP=4 jobs PASS ns [16066167, 1914583, 1774292]
+mips SMP=4 handlers PASS ns [17018708, 2483291, 2266708]
+mips SMP=4 interrupt PASS ns [22919291, 8447584, 8097792]
+mips SMP=4 sigstack PASS ns [17419667, 4095125, 3550333]
+mips SMP=4 mux PASS ns [15248583, 1703041, 1648375]
+mips SMP=4 muxwait PASS ns [41149083, 29512084, 29395208]
+mips SMP=4 gate-cycle ns/op [20312, 19406, 20437]
+mips SMP=4 gate PASS ns [23510708, 9309833, 10162416]
+mips SMP=4 paths-cycle ns/op [33375, 26375, 24750]
+mips SMP=4 paths PASS ns [20128083, 7435417, 7496917]
+mips SMP=4 streams-cycle ns/op [14562, 22750, 21500]
+mips SMP=4 streams PASS ns [21046000, 11663833, 11596542]
+mips SMP=4 format-cycle ns/op [4015, 2562, 2625]
+mips SMP=4 format PASS ns [21209833, 10871625, 10528667]
+mips SMP=8 lifecycle PASS ns [18322417, 16089500, 24066750]
+mips SMP=8 sync PASS ns [25506750, 48449834, 48380750]
+mips SMP=8 keys PASS ns [16030042, 13259625, 5830750]
+mips SMP=8 sem PASS ns [27666083, 11638583, 19582709]
+mips SMP=8 clock PASS ns [28010583, 27058125, 27127084]
+mips SMP=8 fork PASS ns [7697625, 7069708, 7339208]
+mips SMP=8 cancel PASS ns [16423917, 14433917, 14423834]
+mips SMP=8 policy PASS ns [12243459, 11246334, 11065458]
+mips SMP=8 pipe PASS ns [13140833, 8531666, 8615792]
+mips SMP=8 exec PASS ns [31520125, 26187334, 33458583]
+mips SMP=8 inet PASS ns [8992750, 10348417, 10267333]
+mips SMP=8 heap PASS ns [23175125, 21202167, 18971666]
+mips SMP=8 shared PASS ns [7316334, 4837333, 5113166]
+mips SMP=8 named PASS ns [8952208, 4119375, 4022709]
+mips SMP=8 truncate PASS ns [10794791, 4060375, 3871833]
+mips SMP=8 residency PASS ns [4908083, 1877917, 1557250]
+mips SMP=8 sigmask PASS ns [11633583, 8606584, 6880958]
+mips SMP=8 sigwait PASS ns [15260292, 12899125, 12776542]
+mips SMP=8 jobs PASS ns [6952833, 2049542, 2071167]
+mips SMP=8 handlers PASS ns [6898125, 2911083, 2405125]
+mips SMP=8 interrupt PASS ns [16297209, 8305000, 8187583]
+mips SMP=8 sigstack PASS ns [9226250, 7363208, 3990875]
+mips SMP=8 mux PASS ns [5776500, 1737917, 1842750]
+mips SMP=8 muxwait PASS ns [32127250, 29967042, 29890250]
+mips SMP=8 gate-cycle ns/op [23218, 17937, 18687]
+mips SMP=8 gate PASS ns [15491208, 9501916, 9706000]
+mips SMP=8 paths-cycle ns/op [33750, 23562, 24562]
+mips SMP=8 paths PASS ns [10402333, 7430708, 7396375]
+mips SMP=8 streams-cycle ns/op [26812, 21687, 9687]
+mips SMP=8 streams PASS ns [15086250, 14093792, 13324667]
+mips SMP=8 format-cycle ns/op [4187, 5218, 2546]
+mips SMP=8 format PASS ns [18542459, 11618500, 14456333]
+mipsel SMP=1 lifecycle PASS ns [17341791, 4456959, 4629667]
+mipsel SMP=1 sync PASS ns [14699208, 3003750, 3158458]
+mipsel SMP=1 keys PASS ns [15463083, 3488334, 3460416]
+mipsel SMP=1 sem PASS ns [14707667, 2537458, 2237333]
+mipsel SMP=1 clock PASS ns [36651833, 24482459, 23798333]
+mipsel SMP=1 fork PASS ns [15132250, 2361875, 2242250]
+mipsel SMP=1 cancel PASS ns [21874167, 9674375, 9359667]
+mipsel SMP=1 policy PASS ns [14628625, 2701500, 2767125]
+mipsel SMP=1 pipe PASS ns [16905709, 3636375, 3454541]
+mipsel SMP=1 exec PASS ns [35336958, 21747625, 21260625]
+mipsel SMP=1 inet PASS ns [16407458, 7009791, 7224834]
+mipsel SMP=1 heap PASS ns [17259042, 5344834, 5465792]
+mipsel SMP=1 shared PASS ns [17134708, 5234084, 4478042]
+mipsel SMP=1 named PASS ns [17900792, 4092625, 3888959]
+mipsel SMP=1 truncate PASS ns [16778875, 3325584, 3053291]
+mipsel SMP=1 residency PASS ns [14086291, 1487250, 1615375]
+mipsel SMP=1 sigmask PASS ns [14847167, 1994583, 1908084]
+mipsel SMP=1 sigwait PASS ns [23490000, 10338625, 9542375]
+mipsel SMP=1 jobs PASS ns [15480541, 1920792, 1789542]
+mipsel SMP=1 handlers PASS ns [16552000, 3420792, 2381500]
+mipsel SMP=1 interrupt PASS ns [20458875, 7138542, 7035000]
+mipsel SMP=1 sigstack PASS ns [15478708, 1773958, 1762458]
+mipsel SMP=1 mux PASS ns [14947750, 1939459, 1627750]
+mipsel SMP=1 muxwait PASS ns [35032584, 21222459, 21249791]
+mipsel SMP=1 gate-cycle ns/op [25156, 17625, 25250]
+mipsel SMP=1 gate PASS ns [21634042, 7636916, 8402459]
+mipsel SMP=1 paths-cycle ns/op [31312, 24250, 24375]
+mipsel SMP=1 paths PASS ns [18354875, 6278542, 6254375]
+mipsel SMP=1 streams-cycle ns/op [17500, 7812, 8812]
+mipsel SMP=1 streams PASS ns [18670083, 7733375, 8422542]
+mipsel SMP=1 format-cycle ns/op [4984, 2515, 2562]
+mipsel SMP=1 format PASS ns [19247250, 8738458, 8826375]
+mipsel SMP=4 lifecycle PASS ns [21807209, 8630167, 9044375]
+mipsel SMP=4 sync PASS ns [17038625, 5522542, 6234291]
+mipsel SMP=4 keys PASS ns [17696833, 4493167, 4683542]
+mipsel SMP=4 sem PASS ns [16139500, 4082125, 4547125]
+mipsel SMP=4 clock PASS ns [42077125, 29434417, 28444542]
+mipsel SMP=4 fork PASS ns [22161583, 8012583, 8574083]
+mipsel SMP=4 cancel PASS ns [28250083, 16752625, 17889500]
+mipsel SMP=4 policy PASS ns [18930916, 6777833, 7832458]
+mipsel SMP=4 pipe PASS ns [23678792, 7054416, 9908375]
+mipsel SMP=4 exec PASS ns [43616875, 33401292, 24968958]
+mipsel SMP=4 inet PASS ns [20068958, 9205167, 10823417]
+mipsel SMP=4 heap PASS ns [21769709, 10264833, 11728875]
+mipsel SMP=4 shared PASS ns [17541250, 10181792, 5817958]
+mipsel SMP=4 named PASS ns [18962375, 5781000, 4714500]
+mipsel SMP=4 truncate PASS ns [18798792, 5058834, 4126167]
+mipsel SMP=4 residency PASS ns [15209375, 2241334, 2065000]
+mipsel SMP=4 sigmask PASS ns [17518542, 4413417, 3898125]
+mipsel SMP=4 sigwait PASS ns [27114792, 11733416, 11323167]
+mipsel SMP=4 jobs PASS ns [15663167, 1975042, 2238958]
+mipsel SMP=4 handlers PASS ns [17372875, 2750250, 2393833]
+mipsel SMP=4 interrupt PASS ns [26393125, 8536417, 8367834]
+mipsel SMP=4 sigstack PASS ns [17219792, 4144958, 3964583]
+mipsel SMP=4 mux PASS ns [17913125, 3102625, 2038666]
+mipsel SMP=4 muxwait PASS ns [47841375, 30263792, 29190334]
+mipsel SMP=4 gate-cycle ns/op [19750, 17906, 17750]
+mipsel SMP=4 gate PASS ns [23220500, 9926791, 9874208]
+mipsel SMP=4 paths-cycle ns/op [32687, 24375, 23812]
+mipsel SMP=4 paths PASS ns [19276875, 7463500, 7348917]
+mipsel SMP=4 streams-cycle ns/op [31437, 8687, 9187]
+mipsel SMP=4 streams PASS ns [23242000, 10642583, 11724208]
+mipsel SMP=4 format-cycle ns/op [4359, 2625, 2859]
+mipsel SMP=4 format PASS ns [21321750, 10911458, 10412042]
+mipsel SMP=8 lifecycle PASS ns [23312208, 13318917, 19696875]
+mipsel SMP=8 sync PASS ns [36394958, 31008625, 48528333]
+mipsel SMP=8 keys PASS ns [15920916, 9566333, 6472500]
+mipsel SMP=8 sem PASS ns [79561500, 87451875, 41246917]
+mipsel SMP=8 clock PASS ns [30766500, 29469417, 29265000]
+mipsel SMP=8 fork PASS ns [11094833, 7544292, 7861209]
+mipsel SMP=8 cancel PASS ns [16110625, 14811292, 14970792]
+mipsel SMP=8 policy PASS ns [12703583, 11842625, 11648625]
+mipsel SMP=8 pipe PASS ns [15267666, 8927625, 8509250]
+mipsel SMP=8 exec PASS ns [28538792, 24416625, 25873125]
+mipsel SMP=8 inet PASS ns [14566834, 10594541, 11506167]
+mipsel SMP=8 heap PASS ns [21543333, 21584041, 21481084]
+mipsel SMP=8 shared PASS ns [7788542, 5601625, 5843625]
+mipsel SMP=8 named PASS ns [9397917, 4824000, 4134042]
+mipsel SMP=8 truncate PASS ns [10004000, 4389208, 4400958]
+mipsel SMP=8 residency PASS ns [7907917, 1957875, 1778250]
+mipsel SMP=8 sigmask PASS ns [10995083, 8228875, 8293833]
+mipsel SMP=8 sigwait PASS ns [16597083, 13421875, 13245791]
+mipsel SMP=8 jobs PASS ns [6836792, 2079542, 2039084]
+mipsel SMP=8 handlers PASS ns [6734500, 2707416, 2579625]
+mipsel SMP=8 interrupt PASS ns [16707125, 8534000, 11327083]
+mipsel SMP=8 sigstack PASS ns [7903583, 9234666, 4346875]
+mipsel SMP=8 mux PASS ns [6685416, 1920541, 1805250]
+mipsel SMP=8 muxwait PASS ns [40308833, 31781625, 31087084]
+mipsel SMP=8 gate-cycle ns/op [58375, 52750, 53687]
+mipsel SMP=8 gate PASS ns [30233666, 15499208, 15935209]
+mipsel SMP=8 paths-cycle ns/op [35500, 62500, 71500]
+mipsel SMP=8 paths PASS ns [20037000, 12311250, 26904375]
+mipsel SMP=8 streams-cycle ns/op [36812, 9937, 17500]
+mipsel SMP=8 streams PASS ns [30213917, 18990292, 18428792]
+mipsel SMP=8 format-cycle ns/op [4484, 7390, 5828]
+mipsel SMP=8 format PASS ns [22336000, 22430334, 22729500]
+Extra subnormal, spilled arguments and extended precision tests, first x64 failure
+x64 SMP=1 format FAIL ns []
+x64 SMP=1 format errors [(0, b'user: status 139', 9516375), (1, b'user: status 139', 10030709), (2, b'user: status 139', 9964083), (3, b'user: status 139', 10073000), (4, b'user: status 139', 5355167)]
+x64 SMP=4 format FAIL ns []
+x64 SMP=4 format errors [(0, b'user: status 139', 7302333), (1, b'user: status 139', 8082208), (2, b'user: status 139', 12139667), (3, b'user: status 139', 13261209), (4, b'user: status 139', 8344708)]
+x64 SMP=8 format FAIL ns []
+x64 SMP=8 format errors [(0, b'user: status 139', 15401417), (1, b'user: status 139', 18167708), (2, b'user: status 139', 13622458), (3, b'user: status 139', 15208083), (4, b'user: status 139', 16225125)]
+x64 x87 disabled, initial fetch mismatch
+x64 SMP=1 format FAIL ns []
+x64 SMP=1 format errors [(0, b'user: status 75', 15764875), (1, b'user: status 75', 33358000), (2, b'user: status 75', 13975125), (3, b'user: status 75', 14036208), (4, b'user: status 75', 19527958)]
+x64 SMP=4 format FAIL ns []
+x64 SMP=4 format errors [(0, b'user: status 75', 10652291), (1, b'user: status 75', 7999459), (2, b'user: status 75', 11088292), (3, b'user: status 75', 6285709), (4, b'user: status 75', 11531084)]
+x64 SMP=8 format FAIL ns []
+x64 SMP=8 format errors [(0, b'user: status 75', 16095459), (1, b'user: status 75', 14585041), (2, b'user: status 75', 12365625), (3, b'user: status 75', 12887792), (4, b'user: status 75', 15367333)]
+Final ABI retest
+armv6 SMP=1 format-cycle ns/op [6000, 14937, 12125, 9750, 4125]
+armv6 SMP=1 format PASS ns [18717417, 22137583, 10824417, 14658667, 14042083]
+armv7 SMP=1 format-cycle ns/op [17797, 3562, 3265, 8359, 9890]
+armv7 SMP=1 format PASS ns [16725000, 18779875, 16018208, 24477958, 18183042]
+armv7 SMP=4 format-cycle ns/op [26937, 4234, 7922, 3375, 3593]
+armv7 SMP=4 format PASS ns [24857834, 27134875, 20914833, 19451167, 23509583]
+armv7 SMP=8 format-cycle ns/op [13671, 7625, 3656, 3515, 3484]
+armv7 SMP=8 format PASS ns [34011417, 36643250, 23226375, 33712625, 28880084]
+armv7-thumb SMP=1 format-cycle ns/op [10015, 8687, 8359, 7828, 6750]
+armv7-thumb SMP=1 format PASS ns [22876834, 23106125, 18186958, 17192750, 18756250]
+armv7-thumb SMP=4 format-cycle ns/op [11531, 11843, 3296, 3390, 3234]
+armv7-thumb SMP=4 format PASS ns [41182375, 38276917, 30241208, 26640083, 19334084]
+armv7-thumb SMP=8 format-cycle ns/op [9953, 6921, 9140, 6843, 8203]
+armv7-thumb SMP=8 format PASS ns [18385709, 28930042, 29207459, 38488667, 44677541]
+arm64 SMP=1 format-cycle ns/op [6000, 6531, 3234, 6625, 6359]
+arm64 SMP=1 format PASS ns [15904875, 14157333, 25596417, 20401708, 20138208]
+arm64 SMP=4 format-cycle ns/op [3937, 3000, 7421, 7609, 6422]
+arm64 SMP=4 format PASS ns [28400208, 41044334, 27365125, 35068958, 26233959]
+arm64 SMP=8 format-cycle ns/op [7390, 7328, 3359, 6578, 6578]
+arm64 SMP=8 format PASS ns [57412709, 48249625, 42515583, 41315333, 31293875]
+x86 SMP=1 format-cycle ns/op [13375, 9968, 8546, 3890, 9062]
+x86 SMP=1 format PASS ns [23295458, 24015916, 21884667, 18773750, 16566125]
+x86 SMP=4 format-cycle ns/op [6171, 9562, 9796, 8656, 10000]
+x86 SMP=4 format PASS ns [27032792, 34231375, 31804750, 30188333, 25593417]
+x86 SMP=8 format-cycle ns/op [17421, 9187, 15515, 12468, 17156]
+x86 SMP=8 format PASS ns [31190875, 33787709, 57242500, 41796459, 39000541]
+x64 SMP=1 format-cycle ns/op [5453, 4671, 10437, 3921, 13281]
+x64 SMP=1 format PASS ns [29881792, 17043834, 22457833, 18005958, 33818000]
+x64 SMP=4 format-cycle ns/op [10468, 9546, 3781, 9718, 13046]
+x64 SMP=4 format PASS ns [26460541, 25338875, 23935833, 21057375, 28400542]
+x64 SMP=8 format-cycle ns/op [4937, 3734, 15906, 8437, 9609]
+x64 SMP=8 format PASS ns [16201666, 27893458, 27920958, 39550416, 42717125]
+mips SMP=1 format-cycle ns/op [5156, 6953, 2687, 4109, 7500]
+mips SMP=1 format PASS ns [19907292, 12709166, 11849416, 11294125, 17174917]
+mips SMP=4 format-cycle ns/op [4453, 7109, 8671, 7234, 7078]
+mips SMP=4 format PASS ns [28853625, 23876375, 20234250, 19807750, 22070125]
+mips SMP=8 format-cycle ns/op [10406, 6515, 6468, 2953, 2781]
+mips SMP=8 format PASS ns [20770542, 31880792, 26474333, 23874875, 21269667]
+mipsel SMP=1 format-cycle ns/op [5265, 8515, 2687, 2687, 8640]
+mipsel SMP=1 format PASS ns [21473125, 36234750, 32993209, 17102709, 17464667]
+mipsel SMP=4 format-cycle ns/op [12703, 7203, 7125, 7265, 7562]
+mipsel SMP=4 format PASS ns [61319292, 21273167, 17565625, 20706417, 21886667]
+mipsel SMP=8 format-cycle ns/op [10468, 6562, 6640, 8421, 2921]
+mipsel SMP=8 format PASS ns [30592083, 26940583, 25107042, 29199209, 25916625]
+Final x64 native matrix
+x64 SMP=1 lifecycle PASS ns [8481333, 4621584, 4152875]
+x64 SMP=1 sync PASS ns [9932084, 3336333, 3815083]
+x64 SMP=1 keys PASS ns [7999584, 3709750, 3572125]
+x64 SMP=1 sem PASS ns [5428458, 2873166, 2421959]
+x64 SMP=1 clock PASS ns [29297666, 26627167, 28492292]
+x64 SMP=1 fork PASS ns [8822125, 3353334, 4761541]
+x64 SMP=1 cancel PASS ns [16154708, 12743416, 13089875]
+x64 SMP=1 policy PASS ns [9743750, 5146000, 5215041]
+x64 SMP=1 pipe PASS ns [11675458, 7050791, 5558125]
+x64 SMP=1 exec PASS ns [25724500, 13766875, 12252708]
+x64 SMP=1 inet PASS ns [11740208, 9867167, 8503875]
+x64 SMP=1 heap PASS ns [13727042, 10074125, 6207708]
+x64 SMP=1 shared PASS ns [12091208, 8393875, 7794125]
+x64 SMP=1 named PASS ns [10448958, 7473084, 7109250]
+x64 SMP=1 truncate PASS ns [12438000, 7145584, 6428791]
+x64 SMP=1 residency PASS ns [10110833, 3348625, 3157750]
+x64 SMP=1 sigmask PASS ns [11355083, 4079667, 4090375]
+x64 SMP=1 sigwait PASS ns [23853459, 13428583, 13841333]
+x64 SMP=1 jobs PASS ns [7854625, 1950458, 3524875]
+x64 SMP=1 handlers PASS ns [14848250, 3314042, 2675708]
+x64 SMP=1 interrupt PASS ns [14535209, 8728250, 7878083]
+x64 SMP=1 sigstack PASS ns [9627584, 2194166, 3262916]
+x64 SMP=1 mux PASS ns [10226792, 1889125, 2868041]
+x64 SMP=1 muxwait PASS ns [34022166, 22947459, 24164000]
+x64 SMP=1 gate-cycle ns/op [26687, 21218, 21562]
+x64 SMP=1 gate PASS ns [19232667, 11198292, 11523250]
+x64 SMP=1 paths-cycle ns/op [45812, 26125, 59000]
+x64 SMP=1 paths PASS ns [13111375, 11936875, 10755042]
+x64 SMP=1 streams-cycle ns/op [19812, 10375, 10187]
+x64 SMP=1 streams PASS ns [16373041, 7397125, 10881458]
+x64 SMP=1 format-cycle ns/op [6718, 10750, 3734]
+x64 SMP=1 format PASS ns [15345291, 16558334, 9874666]
+x64 SMP=4 lifecycle PASS ns [29841417, 20547584, 14844458]
+x64 SMP=4 sync PASS ns [12561584, 9102708, 6822250]
+x64 SMP=4 keys PASS ns [13628000, 7874292, 8556834]
+x64 SMP=4 sem PASS ns [9740084, 7877791, 7092292]
+x64 SMP=4 clock PASS ns [42761625, 37290041, 29462292]
+x64 SMP=4 fork PASS ns [11195416, 3486583, 6441208]
+x64 SMP=4 cancel PASS ns [20933625, 15685666, 15788250]
+x64 SMP=4 policy PASS ns [8618792, 7173458, 4911917]
+x64 SMP=4 pipe PASS ns [9540208, 5150875, 4917250]
+x64 SMP=4 exec PASS ns [21345875, 14937417, 14695250]
+x64 SMP=4 inet PASS ns [7670125, 10565458, 10544250]
+x64 SMP=4 heap PASS ns [8745375, 7107167, 7102500]
+x64 SMP=4 shared PASS ns [8767625, 5999375, 5875459]
+x64 SMP=4 named PASS ns [9241958, 5190250, 4709583]
+x64 SMP=4 truncate PASS ns [8878833, 4239375, 4333959]
+x64 SMP=4 residency PASS ns [5170625, 2065709, 2004167]
+x64 SMP=4 sigmask PASS ns [6297458, 3385833, 3161500]
+x64 SMP=4 sigwait PASS ns [14837916, 10895292, 10796583]
+x64 SMP=4 jobs PASS ns [6366291, 2859000, 2471458]
+x64 SMP=4 handlers PASS ns [7040750, 3103791, 2994792]
+x64 SMP=4 interrupt PASS ns [11494125, 6931459, 7065750]
+x64 SMP=4 sigstack PASS ns [6319042, 2574333, 2231000]
+x64 SMP=4 mux PASS ns [5541167, 2034500, 1937459]
+x64 SMP=4 muxwait PASS ns [26453875, 20416833, 21317625]
+x64 SMP=4 gate-cycle ns/op [11250, 8937, 9093]
+x64 SMP=4 gate PASS ns [12934042, 8461208, 9532542]
+x64 SMP=4 paths-cycle ns/op [30312, 25937, 25750]
+x64 SMP=4 paths PASS ns [11205458, 9440833, 10338584]
+x64 SMP=4 streams-cycle ns/op [19437, 15125, 10437]
+x64 SMP=4 streams PASS ns [10524584, 11469542, 11704166]
+x64 SMP=4 format-cycle ns/op [4984, 3609, 4359]
+x64 SMP=4 format PASS ns [11220166, 13127291, 14670625]
+x64 SMP=8 lifecycle PASS ns [25825166, 19252209, 19444167]
+x64 SMP=8 sync PASS ns [15407625, 9388375, 10397250]
+x64 SMP=8 keys PASS ns [7988417, 7532292, 7607458]
+x64 SMP=8 sem PASS ns [7792209, 5971333, 7326334]
+x64 SMP=8 clock PASS ns [30311416, 28446417, 29123000]
+x64 SMP=8 fork PASS ns [6763958, 4441250, 4102417]
+x64 SMP=8 cancel PASS ns [12690834, 12404000, 12500083]
+x64 SMP=8 policy PASS ns [7643250, 6198291, 5981167]
+x64 SMP=8 pipe PASS ns [9058125, 6084417, 5822042]
+x64 SMP=8 exec PASS ns [24926500, 24234209, 22507875]
+x64 SMP=8 inet PASS ns [8074917, 15156208, 15504167]
+x64 SMP=8 heap PASS ns [10320917, 10701542, 10902750]
+x64 SMP=8 shared PASS ns [8012375, 8212417, 7961916]
+x64 SMP=8 named PASS ns [10566000, 6496834, 6245375]
+x64 SMP=8 truncate PASS ns [8881750, 6011500, 6129750]
+x64 SMP=8 residency PASS ns [5569208, 2923625, 3421959]
+x64 SMP=8 sigmask PASS ns [7478625, 6018208, 4492042]
+x64 SMP=8 sigwait PASS ns [14848292, 12989000, 12437208]
+x64 SMP=8 jobs PASS ns [6487084, 3641500, 3494709]
+x64 SMP=8 handlers PASS ns [7417666, 4533584, 4227541]
+x64 SMP=8 interrupt PASS ns [12289292, 7953250, 7335167]
+x64 SMP=8 sigstack PASS ns [6328459, 3180250, 3527916]
+x64 SMP=8 mux PASS ns [6629417, 2966041, 2668250]
+x64 SMP=8 muxwait PASS ns [26760416, 22462042, 23330042]
+x64 SMP=8 gate-cycle ns/op [11500, 30843, 22312]
+x64 SMP=8 gate PASS ns [27598041, 26817917, 15973875]
+x64 SMP=8 paths-cycle ns/op [35437, 26312, 75187]
+x64 SMP=8 paths PASS ns [15535666, 18868541, 25845667]
+x64 SMP=8 streams-cycle ns/op [17437, 10062, 10875]
+x64 SMP=8 streams PASS ns [12329791, 16415208, 15951042]
+x64 SMP=8 format-cycle ns/op [16843, 3906, 3859]
+x64 SMP=8 format PASS ns [34066958, 51992416, 48116958]
+2 TiB geometry only, high data pages 535037184, address range and metadata PASS
+armv6 pressure=False image end 171600 first frame 172032 SHA256 eae97cb85085a80108b1ed71f87eda6643f316483d7ab08a985e93bce4504016
+armv6 192K pressure=False pages=6 PASS console ns [1660875, 341708, 162250, 161500, 165833, 171333, 156792, 163875, 161167, 165500]
+armv6 200K pressure=False pages=8 PASS console ns [1669375, 341958, 181750, 184666, 159417, 154083, 155959, 171833, 165292, 152500]
+armv6 8M pressure=False pages=1750 PASS console ns [1655333, 397167, 187750, 184667, 159416, 162709, 166208, 165791, 157625, 161542]
+armv6 256M pressure=False pages=65238 PASS console ns [1701625, 379041, 180709, 212750, 185500, 192708, 178542, 168375, 185292, 169833]
+armv6 pressure=True image end 153600 first frame 155648 SHA256 3469f0f355a35f85805bfb029e5b078dc28e255629fed44f5780045e0087e2e0
+armv6 192K pressure=True pages=10 PASS console ns [2686625, 878875, 692208, 772041, 774292, 710959, 678042, 670000, 664250, 683791]
+arm64 kernel SHA256 060044a70aaf9acbc020d19244c1a4c984f163d4d25edc05e32508047185d590 volume SHA256 0e15468e098043434a26a5914f19d4e027d06c36ea4865da1ba3b984216deaa7
+arm64 SMP=1 boot MiB=128 sparse=False high pages=0 highest MiB=0 live=0 PASS batch ns [25528992, 24046992, 23972000, 23526000, 22770000]
+arm64 SMP=4 boot MiB=128 sparse=False high pages=0 highest MiB=0 live=0 PASS batch ns [47108000, 41104992, 41617008, 40815008, 44316000]
+arm64 SMP=1 boot MiB=1536 sparse=False high pages=130944 highest MiB=2559 live=0 PASS batch ns [26610992, 22993008, 22552000, 22754992, 21513008]
+arm64 SMP=4 boot MiB=1536 sparse=False high pages=130944 highest MiB=2559 live=0 PASS batch ns [45839008, 43360000, 43600992, 43953008, 43187008]
+arm64 SMP=1 boot MiB=6144 sparse=False high pages=785664 highest MiB=7167 live=0 PASS batch ns [26087008, 22700992, 21663008, 22258992, 20746000]
+arm64 SMP=4 boot MiB=6144 sparse=False high pages=785664 highest MiB=7167 live=0 PASS batch ns [41858000, 39753008, 39133008, 39594000, 37331008]
+arm64 SMP=1 boot MiB=128 sparse=True high pages=4092 highest MiB=2097167 live=0 PASS batch ns [33677000, 31477000, 31244000, 32864000, 33064000]
+arm64 SMP=4 boot MiB=128 sparse=True high pages=4092 highest MiB=2097167 live=0 PASS batch ns [56059000, 54165000, 53209000, 53125000, 52219000]
+Formatted output host comparisons 49130 PASS
+armv6: PASS
+armv7: PASS
+armv7-thumb: PASS
+arm64 shell status ns [3617125, 4717292, 5002292, 4276667, 5062375]
+arm64 shell expansion ns [1796959, 1635291, 1512292, 1406792, 1443042]
+arm64 SMP: 48 threads on four CPUs, TLS, FP/SIMD and local yield: PASS
+arm64 SMP: all 257 discovered CPUs online and executing user code: PASS
+arm64: PASS
+x86: PASS
+x64: PASS
+mips: PASS
+mipsel: PASS
+Final x64 QEMU regression
+x64 layout g_workers address=0x166e00 bytes=448 PASS
+x64 layout g_stacks address=0x164400 bytes=10752 PASS
+x64 layout g_tables address=0x166fc0 bytes=1344 PASS
+x64 PCI UART insert, rebind, TX/RX, eject and reinsertion: PASS
+x64 SMP=2 20 fault and reuse cycles: PASS
+x64 SMP=4 20 fault and reuse cycles: PASS
+x64 SMP=8 20 fault and reuse cycles: PASS
+x64 SMP=3 APIC routing: PASS
+x64 SMP=5 APIC routing: PASS
+x64 SMP=6 APIC routing: PASS
+x64 SMP=7 APIC routing: PASS
+x64 native ELF, fork, preemption, join, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS
+x64: PASS
+armv6             625236 bytes
+armv7             642096 bytes
+armv7-thumb       587828 bytes
+arm64            2535728 bytes
+x86               136889 bytes
+x64               146497 bytes
+mips              644832 bytes
+mipsel            642980 bytes
+armv6-192k        108576 bytes
+armv6 packaged kernel PASS
+armv7 packaged kernel PASS
+armv7-thumb packaged kernel PASS
+arm64 packaged kernel PASS
+x86 packaged kernel PASS
+x64 packaged kernel PASS
+mips packaged kernel PASS
+mipsel packaged kernel PASS
+armv6-192k packaged kernel PASS
+a70d80f61d7069f2087112ee1ce2faaec7986c67c8471e15088a3271d511e918  README.txt
+060044a70aaf9acbc020d19244c1a4c984f163d4d25edc05e32508047185d590  images/arm64/minios.elf
+1da8696dad3beab99e64681e2c365ed1823041d9f5bb0a9c2264bec723eb46ba  images/arm64/system.img
+573d1913d9fdc121f08bdbe72f2b1d8b410c4cc5517490d992a59842dee5238d  images/armv6-192k/minios.elf
+bfba2f13692438b85c11769f3a5f82d946948580287a380b5a5ee1e596c4481c  images/armv6/minios.elf
+4bf740ebafacbd4111c6141a0e970e300e74e44170f0255863c068e8c762be53  images/armv7-thumb/minios.elf
+8321a0e721be1112a0f0c642c0db7cbe1e0a2e55737f69263617115ccd14b220  images/armv7/minios.elf
+70fdbcc4124072488632b2d9744d83e8db8f32e1b189ace3e62eaeeb76dfe064  images/mips/minios.elf
+1da566bb2a573d3e60e33f2a9b27a96a93abb74bdd3386178756afa9a1fe5715  images/mipsel/minios.elf
+d19da7a826405bade6e7b24d52a58abca51fd245003579aee440077c45020451  images/x64/minios.bin
+0734be48a22b0b996d819c5a9c172cb0c1aced22a08a4bf934041ce6dffa6f54  images/x86/minios.bin
+ed598c530da747050c5fa8bbb612187a629c708c97c857151ab52488855c09ab  run.sh
+ce9f2381b575b9055e7a87273ac246a93ad6568a8099f7ab79167be4b2516f00  minios-qemu.zip
+Independent performance-check
+MiniOS system image: 2649896 bytes
+qemu-system-aarch64 QEMU emulator version 10.2.0
+zig 0.17.0
+Reference Image SHA256 ee66670649107e2efe319a436c9b9caf84b093d471f73577d54292e5c081b80b
+Shared ELF SHA256 1cba62eab44bddbde62d94d402ea6d01a6091f89f64852f7c6fe06522901f04a
+MiniOS 1 vCPU 8 MiB (excluded from ratios): [53, 4583, 7914, 5386, 5604, 13028, 10110, 10487, 10452, 1724, 40091, 7930, 7664, 149437, 4502, 1819, 11230, 2054, 1199504, 27328, 1088496, 72062, 3609, 8839, 42312, 213000, 3311, 1875, 3576, 3804, 3870, 906, 984, 1875, 10671, 12812, 3156, 3675, 16500, 7532, 5824, 8408, 11090, 6373, 7735, 7334, 3610, 3159, 3204, 14198, 366876, 8312, 3125, 483624, 350000, 22125, 1017000, 218500, 24750, 185752, 5093, 11031, 1828, 226000, 1656, 22062, 22500, 2453, 2906, 2625]
+Configuration: 1 vCPUs, 128 MiB, GICv3
+Reference [52, 29383, 5332, 6622, 7072, 18888, 8174, 8339, 8288, 4021, 66731, 10269, 10243, 485375, 33004, 3919, 12894, 3744, 2859000, 35171, 3358504, 211125, 11484, 12846, 16969, 605248, 3271, 4422, 3990, 5468, 27666, 1953, 2531, 4546, 42828, 21422, 35015, 5042, 26171, 11215, 14534, 27232, 49911, 11954, 9217, 11872, 7170, 3097, 23622, 15741, 191374, 26656, 1570203, 1126374, 180626, 32062, 941000, 737252, 116500, 704752, 14562, 13625, 1984, 741748, 1687, 12063, 15750, 4437, 5422, 3187]
+MiniOS [54, 4526, 4535, 5366, 5687, 9002, 4802, 4754, 4803, 1793, 40609, 8690, 7966, 148313, 4603, 1848, 11261, 2127, 1228000, 28968, 1117000, 74375, 3718, 9005, 43656, 197252, 3262, 1859, 3492, 3746, 3774, 875, 968, 1828, 10297, 12890, 3172, 3683, 16234, 7382, 5644, 8266, 10998, 6281, 7672, 7362, 3646, 3098, 3200, 14020, 349000, 8437, 3203, 479376, 344000, 22469, 1063000, 221500, 25000, 187000, 5093, 11062, 2015, 225500, 1687, 19750, 22250, 2422, 2953, 2625]
+MiniOS [52, 4438, 4403, 5250, 5500, 8720, 4628, 4652, 4820, 1751, 40106, 8220, 7952, 144187, 4466, 1805, 11289, 2111, 1209000, 28578, 1080000, 72875, 3601, 8864, 43062, 213752, 3308, 1921, 3574, 3824, 3814, 1000, 1000, 1937, 10656, 13109, 3375, 3785, 16890, 7482, 5684, 8255, 11053, 6386, 7746, 8196, 3720, 3098, 3187, 14178, 351250, 8437, 3140, 481124, 343626, 22281, 1060000, 219752, 24812, 186000, 5031, 10875, 1828, 225500, 1656, 20375, 21563, 2421, 3062, 2578]
+Reference [52, 31440, 5481, 6720, 7270, 19645, 8417, 8508, 8587, 4051, 66579, 10442, 10712, 460500, 33991, 4088, 12925, 3418, 2978000, 34296, 3531000, 210312, 11867, 12706, 17500, 547000, 3288, 4875, 4191, 5470, 28482, 1875, 2546, 4562, 40796, 22000, 22437, 5394, 25984, 11146, 15078, 28333, 49898, 12019, 8972, 11770, 7248, 3130, 23502, 15776, 154500, 29125, 1574234, 1036250, 171750, 34437, 965500, 786748, 127250, 781252, 17062, 14094, 1890, 763000, 2093, 14062, 16438, 4453, 5484, 3203]
+Reference [52, 29130, 5271, 6508, 7048, 18572, 8038, 8233, 8119, 3963, 64108, 10134, 10107, 476688, 30272, 4115, 12810, 3219, 2885000, 36015, 3284000, 211313, 11898, 12923, 18343, 525000, 3253, 4453, 3890, 5362, 26968, 1828, 2468, 4500, 38859, 19015, 20922, 4828, 25234, 11076, 14414, 28452, 49510, 11657, 8986, 11742, 7216, 3033, 23158, 15842, 158750, 28969, 1571687, 1036500, 194750, 36406, 967000, 763000, 119250, 762748, 14343, 13094, 1812, 842252, 1781, 12250, 15500, 4406, 5328, 3093]
+MiniOS [51, 4418, 4448, 5192, 5471, 8809, 4722, 4673, 4670, 1711, 38940, 7876, 7514, 142125, 4306, 1747, 10346, 2031, 1188000, 28968, 1082496, 71500, 3507, 8656, 42906, 197248, 3202, 1687, 3495, 3686, 3751, 875, 953, 1812, 10078, 13468, 3437, 3769, 16437, 7321, 5692, 8262, 10919, 6194, 7522, 7334, 3500, 3016, 3160, 13850, 345876, 8156, 3109, 481874, 345374, 21687, 1042000, 218000, 24625, 191500, 5094, 11281, 1828, 239500, 1656, 21688, 23000, 2421, 2921, 2593]
+MiniOS [52, 4430, 4438, 5274, 5389, 8814, 4647, 4726, 4740, 1752, 39140, 8031, 7758, 141000, 4418, 1801, 10812, 2069, 1203504, 27375, 1069000, 70625, 3586, 8813, 42656, 192248, 3312, 1906, 3532, 3939, 3955, 922, 1046, 1984, 10906, 13172, 3593, 4078, 16953, 7505, 6210, 8644, 11152, 6410, 7635, 7448, 3694, 3098, 3206, 14338, 357874, 8500, 3156, 487250, 349374, 21906, 1088000, 220248, 27125, 188252, 5031, 10937, 1843, 230500, 1656, 21250, 21750, 2484, 3015, 2703]
+Reference [52, 30978, 5501, 6896, 7388, 20102, 8428, 8526, 8712, 4268, 68865, 10631, 10688, 497313, 34686, 4241, 13346, 3326, 2857000, 37531, 3430504, 221063, 11804, 13526, 16969, 580500, 3341, 4593, 3985, 5408, 27469, 2000, 2531, 4609, 39734, 20406, 24312, 5078, 26671, 11406, 15016, 28774, 51149, 12278, 9132, 12040, 7251, 3174, 24078, 16266, 150874, 30437, 1525625, 790000, 159124, 32687, 1023752, 790752, 118750, 755752, 15094, 14312, 1921, 852000, 1843, 12750, 15938, 4359, 6093, 3250]
+Reference [53, 30995, 5385, 6750, 7233, 19264, 8214, 8360, 8448, 4120, 67828, 10625, 10395, 491562, 35198, 3992, 12938, 3293, 3135504, 40546, 3321000, 210875, 11695, 12729, 16531, 547752, 3229, 4562, 3976, 5300, 27235, 1890, 2515, 4500, 40906, 20031, 22296, 4984, 24953, 11173, 14574, 27500, 49414, 11996, 8908, 11708, 7198, 3118, 23848, 15990, 159500, 28875, 1525531, 729876, 151374, 32719, 985500, 762000, 131500, 763748, 16594, 13750, 1859, 789752, 1937, 12188, 15875, 4984, 6187, 3921]
+MiniOS [53, 4452, 4422, 5199, 5416, 8597, 4604, 4711, 4620, 1711, 40031, 7992, 7692, 146062, 4390, 1822, 10510, 2039, 1212000, 27125, 1078504, 70875, 3578, 8751, 42906, 202252, 3226, 1859, 3459, 3758, 3758, 890, 984, 1875, 10078, 12640, 3140, 3683, 16422, 7290, 5615, 8168, 11000, 6228, 7602, 7282, 3564, 3082, 3126, 13889, 358126, 8218, 3172, 501126, 348374, 22094, 1102752, 219500, 24188, 184252, 4969, 10843, 1890, 229752, 1656, 21250, 21937, 2375, 2890, 2547]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   52        52      1.00x
+map-touch-unmap               30978      4438      6.98x
+pipe-writev-readv              5385      4438      1.21x
+descriptor-sched-query         6720      5250      1.28x
+eventfd-epoll                  7233      5471      1.32x
+thread-pipe-roundtrip         19264      8809      2.19x
+unix-stream                    8214      4647      1.77x
+unix-dgram                     8360      4711      1.77x
+unix-seqpacket                 8448      4740      1.78x
+yield-8-threads                4051      1751      2.31x
+guarded-stack                 66731     40031      1.67x
+ring-poll                     10442      8031      1.30x
+ring-poll-256                 10395      7758      1.34x
+fork-sparse-bss              485375    144187      3.37x
+map-4-processes               33991      4418      7.69x
+yield-uneven                   4088      1805      2.26x
+semaphore-roundtrip           12925     10812      1.20x
+pread-8-threads                3326      2069      1.61x
+thread-burst-20             2885000   1209000      2.39x
+map-file-sparse               36015     28578      1.26x
+process-burst-7             3358504   1080000      3.11x
+udp-burst-16                 211125     71500      2.95x
+madvise-cold-8                11804      3586      3.29x
+semaphore-after-pageout       12846      8813      1.46x
+pageout-read-8                16969     42906      0.40x
+fork-pageout-8               547752    197252      2.78x
+sigmask-8-threads              3271      3262      1.00x
+msync-shared-page              4562      1859      2.45x
+prlimit-child                  3985      3495      1.14x
+mq-priority-pair               5408      3758      1.44x
+boottime-expire-read          27469      3774      7.28x
+msync-store                    1890       890      2.12x
+pread-shared-byte              2531       984      2.57x
+msync-resident-16              4546      1875      2.42x
+unix-path-connect             40796     10297      3.96x
+unix-pass-right               20406     13109      1.56x
+ring-fixed-link               22437      3375      6.65x
+ring-notify                    5042      3769      1.34x
+splice-stream-page            25984     16437      1.58x
+mq-deadline-cycle             11173      7382      1.51x
+udp-message-pair              14574      5684      2.56x
+tcp-message-pair              28333      8262      3.43x
+tcp-waitall                   49898     11000      4.54x
+local-waitall                 11996      6281      1.91x
+socket-timeouts                8986      7635      1.18x
+mq-signal-pair                11770      7362      1.60x
+lock-range-pair                7216      3646      1.98x
+nice-set-query                 3118      3098      1.01x
+mlock-pair                    23622      3187      7.41x
+descriptor-alias              15842     14020      1.13x
+thread-detach                158750    351250      0.45x
+condition-handoff             28969      8437      3.43x
+clock-expired               1570203      3156    497.53x
+fork-cow-writers            1036250    481874      2.15x
+cancel-cleanup               171750    345374      0.50x
+policy-roundtrip              32719     22094      1.48x
+fork-exec-wait               967000   1063000      0.91x
+shared-page-fork             763000    219752      3.47x
+truncate-refault             119250     24812      4.81x
+truncate-fork                762748    187000      4.08x
+msync-lock-conflict           15094      5031      3.00x
+signal-queue-wait             13750     10937      1.26x
+signal-poll-empty              1890      1843      1.03x
+child-stop-continue          789752    229752      3.44x
+action-query                   1843      1656      1.11x
+handler-alt-return            12250     21250      0.58x
+suspend-restore               15875     21937      0.72x
+select-sparse-1024             4437      2421      1.83x
+pselect-ready-mask             5484      2953      1.86x
+ppoll-ready-mask               3203      2593      1.24x
+Kernel workloads meeting 3x: 18/69
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, guarded-stack, ring-poll, ring-poll-256, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, map-file-sparse, udp-burst-16, semaphore-after-pageout, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-deadline-cycle, udp-message-pair, local-waitall, socket-timeouts, mq-signal-pair, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, signal-queue-wait, signal-poll-empty, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask
+Configuration: 4 vCPUs, 128 MiB, GICv3
+Reference [61, 49076, 5503, 6660, 7240, 43856, 8360, 8538, 8482, 2906, 157510, 10858, 10783, 597438, 44635, 2695, 39044, 2343, 2884504, 74781, 2921000, 207062, 11687, 38179, 4156, 766748, 4521, 5593, 4268, 5709, 27133, 1875, 2515, 4515, 41156, 20343, 48250, 5078, 25984, 11384, 14314, 27841, 49796, 12092, 9151, 12282, 7228, 3128, 24542, 15790, 196500, 43031, 1529796, 743374, 184250, 37250, 1187248, 907500, 187875, 898000, 15093, 13687, 1859, 848000, 1781, 12437, 15687, 4312, 5515, 3218]
+MiniOS [60, 4650, 4729, 5668, 5793, 20276, 4980, 5060, 5088, 2621, 85656, 8612, 8232, 247687, 7816, 2093, 34524, 2019, 2746496, 38968, 2084000, 75563, 3898, 33376, 51562, 360248, 4636, 1922, 3850, 3957, 4100, 921, 1031, 1937, 10922, 13672, 3312, 3859, 17000, 7914, 5920, 8574, 11388, 6726, 8092, 7922, 3886, 3324, 3388, 15124, 451874, 9031, 3390, 739250, 396876, 23750, 1552000, 352252, 63625, 344248, 5281, 11937, 1968, 416252, 1781, 22938, 23625, 2515, 3031, 2734]
+MiniOS [59, 4728, 4752, 5718, 5878, 18878, 4927, 4971, 4964, 2689, 85271, 8343, 7979, 260188, 7450, 2087, 34698, 2107, 2659000, 37922, 2067000, 74688, 3796, 9464, 53718, 351500, 4579, 1843, 3788, 3894, 4005, 906, 984, 1875, 10796, 13875, 3422, 3839, 16890, 7702, 5880, 8418, 11210, 6514, 8020, 7816, 3816, 3279, 3430, 15015, 478250, 8968, 3406, 745250, 388250, 23656, 1589252, 365252, 59625, 346000, 5281, 11875, 1968, 384252, 1750, 22062, 23500, 2515, 3031, 2703]
+Reference [59, 49018, 5646, 6961, 7547, 45200, 8660, 8864, 8916, 2989, 171536, 10938, 11104, 676125, 44899, 2770, 38691, 2353, 3360000, 83390, 3369496, 225313, 12218, 38475, 18906, 792248, 4224, 4672, 4147, 5550, 27104, 2015, 2562, 4718, 42890, 22390, 47937, 5328, 26578, 11303, 15160, 28649, 52032, 12313, 9328, 12193, 7336, 3213, 24559, 16304, 224124, 42500, 1511859, 900874, 175250, 37000, 1174748, 883500, 189125, 960748, 16437, 14750, 2015, 859248, 1844, 13687, 16250, 4453, 5750, 3265]
+Reference [58, 50159, 5533, 6870, 7490, 45094, 8504, 8760, 8817, 2877, 167291, 10962, 11046, 629625, 44965, 3082, 43146, 2548, 3110000, 84375, 3279000, 223813, 12109, 41568, 19093, 996000, 4564, 4609, 4195, 5758, 30676, 1953, 2546, 4672, 44656, 22047, 54937, 5109, 27187, 11630, 15470, 28886, 52303, 12946, 9462, 12420, 7523, 3251, 25310, 16742, 248250, 47125, 1536109, 968000, 210376, 33812, 1859500, 1170500, 227937, 1408748, 15531, 17218, 1937, 1170500, 1812, 12750, 16500, 4562, 5734, 3328]
+MiniOS [58, 4740, 4664, 5590, 5760, 20074, 4949, 4930, 4996, 2664, 88750, 8304, 8014, 246062, 8480, 2268, 36920, 2834, 3237000, 45593, 2415000, 76375, 4085, 9774, 51219, 354500, 4833, 1828, 3732, 4014, 3998, 875, 968, 1875, 10968, 13515, 3500, 3957, 17250, 8286, 5927, 8581, 11326, 6640, 8018, 8024, 3890, 3265, 3392, 15422, 481376, 9031, 3375, 763250, 392126, 24594, 1659000, 411748, 62813, 355748, 5250, 13281, 1937, 400500, 1781, 22000, 19688, 2562, 3046, 2718]
+MiniOS [62, 4834, 4802, 6000, 6042, 23278, 5150, 5132, 5170, 2817, 94268, 8721, 8249, 270813, 8336, 2132, 37499, 2585, 3008496, 41250, 2196000, 80688, 3984, 10158, 55843, 362500, 4839, 1968, 3932, 4174, 4133, 922, 1000, 1890, 11234, 13750, 3484, 3929, 17187, 8188, 6068, 8784, 11983, 6768, 8454, 8090, 3968, 3348, 3424, 15406, 462126, 9562, 3484, 776750, 398750, 24750, 1672248, 350500, 61812, 418500, 5531, 12156, 2062, 380748, 1875, 28375, 38250, 2625, 3109, 2812]
+Reference [58, 53790, 6020, 6837, 7386, 51997, 9994, 10360, 10410, 3171, 172421, 10752, 10540, 743750, 49829, 3060, 38304, 2864, 3536496, 85234, 3156496, 219938, 13070, 41964, 17344, 862000, 4988, 4640, 4064, 5544, 29959, 2031, 2500, 4625, 41125, 23359, 52468, 5140, 28265, 11437, 15064, 28740, 52122, 12349, 9196, 12319, 7396, 3168, 24094, 16413, 220626, 40437, 1521609, 840874, 174750, 34937, 1241500, 897252, 190813, 1012752, 17250, 13781, 1937, 900252, 1750, 12500, 15938, 4359, 5546, 3281]
+Reference [59, 49432, 5572, 6798, 7339, 49016, 8488, 8775, 8662, 2711, 170626, 11036, 11015, 712125, 45317, 2916, 38237, 2671, 3273496, 68687, 3126000, 222500, 11976, 29528, 17812, 888752, 4530, 4640, 4256, 5576, 28584, 1968, 2578, 4640, 42906, 21547, 52547, 5394, 26406, 11628, 15398, 30040, 53039, 12449, 9294, 12298, 7540, 3206, 25396, 17038, 220250, 42344, 1560359, 877874, 210624, 36375, 1195500, 940000, 193125, 961500, 21031, 14781, 1968, 858000, 1906, 13375, 16125, 4375, 5796, 3281]
+MiniOS [61, 4862, 4841, 5865, 6059, 20966, 5074, 5134, 5082, 2620, 87138, 8755, 8304, 272250, 8253, 2139, 37768, 2096, 2929496, 40156, 2155000, 78875, 3961, 9961, 53156, 369752, 4684, 1921, 3888, 4148, 4194, 953, 1031, 2031, 11437, 14093, 3422, 4027, 17547, 8072, 6072, 8762, 11856, 6932, 8310, 8222, 3898, 3408, 3574, 15538, 492626, 9344, 3546, 821374, 417500, 24937, 1861252, 443252, 48562, 434500, 5531, 12250, 2031, 409000, 1844, 18500, 23438, 2625, 3172, 2812]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   59        60      0.98x
+map-touch-unmap               49432      4740     10.43x
+pipe-writev-readv              5572      4752      1.17x
+descriptor-sched-query         6837      5718      1.20x
+eventfd-epoll                  7386      5878      1.26x
+thread-pipe-roundtrip         45200     20276      2.23x
+unix-stream                    8504      4980      1.71x
+unix-dgram                     8775      5060      1.73x
+unix-seqpacket                 8817      5082      1.73x
+yield-8-threads                2906      2664      1.09x
+guarded-stack                170626     87138      1.96x
+ring-poll                     10938      8612      1.27x
+ring-poll-256                 11015      8232      1.34x
+fork-sparse-bss              676125    260188      2.60x
+map-4-processes               44965      8253      5.45x
+yield-uneven                   2916      2132      1.37x
+semaphore-roundtrip           38691     36920      1.05x
+pread-8-threads                2548      2107      1.21x
+thread-burst-20             3273496   2929496      1.12x
+map-file-sparse               83390     40156      2.08x
+process-burst-7             3156496   2155000      1.46x
+udp-burst-16                 222500     76375      2.91x
+madvise-cold-8                12109      3961      3.06x
+semaphore-after-pageout       38475      9961      3.86x
+pageout-read-8                17812     53156      0.34x
+fork-pageout-8               862000    360248      2.39x
+sigmask-8-threads              4530      4684      0.97x
+msync-shared-page              4640      1921      2.42x
+prlimit-child                  4195      3850      1.09x
+mq-priority-pair               5576      4014      1.39x
+boottime-expire-read          28584      4100      6.97x
+msync-store                    1968       921      2.14x
+pread-shared-byte              2546      1000      2.55x
+msync-resident-16              4640      1890      2.46x
+unix-path-connect             42890     10968      3.91x
+unix-pass-right               22047     13750      1.60x
+ring-fixed-link               52468      3422     15.33x
+ring-notify                    5140      3929      1.31x
+splice-stream-page            26578     17187      1.55x
+mq-deadline-cycle             11437      8072      1.42x
+udp-message-pair              15160      5927      2.56x
+tcp-message-pair              28740      8581      3.35x
+tcp-waitall                   52122     11388      4.58x
+local-waitall                 12349      6726      1.84x
+socket-timeouts                9294      8092      1.15x
+mq-signal-pair                12298      8024      1.53x
+lock-range-pair                7396      3890      1.90x
+nice-set-query                 3206      3324      0.96x
+mlock-pair                    24559      3424      7.17x
+descriptor-alias              16413     15406      1.07x
+thread-detach                220626    478250      0.46x
+condition-handoff             42500      9031      4.71x
+clock-expired               1529796      3406    449.15x
+fork-cow-writers             877874    763250      1.15x
+cancel-cleanup               184250    396876      0.46x
+policy-roundtrip              36375     24594      1.48x
+fork-exec-wait              1195500   1659000      0.72x
+shared-page-fork             907500    365252      2.48x
+truncate-refault             190813     61812      3.09x
+truncate-fork                961500    355748      2.70x
+msync-lock-conflict           16437      5281      3.11x
+signal-queue-wait             14750     12156      1.21x
+signal-poll-empty              1937      1968      0.98x
+child-stop-continue          859248    400500      2.15x
+action-query                   1812      1781      1.02x
+handler-alt-return            12750     22062      0.58x
+suspend-restore               16125     23500      0.69x
+select-sparse-1024             4375      2562      1.71x
+pselect-ready-mask             5734      3046      1.88x
+ppoll-ready-mask               3281      2734      1.20x
+Kernel workloads meeting 3x: 14/69
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, guarded-stack, ring-poll, ring-poll-256, fork-sparse-bss, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, map-file-sparse, process-burst-7, udp-burst-16, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-deadline-cycle, udp-message-pair, local-waitall, socket-timeouts, mq-signal-pair, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, shared-page-fork, truncate-fork, signal-queue-wait, signal-poll-empty, child-stop-continue, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask
+Configuration: 8 vCPUs, 128 MiB, GICv3
+Reference [59, 72446, 5815, 7128, 7658, 51985, 8975, 9585, 10583, 3888, 483206, 11815, 11670, 1036563, 68010, 3375, 41506, 3726, 4742496, 196875, 4711496, 227937, 11953, 24054, 18531, 1253252, 5971, 4687, 4423, 5740, 29378, 1968, 2625, 4734, 43609, 22359, 46843, 5410, 28531, 12024, 17154, 30341, 54462, 13089, 9486, 12814, 7752, 3238, 26083, 16928, 281624, 44969, 1555140, 1421000, 204750, 44906, 1675500, 1242752, 297500, 1405500, 22531, 14687, 2000, 1126000, 1812, 15688, 20750, 4703, 6562, 3453]
+MiniOS [59, 4684, 4634, 5566, 5691, 18908, 4877, 4882, 4932, 2394, 150679, 8375, 8019, 394250, 11059, 2092, 31044, 3119, 4568504, 60843, 2803000, 76562, 3812, 9960, 76156, 568752, 5124, 1859, 3836, 4036, 3905, 875, 1000, 1875, 10578, 13640, 3297, 3828, 17093, 7812, 5885, 8630, 11498, 6596, 8048, 7900, 3896, 3266, 3352, 15029, 562876, 9125, 3406, 969250, 469000, 23812, 2302748, 466248, 100250, 592752, 5156, 11656, 1937, 484500, 1781, 22000, 23000, 2578, 3062, 2750]
+MiniOS [58, 4884, 4776, 5866, 6066, 59327, 5111, 5182, 5168, 2247, 148242, 8728, 8255, 382562, 12686, 2105, 37119, 3005, 4523000, 62296, 2934000, 81687, 4156, 10397, 77937, 559252, 5424, 2062, 3896, 4165, 4226, 968, 1078, 1968, 11390, 14343, 3546, 4226, 17625, 8104, 6184, 8747, 11837, 6756, 8219, 8051, 3984, 3384, 3530, 15521, 597000, 9187, 3406, 1020626, 462376, 24125, 2230500, 512752, 109125, 536248, 5468, 11906, 1968, 506752, 1875, 22938, 23312, 2625, 3187, 2843]
+Reference [59, 71202, 5492, 6715, 7391, 52482, 8514, 8710, 8442, 3960, 482170, 11014, 10986, 816125, 69114, 3403, 44704, 3676, 4315504, 190281, 4128504, 210187, 11710, 39508, 17125, 1065500, 6121, 4609, 4032, 5542, 27166, 1968, 2547, 4640, 40046, 20203, 49062, 5050, 26547, 11476, 15053, 28062, 50151, 12312, 9246, 12372, 7206, 3136, 23791, 16250, 276626, 43844, 1529312, 966000, 211250, 38937, 1475000, 1046752, 258937, 1348000, 14937, 13937, 1968, 1062248, 1844, 12563, 15875, 4453, 5578, 3250]
+Reference [60, 70514, 5858, 6979, 7548, 49994, 8908, 9000, 8946, 3937, 510264, 11130, 11078, 933312, 63081, 3125, 40042, 3576, 4972000, 176515, 5518000, 226875, 12656, 39730, 18687, 1401500, 6119, 4750, 4430, 5886, 25088, 1968, 2609, 4734, 46031, 22656, 50187, 5339, 28765, 11676, 16288, 30384, 54582, 12674, 9502, 12594, 7666, 3274, 26068, 16578, 303376, 49843, 1533797, 1116374, 209376, 40281, 1600500, 1129248, 259812, 1335252, 15437, 14469, 1968, 1080500, 1812, 13125, 16375, 4828, 5953, 3687]
+MiniOS [60, 4738, 4736, 5662, 5777, 18782, 4944, 4928, 4884, 2278, 150810, 8452, 8086, 415063, 12258, 2149, 34265, 3083, 2713000, 43281, 2198000, 76125, 3851, 9714, 76843, 586000, 5297, 1937, 3888, 3934, 3976, 890, 968, 1859, 10656, 13453, 3390, 3921, 17093, 7958, 5979, 8428, 11191, 6543, 8022, 7818, 3893, 3256, 3332, 14939, 573874, 9469, 3406, 876500, 469500, 23156, 2209248, 455000, 110562, 559752, 5187, 11593, 1984, 484000, 1781, 21188, 22813, 2515, 3046, 2718]
+MiniOS [60, 4796, 4733, 5739, 5828, 33640, 4936, 4994, 5070, 2211, 145876, 8710, 8228, 372625, 12709, 2157, 34597, 2993, 4158000, 62203, 2744496, 76000, 3875, 9787, 88031, 582000, 5706, 1906, 3855, 4030, 4082, 968, 1015, 1922, 11093, 13875, 3484, 3921, 16984, 7773, 5983, 8574, 11426, 6595, 8012, 7742, 3860, 3306, 3387, 14916, 570500, 9375, 3390, 940000, 474000, 23812, 2220000, 479752, 109562, 496748, 5343, 11969, 1953, 458000, 1781, 22500, 22437, 2562, 3187, 2765]
+Reference [59, 70916, 5472, 6704, 7360, 42647, 8468, 8638, 16519, 3774, 523576, 10679, 10524, 828375, 65997, 3120, 33840, 3584, 4205000, 172546, 3865000, 226188, 11961, 24150, 18875, 933252, 6117, 4593, 4060, 5568, 27816, 1890, 2500, 4609, 38843, 22015, 50671, 5121, 26234, 11166, 14542, 27926, 50412, 12284, 8992, 12182, 7353, 3116, 24548, 15876, 269000, 46156, 1521312, 953250, 229626, 40187, 1362000, 1042500, 246000, 1089500, 20687, 13719, 1875, 970500, 1750, 12437, 15687, 4343, 5625, 3203]
+Reference [59, 70545, 5564, 6934, 7510, 49270, 8525, 8755, 8786, 3914, 509530, 10860, 11144, 866188, 54686, 2371, 39190, 3199, 3803504, 199468, 3744504, 221250, 12390, 33600, 17125, 1000500, 5482, 4593, 4294, 5465, 26872, 2234, 2546, 4578, 42875, 21468, 48203, 5109, 26500, 11268, 15102, 28746, 50532, 12126, 9243, 12062, 7284, 3188, 24415, 16320, 253750, 44375, 1553593, 1282250, 244874, 39750, 1881752, 1098000, 290250, 1298500, 21719, 14062, 1890, 1100252, 1781, 12875, 16687, 4218, 5421, 3218]
+MiniOS [64, 4663, 4598, 5644, 5648, 19606, 4943, 4970, 4907, 1958, 149070, 8391, 8024, 380000, 9419, 1654, 34028, 2723, 4316504, 65875, 2837000, 75375, 3953, 9728, 83031, 582752, 4951, 1859, 3734, 4006, 3962, 890, 1015, 1922, 10828, 13828, 3500, 3890, 16656, 8024, 5976, 8714, 11754, 6594, 7961, 7806, 3852, 3206, 3380, 14697, 557250, 9156, 3312, 954624, 491000, 23531, 2127000, 486000, 113938, 549000, 5219, 11781, 1953, 520748, 1750, 22500, 23000, 2484, 2968, 2672]
+Median ns/op                  Reference    MiniOS  Reference/MiniOS
+malloc-free-64                   59        60      0.98x
+map-touch-unmap               70916      4738     14.97x
+pipe-writev-readv              5564      4733      1.18x
+descriptor-sched-query         6934      5662      1.22x
+eventfd-epoll                  7510      5777      1.30x
+thread-pipe-roundtrip         49994     19606      2.55x
+unix-stream                    8525      4943      1.72x
+unix-dgram                     8755      4970      1.76x
+unix-seqpacket                 8946      4932      1.81x
+yield-8-threads                3914      2247      1.74x
+guarded-stack                509530    149070      3.42x
+ring-poll                     11014      8452      1.30x
+ring-poll-256                 11078      8086      1.37x
+fork-sparse-bss              866188    382562      2.26x
+map-4-processes               65997     12258      5.38x
+yield-uneven                   3125      2105      1.48x
+semaphore-roundtrip           40042     34265      1.17x
+pread-8-threads                3584      3005      1.19x
+thread-burst-20             4315504   4316504      1.00x
+map-file-sparse              190281     62203      3.06x
+process-burst-7             4128504   2803000      1.47x
+udp-burst-16                 226188     76125      2.97x
+madvise-cold-8                11961      3875      3.09x
+semaphore-after-pageout       33600      9787      3.43x
+pageout-read-8                18531     77937      0.24x
+fork-pageout-8              1065500    582000      1.83x
+sigmask-8-threads              6117      5297      1.15x
+msync-shared-page              4609      1906      2.42x
+prlimit-child                  4294      3855      1.11x
+mq-priority-pair               5568      4030      1.38x
+boottime-expire-read          27166      3976      6.83x
+msync-store                    1968       890      2.21x
+pread-shared-byte              2547      1015      2.51x
+msync-resident-16              4640      1922      2.41x
+unix-path-connect             42875     10828      3.96x
+unix-pass-right               22015     13828      1.59x
+ring-fixed-link               49062      3484     14.08x
+ring-notify                    5121      3921      1.31x
+splice-stream-page            26547     17093      1.55x
+mq-deadline-cycle             11476      7958      1.44x
+udp-message-pair              15102      5979      2.53x
+tcp-message-pair              28746      8630      3.33x
+tcp-waitall                   50532     11498      4.39x
+local-waitall                 12312      6595      1.87x
+socket-timeouts                9246      8022      1.15x
+mq-signal-pair                12372      7818      1.58x
+lock-range-pair                7353      3893      1.89x
+nice-set-query                 3188      3266      0.98x
+mlock-pair                    24548      3380      7.26x
+descriptor-alias              16320     14939      1.09x
+thread-detach                276626    570500      0.48x
+condition-handoff             44969      9187      4.89x
+clock-expired               1533797      3406    450.32x
+fork-cow-writers            1116374    954624      1.17x
+cancel-cleanup               211250    469500      0.45x
+policy-roundtrip              40187     23812      1.69x
+fork-exec-wait              1600500   2220000      0.72x
+shared-page-fork            1098000    479752      2.29x
+truncate-refault             259812    109562      2.37x
+truncate-fork               1335252    549000      2.43x
+msync-lock-conflict           20687      5219      3.96x
+signal-queue-wait             14062     11781      1.19x
+signal-poll-empty              1968      1953      1.01x
+child-stop-continue         1080500    484500      2.23x
+action-query                   1812      1781      1.02x
+handler-alt-return            12875     22500      0.57x
+suspend-restore               16375     23000      0.71x
+select-sparse-1024             4453      2562      1.74x
+pselect-ready-mask             5625      3062      1.84x
+ppoll-ready-mask               3250      2750      1.18x
+Kernel workloads meeting 3x: 15/69
+Kernel target 3x per workload (excluding malloc): NOT MET pipe-writev-readv, descriptor-sched-query, eventfd-epoll, thread-pipe-roundtrip, unix-stream, unix-dgram, unix-seqpacket, yield-8-threads, ring-poll, ring-poll-256, fork-sparse-bss, yield-uneven, semaphore-roundtrip, pread-8-threads, thread-burst-20, process-burst-7, udp-burst-16, pageout-read-8, fork-pageout-8, sigmask-8-threads, msync-shared-page, prlimit-child, mq-priority-pair, msync-store, pread-shared-byte, msync-resident-16, unix-pass-right, ring-notify, splice-stream-page, mq-deadline-cycle, udp-message-pair, local-waitall, socket-timeouts, mq-signal-pair, lock-range-pair, nice-set-query, descriptor-alias, thread-detach, fork-cow-writers, cancel-cleanup, policy-roundtrip, fork-exec-wait, shared-page-fork, truncate-refault, truncate-fork, signal-queue-wait, signal-poll-empty, child-stop-continue, action-query, handler-alt-return, suspend-restore, select-sparse-1024, pselect-ready-mask, ppoll-ready-mask

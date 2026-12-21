@@ -1,0 +1,11 @@
+<Column padding="28" gap="12" background="#f6f7fa">
+  <Text text="个人名片" font-size="23" text-color="#182338" height="36"/>
+  <Column padding="20" gap="12" corner-radius="14" background="#ffffff">
+    <Text text="显示名称" text-color="#42536e" height="20"/>
+    <Input id="name" placeholder="输入你的名字" height="38" corner-radius="8"/>
+    <CheckBox id="greet" text="使用问候语" checked="true" height="24"/>
+    <Button id="preview" text="预览名片" height="40" corner-radius="8"
+            button-color="#2563eb" text-color="#ffffff" on-click="preview"/>
+  </Column>
+  <Text id="result" text="预览会显示在这里" height="32" text-color="#42536e"/>
+</Column>

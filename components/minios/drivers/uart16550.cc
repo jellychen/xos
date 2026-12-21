@@ -65,6 +65,15 @@ int TryReadUart16550() noexcept {
 }
 
 /**
+ * @brief Waits for both the holding register and the serial shifter to empty.
+ */
+void DrainUart16550() noexcept {
+    constexpr uint8_t empty = 1u << 6;
+    while (!(ReadUartRegister(kLineStatus) & empty)) {
+    }
+}
+
+/**
  * @brief Transmits one byte without depending on interrupt delivery.
  * @param byte Byte to enqueue.
  */

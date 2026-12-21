@@ -36,11 +36,18 @@ void VisitVirtCpus(void (*visit)(uint64_t affinity) noexcept) noexcept;
 [[nodiscard]] uintptr_t VirtRamEnd() noexcept;
 
 /**
+ * @brief Visits the contiguous and sparse RAM ranges supplied by firmware.
+ * @param visit Callback receiving the start and exclusive end of each enabled bank.
+ */
+void VisitVirtRam(void (*visit)(uintptr_t, uintptr_t) noexcept) noexcept;
+
+/**
  * @brief Returns the first reserved address after the allocator's proposed start.
  * @param first Lowest physical address to consider.
+ * @param limit Exclusive ceiling imposed by the translation layout.
  * @return Exclusive upper limit for general-purpose physical pages.
  */
-[[nodiscard]] uintptr_t VirtAllocationEnd(uintptr_t first) noexcept;
+[[nodiscard]] uintptr_t VirtAllocationEnd(uintptr_t first, uintptr_t limit) noexcept;
 
 /**
  * @brief Selects the PSCI CPU_ON calling convention described by firmware.

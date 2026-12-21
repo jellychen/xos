@@ -7,14 +7,15 @@
 
 #if defined(XOS_UI_RICH_CLIPBOARD)
 #include "clipboard/clipboard.h"
-#include "platform/unicode.h"
+#include "backend/unicode.h"
 #include "view/controller/ext/rich-editor.h"
 #endif
 
 #include "anchored-popup-state.h"
 #include "element-children.h"
 #include "element-group.h"
-#include "platform/application.h"
+#include "backend/application.h"
+#include "backend/window-options.h"
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "view/controller/ext/web.h"
 #endif
@@ -117,7 +118,15 @@ std::shared_ptr<ElementHost> ElementHost::OpenWindow(
     if (!IsDetachedRoot(root.get())) {
         return {};
     }
-    const auto window = app.OpenWindow(options);
+    const auto window = [&] {
+        const auto role = root->GetWindowBackdrop();
+        if (options.backdrop_ != WindowBackdrop::NONE || role == WindowBackdrop::NONE) {
+            return app.OpenWindow(options);
+        }
+        auto configured = options;
+        configured.backdrop_ = role;
+        return app.OpenWindow(configured);
+    }();
     if (!window) {
         return {};
     }
@@ -268,6 +277,8 @@ void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
  */
 void ElementHost::OnWindowClosing() noexcept {
     CancelScroll();
+    if (root_) root_->StopAnimationTree();
+    if (popup_ && !popup_->native_host_) popup_->content_->StopAnimationTree();
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     for (const auto& entry : std::exchange(web_views_, {})) {
         if (const auto view = entry.lock()) {
@@ -1025,6 +1036,7 @@ bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
     previous->SetHost(nullptr);
     root_           = std::move(root);
     root_->SetHost(this);
+    previous->StopAnimationTree();
     InvalidateAccessibilityTree();
 
     // Retire keyboard actions from the detached root, even when no editor had focus.
@@ -1365,8 +1377,9 @@ bool ElementHost::FocusNext(bool backwards) {
 void ElementHost::DispatchEvent(
     ViewEvent&                                event,
     const ElementHost*                        host,
-    std::span<const std::shared_ptr<Element>> hitPath) {
-    if (!event.GetTarget().HasEventSubscriber(event.GetType())) {
+    std::span<const std::shared_ptr<Element>> hitPath,
+    bool                                     subscribed) {
+    if (!subscribed && !event.GetTarget().HasEventSubscriber(event.GetType())) {
         return;
     }
 
@@ -1447,9 +1460,7 @@ void ElementHost::DispatchEvent(
             event.value_ = local;
         }
         if (phase == EventPhase::TARGET) {
-            view.Notify(event, EventPhase::CAPTURE);
-            view.Notify(event, EventPhase::TARGET);
-            view.Notify(event, EventPhase::BUBBLE);
+            view.NotifyTarget(event);
         } else {
             view.Notify(event, phase);
         }
@@ -1504,7 +1515,7 @@ Element* ElementHost::Hit(
         }
         point.offset(-view->bounds_.left(), -view->bounds_.top());
     }
-    if (view->clip_to_outline_ && view->HasRoundedOutline() && !view->ContainsLocalPoint(point)) {
+    if ((view->clip_to_outline_ || view->decoration_) && !view->ContainsLocalPoint(point)) {
         return nullptr;
     }
     if (path) {

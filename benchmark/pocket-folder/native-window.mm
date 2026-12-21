@@ -5,7 +5,7 @@
 
 #include "native-window.h"
 #include <app/pocket-folder/interaction/main/desktop.h>
-#include <components/ui/platform/backend/macos/appkit-window.h>
+#include <components/ui/backend/platform/macos/appkit-window.h>
 
 #include <cmath>
 #include <cstdio>

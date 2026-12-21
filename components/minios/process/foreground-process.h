@@ -7,6 +7,7 @@
 #define MINIOS_PROCESS_FOREGROUND_PROCESS_H
 
 #include "process/foreground-image.h"
+#include "process/foreground/job.h"
 #include "fs/vfs.h"
 #include "process/descriptor-table.h"
 
@@ -30,6 +31,11 @@ struct ForegroundProcess {
      * @brief Directory reference inherited independently of descriptor flags.
      */
     VfsNode working_directory_;
+
+    /**
+     * @brief Process-wide signal queue, group identity and child status transitions.
+     */
+    ForegroundJob job_;
 };
 
 }  // namespace XOS::MiniOS::Detail

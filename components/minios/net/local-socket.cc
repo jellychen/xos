@@ -6,14 +6,19 @@
 #include "net/local-socket.h"
 
 #include "abi/poll.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "kernel/ram-fs.h"
+#include "kernel/page-pool.h"
+#else
 #include "fs/file-system.h"
 #include "fs/node.h"
+#include "process/epoll.h"
+#include "process/io-wait.h"
+#endif
 #include "net/local-message.h"
 #include "user/include/sys/un.h"
 #include "net/socket.h"
-#include "net/socket-address.h"
-#include "process/epoll.h"
-#include "process/io-wait.h"
+#include "net/socket-options.h"
 #include "process/pipe-buffer.h"
 #include "process/pipe.h"
 
@@ -97,17 +102,19 @@ struct LocalEndpoint : SocketDescription {
     /**
      * @brief Absolute byte cursor and ancillary records independent of ring wrap.
      */
-    size_t sequence_;
+    uint64_t sequence_;
 
     /**
      * @brief Descriptor transfers ordered by receive position.
      */
     LocalMessage rights_;
 
+#if !defined(MINIOS_FOREGROUND_USER)
     /**
-     * @brief Direct I/O waiters and receive storage promoted to pages on demand.
+     * @brief Direct waiters managed by the per-resource scheduler.
      */
     WaitQueue waiters_;
+#endif
 
     /**
      * @brief Storage for incoming payload and record framing.
@@ -173,7 +180,13 @@ struct LocalEndpoint : SocketDescription {
  * @brief Each alias group retains one endpoint, independently of the peer.
  */
 constinit KernelObjectPool<LocalEndpoint> g_endpoints;
-constinit LocalEndpoint*                  g_bound[kInodeCount]{};
+#if defined(MINIOS_FOREGROUND_USER)
+/*
+ * RAM node numbers begin at two, including nodes reserved after unlink.
+ */
+constexpr unsigned kInodeCount = kPageCount + 2;
+#endif
+constinit LocalEndpoint* g_bound[kInodeCount]{};
 
 /**
  * @brief Counts bytes occupied by one message in the circular buffer.
@@ -190,11 +203,29 @@ size_t RecordBytes(size_t length) noexcept {
  * @param posted Newly produced events, zero for consumption only.
  */
 void Publish(LocalEndpoint& socket, uint16_t posted) noexcept {
+#if defined(MINIOS_FOREGROUND_USER)
+    static_cast<void>(socket);
+    if (posted) {
+        WakeSocketWaiters();
+    }
+#else
     NotifyReadiness(socket, posted);
     if (posted) {
         WakeIoWaiters(socket.waiters_);
         WakeIoWaiters(MultiplexedIoWaitQueue());
     }
+#endif
+}
+
+/**
+ * @brief Rechecks pending connects after backlog or listener changes.
+ */
+void WakeConnections() noexcept {
+#if defined(MINIOS_FOREGROUND_USER)
+    WakeSocketWaiters();
+#else
+    WakeIoWaiters(MultiplexedIoWaitQueue());
+#endif
 }
 
 /**
@@ -213,13 +244,15 @@ void Release(OpenDescription& file) noexcept {
             socket.first_ = child->next_;
             Release(*child);
         }
-        WakeIoWaiters(MultiplexedIoWaitQueue());
+        WakeConnections();
     }
     if (socket.peer_) {
         socket.peer_->peer_ = nullptr;
         Publish(*socket.peer_, kPollHangup | kPollReadMask | kPollPeerClosed | kPollWriteMask);
     }
+#if !defined(MINIOS_FOREGROUND_USER)
     WakeIoWaiters(socket.waiters_);
+#endif
     socket.input_.Release();
     g_endpoints.Destroy(socket);
 }
@@ -381,7 +414,7 @@ int AcceptLocal(
             return error;
         }
     }
-    const int fd = ClaimDescriptor(process, *child, flags & kOpenCloseOnExec ? kCloseOnExec : 0);
+    const int fd = ClaimDescriptor(process, *child, InheritanceFlags(flags));
     if (fd < 0) {
         return fd;
     }
@@ -392,7 +425,7 @@ int AcceptLocal(
         listener.last_ = nullptr;
     }
     Publish(listener, 0);
-    WakeIoWaiters(MultiplexedIoWaitQueue());
+    WakeConnections();
     return fd;
 }
 
@@ -418,7 +451,7 @@ int OpenLocalSocket(Process& process, const uint64_t* args) noexcept {
         return -kNoMemory;
     }
 
-    const int fd = ClaimDescriptor(process, *socket, args[1] & kOpenCloseOnExec ? kCloseOnExec : 0);
+    const int fd = ClaimDescriptor(process, *socket, InheritanceFlags(args[1]));
     if (fd < 0) {
         g_endpoints.Destroy(*socket);
     }
@@ -448,7 +481,7 @@ int OpenLocalPair(Process& process, const uint64_t* args) noexcept {
         return -kFault;
     }
     LocalEndpoint* ends[2];
-    const unsigned flags = (args[1] & kOpenCloseOnExec) ? kCloseOnExec : 0;
+    const unsigned flags = InheritanceFlags(args[1]);
     for (unsigned i = 0; i < 2; ++i) {
         ends[i] = NewEndpoint(args[1]);
         if (ends[i]) {
@@ -500,7 +533,8 @@ int TransferLocal(
     auto&          socket = static_cast<LocalEndpoint&>(file);
     const bool     record = socket.type_ != kStream;
     const unsigned supported =
-        kDontWait | (reading ? kPeek | kWaitAll | (record ? kTruncated : 0) : kNoSignal);
+        kDontWait | (reading ? kPeek | kWaitAll | (record ? kTruncated : 0)
+                             : kNoSignal | (socket.type_ == kSequencePacket ? MSG_EOR : 0));
     if (flags & ~static_cast<uint64_t>(supported)) {
         return -kUnsupported;
     }
@@ -532,9 +566,9 @@ int TransferLocal(
             return kWaitForIo;
         }
 
-        const size_t cursor   = (socket.head_ + (record ? kHeader : 0)) & kMask;
-        const size_t consumed = record ? RecordBytes(available) : count;
-        const size_t end      = socket.sequence_ + consumed;
+        const size_t   cursor   = (socket.head_ + (record ? kHeader : 0)) & kMask;
+        const size_t   consumed = record ? RecordBytes(available) : count;
+        const uint64_t end      = socket.sequence_ + consumed;
         if (!socket.rights_.Prepare(process, end, message)) {
             return -kFault;
         }
@@ -544,6 +578,8 @@ int TransferLocal(
         }
         if (record && count < available && message) {
             message->header_.msg_flags |= kTruncated;
+        } else if (socket.type_ == kSequencePacket && message) {
+            message->header_.msg_flags |= MSG_EOR;
         }
         if (message || socket.rights_.first_) {
             socket.rights_.Deliver(process, end, message, flags & kPeek);
@@ -703,11 +739,10 @@ int DispatchLocalSocket(
             return -kInvalid;
         }
 
-        socket.backlog_ = static_cast<int>(args[1]) < 0
-                              ? 4097
-                              : (args[1] >= 4096 ? 4097 : static_cast<unsigned>(args[1]) + 1);
+        socket.backlog_ =
+            args[1] >= kMaxBacklog ? kMaxBacklog + 1 : static_cast<unsigned>(args[1]) + 1;
         Publish(socket, 0);
-        WakeIoWaiters(MultiplexedIoWaitQueue());
+        WakeConnections();
         return 0;
     case Syscall::ACCEPT:
     case Syscall::ACCEPT4:
@@ -739,8 +774,9 @@ int DispatchLocalSocket(
             return -kFault;
         }
 
-        const IoVectors buffer{args[1] + offset, args[2] - offset};
-        const int       result = TransferLocal(
+        const IoVectors buffer{
+            static_cast<uintptr_t>(args[1]) + offset, static_cast<size_t>(args[2]) - offset};
+        const int result = TransferLocal(
             process,
             file,
             buffer,
@@ -762,13 +798,21 @@ int DispatchLocalSocket(
                    : -kNotConnected;
     case Syscall::GETSOCKNAME:
         return WriteName(socket.local_, socket.local_size_, process.space_, args[1], args[2]);
-    case Syscall::GETSOCKOPT:
-        if (args[1] != kSocketLevel || (args[2] != kSocketType && args[2] != kSocketError)) {
+    case Syscall::GETSOCKOPT: {
+        if (args[1] != kSocketLevel) {
             return -kNoProtocolOption;
         }
-
-        return WriteSocketOption(
-            process.space_, args[2] == kSocketType ? socket.type_ : 0, args[3], args[4]);
+        int value;
+        switch (args[2]) {
+        case kSocketDomain:      value = kUnix; break;
+        case kSocketType:        value = socket.type_; break;
+        case kAcceptConnections: value = socket.backlog_ != 0; break;
+        case kSocketProtocol:
+        case kSocketError:       value = 0; break;
+        default:                 return -kNoProtocolOption;
+        }
+        return WriteSocketOption(process.space_, value, args[3], args[4]);
+    }
     case Syscall::SHUTDOWN: {
         if (!socket.connected_) {
             return -kNotConnected;
@@ -790,7 +834,8 @@ int DispatchLocalSocket(
         }
         return 0;
     }
-    default: return -kUnsupported;
+    case Syscall::SETSOCKOPT: return -kNoProtocolOption;
+    default:                  return -kUnsupported;
     }
 }
 
@@ -839,6 +884,7 @@ size_t LocalAvailable(OpenDescription& file, bool reading) noexcept {
     return socket.type_ == kStream ? room : (room > kHeader ? room - kHeader : 0);
 }
 
+#if !defined(MINIOS_FOREGROUND_USER)
 /**
  * @brief Selects the endpoint queue for blocking I/O and descriptor changes.
  * @param file Open resource.
@@ -848,5 +894,7 @@ WaitQueue* LocalWaitQueue(OpenDescription& file) noexcept {
     return file.kind_ == DescriptorKind::LOCAL_SOCKET ? &static_cast<LocalEndpoint&>(file).waiters_
                                                       : nullptr;
 }
+
+#endif
 
 }  // namespace XOS::MiniOS::Detail

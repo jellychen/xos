@@ -329,6 +329,7 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
     if (!duplicate && (args[1] || args[3])) {
         return -kIllegalSeek;
     }
+#if MINIOS_MODULE_local_sockets
     if (!duplicate &&
         ((from == DescriptorKind::PIPE_READ && to == DescriptorKind::LOCAL_SOCKET) ||
          (from == DescriptorKind::LOCAL_SOCKET && to == DescriptorKind::PIPE_WRITE))) {
@@ -374,6 +375,7 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
         WakeIoWaiters(MultiplexedIoWaitQueue());
         return moved;
     }
+#endif
     if (from != DescriptorKind::PIPE_READ || to != DescriptorKind::PIPE_WRITE) {
         return -kInvalid;
     }

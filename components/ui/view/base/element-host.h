@@ -6,9 +6,9 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 #define NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 
-#include "animation/frame-clock.h"
-#include "platform/tool-popup-placement.h"
-#include "platform/window-client.h"
+#include "view/animation/frame-clock.h"
+#include "backend/tool-popup-placement.h"
+#include "backend/window-client.h"
 #include "element-draw-timing.h"
 #include "element.h"
 
@@ -617,7 +617,8 @@ private:
     static void DispatchEvent(
         ViewEvent&                                event,
         const ElementHost*                        host    = nullptr,
-        std::span<const std::shared_ptr<Element>> hitPath = {});
+        std::span<const std::shared_ptr<Element>> hitPath = {},
+        bool                                     subscribed = false);
 
     /**
      * @brief Change the keyboard recipient and update native IME.

@@ -1,0 +1,462 @@
+{
+  "seed": 1957663,
+  "cases": 4096,
+  "comparisons": 106496,
+  "differences": 1650,
+  "operations": {
+    "arc_length": {
+      "agree": 3277,
+      "both_empty": 819,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 7.138643333103396e-11,
+      "examples": []
+    },
+    "point_at_arc_length": {
+      "agree": 2399,
+      "both_empty": 1638,
+      "shape": 0,
+      "refusal": 1,
+      "numeric": 58,
+      "max_scaled": 1.7010140404208878,
+      "examples": [
+        {
+          "id": 35,
+          "reference": [
+            0.0,
+            3.004840757567127,
+            -4.0008059906962545,
+            -3.4872297504235084,
+            -0.2959148998298275,
+            -0.31547587714204905,
+            0.9016148529167861,
+            1.0
+          ],
+          "candidate": [
+            0.004404339668149467,
+            2.177575495640945,
+            -4.800156490549551,
+            -1.0210907330603736,
+            -0.3131472167917667,
+            -0.2675894357183733,
+            0.9112270378492359,
+            0.0
+          ]
+        },
+        {
+          "id": 243,
+          "reference": [
+            0.0,
+            -2.6122122556874183,
+            -8.425509433945518,
+            5.365473833943419,
+            0.5908235106318457,
+            0.5941350718379667,
+            -0.5458306474509795,
+            1.0
+          ],
+          "candidate": [
+            0.002295691120339445,
+            -1.8633234432483707,
+            -7.670653354604371,
+            4.66726479682217,
+            0.5864254443492226,
+            0.5926169554074593,
+            -0.5521868727010905,
+            0.0
+          ]
+        },
+        {
+          "id": 347,
+          "reference": [
+            0.0,
+            -2.8013693030958464,
+            3.708010204219781,
+            -3.6090627264197472,
+            0.9057080136333759,
+            -0.4038668606161705,
+            -0.12878102708211087,
+            1.0
+          ],
+          "candidate": [
+            0.018800234356928323,
+            -0.9314124124671868,
+            2.8741723585369034,
+            -3.8749486028274935,
+            0.9057080136333758,
+            -0.4038668606161705,
+            -0.1287810270821108,
+            0.0
+          ]
+        }
+      ],
+      "reference_at_first_pole": [
+        35,
+        243,
+        347,
+        531,
+        563,
+        635,
+        907,
+        1091,
+        1115,
+        1195,
+        1259,
+        1507,
+        1715,
+        1747,
+        1755,
+        1779,
+        1859,
+        1891,
+        1955,
+        2059,
+        2099,
+        2139,
+        2243,
+        2483,
+        2619,
+        2763,
+        2907,
+        2979,
+        3043,
+        3147,
+        3155,
+        3219,
+        3259,
+        3291,
+        3355,
+        3435,
+        3539,
+        3739,
+        3779,
+        4019,
+        4059
+      ],
+      "position_within_1e_5": 17,
+      "reference_empty": [
+        2843
+      ]
+    },
+    "length_and_midpoint": {
+      "agree": 867,
+      "both_empty": 1638,
+      "shape": 0,
+      "refusal": 14,
+      "numeric": 1577,
+      "max_scaled": 1.9775560189709258,
+      "examples": [
+        {
+          "id": 0,
+          "reference": [
+            57.09311271521541,
+            1.3154729282169215,
+            0.7780592653595122,
+            3.4247354660448357
+          ],
+          "candidate": [
+            57.09311271546858,
+            1.3154729517503043,
+            0.778059196422659,
+            3.4247355252986527
+          ]
+        },
+        {
+          "id": 1,
+          "reference": [
+            67.50901782685828,
+            -1.6381834407358158,
+            2.8223186606826336,
+            -4.103064776426479
+          ],
+          "candidate": [
+            67.50901782701666,
+            -1.6381834650828708,
+            2.8223186670795775,
+            -4.103064759738999
+          ]
+        },
+        {
+          "id": 3,
+          "reference": [
+            29.270487592754385,
+            -1.8697456603835239,
+            0.304382989476228,
+            -1.208256606764397
+          ],
+          "candidate": [
+            29.270487592942764,
+            -1.8697456626050493,
+            0.30438293328149424,
+            -1.2082566442168847
+          ]
+        }
+      ],
+      "position_within_1e_5": 1553,
+      "reference_at_first_pole": [
+        32,
+        384,
+        484,
+        589,
+        868,
+        1220,
+        1253,
+        1329,
+        1331,
+        1468,
+        1500,
+        1544,
+        2027,
+        2061,
+        2167,
+        2269,
+        2414,
+        2726,
+        2828,
+        3353,
+        3428,
+        3856,
+        3914,
+        4094
+      ],
+      "reference_empty": [
+        212,
+        358,
+        529,
+        737,
+        1123,
+        1159,
+        2039,
+        2041,
+        2879,
+        2982,
+        3266,
+        3635,
+        3950,
+        4069
+      ]
+    },
+    "ellipse_length_in_plane": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 2.861849075397871e-11,
+      "examples": []
+    },
+    "arc_through": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 5.684341886080802e-14,
+      "examples": []
+    },
+    "curve_at": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 5.020312990092031e-13,
+      "examples": []
+    },
+    "curve_points": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 1.3322676295501878e-15,
+      "examples": []
+    },
+    "edge_line": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "edge_circle": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 2.2737367544323206e-13,
+      "examples": []
+    },
+    "point_along_edge": {
+      "agree": 2458,
+      "both_empty": 1638,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 3.179495555727385e-11,
+      "examples": []
+    },
+    "curve_circle": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 2.2737367544323206e-13,
+      "examples": []
+    },
+    "point_along_curves": {
+      "agree": 2458,
+      "both_empty": 1638,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 2.6918083937659286e-11,
+      "examples": []
+    },
+    "arc_curve": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 5.878630915390204e-14,
+      "examples": []
+    },
+    "check_control": {
+      "agree": 1901,
+      "both_empty": 2195,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "homogeneous_controls": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "reversed_metadata": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "check_periodic": {
+      "agree": 1602,
+      "both_empty": 2494,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "natural_spans": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 2.453592884421596e-14,
+      "examples": []
+    },
+    "fit_beziers": {
+      "agree": 3650,
+      "both_empty": 446,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 3.552713678800501e-15,
+      "examples": []
+    },
+    "fit_splines": {
+      "agree": 3079,
+      "both_empty": 1017,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 1.021405182655144e-14,
+      "examples": []
+    },
+    "spline": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "spline_degree": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "spline_knots": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "spline_control": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "spline_point": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    },
+    "spline_derivatives": {
+      "agree": 4096,
+      "both_empty": 0,
+      "shape": 0,
+      "refusal": 0,
+      "numeric": 0,
+      "max_scaled": 0.0,
+      "examples": []
+    }
+  },
+  "independent": {
+    "arc_length": {
+      "accepted": 3277,
+      "max_length_residual": 1.4779288903810084e-12
+    },
+    "length_and_midpoint": {
+      "accepted": 2458,
+      "max_length_residual": 5.084288545731397e-11
+    },
+    "point_at_arc_length": {
+      "accepted": 2458,
+      "max_length_residual": 4.2863490534728044e-11
+    }
+  }
+}

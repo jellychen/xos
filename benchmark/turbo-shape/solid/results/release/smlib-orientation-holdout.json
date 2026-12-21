@@ -1,0 +1,73 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 59167,
+  "count": 65536,
+  "stress": false,
+  "input_sha256": "49dd73f1735047e55f77378db3bfd6dcf9bb9e7eb20792de3846d219917f601f",
+  "raw_sha256": "2b097679564666f9893179f54681eaae0b5f86ed5f43c480a261c4e839ebbb44",
+  "native_sha256": "2b097679564666f9893179f54681eaae0b5f86ed5f43c480a261c4e839ebbb44",
+  "reference_sha256": "2b097679564666f9893179f54681eaae0b5f86ed5f43c480a261c4e839ebbb44",
+  "checked_sha256": "f2e25a17aa1780cdd807c20ab4ec43e1fe854c47f0022b2b1b012c92264a2ef6",
+  "before_sha256": "e543bc839c0e08747a053b9a4f68ccdfe8e27482ea4122c16bbbf1f36ffe28f0",
+  "groups": {
+    "ordinary": {
+      "calls": 49152,
+      "old_curve": 40960,
+      "old_knots": 40960,
+      "old_weights": 0,
+      "old_line": 9831,
+      "old_vector": 9830,
+      "coincident": 9831,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 49152,
+      "stations": 147456,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    },
+    "unclamped": {
+      "calls": 8192,
+      "old_curve": 8192,
+      "old_knots": 8192,
+      "old_weights": 0,
+      "old_line": 1639,
+      "old_vector": 1638,
+      "coincident": 1639,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 8192,
+      "stations": 24576,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    },
+    "multiple": {
+      "calls": 8192,
+      "old_curve": 8192,
+      "old_knots": 8192,
+      "old_weights": 0,
+      "old_line": 1638,
+      "old_vector": 1639,
+      "coincident": 1638,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 8192,
+      "stations": 19237,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    }
+  },
+  "worst": {
+    "ordinary": {
+      "index": 39331,
+      "error": 1.9900079728551437e-15
+    },
+    "unclamped": {
+      "index": 7377,
+      "error": 1.9738674374070666e-15
+    },
+    "multiple": {
+      "index": 34530,
+      "error": 4.820689361833076e-16
+    }
+  }
+}

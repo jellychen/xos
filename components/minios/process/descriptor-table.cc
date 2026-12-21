@@ -5,6 +5,12 @@
 
 #include "process/descriptor-table.h"
 
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_local_sockets
+#include "process/foreground/socket.h"
+#endif
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_mqueue
+#include "process/message-queue.h"
+#endif
 #include "kernel/frame-allocator.h"
 #if defined(MINIOS_HAS_POSIX)
 #include "process/epoll.h"
@@ -207,7 +213,17 @@ bool DescriptorTable::Install(unsigned fd, OpenDescription& file, unsigned flags
  */
 bool DescriptorTable::Reset(unsigned fd, OpenDescription* replacement) noexcept {
     Descriptor& slot = (*this)[fd];
-    const bool  last = slot.Reset();
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_mqueue
+    if (auto* file = slot.Get(); file && file->kind_ == DescriptorKind::MESSAGE_QUEUE) {
+        CloseMessageDescriptor(*this, fd, *file);
+    }
+#endif
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_local_sockets
+    if (auto* file = slot.Get(); file && file->kind_ == DescriptorKind::LOCAL_SOCKET) {
+        WakeSocketWaiters();
+    }
+#endif
+    const bool last = slot.Reset();
     if (replacement) {
         slot.Attach(*replacement, 0);
         return last;

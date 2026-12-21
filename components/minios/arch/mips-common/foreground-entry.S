@@ -1,7 +1,8 @@
 /* MIPS32 user entry and syscall/interrupt frame. k0/k1 are reserved to the kernel. */
 .set noreorder
 .set noat
-.section .text, "ax"
+/* Keep both PC16 exception branches within range as the kernel grows. */
+.section .text.vectors, "ax"
 
 .global MiniOSEnterForeground
 .type MiniOSEnterForeground, @function

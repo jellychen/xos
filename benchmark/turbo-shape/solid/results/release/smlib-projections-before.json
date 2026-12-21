@@ -1,0 +1,81 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 84433,
+  "count": 1024,
+  "samples": {
+    "global": 1024
+  },
+  "accepted": {
+    "global": 1024
+  },
+  "different": {
+    "global": 440
+  },
+  "by_category": {
+    "global_polynomial": 108,
+    "global_stationary": 24,
+    "global_on_curve": 4,
+    "global_closed": 28,
+    "global_short": 34,
+    "global_constant": 48,
+    "global_line": 11,
+    "global_rational": 183
+  },
+  "examples": {
+    "global": {
+      "index": 2,
+      "native": [
+        1.0,
+        -1.3278796099003012,
+        0.00020907850133352902,
+        7.355105157105429e-06,
+        3.3928524749768826e-06,
+        -7.213707920077727e-05
+      ],
+      "reference": [
+        1.0,
+        -1.327917193651822,
+        0.00020907850133858034,
+        7.354723535342193e-06,
+        3.3929485030302065e-06,
+        -7.213744501862745e-05
+      ]
+    }
+  },
+  "shape": {
+    "failed": {},
+    "maximum_scaled": {
+      "global": 5.3151322198807e-15
+    }
+  },
+  "dataset": "cases",
+  "statuses": {},
+  "sampled_minimum": {
+    "misses": {
+      "reference": 1
+    },
+    "indices": {
+      "native": [],
+      "reference": [
+        21
+      ]
+    },
+    "examples": {
+      "reference": {
+        "index": 21,
+        "bound": 20050.019314123507,
+        "result": [
+          1.0,
+          -76.86275693849113,
+          20401.38573438627,
+          -4232.749374854423,
+          -4598.13898010112,
+          -1307.4773834186306
+        ]
+      }
+    }
+  },
+  "input_sha256": "7cfc9c64749c094787651aa480fd639440a2a7e9d377cc0a8094dd8ee7470241",
+  "reference_sha256": "a547ee31e74b8891a25a4971b075272e312aa36dbdc29fafd4ccdfaf7280bad4",
+  "native_sha256": "24c8ac4dd3f10778f87d0ac42071a3ec90142ad9a9f7d6fcdee3e58dff4df67b"
+}

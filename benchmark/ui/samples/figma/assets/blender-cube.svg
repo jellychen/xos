@@ -1,0 +1,9 @@
+<svg width="182" height="200" viewBox="700 379 182 200" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs />
+  <path d="M754.5 454L873 430L817.5 386.5L708 406.5L754.5 454Z" fill="#8F9092" />
+  <path d="M758 569L754.5 454L708 406.5L713 515L758 569Z" fill="#828484" />
+  <path d="M754.5 454L758 569L871 542L873 430L754.5 454Z" fill="#707171" />
+  <path d="M758 569L871 542L873 430L817.5 386.5L708 406.5L713 515L758 569Z" stroke-width="1.5" stroke-linejoin="round" stroke="#F69B38" />
+  <circle cx="787" cy="474" r="2.25" fill="#F69B38" stroke-width="0.5" stroke="black" />
+  <circle cx="1012" cy="133" r="8.75" stroke-width="0.5" stroke="black" />
+</svg>

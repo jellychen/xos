@@ -7,6 +7,7 @@
 #include "user/include/ctype.h"
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
+#include "user/include/glob.h"
 #include "user/include/poll.h"
 #include "user/include/spawn.h"
 #include "user/include/signal.h"
@@ -31,7 +32,7 @@ constexpr size_t   kLine  = 256;
  */
 struct Command {
     /**
-     * @brief Terminated argument vector borrowing lexer storage.
+     * @brief Terminated arguments borrowing lexer storage or expanded path strings.
      */
     char* args_[kWords + 1];
 
@@ -54,6 +55,22 @@ struct Command {
      * @brief True for >> instead of >.
      */
     bool append_;
+
+#if MINIOS_MODULE_glob
+    /**
+     * @brief Owns expanded argument strings until execution or a parse failure.
+     */
+    glob_t matches_;
+
+    /**
+     * @brief Releases all expansions including any discarded by a later syntax error.
+     */
+    ~Command() noexcept {
+        if (matches_.gl_pathv) {
+            globfree(&matches_);
+        }
+    }
+#endif
 };
 
 /**
@@ -67,9 +84,14 @@ public:
      * @param input Borrowed NUL-terminated command line.
      * @param storage Writable array with room for all lexer output.
      * @param status Exit status of the previous pipeline.
+     * @param expand False when the shell has disabled pathname expansion.
      */
-    Lexer(const char* input, char (&storage)[kLine * 2], unsigned status) noexcept
-        : input_(input), output_(storage), end_(storage + sizeof(storage)), status_(status) {
+    Lexer(const char* input, char (&storage)[kLine * 2], unsigned status, bool expand) noexcept
+        : input_(input),
+          output_(storage),
+          end_(storage + sizeof(storage)),
+          status_(status),
+          expand_(expand) {
     }
 
     /**
@@ -104,16 +126,19 @@ public:
 
     /**
      * @brief Reads one word with optional quoted parts and escaped characters.
+     * @param pattern Optional buffer of twice the token arena size for quoted pattern bytes.
      * @return Borrowed decoded token or null on a missing word or syntax error.
      */
-    char* Word() noexcept {
+    char* Word(char* pattern = nullptr) noexcept {
         const char next = Next();
         if (next == '\0' || next == '|' || next == '<' || next == '>' || next == '&') {
             return nullptr;
         }
 
-        char* word  = output_;
-        char  quote = '\0';
+        char* encoded = pattern;
+        bool  magic   = false;
+        char* word    = output_;
+        char  quote   = '\0';
         while (*input_ != '\0') {
             char byte = *input_;
             if (quote == '\0' && (byte == ' ' || byte == '\t' || byte == '|' || byte == '<' ||
@@ -129,20 +154,42 @@ public:
                 const bool braced = input_[0] == '{' && input_[1] == '?' && input_[2] == '}';
                 if (*input_ == '?' || braced) {
                     input_ += braced ? 3 : 1;
+                    const char* start = output_;
                     if (!AppendStatus()) {
                         return nullptr;
+                    }
+                    if (encoded) {
+                        while (start < output_) {
+                            *encoded++ = *start++;
+                        }
                     }
                     continue;
                 }
             }
+            bool literal = quote != '\0';
             if (byte == '\\' && quote != '\'') {
                 if (*input_ == '\0') {
                     return nullptr;
                 }
-                byte = *input_++;
+                if (quote != '"' || *input_ == '"' || *input_ == '$' || *input_ == '\\' ||
+                    *input_ == '`') {
+                    byte = *input_++;
+                }
+                literal = true;
             }
             if (output_ == end_) {
                 return nullptr;
+            }
+            if (encoded) {
+                /*
+                 * Keep quote removal independent of expansion. A word with
+                 * no matches must retain exactly its decoded literal spelling.
+                 */
+                if (literal && byte != '/') {
+                    *encoded++ = '\\';
+                }
+                magic |= !literal && (byte == '*' || byte == '?' || byte == '[');
+                *encoded++ = byte;
             }
             *output_++ = byte;
         }
@@ -150,7 +197,49 @@ public:
             return nullptr;
         }
         *output_++ = '\0';
+        if (pattern) {
+            *(magic ? encoded : pattern) = '\0';
+        }
         return word;
+    }
+
+    /**
+     * @brief Expands unquoted operators after parameter expansion for one argument.
+     * @param command Pipeline stage retaining the completed argument vector.
+     * @return False on syntax, allocation or argument capacity failure.
+     */
+    bool Argument(Command& command) noexcept {
+#if !MINIOS_MODULE_glob
+        static_cast<void>(expand_);
+        char* word = Word(nullptr);
+        if (!word || command.count_ == kWords) {
+            return false;
+        }
+        command.args_[command.count_++] = word;
+        return true;
+#else
+        char  pattern[kLine * 4];
+        char* word = Word(expand_ ? pattern : nullptr);
+        if (!word || command.count_ == kWords) {
+            return false;
+        }
+        auto&        matches = command.matches_;
+        const size_t start   = matches.gl_pathc;
+        const int    result  = expand_ && *pattern
+                                   ? glob(pattern, start ? GLOB_APPEND : 0, nullptr, &matches)
+                                   : GLOB_NOMATCH;
+        if (result == GLOB_NOMATCH) {
+            command.args_[command.count_++] = word;
+            return true;
+        }
+        if (result || matches.gl_pathc - start > kWords - command.count_) {
+            return false;
+        }
+        for (size_t i = start; i < matches.gl_pathc; ++i) {
+            command.args_[command.count_++] = matches.gl_pathv[i];
+        }
+        return true;
+#endif
     }
 
 private:
@@ -174,6 +263,11 @@ private:
      * @brief Last completed pipeline status shared by all words on this line.
      */
     unsigned status_;
+
+    /**
+     * @brief Whether unquoted patterns may invoke the directory scanner.
+     */
+    bool expand_;
 
     /**
      * @brief Expands the special question-mark parameter in decimal.
@@ -237,15 +331,8 @@ int Parse(Lexer& lexer, Command (&stages)[kStages], bool& background) noexcept {
                 command.output_ = target;
                 command.append_ = append;
             }
-        } else {
-            if (command.count_ == kWords) {
-                return -1;
-            }
-            char* word = lexer.Word();
-            if (word == nullptr) {
-                return -1;
-            }
-            command.args_[command.count_++] = word;
+        } else if (!lexer.Argument(command)) {
+            return -1;
         }
     }
     return stages[stage].count_ == 0 ? -1 : static_cast<int>(stage + 1);
@@ -603,17 +690,46 @@ const char* HomeDirectory(char* const* environment) noexcept {
 }
 
 /**
+ * @brief Changes pathname expansion using short or named shell options.
+ * @param args Option words following set or sh.
+ * @param count Number of words available.
+ * @param expand Updated only for a recognized option.
+ * @return Number of consumed words or zero for an unsupported form.
+ */
+unsigned ExpansionOption(char* const* args, unsigned count, bool& expand) noexcept {
+    if (!count || (args[0][0] != '-' && args[0][0] != '+')) {
+        return 0;
+    }
+    const char* name = args[0] + 1;
+    if (MatchesText(name, "f")) {
+        expand = args[0][0] == '+';
+        return 1;
+    }
+    if (MatchesText(name, "o") && count >= 2 && MatchesText(args[1], "noglob")) {
+        expand = args[0][0] == '+';
+        return 2;
+    }
+    return 0;
+}
+
+/**
  * @brief Evaluates one parsed command line including cd, exit and exec builtins.
  * @param line Borrowed source text.
  * @param environment Inherited environment.
  * @param finished Set when exit terminates the interactive loop.
  * @param previous Exit status of the previous pipeline, initially zero.
+ * @param expand Pathname expansion mode retained between input lines.
  * @return Command exit status.
  */
-int RunLine(const char* line, char** environment, bool& finished, int previous) noexcept {
+int RunLine(
+    const char* line,
+    char**      environment,
+    bool&       finished,
+    int         previous,
+    bool&       expand) noexcept {
     char      storage[kLine * 2];
     Command   commands[kStages]{};
-    Lexer     lexer(line, storage, previous);
+    Lexer     lexer(line, storage, previous, expand);
     bool      background = false;
     const int count      = Parse(lexer, commands, background);
     if (count <= 0) {
@@ -625,6 +741,23 @@ int RunLine(const char* line, char** environment, bool& finished, int previous) 
 
     Command& first = commands[0];
     if (!background && count == 1 && first.input_ == nullptr && first.output_ == nullptr) {
+        if (MatchesText(first.args_[0], "set")) {
+            bool     next = expand;
+            unsigned i    = 1;
+            while (i < first.count_) {
+                const auto consumed = ExpansionOption(first.args_ + i, first.count_ - i, next);
+                if (!consumed) {
+                    break;
+                }
+                i += consumed;
+            }
+            if (i == 1 || i != first.count_) {
+                Report("usage: set [-f | +f | -o noglob | +o noglob]");
+                return 2;
+            }
+            expand = next;
+            return 0;
+        }
         if (MatchesText(first.args_[0], "cd")) {
             if (first.count_ > 2) {
                 Report("usage: cd [DIRECTORY]");
@@ -771,9 +904,10 @@ int ReadLine(char (&line)[kLine], bool& previousCr, const sigset_t* mask) noexce
  * @brief Reads a script without consuming the standard input of its commands.
  * @param path Path to the script.
  * @param environment Inherited environment.
+ * @param expand Initial pathname expansion mode.
  * @return Last command status or the explicit exit operand.
  */
-int RunScript(const char* path, char** environment) noexcept {
+int RunScript(const char* path, char** environment, bool expand) noexcept {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         Report(path, errno);
@@ -802,7 +936,7 @@ int RunScript(const char* path, char** environment) noexcept {
                     ++start;
                 }
                 if (*start && *start != '#') {
-                    status = RunLine(start, environment, finished, status);
+                    status = RunLine(start, environment, finished, status, expand);
                 }
                 used = 0;
                 if (finished) {
@@ -834,19 +968,32 @@ int RunScript(const char* path, char** environment) noexcept {
  */
 int UserMain(int argc, char** argv, char** envp) noexcept {
     bool finished = false;
-    if (argc == 3 && MatchesText(argv[1], "-c")) {
-        return RunLine(argv[2], envp, finished, 0);
+    bool expand   = true;
+    int  index    = 1;
+    while (index < argc) {
+        const auto consumed = ExpansionOption(argv + index, argc - index, expand);
+        if (!consumed) {
+            break;
+        }
+        index += consumed;
     }
-    if (argc >= 3 && MatchesText(argv[1], "--")) {
-        return RunScript(argv[2], envp);
-    }
-
     const bool desktopSession = argc == 2 && MatchesText(argv[1], "--desktop-session");
-    if (argc > 1 && argv[1][0] != '-') {
-        return RunScript(argv[1], envp);
-    }
-    if (argc > 1 && !desktopSession) {
-        Report("usage: sh [-c COMMAND | [--] FILE]");
+    if (index < argc && !desktopSession) {
+        const char* option   = argv[index];
+        const bool  combined = MatchesText(option, "-fc") || MatchesText(option, "-cf");
+        if (MatchesText(option, "-c") || combined) {
+            if (index + 1 < argc) {
+                expand = expand && !combined;
+                return RunLine(argv[index + 1], envp, finished, 0, expand);
+            }
+        } else if (MatchesText(option, "--")) {
+            if (index + 1 < argc) {
+                return RunScript(argv[index + 1], envp, expand);
+            }
+        } else if (*option != '-') {
+            return RunScript(option, envp, expand);
+        }
+        Report("usage: sh [-f] [-c COMMAND | [--] FILE]");
         return 2;
     }
     if (desktopSession && (setsid() < 0 || ioctl(STDIN_FILENO, TIOCSCTTY, 0) != 0)) {
@@ -885,7 +1032,7 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         } else if (status < 0) {
             Report("line too long");
         } else {
-            result = RunLine(line, envp, finished, result);
+            result = RunLine(line, envp, finished, result, expand);
         }
     }
     FinishJobs();

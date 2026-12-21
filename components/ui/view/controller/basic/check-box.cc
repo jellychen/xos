@@ -5,7 +5,7 @@
 
 #include "check-box.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -74,6 +74,7 @@ bool CheckBox::SetAttribute(std::string_view name, std::string_view value) {
             if (!color) {
                 return false;
             }
+            if (this->*target == *color) return true;
             this->*target = *color;
             Invalidate();
             return true;

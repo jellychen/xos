@@ -177,6 +177,8 @@ public:
     [[nodiscard]] std::chrono::milliseconds GetPosition() const noexcept;
 
 private:
+    void OnAnimationsStopped() noexcept override { Pause(); }
+
 
     /**
      * @brief Change state and register or unregister native frame preparation.

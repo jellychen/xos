@@ -1,0 +1,34 @@
+{
+  "seed": 5283,
+  "boxes": 1000,
+  "picks": 100000,
+  "rust_picks": 100000,
+  "nv_tangent_differences": 0,
+  "nv_face_differences": 0,
+  "nv_edge_differences": 0,
+  "rust_face_differences": 0,
+  "rust_edge_differences": 0,
+  "rust_end_differences": 257,
+  "analytic_face_differences": 0,
+  "analytic_edge_differences": 0,
+  "not_edge": 78324,
+  "both": 6514,
+  "face": 15162,
+  "examples": {
+    "rust_end": {
+      "i": 1318,
+      "size": 1.5486260949286954,
+      "row": [
+        1.5455206659127478,
+        3.0955422294732764,
+        4.642752668107626,
+        0,
+        0,
+        1,
+        0.005794428267440837
+      ],
+      "local": 0,
+      "reference": 240
+    }
+  }
+}

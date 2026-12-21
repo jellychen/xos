@@ -34,13 +34,19 @@ KERNEL_WORKLOADS = ("malloc-free-64", "map-touch-unmap", "pipe-writev-readv",
                     "prlimit-child", "mq-priority-pair", "boottime-expire-read",
                     "msync-store", "pread-shared-byte", "msync-resident-16",
                     "unix-path-connect", "unix-pass-right", "ring-fixed-link",
-                    "ring-notify", "splice-stream-page", "mq-deadline-cycle",
-                    "udp-message-pair", "tcp-message-pair", "tcp-waitall", "local-waitall",
-                    "socket-timeouts", "mq-signal-pair", "lock-range-pair", "nice-set-query",
-                    "mlock-pair", "descriptor-alias", "thread-detach", "condition-handoff",
+                    "ring-notify", "splice-stream-page", "mq-flags-cycle", "mq-deadline-cycle",
+                    "udp-message-pair", "tcp-message-pair", "tcp-waitall", "tcp-accept-flags",
+                    "unix-flags-pair", "local-waitall",
+                    "socket-timeouts", "mq-signal-pair", "pty-open-line", "pty-canonical",
+                    "pty-window-flow", "lock-range-pair", "nice-set-query",
+                    "mlock-pair", "descriptor-alias", "nice-group-query", "limit-read-write",
+                    "thread-detach", "condition-handoff",
                     "clock-expired", "fork-cow-writers", "cancel-cleanup", "policy-roundtrip",
                     "fork-exec-wait", "shared-page-fork", "truncate-refault", "truncate-fork",
-                    "msync-lock-conflict")
+                    "msync-lock-conflict", "signal-queue-wait", "signal-poll-empty",
+                    "child-stop-continue", "action-query", "handler-alt-return", "suspend-restore",
+                    "select-sparse-1024", "pselect-ready-mask", "ppoll-ready-mask",
+                    "symlink-cycle")
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
 POSIX_READY_REPORT = (b"posix-ready: descriptors, mutexes, condition variables, semaphores, "
                       b"detach and spawn attributes OK\r\n")
@@ -128,10 +134,39 @@ def check_runtime_memory(build):
     print("Freestanding memory alignment, tails and guard bytes: PASS", flush=True)
 
 
+def check_patterns(build):
+    """Compare the freestanding matcher to exhaustive, bounded star partitions."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "pattern-model"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-fno-builtin",
+        "-Dfnmatch=MiniOSMatch", "-I", str(MINIOS), str(Path(__file__).with_name("pattern-model.cc")),
+        str(MINIOS / "user/fnmatch.cc"), str(MINIOS / "user/ctype.cc"), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+
+
+def check_formats(build):
+    """Keep the host reference symbols independent of the MiniOS byte formatter."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    common = [*compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-fno-builtin",
+              "-I", str(MINIOS)]
+    root = Path(build)
+    functions = "printf vprintf fprintf dprintf sprintf vsprintf vsnprintf asprintf vasprintf".split()
+    aliases = [f"-D{name}=MiniOS_{name}" for name in functions]
+    subprocess.run([*common, *aliases, "-Dsnprintf=MiniOSBounded", "-c",
+                    str(MINIOS / "user/format-output.cc"), "-o", root / "format-output.o"], check=True)
+    executable = root / "format-model"
+    subprocess.run([*common, str(Path(__file__).with_name("format-model.cc")),
+                    str(MINIOS / "user/format.cc"), str(MINIOS / "user/format-float.cc"),
+                    root / "format-output.o", "-o", executable], check=True)
+    subprocess.run([executable], check=True)
+
+
 def check_scheduler_queues(build):
     """Check concurrent FIFO ownership, ready ordering and task slot rollback."""
     compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
-    for name in ("ready-index", "idle-queue", "task-table", "compressed-page"):
+    for name in ("ready-index", "idle-queue", "idle-layout", "task-table", "compressed-page"):
         executable = Path(build) / f"{name}-test"
         subprocess.run([
             *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-pthread",
@@ -213,6 +248,8 @@ def check_console(console, arch, build):
     console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
     console.command(b"info", f"arch {arch}\r\n".encode())
     serial = b"platform 2 irq 4 uart16550"
+    if arch == "riscv64":
+        serial = b"platform 2 irq 10 uart16550"
     if arch.startswith("arm"):
         serial = b"platform 1 irq 12 pl011" if arch == "armv6" else b"platform 1 irq 33 pl011"
     console.send(b"devices\r")
@@ -237,6 +274,12 @@ def check_console(console, arch, build):
     console.command(b"write greetings hello world", b"ok\r\n")
     console.command(b"ls", b"greetings\r\n")
     console.command(b"cat greetings", b"hello world\r\n")
+    console.command(b"cp greetings copy", b"ok\r\n")
+    console.command(b"mv copy moved", b"ok\r\n")
+    console.command(b"wc -c moved", b"11 moved\r\n")
+    console.command(b"cp moved moved", b"same file\r\n")
+    console.command(b"cat moved", b"hello world\r\n")
+    console.command(b"rm moved", b"ok\r\n")
     console.command(b"mem", b"free pages 15/16\r\n")
     console.command(b"write greetings hi", b"ok\r\n")
     console.command(b"cat greetings", b"hi\r\n")
@@ -255,6 +298,10 @@ def check_console(console, arch, build):
         console.command(f"write f{index} payload".encode(), b"ok\r\n")
     console.command(b"mem", b"free pages 0/16\r\n")
     console.command(b"write overflow x", b"filesystem full\r\n")
+    console.command(b"cp f15 extra", b"filesystem full\r\n")
+    console.command(b"mv f15 renamed", b"ok\r\n")
+    console.command(b"mv renamed f15", b"ok\r\n")
+    console.command(b"cat f15", b"payload\r\n")
     console.command(b"write f0 replaced", b"ok\r\n")
     console.command(b"rm f1", b"ok\r\n")
     console.command(b"write recycled", b"ok\r\n")
@@ -303,6 +350,41 @@ def check_shell_status(console):
         command(b'echo $? "${?}"', f"{status} {status}\r\n".encode())
         samples.append(time.monotonic_ns() - start)
     print(f"arm64 shell status ns {samples}", flush=True)
+
+    command(b"mkdir /patterns")
+    for name in (b"z2", b"a1", b".a3", b"a4", b"a space", b"b*"):
+        command(b"echo xyz > '/patterns/" + name + b"'")
+    command(b"echo /patterns/[az][[:digit:]]", b"/patterns/a1 /patterns/a4 /patterns/z2\r\n")
+    command(b"echo /p?tterns/.a* /patterns/z? /patterns/a[14]",
+            b"/patterns/.a3 /patterns/z2 /patterns/a1 /patterns/a4\r\n")
+    command(b"""echo '/patterns/a*' "/patterns/?" /patterns/a\\* /patterns/no\\?*""",
+            b"/patterns/a* /patterns/? /patterns/a* /patterns/no?*\r\n")
+    command(b"""echo "/patterns/a"? /patterns/'b*'* /patterns/absent*""",
+            b"/patterns/a1 /patterns/a4 /patterns/b* /patterns/absent*\r\n")
+    command(b"cat /patterns/a*s* | wc -c", b"4\r\n")
+    command(b"/bin/e?ho /patterns/*", b"/patterns/a space /patterns/a1 /patterns/a4 "
+            b"/patterns/b* /patterns/z2\r\n")
+    command(b"sh -c 'echo /patterns/a[14]'", b"/patterns/a1 /patterns/a4\r\n")
+    command(b"echo 'echo /patterns/z*' > /path-script")
+    command(b"sh /path-script", b"/patterns/z2\r\n")
+    command(b"set -f")
+    command(b"echo /patterns/a[14]", b"/patterns/a[14]\r\n")
+    command(b"set +o noglob")
+    command(b"echo /patterns/a[14]", b"/patterns/a1 /patterns/a4\r\n")
+    command(b"set -o noglob")
+    command(b"echo /patterns/z?", b"/patterns/z?\r\n")
+    command(b"set +f")
+    command(b"sh -fc 'echo /patterns/z?'", b"/patterns/z?\r\n")
+    command(b"sh -f /path-script", b"/patterns/z*\r\n")
+    command(b"echo /patterns/z?", b"/patterns/z2\r\n")
+    command(b"echo /patterns/* /patterns/* /patterns/*", b"sh: invalid command or pipeline\r\n")
+    command(b"echo $?", b"2\r\n")
+    times = []
+    for _ in range(5):
+        start = time.monotonic_ns()
+        command(b"echo /bin/e?ho", b"/bin/echo\r\n")
+        times.append(time.monotonic_ns() - start)
+    print(f"arm64 shell expansion ns {times}", flush=True)
 
     command(b"/missing-status", b"sh: /missing-status (errno 2)\r\n")
     command(b"echo $?", b"127\r\n")
@@ -354,7 +436,40 @@ def check_shell(console, build):
     command(b"echo after >> /shell-file")
     command(b"cat < /shell-file | wc -c", b"20\r\n")
     command(b"ls /", b"bin\r\netc\r\nshell-file\r\n")
-    command(b"ls /bin | wc -c", b"140\r\n")
+    command(b"ls /bin | wc -c", b"173\r\n")
+    command(b"printf '%s:%04d\\n' sun 010 moon 0x10", b"sun:0008\r\nmoon:0016\r\n")
+    command(b"printf '%2$s %1$s %2$s\\n' a b c d", b"b a b\r\nd c d\r\n")
+    command(b"printf '[%s][%d]\\n' x", b"[x][0]\r\n")
+    command(b"printf '%b END' 'ok\\n\\cskip' more", b"ok\r\n")
+    command(b"printf '[%6.3b]\\n' 'A\\0102CD'", b"[   ABC]\r\n")
+    command(b"printf '%b' 'a\\000b' | wc -c", b"3\r\n")
+    command(b"printf -- '-%d/%%/\\101\\n' '\"A'", b"-65/%/A\r\n")
+    command(b"printf '%d\\n' 12bad 3", b"printf: invalid number '12bad'\r\n12\r\n3\r\n")
+    command(b"echo $?", b"1\r\n")
+    command(b"printf '%n' unsafe", b"printf: invalid conversion\r\n")
+    command(b"echo $?", b"1\r\n")
+    command(b"wc /shell-file", b"2 4 20 /shell-file\r\n")
+    command(b"wc -wl < /shell-file", b"2 4\r\n")
+    command(b"mkdir /copies")
+    command(b"cp /shell-file /copies")
+    command(b"cp /copies/shell-file /copies/shell-file", b"cp: /copies/shell-file (errno 22)\r\n")
+    command(b"echo $?", b"1\r\n")
+    command(b"cd /copies")
+    command(b"ls", b"shell-file\r\n")
+    command(b"head -n 1 shell-file", b"hello | world\r\n")
+    command(b"tail -n1 shell-file", b"after\r\n")
+    command(b"cat shell-file | tee first second | tail -n 1", b"after\r\n")
+    command(b"echo more | tee -a first | wc -w", b"1\r\n")
+    command(b"wc -lc first second", b"3 25 first\r\n2 20 second\r\n5 45 total\r\n")
+    command(b"rm first second shell-file")
+    command(b"rm -f missing")
+    command(b"cd /")
+    command(b"rmdir /copies")
+    command(b"mkdir -p /nested/one/two")
+    command(b"mkdir -p /nested/one/two")
+    command(b"ls /nested/one", b"two\r\n")
+    command(b"rmdir -p /nested/one/two")
+    command(b"echo $?", b"0\r\n")
     command(b"box /bin/echo isolated", b"isolated\r\n")
     command(b"box /bin/ls /", b"bin\r\netc\r\n")
     command(b"ls /etc", b"resolv.conf\r\nnetwork\r\n")
@@ -577,7 +692,8 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
     events = link_elf("events", compile_c("events", "-DMINIOS_NATIVE_POSIX"))
     bench = link_elf("kernel-bench", compile_c("kernel-bench", "-DMINIOS_NATIVE_POSIX"),
                      compile_c("ring-bench", "-DMINIOS_NATIVE_POSIX"), compile_cpp("timed-queue"),
-                     compile_cpp("network-cycle"), compile_cpp("resource-cycle"))
+                     compile_cpp("network-cycle"), compile_cpp("terminal-cycle"),
+                     compile_cpp("resource-cycle"))
     simd = directory / "fpsimd-test.o"
     subprocess.run([
         *compiler, *target, "-c", str(Path(__file__).with_name("fpsimd-test.S")), "-o", str(simd),
@@ -853,7 +969,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         console.expect(b"sh\r\nsh$ ")
         console.send(b"exec kernel-bench\r")
         console.expect(b"exec kernel-bench\r\n")
-        for label in KERNEL_WORKLOADS:
+        for label in (*KERNEL_WORKLOADS, "named-semaphore-cycle"):
             report = console.line()
             name, _, result = report.partition(b" ")
             if name != label.encode() or not result.isdigit() or not int(result):
@@ -2047,9 +2163,16 @@ def check_foreground(settings, timeout, build, arch):
     image = directory / "foreground-system.img"
     items = ["--file", "shared-data", str(asset), "--elf", "wrong-machine", str(wrong)]
     probes = ("checks", "fault", "code", "guard", "spin", "wait", "threads", "fork")
+    if arch == "riscv64":
+        probes += ("privileged",)
+        incompatible = directory / "hard-float.elf"
+        content = bytearray((directory / "user" / "hello.elf").read_bytes())
+        content[48] |= 4
+        incompatible.write_bytes(content)
+        items.extend(("--elf", "hard-float", str(incompatible)))
     if arch not in ("mips", "mipsel"):
         probes += ("noexec",)
-    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel"):
+    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel", "riscv64"):
         probes += ("parallel", "compute", "remote", "migrate")
     for name in probes:
         items.extend(("--elf", name, str(directory / "user" / f"probe-{name.upper()}.elf")))
@@ -2062,6 +2185,12 @@ def check_foreground(settings, timeout, build, arch):
         console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
         console.command(b"romcat shared-data", b"readonly system data\r\n")
         console.command(b"run shared-data", b"user: unsupported executable\r\n")
+        if "privileged" in probes:
+            console.command(b"run hard-float", b"user: invalid ELF\r\n")
+            console.command(b"run privileged", b"user: status 132\r\n")
+            console.command(b"mem", b"free pages 16/16\r\n")
+            print("riscv64 LP64D rejected, U-mode privileged instruction SIGILL and reuse: PASS",
+                  flush=True)
         console.command(b"run wrong-machine", b"user: invalid ELF\r\n")
         console.command(b"run checks", b"foreground: data, zero fill and syscall validation OK\r\n"
                                         b"user: status 0\r\n")
@@ -2116,7 +2245,7 @@ def check_foreground(settings, timeout, build, arch):
     make(*custom, "all")
     boot(custom, "run-command", timeout, check)
 
-    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel"):
+    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel", "riscv64"):
         for cores in (1, 2, 4, 8):
             def parallel(console):
                 console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
@@ -2146,11 +2275,9 @@ def check_foreground(settings, timeout, build, arch):
 
             boot((*custom, f"SMP={cores}"), "run-command", timeout, parallel)
 
-    if arch in ("x86", "x64"):
-        # Exercise non-power-of-two APIC sets and the alternate 32-bit page directory.
-        for cores in (3, 5, 6, 7, 2):
-            if cores == 2 and arch == "x64":
-                continue
+    if arch in ("x86", "x64", "riscv64"):
+        # Exercise non-power-of-two CPU sets and the alternate 32-bit PC page directory.
+        for cores in ((3, 5, 6, 7, 2) if arch == "x86" else (3, 5, 6, 7)):
 
             def topology(console):
                 console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
@@ -2165,8 +2292,23 @@ def check_foreground(settings, timeout, build, arch):
             if cores == 2:
                 options += ("emulator=qemu-system-i386 -machine pc -cpu qemu32,-pae,-nx",)
             boot(options, "run-command", timeout, topology)
-            print(f"{arch} SMP={cores} {'basic paging' if cores == 2 else 'APIC routing'}: PASS",
-                  flush=True)
+            mode = "hart routing" if arch == "riscv64" else "APIC routing"
+            print(f"{arch} SMP={cores} {'basic paging' if cores == 2 else mode}: PASS", flush=True)
+
+    if arch == "riscv64":
+        # Four harts boot, but only the three described by firmware may execute user work.
+        tree = directory / "three-harts.dtb"
+        launch = shlex.split(make(*custom, "SMP=3", "run-command", capture=True))
+        subprocess.run([*launch, "-machine", f"dumpdtb={tree}"], cwd=MINIOS, check=True,
+                       timeout=timeout, stderr=subprocess.PIPE)
+
+        def limited(console):
+            console.expect(b"MiniOS riscv64\r\n" + PROMPT)
+            console.command(b"run compute", b"3\r\nuser: status 0\r\n")
+            console.command(b"mem", b"free pages 16/16\r\n")
+
+        boot((*custom, "SMP=4"), "run-command", timeout, limited, ("-dtb", str(tree)))
+        print("riscv64 SMP=4 firmware limits dispatch to three harts: PASS", flush=True)
 
     corrupt = directory / "foreground-corrupt.img"
     contents = bytearray(image.read_bytes())
@@ -2183,10 +2325,45 @@ def check_foreground(settings, timeout, build, arch):
     print(f"{arch} native ELF, fork, preemption, join, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS", flush=True)
 
 
+def check_cpu_layout(arch, build):
+    """Check the final linker's placement of independently writable scheduler records."""
+    if arch == "armv6":
+        return
+    if arch == "arm64":
+        expected = {"g_idle": (64, 64), "g_hints": (64, 64),
+                    "g_completed": (64, 4), "g_collecting": (64, 4)}
+    else:
+        expected = {"g_workers": (64, 7 * 64)}
+        if arch in ("x86", "x64"):
+            expected.update(g_stacks=(512, 7 * 1536), g_tables=(64, 7 * 192))
+        if arch in ("armv7", "armv7-thumb"):
+            expected["g_stacks"] = (64, 7 * 1024)
+        if arch == "riscv64":
+            expected.update(MiniOSRiscvStacks=(64, 7 * 4096), g_sv39_root=(4096, 4096),
+                            g_sv39_middle=(4096, 4096), g_sv39_leaves=(4096, 4096))
+    elf = Path(build) / arch / "minios.elf"
+    listing = subprocess.check_output(
+        [os.getenv("LLVM_NM", "llvm-nm"), "--format=posix", "--defined-only", elf], text=True)
+    occupied = set()
+    for name, (alignment, size) in expected.items():
+        rows = [line.split() for line in listing.splitlines()
+                if line.partition(" ")[0] == name or
+                line.partition(" ")[0].endswith(f"{len(name)}{name}E")]
+        if len(rows) != 1:
+            raise RuntimeError(f"{arch} expected one {name}, got {rows}")
+        address, length = (int(value, 16) for value in rows[0][2:4])
+        lines = set(range(address // 64, (address + length + 63) // 64))
+        if address % alignment or length != size or lines & occupied:
+            raise RuntimeError(f"{arch} unexpected scheduler placement for {name}: {rows}")
+        occupied.update(lines)
+        print(f"{arch} layout {name} address={address:#x} bytes={length} PASS", flush=True)
+
+
 def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf, uefi, scan_cpus=129):
     """Build one target and exercise its available kernel and user interfaces."""
     settings = (f"ARCH={arch}", f"BUILD={build}")
     make(*settings, "all")
+    check_cpu_layout(arch, build)
     boot((*settings, "SMP=1"), "run-command", timeout, lambda console: check_console(console, arch, build))
     if arch in ("x86", "x64"):
         check_hotplug(boot, settings, arch, timeout)
@@ -2282,6 +2459,8 @@ def main():
     success = True
     with tempfile.TemporaryDirectory(prefix="minios-smoke-") as build:
         check_runtime_memory(build)
+        check_patterns(build)
+        check_formats(build)
         check_object_pool(build)
         check_writeback(build)
         check_volume(build)

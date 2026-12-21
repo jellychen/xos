@@ -1,0 +1,88 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 82507,
+  "count": 10080,
+  "regular": true,
+  "tested": {
+    "curve_automatic": 1680,
+    "surface_automatic": 1680,
+    "curve_specified": 1680,
+    "surface_specified": 1680,
+    "curve_weighted": 1680,
+    "surface_weighted": 1680
+  },
+  "solved": {
+    "curve_automatic": 1680,
+    "surface_automatic": 1680,
+    "curve_specified": 1680,
+    "surface_specified": 1680,
+    "curve_weighted": 1680,
+    "surface_weighted": 1680
+  },
+  "linear": 0,
+  "mismatches": [],
+  "categories": {},
+  "native_groups": {
+    "curve_automatic": "99d6f707f45bd9de31d224962e7eb1d180c90e09772c3108495b3bcde44247b4",
+    "surface_automatic": "5e90fc263290ae8ea0966910ec546781d64d260b55b17b1583fbb0c081915ea5",
+    "curve_specified": "7dd9a6465bdf0bca31b438880d8ef720a0e302e89d4951e2575f79a3ca01a353",
+    "surface_specified": "5794ce962dbeec06c2bb281cc41ef67a600f03daf0f8d536cb2396c0d45e1485",
+    "curve_weighted": "f9bab25ece7eacbdc187a2a75ba563262bd890c7aab3909cdd23d1f7380652a1",
+    "surface_weighted": "5f383126d46ebb4a71cf4deb826d4b2da0f49234d80881edc6cb9530763c1f83"
+  },
+  "reference_groups": {
+    "curve_automatic": "99d6f707f45bd9de31d224962e7eb1d180c90e09772c3108495b3bcde44247b4",
+    "surface_automatic": "5e90fc263290ae8ea0966910ec546781d64d260b55b17b1583fbb0c081915ea5",
+    "curve_specified": "7dd9a6465bdf0bca31b438880d8ef720a0e302e89d4951e2575f79a3ca01a353",
+    "surface_specified": "5794ce962dbeec06c2bb281cc41ef67a600f03daf0f8d536cb2396c0d45e1485",
+    "curve_weighted": "f9bab25ece7eacbdc187a2a75ba563262bd890c7aab3909cdd23d1f7380652a1",
+    "surface_weighted": "5f383126d46ebb4a71cf4deb826d4b2da0f49234d80881edc6cb9530763c1f83"
+  },
+  "parameters": {
+    "curve_automatic": 1680,
+    "surface_automatic": 1680,
+    "curve_specified": 1680,
+    "surface_specified": 1680,
+    "curve_weighted": 1680,
+    "surface_weighted": 1680
+  },
+  "different": {},
+  "residual_failures": {},
+  "maximum_scaled": {
+    "curve_automatic": 4.666315373917421e-16,
+    "surface_automatic": 5.897239824019393e-16,
+    "curve_specified": 4.840524790449984e-16,
+    "surface_specified": 7.766594752076707e-16,
+    "curve_weighted": 5.582934543669256e-16,
+    "surface_weighted": 7.871024453128069e-16
+  },
+  "decimal_confirmed": {},
+  "failed_indices": [],
+  "worst": {},
+  "examples": {},
+  "input_sha256": "66b71b7193f907440ed9031270eb54ef6f8b45ad8f33230d75921c1f42e1ff8f",
+  "native_sha256": "e247e503f112f5ea7b63dd4fdf7d659cc3af3b18dcc566e8974febf69c5437fd",
+  "reference_sha256": "e247e503f112f5ea7b63dd4fdf7d659cc3af3b18dcc566e8974febf69c5437fd",
+  "milliseconds": {
+    "native": [
+      7.444049,
+      7.09534,
+      7.260832,
+      7.189641,
+      7.096537,
+      7.274645
+    ],
+    "reference": [
+      17.522125,
+      16.129456,
+      19.410145,
+      17.562558,
+      16.754348,
+      16.636409
+    ]
+  },
+  "median_ms": {
+    "native": 7.189641,
+    "reference": 16.754348
+  }
+}

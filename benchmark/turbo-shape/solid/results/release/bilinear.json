@@ -1,0 +1,11 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 100000,
+  "seed": 602117,
+  "points": 1600000,
+  "sha256": {
+    "input": "244106eb26df0d87a99cddac0799d0210c0ceb3ab2ae2d52761470ce39cc986b",
+    "native": "e304cdf8b175bea61923933e72f5f5d01273413bf2f5e8e3ccb6da487bbc74ac",
+    "smlib": "e304cdf8b175bea61923933e72f5f5d01273413bf2f5e8e3ccb6da487bbc74ac"
+  }
+}

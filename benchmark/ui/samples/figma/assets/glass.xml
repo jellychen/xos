@@ -1,0 +1,24 @@
+<Flex id="glass" width="450" height="920" background="transparent">
+  <SvgView id="wallpaper" position="absolute" left="24" top="23" width="402" height="874" src="glass-wallpaper.svg" clip-to-outline="true" corner-radius="42" />
+  <CanvasView id="glow" position="absolute" left="24" top="23" width="402" height="874" corner-radius="42" clip-to-outline="true" layer-blend-mode="plus" />
+  <SvgView id="rail" position="absolute" left="397" top="341" width="20" height="236" src="glass-rail.svg" />
+  <SvgView id="status" position="absolute" left="24" top="23" width="402" height="874" src="glass-status.svg" />
+  <SvgView id="connectivity" position="absolute" left="66" top="153" width="151" height="151" src="glass-connectivity.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="30" clip-to-outline="true" />
+  <SvgView id="music" position="absolute" left="233" top="153" width="151" height="151" src="glass-music.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="30" clip-to-outline="true" />
+  <SvgView id="camera" position="absolute" left="66" top="319" width="68" height="68" src="glass-camera.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <SvgView id="silent" position="absolute" left="149" top="319" width="68" height="68" src="glass-silent.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <SvgView id="focus" position="absolute" left="66" top="402" width="151" height="68" src="glass-focus.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <SvgView id="light" position="absolute" left="66" top="485" width="151" height="151" src="glass-light.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="30" clip-to-outline="true" />
+  <SvgView id="lock" position="absolute" left="233" top="485" width="68" height="68" src="glass-lock.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <SvgView id="mirror" position="absolute" left="316" top="485" width="68" height="68" src="glass-mirror.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <SvgView id="battery" position="absolute" left="233" top="568" width="68" height="68" src="glass-battery.svg" background="#22FFFFFF" border-width="0.8" border-color="#5EFFFFFF" backdrop-blur="12" corner-radius="34" clip-to-outline="true" />
+  <Flex id="brightness" position="absolute" left="233" top="319" width="68" height="151" background="#26FFFFFF" border-width="0.8" border-color="#5EFFFFFF" corner-radius="34" backdrop-blur="12" clip-to-outline="true">
+    <Flex id="brightness-fill" position="absolute" left="0" top="38" width="68" height="151" background="#CFFFFFFF" />
+  </Flex>
+  <SvgView id="brightness-icon" position="absolute" left="233" top="400" width="68" height="67" src="glass-brightness-icon.svg" opacity="0.65" />
+  <Flex id="volume" position="absolute" left="316" top="319" width="68" height="151" background="#26FFFFFF" border-width="0.8" border-color="#5EFFFFFF" corner-radius="34" backdrop-blur="12" clip-to-outline="true">
+    <Flex id="volume-fill" position="absolute" left="0" top="75" width="68" height="151" background="#CFFFFFFF" />
+  </Flex>
+  <SvgView id="volume-icon" position="absolute" left="316" top="400" width="68" height="67" src="glass-volume-icon.svg" opacity="0.65" />
+  <SvgView id="frame" position="absolute" left="0" top="0" width="450" height="920" src="glass-frame.svg" />
+</Flex>

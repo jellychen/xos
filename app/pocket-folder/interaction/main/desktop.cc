@@ -10,7 +10,7 @@
 #include "../../platform/indicator.h"
 #include <algorithm>
 #include "../dialog/modal-shade.h"
-#include <components/ui/platform/key-event.h>
+#include <components/ui/backend/key-event.h>
 #include <limits>
 #include <chrono>
 #include <iomanip>

@@ -1,0 +1,62 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "affine_seed": 803194,
+  "holdout_seed": 85171,
+  "cases": {
+    "divisions": {
+      "counts": {
+        "total": 784,
+        "rejected": 308,
+        "accepted": 476
+      },
+      "examples": [],
+      "input_sha256": "9b3eaffc8465dda4aa6a502780cf08a666d906a24537ab7a9f25c6f8dbdbc622",
+      "native_sha256": "259feff2cfbbe1e397378ce95624350ce099420a83016e2b31f8ac1b76d9096d",
+      "reference_sha256": "259feff2cfbbe1e397378ce95624350ce099420a83016e2b31f8ac1b76d9096d"
+    },
+    "matrices": {
+      "counts": {
+        "total": 20000,
+        "accepted": 14750,
+        "rejected": 5250
+      },
+      "examples": [],
+      "input_sha256": "d32d4392f5fd60e687d7c0258ccf060e124553b83eac6a867a41d04a9934d329",
+      "native_sha256": "74c2ad7761c8379c44549b54beb62794a3848ee9e3536baa768a6fe104637d4e",
+      "reference_sha256": "74c2ad7761c8379c44549b54beb62794a3848ee9e3536baa768a6fe104637d4e"
+    },
+    "affine": {
+      "counts": {
+        "total": 20000,
+        "solved": 15818,
+        "rejected": 4182
+      },
+      "examples": [],
+      "input_sha256": "fb5d375684e1654a475bcc23ebdc556e99f9b35541a36a7b4762da5eb2b65409",
+      "native_sha256": "493078c777c4441e6d18d63c48a4c7da7c668b9ca7873dd1ace0606f0f996aea",
+      "reference_sha256": "493078c777c4441e6d18d63c48a4c7da7c668b9ca7873dd1ace0606f0f996aea"
+    },
+    "boundaries": {
+      "counts": {
+        "total": 11,
+        "solved": 7,
+        "rejected": 4
+      },
+      "examples": [],
+      "input_sha256": "dfe8bbd9db70a7da9b894d59fbcfa525bf6990682e63ed23feba8a555c230859",
+      "native_sha256": "97add962587bf7e83212979562f6bd88f91d06f0353efa1f333de449099e8a33",
+      "reference_sha256": "97add962587bf7e83212979562f6bd88f91d06f0353efa1f333de449099e8a33"
+    },
+    "holdout": {
+      "counts": {
+        "total": 80000,
+        "solved": 63290,
+        "rejected": 16710
+      },
+      "examples": [],
+      "input_sha256": "1639e4e86360d3b0d66e685ff98f99db87337d2fa101926b512eb488ed8d34b6",
+      "native_sha256": "825408eec89907caaca0974534244b14384b6e6e1fcde8b5270be1e83a2d5a40",
+      "reference_sha256": "825408eec89907caaca0974534244b14384b6e6e1fcde8b5270be1e83a2d5a40"
+    }
+  }
+}

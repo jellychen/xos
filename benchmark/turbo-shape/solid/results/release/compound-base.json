@@ -1,0 +1,18 @@
+{
+  "reference": "SolidCraft 2e34587e cad-values part::compound",
+  "count": 1000,
+  "seed": 56569,
+  "pieces": {
+    "box": 1383,
+    "tube": 1398,
+    "cylinder": 1324,
+    "frustum": 1386
+  },
+  "sha256": {
+    "input": "5ee713a301dc2ffd17082172d471b8c72fb0d0be51602b37abc3ddbfa491e0e9",
+    "source": "ac2df1826075b6774818b99f69728caf9a84e29fbfb32d513bb0f21741badaba",
+    "native": "bd3e877ff19aa60aa5b8f3568e1dfef5409a20d56975481b37e5b3cf35c67e8e",
+    "reference": "bd3e877ff19aa60aa5b8f3568e1dfef5409a20d56975481b37e5b3cf35c67e8e"
+  },
+  "mismatches": 0
+}

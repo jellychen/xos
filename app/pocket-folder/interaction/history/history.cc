@@ -17,8 +17,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <components/ui/platform/pointer-event.h>
-#include <components/ui/i18n/localization-manager.h>
+#include <components/ui/backend/pointer-event.h>
+#include <components/ui/intl/localization-manager.h>
 
 namespace XOS::PocketFolder {
 

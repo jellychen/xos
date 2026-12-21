@@ -31,8 +31,8 @@ includes("xmake.config.lua")
 -- Each entry owns its implementation and lists the Views it needs at link time.
 local basic = "controller/basic/"
 local extension = "controller/ext/"
-local container = "container/"
-local interaction = "interaction/"
+local container = "controller/container/"
+local x = "x/"
 local views = {
     activity_indicator = {{basic .. "activity-indicator"}},
     button = {{basic .. "button"}, {"label"}},
@@ -47,17 +47,17 @@ local views = {
         extension .. "charts/chart-drawing", extension .. "charts/chart-polar", extension .. "charts/chart-network",
         extension .. "charts/chart-node", extension .. "charts/chart-link"}},
     check_box = {{basic .. "check-box"}, {"button"}},
-    color_picker = {{interaction .. "color-picker-window", interaction .. "color-picker-surface"},
+    color_picker = {{x .. "color-picker-window", x .. "color-picker-surface"},
         {"button", "dialog", "text_field"}},
     combo_box = {{basic .. "combo-box"}, {"button", "list_view", "popup"}},
     console = {{extension .. "console", extension .. "console-input"}, {"label", "list_view", "text_field"}},
     date_picker = {{extension .. "date-picker", extension .. "date-picker-editor"},
         {"button", "calendar", "popup", "text_field"}},
-    dialog = {{interaction .. "dialog"}},
+    dialog = {{x .. "dialog"}},
     divider = {{basic .. "divider"}},
     double_spin_box = {{basic .. "double-spin-box"}, {"spin_box"}},
-    file_picker = {{interaction .. "file-picker-window", interaction .. "file-picker-options",
-        interaction .. "file-picker-model", interaction .. "file-picker-row", interaction .. "file-picker-design"},
+    file_picker = {{x .. "file-picker-window", x .. "file-picker-options",
+        x .. "file-picker-model", x .. "file-picker-row", x .. "file-picker-design"},
         {"button", "check_box", "combo_box", "dialog", "image", "list_view", "scroll_view", "svg", "text_field"}},
     gif = {{basic .. "gif"}},
     image = {{basic .. "image"}},
@@ -66,11 +66,11 @@ local views = {
     lottie = {{extension .. "lottie", extension .. "lottie-animation"}},
     markdown_editor = {{extension .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
     markdown_view = {{extension .. "markdown-view", extension .. "markdown-parser"}, {"rich_text"}},
-    menu_window = {{interaction .. "menu-window", interaction .. "menu-item", interaction .. "menu-style"},
+    menu_window = {{x .. "menu-window", x .. "menu-item", x .. "menu-style"},
         {"label", "popup", "scroll_view"}},
-    message_box = {{interaction .. "message-box", interaction .. "message-box-options"}, {"button", "dialog"}},
+    message_box = {{x .. "message-box", x .. "message-box-options"}, {"button", "dialog"}},
     nerion_view = {{extension .. "nerion-view"}},
-    popup = {{interaction .. "popup"}},
+    popup = {{x .. "popup"}},
     progress_bar = {{basic .. "progress-bar"}},
     radio_button = {{basic .. "radio-button"}, {"check_box"}},
     rich_editor = {{extension .. "rich-editor", extension .. "rich-delta-edit"}, {"text_field"}},
@@ -132,10 +132,55 @@ table.sort(view_files)
 
 local enabled = XOS_UI_ENABLED_VIEWS
 
-includes("platform/backend/windows/webview2-runtime.lua")
-includes("platform/backend/linux/glib.xmake.lua")
+includes("backend/platform/windows/webview2-runtime.lua")
+includes("backend/platform/linux/glib.xmake.lua")
+
+rule("xos.ui.sdk")
+    after_install(function (target)
+        import("core.base.option")
+        if not target:is_static() or not target:installdir() or option.get("headers") == false or
+            option.get("libraries") == false then
+            return
+        end
+        local dest = path.join(target:libdir(), "cmake", "XOSUI")
+        local archives = {}
+        local function interface(lib, key)
+            return table.concat(table.wrap(lib:get(key, {interface = true})), ";")
+        end
+        local syslinks = interface(target, "syslinks")
+        local frameworks = interface(target, "frameworks")
+        for _, name in ipairs({"flexbox-layouter", "clipboard"}) do
+            local dep = target:dep(name)
+            if dep then
+                table.insert(archives, path.filename(dep:targetfile()))
+                syslinks = syslinks .. ";" .. interface(dep, "syslinks")
+                frameworks = frameworks .. ";" .. interface(dep, "frameworks")
+            end
+        end
+        local fields = {
+            INCLUDE_DIR = path.unix(path.relative(target:includedir(), dest)),
+            ARCHIVE = path.filename(target:targetfile()),
+            ARCHIVES = table.concat(archives, ";"),
+            LINKS = interface(target, "links"),
+            SYSLINKS = syslinks,
+            FRAMEWORKS = frameworks,
+            DEFINES = interface(target, "defines")
+        }
+        local input = path.join(target:scriptdir(), "cmake", "XOSUIConfig.cmake.in")
+        os.mkdir(dest)
+        io.writefile(path.join(dest, "XOSUIConfig.cmake"), (io.readfile(input):gsub("@([A-Z_]+)@", fields)))
+    end)
+    after_uninstall(function (target)
+        if target:installdir() then
+            os.tryrm(path.join(target:libdir(), "cmake", "XOSUI", "XOSUIConfig.cmake"))
+        end
+    end)
+rule_end()
 
 target("ui")
+    add_rules("xos.ui.sdk")
+    add_installfiles("README.md", "component-api.md", "commercial-checks.md",
+        {prefixdir = "share/nxr-ui/docs"})
     add_files("system-support.cc")
     add_defines("XOS_UI_DESKTOP")
     if has_config("ui_onetbb") then
@@ -158,19 +203,19 @@ target("ui")
         add_deps("av", {public = true})
         if not XOS_AV_TARGET.stub and is_plat("windows", "linux") then
             add_defines("XOS_UI_VIDEO_EGL")
-            add_files("platform/backend/video/gl-video-importer.cc")
+            add_files("backend/platform/video/gl-video-importer.cc")
             if has_config("ui_vulkan") then
                 add_defines("XOS_UI_VIDEO_VULKAN")
-                add_files("platform/backend/video/vulkan-video-importer.cc")
+                add_files("backend/platform/video/vulkan-video-importer.cc")
             end
             if is_plat("windows") then
-                add_files("platform/backend/windows/video/angle-video-importer.cc")
+                add_files("backend/platform/windows/video/angle-video-importer.cc")
                 if has_config("ui_windows_d3d") then
                     add_defines("XOS_UI_VIDEO_D3D")
-                    add_files("platform/backend/windows/video/d3d-video-importer.cc")
+                    add_files("backend/platform/windows/video/d3d-video-importer.cc")
                 end
             else
-                add_files("platform/backend/linux/video/dma-buf-importer.cc")
+                add_files("backend/platform/linux/video/dma-buf-importer.cc")
                 local ffmpeg = get_config("audio_ffmpeg_root") or ""
                 if ffmpeg ~= "" and path.absolute(ffmpeg) ~= "/usr" then
                     add_sysincludedirs(path.join(ffmpeg, "include"))
@@ -184,6 +229,14 @@ target("ui")
     end
     add_includedirs(".", "..", {public = true})
     add_sysincludedirs(skia_root, {public = true})
+    -- The inline SkPath accessors must have exactly the same layout as the binary.
+    local layout = get_config("ui_skia_path") or "auto"
+    local ninja = path.join(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"),
+                            "obj", "skia.ninja")
+    if layout == "pathdata" or (layout == "auto" and os.isfile(ninja)
+            and io.readfile(ninja):find("-DSK_HIDE_PATH_EDIT_METHODS", 1, true)) then
+        add_defines("SK_HIDE_PATH_EDIT_METHODS", {public = true})
+    end
     add_linkdirs(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"), {public = true})
     local ui_skia_libs = get_config("ui_skia_libs") or ""
     if ui_skia_libs ~= "" then
@@ -193,7 +246,7 @@ target("ui")
 
     if has_config("ui_vulkan") and is_plat("windows", "linux") then
         local vulkan_headers = get_config("vulkan_headers") or ""
-        add_files("platform/backend/vulkan-swapchain.cc")
+        add_files("backend/platform/vulkan-swapchain.cc")
         add_defines("NXR_UI_VULKAN", {public = true})
         add_defines("SK_GANESH", "SK_VULKAN")
         add_sysincludedirs(vulkan_headers ~= "" and vulkan_headers
@@ -204,13 +257,16 @@ target("ui")
         add_defines(flag, {public = true})
     end
 
-    add_files("platform/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
-        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
-        "view/container/sliding-pane.cc")
-    add_headerfiles("(platform/*.h)", "(builder/*.h)", "(i18n/*.h)", "(animation/*.h)",
-        "(attr/*.h)", "(renderer/*.h)", "(renderer/*/*.h)", "(view/views.h)", "(view/base/*.h)",
-        "(view/container/sliding-pane.h)",
+    add_files("backend/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "intl/*.cc", "view/animation/*.cc",
+        "view/attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
+        "view/controller/container/sliding-pane.cc")
+    add_headerfiles("(ui.h)", "(backend/*.h)", "(builder/*.h)", "(intl/*.h)", "(view/animation/*.h)",
+        "(view/attr/*.h)", "(renderer/*.h)", "(renderer/text/*.h)", "(renderer/tile/*.h)", "(view/views.h)", "(view/base/*.h)",
+        "(view/controller/container/sliding-pane.h)",
         {prefixdir = "ui"})
+    if enabled.video_view then
+        add_headerfiles("(renderer/video/*.h)", {prefixdir = "ui"})
+    end
     for _, file in ipairs(view_files) do
         local stem = "view/" .. file
         if os.isfile(path.join(os.scriptdir(), stem .. ".cc")) then
@@ -239,17 +295,17 @@ target("ui")
         add_headerfiles("(view/controller/ext/markdown-style.h)", {prefixdir = "ui"})
     end
     if enabled.list_view or enabled.text_field then
-        add_files("view/container/list-row-heights.cc")
-        add_headerfiles("(view/container/list-row-heights.h)", {prefixdir = "ui"})
+        add_files("view/controller/container/list-row-heights.cc")
+        add_headerfiles("(view/controller/container/list-row-heights.h)", {prefixdir = "ui"})
     end
     if enabled.tree_view then
-        add_headerfiles("(view/container/tree-node.h)", "(view/container/tree-edit.h)",
-            "(view/container/tree-scroll-options.h)", "(view/container/tree-search-options.h)",
+        add_headerfiles("(view/controller/container/tree-node.h)", "(view/controller/container/tree-edit.h)",
+            "(view/controller/container/tree-scroll-options.h)", "(view/controller/container/tree-search-options.h)",
             {prefixdir = "ui"})
     end
     if enabled.list_view or enabled.scroll_view or enabled.text_field then
-        add_files("view/container/scroll-motion.cc")
-        add_headerfiles("(view/container/scroll-motion.h)", {prefixdir = "ui"})
+        add_files("view/controller/container/scroll-motion.cc")
+        add_headerfiles("(view/controller/container/scroll-motion.h)", {prefixdir = "ui"})
     end
 
     if expat_root ~= "" then
@@ -263,24 +319,24 @@ target("ui")
     end
 
     if is_plat("macosx") then
-        add_files("platform/backend/macos/*.mm|appkit-web-*.mm|metal-renderer.mm")
+        add_files("backend/platform/macos/*.mm|appkit-web-*.mm|metal-renderer.mm")
         add_mxflags("-fobjc-arc", {force = true})
         add_defines("XOS_UI_APPKIT")
         if has_config("ui_macos_metal") then
-            add_files("platform/backend/macos/metal-renderer.mm")
+            add_files("backend/platform/macos/metal-renderer.mm")
             if enabled.video_view then
-                add_files("platform/backend/macos/video/metal-video-importer.mm")
+                add_files("backend/platform/macos/video/metal-video-importer.mm")
             end
             add_defines("SK_METAL", "NXR_UI_APPKIT_METAL")
         end
         add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
             "Foundation", "ImageIO", "IOSurface", "Metal", "QuartzCore", {public = true})
         if enabled.web_view then
-            add_files("platform/backend/macos/appkit-web-*.mm")
+            add_files("backend/platform/macos/appkit-web-*.mm")
             add_frameworks("WebKit", {public = true})
         end
     elseif is_plat("windows") then
-        add_files("platform/backend/windows/*.cc|win32-web-view.cc")
+        add_files("backend/platform/windows/*.cc|win32-web-view.cc")
         add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
         if has_config("ui_windows_d3d") then
@@ -293,7 +349,7 @@ target("ui")
             add_syslinks("d3d12", "d3dcompiler", {public = true})
         end
         if enabled.web_view then
-            add_files("platform/backend/windows/win32-web-view.cc")
+            add_files("backend/platform/windows/win32-web-view.cc")
             add_rules("xos.ui.webview2-runtime")
         end
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
@@ -303,10 +359,10 @@ target("ui")
         end
     elseif is_plat("linux") then
         add_rules("xos.ui.linux-glib")
-        add_files("platform/backend/linux/*.cc|wpe-*.cc", "platform/backend/linux/x11/*.cc",
-            "platform/backend/linux/wayland/*.cc")
+        add_files("backend/platform/linux/*.cc|wpe-*.cc", "backend/platform/linux/x11/*.cc",
+            "backend/platform/linux/wayland/*.cc")
         if enabled.web_view then
-            add_files("platform/backend/linux/wpe-*.cc")
+            add_files("backend/platform/linux/wpe-*.cc")
         end
         add_defines("SK_GL")
         add_syslinks("X11-xcb", "X11", "Xi", "xcb", "xcb-randr", "xcb-present", "xcb-sync", "xcb-render",

@@ -180,8 +180,14 @@ static int check_select_sets(void) {
     FD_SET(file, &writers);
     FD_SET(file, &exceptions);
     struct timeval snapshot = {0, 0};
-    if (select(file + 1, &readers, &writers, &exceptions, &snapshot) != 2 ||
-        !FD_ISSET(file, &readers) || !FD_ISSET(file, &writers) || FD_ISSET(file, &exceptions)) {
+#if defined(MINIOS_NATIVE_POSIX)
+    const int exceptional = 1;
+#else
+    const int exceptional = 0;
+#endif
+    if (select(file + 1, &readers, &writers, &exceptions, &snapshot) != 2 + exceptional ||
+        !FD_ISSET(file, &readers) || !FD_ISSET(file, &writers) ||
+        !!FD_ISSET(file, &exceptions) != exceptional) {
         return 2;
     }
     FD_CLR(file, &writers);

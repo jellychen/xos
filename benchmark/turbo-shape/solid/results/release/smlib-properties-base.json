@@ -1,0 +1,99 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4096,
+  "seed": 45817,
+  "input_sha256": "a212420826694cae351b5adfe1089eac0ff6f53270b3fbe04d1dba5a0cfc7e5c",
+  "reference_sha256": "a199448a1c14fa77c73b4cb9b76c6cba115997667cf5d5ffe729c61ad5dfc7b3",
+  "native_sha256": "a199448a1c14fa77c73b4cb9b76c6cba115997667cf5d5ffe729c61ad5dfc7b3",
+  "groups": {
+    "cubic_speed": {
+      "calls": 512,
+      "stale": 81,
+      "evaluation_miss": 0,
+      "lower_probe": 41
+    },
+    "cubic_radius": {
+      "calls": 512,
+      "stale": 112,
+      "evaluation_miss": 0,
+      "lower_probe": 124
+    },
+    "fold_speed": {
+      "calls": 512,
+      "stale": 135,
+      "evaluation_miss": 0,
+      "lower_probe": 99
+    },
+    "fold_radius": {
+      "calls": 512,
+      "stale": 252,
+      "evaluation_miss": 0,
+      "lower_probe": 5,
+      "failed": 61
+    },
+    "line_speed": {
+      "calls": 512,
+      "stale": 0,
+      "evaluation_miss": 0,
+      "lower_probe": 0
+    },
+    "line_radius": {
+      "calls": 512,
+      "failed": 512
+    },
+    "coincident_speed": {
+      "calls": 512,
+      "stale": 23,
+      "evaluation_miss": 0,
+      "lower_probe": 163
+    },
+    "coincident_radius": {
+      "calls": 512,
+      "stale": 45,
+      "evaluation_miss": 0,
+      "lower_probe": 70,
+      "failed": 113
+    },
+    "tiny_speed": {
+      "calls": 512,
+      "stale": 46,
+      "evaluation_miss": 0,
+      "lower_probe": 30
+    },
+    "tiny_radius": {
+      "calls": 512,
+      "failed": 220,
+      "stale": 51,
+      "evaluation_miss": 0,
+      "lower_probe": 95
+    },
+    "rational_speed": {
+      "calls": 512,
+      "stale": 233
+    },
+    "rational_radius": {
+      "calls": 512,
+      "failed": 28,
+      "stale": 282
+    },
+    "multiple_speed": {
+      "calls": 512,
+      "stale": 259
+    },
+    "multiple_radius": {
+      "calls": 512,
+      "failed": 26,
+      "stale": 281
+    },
+    "distant_speed": {
+      "calls": 512,
+      "stale": 260
+    },
+    "distant_radius": {
+      "calls": 512,
+      "stale": 294
+    }
+  },
+  "examples": {},
+  "evaluation_examples": []
+}

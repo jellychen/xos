@@ -5,6 +5,8 @@
 
 #include "arch/foreground.h"
 #include "abi/file.h"
+#include "abi/foreground-delivery.h"
+#include "abi/foreground-readiness.h"
 #include "abi/foreground-spawn.h"
 #include "abi/foreground-mapping.h"
 #include "user/launch.h"
@@ -13,10 +15,14 @@
 #include "user/directory-stream.h"
 #include "user/foreground-call.h"
 #include "user/include/errno.h"
+#include "user/include/limits.h"
 #include "user/include/fcntl.h"
 #include "user/include/poll.h"
+#include "user/include/sys/resource.h"
+#include "user/include/sys/select.h"
 #include "user/include/pthread.h"
 #include "user/include/sched.h"
+#include "user/include/signal.h"
 #include "user/include/stdio.h"
 #include "user/include/sys/wait.h"
 #include "user/include/sys/mount.h"
@@ -47,7 +53,94 @@ intptr_t Result(intptr_t result) noexcept {
     return result;
 }
 
+/*
+ * Alternate stacks do not carry the private prefix reserved by the thread allocator.
+ * Once enabled, obtain the owning thread's original storage from the scheduler.
+ */
+unsigned g_alternateEnabled;
+
+/**
+ * @brief Calls a user handler on the selected stack and resumes the interrupted context.
+ * @param delivery Writable callback data followed by a diagnostic copy of the saved registers.
+ */
+[[noreturn]] void DispatchHandler(XOS::MiniOS::Abi::ForegroundDelivery* delivery) noexcept {
+    auto& info = delivery->info_;
+    if (delivery->flags_ & SA_SIGINFO) {
+        using Callback = void (*)(int, siginfo_t*, void*);
+        reinterpret_cast<Callback>(delivery->handler_)(info.si_signo, &info, delivery + 1);
+    } else {
+        reinterpret_cast<minios_sighandler_t>(delivery->handler_)(info.si_signo);
+    }
+    InvokeForeground(Syscall::SIGRETURN, 0, 0, 0);
+    _exit(127);
+}
+
 }  // namespace
+
+/**
+ * @brief Registers a native signal handler and obtains the prior disposition.
+ * @param number Signal to query or replace.
+ * @param action Optional replacement action.
+ * @param old Optional destination for the previous action.
+ * @return Zero on success, or minus one with errno set.
+ */
+extern "C" int
+sigaction(int number, const struct sigaction* action, struct sigaction* old) noexcept {
+    const uintptr_t pair[]{reinterpret_cast<uintptr_t>(action), reinterpret_cast<uintptr_t>(old)};
+    return Result(InvokeForeground(
+        Syscall::SIGACTION,
+        number,
+        reinterpret_cast<uintptr_t>(pair),
+        reinterpret_cast<uintptr_t>(DispatchHandler)));
+}
+
+/**
+ * @brief Installs a restartable single-argument callback.
+ * @param number Signal to update.
+ * @param handler Callback, default action or ignore disposition.
+ * @return Prior callback or SIG_ERR.
+ */
+extern "C" minios_sighandler_t signal(int number, minios_sighandler_t handler) noexcept {
+    struct sigaction action{};
+    struct sigaction old{};
+    action.sa_handler = handler;
+    action.sa_flags   = SA_RESTART;
+    return sigaction(number, &action, &old) ? SIG_ERR : old.sa_handler;
+}
+
+/**
+ * @brief Configures or queries this thread's alternate signal stack.
+ * @param stack Optional replacement stack.
+ * @param old Optional previous configuration and active status.
+ * @return Zero on success, or minus one with errno set.
+ */
+extern "C" int sigaltstack(const stack_t* stack, stack_t* old) noexcept {
+    if (stack) {
+        __atomic_store_n(&g_alternateEnabled, 1u, __ATOMIC_RELEASE);
+    }
+    return Result(InvokeForeground(
+        Syscall::SIGALTSTACK,
+        reinterpret_cast<uintptr_t>(stack),
+        reinterpret_cast<uintptr_t>(old),
+        0));
+}
+
+/**
+ * @brief Atomically substitutes the calling thread's mask while waiting for a handler.
+ * @param mask Temporary signal mask.
+ * @return Minus one with errno set to EINTR after successful delivery.
+ */
+extern "C" int sigsuspend(const sigset_t* mask) noexcept {
+    return Result(InvokeForeground(Syscall::SIGSUSPEND, reinterpret_cast<uintptr_t>(mask), 1, 0));
+}
+
+/**
+ * @brief Waits for a caught signal without modifying the caller's blocked set.
+ * @return Minus one with errno set to EINTR on return from the handler.
+ */
+extern "C" int pause() noexcept {
+    return Result(InvokeForeground(Syscall::SIGSUSPEND, 0, 0, 0));
+}
 
 /**
  * @brief Locates the reserved first word below each downward-growing foreground stack.
@@ -55,11 +148,172 @@ intptr_t Result(intptr_t result) noexcept {
  */
 extern "C" int* MiniOSErrno() noexcept {
     using namespace XOS::MiniOS::Detail;
+    if (__atomic_load_n(&g_alternateEnabled, __ATOMIC_ACQUIRE)) {
+        return reinterpret_cast<int*>(InvokeForeground(Syscall::FOREGROUND_LOCAL_BASE, 0, 0, 0));
+    }
     unsigned   marker;
     const auto page =
         (reinterpret_cast<uintptr_t>(&marker) - kForegroundBase) / kForegroundPageBytes;
     const auto first = page - page % kForegroundStackStride;
     return reinterpret_cast<int*>(kForegroundBase + first * kForegroundPageBytes);
+}
+
+/**
+ * @brief Reads or updates the calling thread's blocked set without changing errno.
+ * @param operation Block, unblock or replace, ignored if set is null.
+ * @param set Optional input mask.
+ * @param old Optional storage for the previous mask.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_sigmask(int operation, const sigset_t* set, sigset_t* old) noexcept {
+    return static_cast<int>(-InvokeForeground(
+        Syscall::SIGMASK,
+        operation,
+        reinterpret_cast<uintptr_t>(set),
+        reinterpret_cast<uintptr_t>(old)));
+}
+
+/**
+ * @brief Applies the caller's mask using the process interface's errno convention.
+ * @param operation Block, unblock or replace, ignored if set is null.
+ * @param set Optional input mask.
+ * @param old Optional storage for the previous mask.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int sigprocmask(int operation, const sigset_t* set, sigset_t* old) noexcept {
+    return Result(-pthread_sigmask(operation, set, old));
+}
+
+/**
+ * @brief Returns the group of pid, using the caller for zero.
+ */
+extern "C" pid_t getpgid(pid_t pid) noexcept {
+    return static_cast<pid_t>(Result(InvokeForeground(Syscall::GETPGID, pid, 0, 0)));
+}
+
+/**
+ * @brief Returns the caller's group.
+ */
+extern "C" pid_t getpgrp() noexcept {
+    return getpgid(0);
+}
+
+/**
+ * @brief Changes the group of the caller or its child.
+ */
+extern "C" int setpgid(pid_t pid, pid_t group) noexcept {
+    return static_cast<int>(Result(InvokeForeground(Syscall::SETPGID, pid, group, 0)));
+}
+
+/**
+ * @brief Returns the session of pid, using the caller for zero.
+ */
+extern "C" pid_t getsid(pid_t pid) noexcept {
+    return static_cast<pid_t>(Result(InvokeForeground(Syscall::GETSID, pid, 0, 0)));
+}
+
+/**
+ * @brief Establishes a new session without a controlling terminal.
+ */
+extern "C" pid_t setsid() noexcept {
+    return static_cast<pid_t>(Result(InvokeForeground(Syscall::SETSID, 0, 0, 0)));
+}
+
+/**
+ * @brief Directs a signal to a process in this foreground task group.
+ * @param pid Destination process identifier.
+ * @param number Native signal or zero for an existence check.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int kill(pid_t pid, int number) noexcept {
+    return Result(InvokeForeground(Syscall::KILL, pid, number, 0));
+}
+
+/**
+ * @brief Directs a signal to a thread in the calling process.
+ * @param thread Local thread identifier.
+ * @param number Native signal or zero for an existence check.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_kill(pthread_t thread, int number) noexcept {
+    return static_cast<int>(-InvokeForeground(Syscall::TGKILL, thread, number, 0));
+}
+
+/**
+ * @brief Directs a signal to the calling thread.
+ * @param number Native signal number.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int raise(int number) noexcept {
+    return Result(-pthread_kill(pthread_self(), number));
+}
+
+/**
+ * @brief Queues a process signal with a native integer or pointer payload.
+ * @param pid Positive destination process identifier.
+ * @param number Signal number or zero for an existence check.
+ * @param value Opaque sender payload.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int sigqueue(pid_t pid, int number, union sigval value) noexcept {
+    uintptr_t bits = 0;
+    static_assert(sizeof(value) == sizeof(bits));
+    __builtin_memcpy(&bits, &value, sizeof(bits));
+    return Result(InvokeForeground(Syscall::SIGQUEUE, pid, number, bits));
+}
+
+/**
+ * @brief Reports blocked signals pending for this process or thread.
+ * @param set Destination native signal set.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int sigpending(sigset_t* set) noexcept {
+    return Result(InvokeForeground(Syscall::SIGPENDING, reinterpret_cast<uintptr_t>(set), 0, 0));
+}
+
+/**
+ * @brief Synchronously accepts a signal and its optional metadata.
+ * @param set Signals to accept.
+ * @param info Optional writable recipient metadata.
+ * @param timeout Optional relative deadline interval.
+ * @return Accepted number or minus one with errno set.
+ */
+extern "C" int
+sigtimedwait(const sigset_t* set, siginfo_t* info, const timespec* timeout) noexcept {
+    return Result(InvokeForeground(
+        Syscall::SIGTIMEDWAIT,
+        reinterpret_cast<uintptr_t>(set),
+        reinterpret_cast<uintptr_t>(info),
+        reinterpret_cast<uintptr_t>(timeout)));
+}
+
+/**
+ * @brief Accepts one signal without a timeout.
+ * @param set Signals to accept.
+ * @param info Optional writable recipient metadata.
+ * @return Accepted number or minus one with errno set.
+ */
+extern "C" int sigwaitinfo(const sigset_t* set, siginfo_t* info) noexcept {
+    return sigtimedwait(set, info, nullptr);
+}
+
+/**
+ * @brief Accepts a signal and returns any error directly.
+ * @param set Signals to accept.
+ * @param number Receives the selected number on success.
+ * @return Zero or a positive error number.
+ */
+extern "C" int sigwait(const sigset_t* set, int* number) noexcept {
+    if (!number) {
+        return EINVAL;
+    }
+    const auto result =
+        InvokeForeground(Syscall::SIGTIMEDWAIT, reinterpret_cast<uintptr_t>(set), 0, 0);
+    if (result < 0) {
+        return static_cast<int>(-result);
+    }
+    *number = static_cast<int>(result);
+    return 0;
 }
 
 /**
@@ -118,11 +372,22 @@ extern "C" int nanosleep(const timespec* request, timespec* remaining) noexcept 
  */
 extern "C" long sysconf(int name) noexcept {
     switch (name) {
-    case _SC_OPEN_MAX:                     return XOS::MiniOS::Abi::kInitialDescriptorLimit;
+#if MINIOS_MODULE_mqueue
+    case _SC_MQ_PRIO_MAX: return MQ_PRIO_MAX;
+    case _SC_MQ_OPEN_MAX:
+#else
+    case _SC_MQ_PRIO_MAX:
+    case _SC_MQ_OPEN_MAX: return -1;
+#endif
+    case _SC_OPEN_MAX: {
+        rlimit limit;
+        return getrlimit(RLIMIT_NOFILE, &limit) ? -1 : static_cast<long>(limit.rlim_cur);
+    }
     case _SC_SEM_VALUE_MAX:                return SEM_VALUE_MAX;
     case _SC_THREAD_DESTRUCTOR_ITERATIONS: return PTHREAD_DESTRUCTOR_ITERATIONS;
     case _SC_THREAD_KEYS_MAX:              return PTHREAD_KEYS_MAX;
     case _SC_PAGESIZE:                     return XOS::MiniOS::Detail::kForegroundPageBytes;
+    case _SC_TTY_NAME_MAX:                 return TTY_NAME_MAX;
     case _SC_IOV_MAX:                      return IOV_MAX;
     case _SC_NPROCESSORS_CONF:
     case _SC_NPROCESSORS_ONLN:             return Result(InvokeForeground(Syscall::CPU_COUNT, 0, 0, 0));
@@ -276,6 +541,55 @@ extern "C" int poll(pollfd* descriptors, nfds_t count, int timeout) noexcept {
 }
 
 /**
+ * @brief Submits a native poll array with a temporary signal mask.
+ * @param descriptors Writable descriptor entries.
+ * @param count Number of entries.
+ * @param timeout Optional relative timeout.
+ * @param mask Optional replacement mask for this wait.
+ * @return Ready entries, zero on timeout or minus one with errno set.
+ */
+extern "C" int
+ppoll(pollfd* descriptors, nfds_t count, const timespec* timeout, const sigset_t* mask) noexcept {
+    const XOS::MiniOS::Abi::ForegroundReadiness request{
+        reinterpret_cast<uintptr_t>(descriptors),
+        0,
+        0,
+        reinterpret_cast<uintptr_t>(timeout),
+        reinterpret_cast<uintptr_t>(mask)};
+    return Result(
+        InvokeForeground(Syscall::PPOLL, reinterpret_cast<uintptr_t>(&request), count, 0));
+}
+
+#if MINIOS_MODULE_select
+/**
+ * @brief Submits the three sets and optional timeout and mask in one atomic wait.
+ * @param count Exclusive descriptor bound.
+ * @param readers Optional read set.
+ * @param writers Optional write set.
+ * @param exceptions Optional exceptional condition set.
+ * @param timeout Optional relative timeout.
+ * @param mask Optional temporary signal mask.
+ * @return Total ready bits, zero on timeout or minus one with errno set.
+ */
+extern "C" int pselect(
+    int             count,
+    fd_set*         readers,
+    fd_set*         writers,
+    fd_set*         exceptions,
+    const timespec* timeout,
+    const sigset_t* mask) noexcept {
+    const XOS::MiniOS::Abi::ForegroundReadiness request{
+        reinterpret_cast<uintptr_t>(readers),
+        reinterpret_cast<uintptr_t>(writers),
+        reinterpret_cast<uintptr_t>(exceptions),
+        reinterpret_cast<uintptr_t>(timeout),
+        reinterpret_cast<uintptr_t>(mask)};
+    return Result(
+        InvokeForeground(Syscall::PSELECT, reinterpret_cast<uintptr_t>(&request), count, 0));
+}
+#endif
+
+/**
  * @brief Creates a direct child without invoking registered fork callbacks.
  * @return Child identifier, zero in the child, or -1.
  */
@@ -290,9 +604,9 @@ extern "C" pid_t _Fork() noexcept {
 
 /**
  * @brief Reaps a child or checks its status.
- * @param pid Child identifier or -1 for any child.
+ * @param pid Child identifier or process group selector.
  * @param status Optional wait status destination.
- * @param options Zero or WNOHANG.
+ * @param options Optional nonblocking, stop and continuation flags.
  * @return Child identifier, zero when still running with WNOHANG, or -1.
  */
 extern "C" pid_t waitpid(pid_t pid, int* status, int options) noexcept {
@@ -553,6 +867,67 @@ extern "C" int fstatat(int dirfd, const char* path, struct stat* output, int fla
         reinterpret_cast<uintptr_t>(path),
         reinterpret_cast<uintptr_t>(&request)));
 }
+
+#if MINIOS_MODULE_symlinks
+/**
+ * @brief Creates a symbolic link in the current directory or an absolute pathname.
+ * @param target Literal link target.
+ * @param path Name of the link to create.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int symlink(const char* target, const char* path) noexcept {
+    return symlinkat(target, AT_FDCWD, path);
+}
+
+/**
+ * @brief Creates a link with a directory-relative destination.
+ * @param target Literal link target.
+ * @param dirfd Directory descriptor or AT_FDCWD.
+ * @param path Name of the link to create.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int symlinkat(const char* target, int dirfd, const char* path) noexcept {
+    return Result(InvokeForeground(
+        Syscall::SYMLINKAT,
+        dirfd,
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(target)));
+}
+
+/**
+ * @brief Copies a literal link target.
+ * @param path Symbolic link pathname.
+ * @param output Writable buffer.
+ * @param capacity Maximum byte count.
+ * @return Copied bytes or -1 with errno set.
+ */
+extern "C" ssize_t readlink(const char* path, char* output, size_t capacity) noexcept {
+    return readlinkat(AT_FDCWD, path, output, capacity);
+}
+
+/**
+ * @brief Copies a literal link target from a directory-relative name.
+ * @param dirfd Open directory descriptor or AT_FDCWD.
+ * @param path Symbolic link pathname.
+ * @param output Writable buffer.
+ * @param capacity Maximum byte count.
+ * @return Copied bytes or -1 with errno set.
+ */
+extern "C" ssize_t readlinkat(int dirfd, const char* path, char* output, size_t capacity) noexcept {
+    /*
+     * A link fits in one page. Saturate oversized counts instead of wrapping
+     * them to zero in the narrow options slot on 64-bit ports.
+     */
+    const PathArguments request{
+        reinterpret_cast<uintptr_t>(output),
+        capacity > UINT32_MAX ? UINT32_MAX : static_cast<unsigned>(capacity)};
+    return Result(InvokeForeground(
+        Syscall::READLINKAT,
+        dirfd,
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(&request)));
+}
+#endif
 
 /**
  * @brief Requests attributes without following the final symbolic link.

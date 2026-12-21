@@ -1,0 +1,172 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 340512,
+  "count": 4096,
+  "totals": {
+    "queries": 8192,
+    "identical": 8192,
+    "native_shape": 2,
+    "reference_shape": 2
+  },
+  "by_kind": {
+    "uv": {
+      "queries": 256,
+      "identical": 256
+    },
+    "outside": {
+      "queries": 256,
+      "identical": 256
+    },
+    "ray": {
+      "queries": 256,
+      "identical": 256
+    },
+    "segment": {
+      "queries": 256,
+      "identical": 256
+    },
+    "backward": {
+      "queries": 256,
+      "identical": 256
+    },
+    "endpoint": {
+      "queries": 256,
+      "identical": 256
+    },
+    "left": {
+      "queries": 256,
+      "identical": 256
+    },
+    "right": {
+      "queries": 256,
+      "identical": 256
+    },
+    "both": {
+      "queries": 256,
+      "identical": 256
+    },
+    "first": {
+      "queries": 256,
+      "identical": 256
+    },
+    "second": {
+      "queries": 256,
+      "identical": 256
+    },
+    "interval": {
+      "queries": 256,
+      "identical": 256
+    },
+    "tangent": {
+      "queries": 256,
+      "identical": 256
+    },
+    "overlap": {
+      "queries": 256,
+      "identical": 256
+    },
+    "trim-edge": {
+      "queries": 256,
+      "identical": 256
+    },
+    "reverse": {
+      "queries": 256,
+      "identical": 256
+    },
+    "roof-left": {
+      "queries": 1024,
+      "identical": 1024,
+      "native_shape": 1,
+      "reference_shape": 1
+    },
+    "roof-right": {
+      "queries": 1024,
+      "identical": 1024,
+      "native_shape": 1,
+      "reference_shape": 1
+    },
+    "segment-left": {
+      "queries": 1024,
+      "identical": 1024
+    },
+    "segment-right": {
+      "queries": 1024,
+      "identical": 1024
+    }
+  },
+  "roof_misses": {
+    "roof-left": [
+      553
+    ],
+    "roof-right": [
+      553
+    ],
+    "segment-left": [],
+    "segment-right": []
+  },
+  "original_misses": 126,
+  "recovered_uv": 125,
+  "recovered_segment": 126,
+  "examples": {},
+  "shape_examples": {
+    "roof-left": [
+      553,
+      [
+        0.5040452680328107,
+        -20.794120206289065,
+        4.363285506297434,
+        -2.999151952830154,
+        0.07132716057068075,
+        0.0,
+        0.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        [
+          0.87625,
+          0.25,
+          0.5
+        ]
+      ],
+      [],
+      []
+    ],
+    "roof-right": [
+      553,
+      [
+        0.5040452680328107,
+        -20.794120206289065,
+        4.363285506297434,
+        -2.999151952830154,
+        0.07132716057068075,
+        0.0,
+        0.5,
+        0.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        [
+          2.62875,
+          0.75,
+          0.5
+        ]
+      ],
+      [],
+      []
+    ]
+  },
+  "sha256": {
+    "input": "f1db6edcdd364576830172950c1ad83d4f4b1ea9dc19a0353836b97babecdf02",
+    "native": "07e4e7f6e742b28ff22253f09b6a95c5216d769241bca62f9467cef7e595bdeb",
+    "smlib": "07e4e7f6e742b28ff22253f09b6a95c5216d769241bca62f9467cef7e595bdeb"
+  }
+}

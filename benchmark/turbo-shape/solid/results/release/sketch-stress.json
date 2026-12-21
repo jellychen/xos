@@ -1,0 +1,211 @@
+{
+  "seed": 734225,
+  "count": 120000,
+  "comparisons": 500000,
+  "stats": {
+    "unit_between": {
+      "cases": 20000,
+      "both_empty": 2667,
+      "matched": 17333
+    },
+    "left_normal_between": {
+      "cases": 20000,
+      "both_empty": 2667,
+      "matched": 17333
+    },
+    "tangent_arc_centre": {
+      "cases": 20000,
+      "both_empty": 5333,
+      "matched": 14667
+    },
+    "bisector_centre": {
+      "cases": 20000,
+      "both_empty": 2667,
+      "matched": 17333
+    },
+    "is_square_to_radius": {
+      "cases": 20000,
+      "matched": 18667,
+      "difference": 1333,
+      "zero_direction": 1333,
+      "oracle": 1333
+    },
+    "on_line": {
+      "cases": 20000,
+      "matched": 20000
+    },
+    "circumcentre": {
+      "cases": 20000,
+      "both_empty": 4315,
+      "oracle": 2668,
+      "matched": 15685
+    },
+    "three_point_circle": {
+      "cases": 20000,
+      "both_empty": 5335,
+      "matched": 14665
+    },
+    "arc_third_point": {
+      "cases": 20000,
+      "both_empty": 8674,
+      "matched": 11326
+    },
+    "distance": {
+      "cases": 20000,
+      "matched": 20000
+    },
+    "left_side_along_line": {
+      "cases": 20000,
+      "both_empty": 17332,
+      "matched": 2668,
+      "oracle": 2668
+    },
+    "left_side_inside_circle": {
+      "cases": 20000,
+      "both_empty": 18666,
+      "matched": 1334,
+      "oracle": 2668
+    },
+    "shorter_piece_middle": {
+      "cases": 20000,
+      "matched": 18667,
+      "both_empty": 1333
+    },
+    "joint_turn": {
+      "cases": 20000,
+      "both_empty": 2667,
+      "matched": 17333
+    },
+    "circle_points": {
+      "cases": 20000,
+      "matched": 20000
+    },
+    "arc_circle_points": {
+      "cases": 20000,
+      "matched": 20000
+    },
+    "same_plane": {
+      "cases": 20000,
+      "matched": 20000,
+      "oracle": 20000
+    },
+    "plane_normal": {
+      "cases": 20000,
+      "matched": 20000,
+      "oracle": 20000
+    },
+    "plane_point": {
+      "cases": 20000,
+      "matched": 20000
+    },
+    "inside_corner_arcs": {
+      "cases": 20000,
+      "matched": 20000,
+      "oracle": 20000
+    },
+    "is_open": {
+      "cases": 20000,
+      "matched": 20000,
+      "oracle": 20000
+    },
+    "reach_through_box": {
+      "cases": 20000,
+      "matched": 14000,
+      "oracle": 8000,
+      "both_empty": 6000
+    },
+    "reach_through_rounds": {
+      "cases": 20000,
+      "matched": 16000,
+      "oracle": 14000,
+      "both_empty": 4000
+    },
+    "path_runs_inside": {
+      "cases": 20000,
+      "matched": 20000,
+      "oracle": 18572
+    },
+    "lines_on_circle": {
+      "cases": 20000,
+      "both_empty": 8572,
+      "oracle": 20000,
+      "matched": 11428
+    }
+  },
+  "differences": {
+    "is_square_to_radius": [
+      {
+        "id": 54,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      },
+      {
+        "id": 144,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      },
+      {
+        "id": 234,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      },
+      {
+        "id": 324,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      },
+      {
+        "id": 414,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      },
+      {
+        "id": 504,
+        "reference": [
+          1.0
+        ],
+        "candidate": [
+          0.0
+        ],
+        "expected": [
+          false
+        ]
+      }
+    ]
+  }
+}

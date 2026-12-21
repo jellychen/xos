@@ -4,9 +4,12 @@
  */
 
 #include "arch/arm64/mmu.h"
+#include "arch/arm64/driver-page.h"
+#include "arch/arm64/high-memory.h"
 
 #include "abi/syscall.h"
 #include "kernel/compressed-page.h"
+#include "kernel/user-text.h"
 #include "process/process.h"
 #include "arch/arm64/boot-system.h"
 #include "arch/arm64/virt-topology.h"
@@ -72,7 +75,7 @@ constexpr uint64_t kUpperHalf = 1ull << 60;
  * stacks, guard reservations, shared memory and file-backed snapshots.
  */
 constexpr uint64_t kAnonymous = 1ull << 61;
-constexpr uint64_t kFrameMask = 0xfffff000;
+using HighMemory::kFrameMask;
 
 /*
  * Only CPU 0 packs pages, after sibling leases have returned. Reclaim must
@@ -103,6 +106,13 @@ alignas(kUserPage) constinit uint64_t g_kernelRoot[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelDevices[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelRam[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelImage[kPageEntries]{};
+/*
+ * Processes share all high L1 entries. Only the first 512 GiB needs a private L1.
+ * Keep the original three-level walk on smaller machines.
+ */
+alignas(kUserPage) constinit uint64_t g_upper[4][kPageEntries]{};
+alignas(64) constinit uint64_t g_top[8]{};
+constinit bool     g_wide             = false;
 constinit uint16_t g_sharedIdentifier = UINT8_MAX;
 
 /**
@@ -264,6 +274,22 @@ void ReleaseRegion(uint64_t entry) noexcept {
 }
 
 /**
+ * @brief Selects the privileged GiB descriptor for a validated device or RAM block.
+ * @param address Block address within the supported direct window.
+ * @return Mutable descriptor in the appropriate level-one table.
+ */
+uint64_t& DirectBlock(uintptr_t address) noexcept {
+    const auto group = address / HighMemory::kRootSpan;
+    const auto index = address / HighMemory::kBlock % kPageEntries;
+    if (!group) {
+        return g_kernelRoot[index];
+    }
+    g_wide       = true;
+    g_top[group] = reinterpret_cast<uintptr_t>(g_upper[group - 1]) | kTable;
+    return g_upper[group - 1][index];
+}
+
+/**
  * @brief Identity maps high GIC redistributors in the privileged first-level table.
  * @param base Physical start of the MMIO region.
  * @param size Byte count of the region.
@@ -274,13 +300,39 @@ void MapRedistributors(uintptr_t base, size_t size) noexcept {
      * additional region at 256 GiB when its low register space is exhausted.
      */
     constexpr uintptr_t block = 1ull << 30;
-    constexpr uintptr_t limit = 1ull << 39;
+    constexpr uintptr_t limit = 5 * HighMemory::kRootSpan;
     if (base < 2 * block || base >= limit || size > limit - base) {
         return;
     }
     for (uintptr_t address = base & ~(block - 1); address < base + size; address += block) {
-        g_kernelRoot[address / block] = address | kValid | kAttrDevice | kAccessed |
-                                        kPrivilegedNeverExecute | kUserNeverExecute;
+        DirectBlock(address) = address | kValid | kAttrDevice | kAccessed |
+                               kPrivilegedNeverExecute | kUserNeverExecute;
+    }
+}
+
+/**
+ * @brief Maps only whole block starts known to be backed by RAM and free of device entries.
+ * @param start Start of a firmware RAM region.
+ * @param end Exclusive end of that region.
+ */
+void MapRam(uintptr_t start, uintptr_t end) noexcept {
+    if (end <= HighMemory::kFirst || start >= HighMemory::kLimit) {
+        return;
+    }
+    uint64_t features;
+    asm volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(features));
+    const auto     first = start < HighMemory::kFirst ? HighMemory::kFirst : start;
+    const auto     limit = HighMemory::Limit(VirtAllocationEnd(first, end), features & 15);
+    constexpr auto mask  = HighMemory::kBlock - 1;
+    for (uintptr_t base = (first + mask) & ~mask; base < limit; base += HighMemory::kBlock) {
+        if (HighMemory::Payload(base, limit)) {
+            auto& entry = DirectBlock(base);
+            if (!entry) {
+                entry = base | kValid | kInnerShareable | kAccessed | kPrivilegedNeverExecute |
+                        kUserNeverExecute;
+                AddMappedBank(base, limit);
+            }
+        }
     }
 }
 
@@ -358,6 +410,8 @@ void InitializeMemory() noexcept {
     }
     uint64_t features;
     asm volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(features));
+    g_top[0] = reinterpret_cast<uintptr_t>(g_kernelRoot) | kTable;
+    VisitVirtRam(MapRam);
     g_sharedIdentifier = ((features >> 4) & 15) == 2 ? UINT16_MAX : UINT8_MAX;
     InitializeCpuMemory();
 }
@@ -367,7 +421,7 @@ void InitializeMemory() noexcept {
  */
 void InitializeCpuMemory() noexcept {
     /*
-     * Keep 39-bit TTBR0 addresses and allow the CPU to address high QEMU MMIO.
+     * Select a 42-bit TTBR0 aperture only when high RAM or MMIO needs a level-zero walk.
      */
     uint64_t features;
     asm volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(features));
@@ -377,9 +431,9 @@ void InitializeCpuMemory() noexcept {
      * TCR.A1 selects the TTBR0 tag, with 16-bit ASIDs when the CPU implements them.
      */
     constexpr uint64_t layout =
-        25 | (1u << 8) | (1u << 10) | (3u << 12) | (25u << 16) | (1u << 23) | (2ull << 30);
+        (1u << 8) | (1u << 10) | (3u << 12) | (25u << 16) | (1u << 23) | (2ull << 30);
     const uint64_t wideAsid = g_sharedIdentifier == UINT16_MAX ? 1ull << 36 : 0;
-    const uint64_t tcr      = layout | (range << 32) | wideAsid;
+    const uint64_t tcr      = layout | (g_wide ? 22u : 25u) | (range << 32) | wideAsid;
     asm volatile("msr mair_el1, %0; msr tcr_el1, %1; isb" : : "r"(0xffull), "r"(tcr) : "memory");
     ActivateKernelMemory();
     asm volatile("tlbi vmalle1; dsb nsh; isb" ::: "memory");
@@ -394,7 +448,7 @@ void InitializeCpuMemory() noexcept {
  * @brief Returns to privileged-only mappings.
  */
 void ActivateKernelMemory() noexcept {
-    SelectRoot(g_kernelRoot, 0);
+    SelectRoot(g_wide ? g_top : g_kernelRoot, 0);
 }
 
 /**
@@ -412,6 +466,10 @@ void AddressSpace::BindIdentifier(unsigned slot) noexcept {
  * @param imageBytes Page-rounded high-water mark relative to the load base.
  */
 void AddressSpace::Initialize(uintptr_t base, size_t imageBytes) noexcept {
+    if (g_wide) {
+        __builtin_memcpy(top_, g_top, sizeof(top_));
+        top_[0] = reinterpret_cast<uintptr_t>(root_) | kTable;
+    }
     base_               = base;
     const size_t prefix = base == kUserBase ? kNativeImageBytes : kCompatImageBytes;
     map_start_          = base + (prefix > imageBytes ? prefix : imageBytes);
@@ -819,7 +877,7 @@ uintptr_t AddressSpace::PackCold(uintptr_t start, uintptr_t end, Eviction mode) 
 }
 
 uintptr_t AddressSpace::ClaimWithReclaim() noexcept {
-    const uintptr_t frame = ClaimPhysicalPage();
+    const uintptr_t frame = ClaimMappedPage();
     if (frame || CpuIndex() != 0) {
         return frame;
     }
@@ -925,7 +983,7 @@ bool AddressSpace::RestorePage(uint64_t& entry, bool reclaim) noexcept {
     const bool      shared  = IsPhysicalPageShared(storage);
     uintptr_t       target  = storage;
     if (shared) {
-        target = reclaim ? ClaimWithReclaim() : ClaimPhysicalPage();
+        target = reclaim ? ClaimWithReclaim() : ClaimMappedPage();
         if (!target) {
             return false;
         }
@@ -1152,7 +1210,7 @@ bool AddressSpace::ResolveCopyOnWrite(uintptr_t address, bool fault) noexcept {
         return true;
     }
 
-    const uintptr_t target = fault ? ClaimWithReclaim() : ClaimPhysicalPage();
+    const uintptr_t target = fault ? ClaimWithReclaim() : ClaimMappedPage();
     if (target == 0) {
         return false;
     }
@@ -1283,7 +1341,7 @@ bool AddressSpace::Map(
             continue;
         }
 
-        const uintptr_t frame = reclaim ? ClaimWithReclaim() : ClaimPhysicalPage();
+        const uintptr_t frame = reclaim ? ClaimWithReclaim() : ClaimMappedPage();
         if (frame == 0) {
             Unmap(address, index + 1);
             return false;
@@ -1671,6 +1729,23 @@ bool AddressSpace::ReadFutexWord(uintptr_t address, uint32_t& value) const noexc
 }
 
 /**
+ * @brief Imports a bounded string before passing it to a kernel parser.
+ * @param address First user byte.
+ * @param output Kernel destination with room for limit bytes.
+ * @param limit Maximum byte count including the terminator.
+ * @param tooLong Positive error number when the terminator is missing.
+ * @return Zero or a negative error for inaccessible or overlong input.
+ */
+int AddressSpace::ReadString(uintptr_t address, char* output, size_t limit, int tooLong)
+    const noexcept {
+    return CopyUserText<kUserPage>(
+        address, output, limit, tooLong, [this](uintptr_t start, size_t count) noexcept {
+            return Allows(start, count, MemoryAccess::READ_ONLY) ? PhysicalByte(*Leaf(start), start)
+                                                                 : nullptr;
+        });
+}
+
+/**
  * @brief Reads an entire user range through the kernel's physical alias.
  * @param output Writable kernel buffer.
  * @param address First user byte.
@@ -1831,12 +1906,61 @@ void AddressSpace::Activate() const noexcept {
      */
     uint64_t current;
     asm volatile("mrs %0, ttbr0_el1" : "=r"(current));
-    if (current == (reinterpret_cast<uintptr_t>(root_) |
+    const auto* active = g_wide ? top_ : root_;
+    if (current == (reinterpret_cast<uintptr_t>(active) |
                     (static_cast<uint64_t>(identifier_) << kAsidShift)) &&
         identifier_ != g_sharedIdentifier) {
         return;
     }
-    SelectRoot(root_, identifier_);
+    SelectRoot(active, identifier_);
 }
+
+#if MINIOS_MODULE_driver_modules
+namespace {
+
+alignas(kUserPage) constinit unsigned char g_driverPage[kUserPage]{};
+constinit bool g_published = false;
+
+/**
+ * @brief Replaces a global privileged leaf using break-before-make on every CPU.
+ */
+void ProtectDriverPage(bool executable) noexcept {
+    const auto address = reinterpret_cast<uintptr_t>(g_driverPage);
+    const auto start   = reinterpret_cast<uintptr_t>(__image_start);
+    auto&      leaf    = g_kernelImage[(address - start) / kUserPage];
+    const auto flags   = kTable | kInnerShareable | kAccessed | kUserNeverExecute;
+    leaf               = 0;
+    asm volatile("dsb ishst; tlbi vaae1is, %0; dsb ish; isb" : : "r"(address >> 12) : "memory");
+    leaf = address | flags | (executable ? kReadOnly : kPrivilegedNeverExecute);
+    asm volatile("dsb ishst; isb" ::: "memory");
+}
+
+}  // namespace
+
+const unsigned char* PublishDriverPage(const unsigned char* bytes, size_t size) noexcept {
+    if (g_published || !bytes || !size || size > sizeof(g_driverPage)) {
+        return nullptr;
+    }
+    __builtin_memcpy(g_driverPage, bytes, size);
+    uint64_t ctr;
+    asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    const size_t line = size_t{4} << ((ctr >> 16) & 15);
+    for (size_t offset = 0; offset < kUserPage; offset += line) {
+        asm volatile("dc cvau, %0" : : "r"(g_driverPage + offset) : "memory");
+    }
+    asm volatile("dsb ish; ic ialluis; dsb ish; isb" ::: "memory");
+    ProtectDriverPage(true);
+    g_published = true;
+    return g_driverPage;
+}
+
+void RetireDriverPage() noexcept {
+    if (g_published) {
+        ProtectDriverPage(false);
+        __builtin_memset(g_driverPage, 0, sizeof(g_driverPage));
+        g_published = false;
+    }
+}
+#endif
 
 }  // namespace XOS::MiniOS::Detail

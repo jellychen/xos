@@ -4,7 +4,7 @@
  */
 
 #include "../dialog.h"
-#include <components/ui/platform/backend/macos/appkit-window.h>
+#include <components/ui/backend/platform/macos/appkit-window.h>
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 

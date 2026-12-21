@@ -56,4 +56,6 @@ struct device {
 MINIOS_DRIVER_API int
 devm_add_action_or_reset(struct device* dev, void (*action)(void*), void* data);
 
+MINIOS_DRIVER_API int devm_add_action(struct device* dev, void (*action)(void*), void* data);
+
 #endif

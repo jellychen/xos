@@ -3,7 +3,7 @@
  * @brief Checks GPU sampling and device changes using the production Metal video bridge.
  */
 
-#include "../../../components/ui/platform/backend/macos/video/metal-video-importer.h"
+#include "../../../components/ui/backend/platform/macos/video/metal-video-importer.h"
 #include "../../../components/ui/view/controller/basic/video-view.h"
 
 #include "../../../components/ui/renderer/paint-device-transform.h"

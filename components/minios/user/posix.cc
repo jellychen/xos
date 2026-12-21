@@ -13,7 +13,6 @@
 #include "abi/signal.h"
 #include "abi/poll.h"
 #include "abi/time.h"
-#include "abi/terminal.h"
 #include "user/include/poll.h"
 #include "user/include/sys/epoll.h"
 #include "user/include/sys/mount.h"
@@ -26,17 +25,15 @@
 #include "abi/file.h"
 #include "user/directory-stream.h"
 #include "user/include/errno.h"
+#include "user/include/limits.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
 #include "user/include/sched.h"
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/launch.h"
-#include "user/include/semaphore.h"
-#include "user/include/mqueue.h"
 #include "user/include/stdio.h"
 #include "user/include/stdlib.h"
-#include "user/include/sys/ioctl.h"
 #include "user/include/sys/mman.h"
 #include "user/include/sys/select.h"
 #include "user/include/sys/resource.h"
@@ -46,7 +43,6 @@
 #include "user/include/sys/uio.h"
 #include "user/include/sys/wait.h"
 #include "user/include/unistd.h"
-#include "user/include/termios.h"
 
 #include <stdarg.h>
 
@@ -140,6 +136,13 @@ extern "C" int sched_yield() noexcept {
  */
 extern "C" long sysconf(int name) noexcept {
     switch (name) {
+#if MINIOS_MODULE_mqueue
+    case _SC_MQ_PRIO_MAX: return MQ_PRIO_MAX;
+    case _SC_MQ_OPEN_MAX:
+#else
+    case _SC_MQ_PRIO_MAX:
+    case _SC_MQ_OPEN_MAX: return -1;
+#endif
     case _SC_OPEN_MAX: {
         rlimit limit;
         return getrlimit(RLIMIT_NOFILE, &limit) ? -1 : static_cast<long>(limit.rlim_cur);
@@ -148,6 +151,7 @@ extern "C" long sysconf(int name) noexcept {
     case _SC_THREAD_DESTRUCTOR_ITERATIONS: return PTHREAD_DESTRUCTOR_ITERATIONS;
     case _SC_THREAD_KEYS_MAX:              return PTHREAD_KEYS_MAX;
     case _SC_PAGESIZE:                     return 4096;
+    case _SC_TTY_NAME_MAX:                 return TTY_NAME_MAX;
     case _SC_IOV_MAX:                      return IOV_MAX;
     case _SC_NPROCESSORS_CONF:
     case _SC_NPROCESSORS_ONLN:
@@ -450,96 +454,6 @@ extern "C" int munmap(void* address, size_t length) noexcept {
         PosixResult(Invoke(Syscall::MUNMAP, reinterpret_cast<uintptr_t>(address), length)));
 }
 
-/**
- * @brief Opens a POSIX socket descriptor in the calling process.
- * @param domain Socket address family.
- * @param type Socket type.
- * @param protocol Transport protocol number.
- * @return Descriptor or -1 with errno set.
- */
-extern "C" int socket(int domain, int type, int protocol) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::SOCKET, domain, type, protocol)));
-}
-
-/**
- * @brief Creates two local endpoints in one descriptor transaction.
- * @param domain Local address family.
- * @param type Communication semantics and descriptor creation flags.
- * @param protocol Default transport selector.
- * @param pair Writable array of two descriptor numbers.
- * @return Zero or -1 with errno set.
- */
-extern "C" int socketpair(int domain, int type, int protocol, int pair[2]) noexcept {
-    return static_cast<int>(PosixResult(
-        Invoke(Syscall::SOCKETPAIR, domain, type, protocol, reinterpret_cast<uintptr_t>(pair))));
-}
-
-/**
- * @brief Binds an open socket to a local address.
- * @param fd Socket descriptor.
- * @param address Local sockaddr.
- * @param length Address length.
- * @return Zero or -1 with errno set.
- */
-extern "C" int bind(int fd, const sockaddr* address, socklen_t length) noexcept {
-    return static_cast<int>(
-        PosixResult(Invoke(Syscall::BIND, fd, reinterpret_cast<uintptr_t>(address), length)));
-}
-
-/**
- * @brief Sends one UDP packet to its destination.
- * @param fd Socket descriptor.
- * @param buffer Borrowed payload bytes.
- * @param length Payload length.
- * @param flags Send flags.
- * @param address Remote address.
- * @param addressLength Supplied address length.
- * @return Sent payload size or -1 with errno set.
- */
-extern "C" ssize_t sendto(
-    int             fd,
-    const void*     buffer,
-    size_t          length,
-    int             flags,
-    const sockaddr* address,
-    socklen_t       addressLength) noexcept {
-    return PosixResult(Invoke(
-        Syscall::SENDTO,
-        fd,
-        reinterpret_cast<uintptr_t>(buffer),
-        length,
-        flags,
-        reinterpret_cast<uintptr_t>(address),
-        addressLength));
-}
-
-/**
- * @brief Waits for and copies a UDP packet and optional source address.
- * @param fd Socket descriptor.
- * @param buffer Writable receive buffer.
- * @param length Buffer length.
- * @param flags Receive flags.
- * @param address Optional source address.
- * @param addressLength Optional source address size input and output.
- * @return Bytes copied or -1 with errno set.
- */
-extern "C" ssize_t recvfrom(
-    int        fd,
-    void*      buffer,
-    size_t     length,
-    int        flags,
-    sockaddr*  address,
-    socklen_t* addressLength) noexcept {
-    return PosixResult(Invoke(
-        Syscall::RECVFROM,
-        fd,
-        reinterpret_cast<uintptr_t>(buffer),
-        length,
-        flags,
-        reinterpret_cast<uintptr_t>(address),
-        reinterpret_cast<uintptr_t>(addressLength)));
-}
-
 static_assert(sizeof(struct stat) == sizeof(XOS::MiniOS::Abi::FileInfo));
 static_assert(sizeof(dirent) == sizeof(XOS::MiniOS::Abi::DirectoryInfo));
 
@@ -746,60 +660,7 @@ int XOS::MiniOS::User::ReadDirectoryEntry(DIR* directory, dirent* entry) noexcep
         Invoke(Syscall::READDIR, directory->fd_, reinterpret_cast<uintptr_t>(entry)));
 }
 
-/**
- * @brief Performs an active open against a peer address.
- * @param fd Stream descriptor.
- * @param address Remote socket address.
- * @param length Size of the address.
- * @return Zero or -1 with errno set.
- */
-extern "C" int connect(int fd, const sockaddr* address, socklen_t length) noexcept {
-    return static_cast<int>(
-        PosixResult(Invoke(Syscall::CONNECT, fd, reinterpret_cast<uintptr_t>(address), length)));
-}
-
-/**
- * @brief Marks a TCP socket as listening.
- * @param fd Stream descriptor.
- * @param backlog Requested pending connection count.
- * @return Zero or -1 with errno set.
- */
-extern "C" int listen(int fd, int backlog) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::LISTEN, fd, backlog)));
-}
-
-/**
- * @brief Accepts an established child and optionally writes its peer address.
- * @param fd Listening stream.
- * @param address Optional writable peer address.
- * @param length Optional address size input and output.
- * @return New descriptor or -1 with errno set.
- */
-extern "C" int accept(int fd, sockaddr* address, socklen_t* length) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::ACCEPT,
-        fd,
-        reinterpret_cast<uintptr_t>(address),
-        reinterpret_cast<uintptr_t>(length))));
-}
-
-/**
- * @brief Accepts a local socket with flags applied before publication.
- * @param fd Listening endpoint.
- * @param address Optional peer address.
- * @param length Address capacity and actual length.
- * @param flags New descriptor flags.
- * @return Descriptor or -1 with errno set.
- */
-extern "C" int accept4(int fd, sockaddr* address, socklen_t* length, int flags) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::ACCEPT4,
-        fd,
-        reinterpret_cast<uintptr_t>(address),
-        reinterpret_cast<uintptr_t>(length),
-        flags)));
-}
-
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_network
 /**
  * @brief Sends an exact range from a synced packed file to an external IPv4 UDP peer.
  * @param socket Output datagram descriptor.
@@ -826,79 +687,7 @@ extern "C" ssize_t minios_sendfileto(
         reinterpret_cast<uintptr_t>(destination),
         size));
 }
-
-/**
- * @brief Sends payload and control data in one operation.
- * @param fd Socket descriptor.
- * @param message Borrowed message.
- * @param flags Send flags.
- * @return Payload count or -1 with errno set.
- */
-extern "C" ssize_t sendmsg(int fd, const msghdr* message, int flags) noexcept {
-    return PosixResult(Invoke(Syscall::SENDMSG, fd, reinterpret_cast<uintptr_t>(message), flags));
-}
-
-/**
- * @brief Receives payload and control data in one operation.
- * @param fd Socket descriptor.
- * @param message Writable message.
- * @param flags Receive flags.
- * @return Payload count or -1 with errno set.
- */
-extern "C" ssize_t recvmsg(int fd, msghdr* message, int flags) noexcept {
-    return PosixResult(Invoke(Syscall::RECVMSG, fd, reinterpret_cast<uintptr_t>(message), flags));
-}
-
-/**
- * @brief Sends through a connected TCP stream.
- * @param fd Stream descriptor.
- * @param buffer Borrowed bytes.
- * @param length Size in bytes.
- * @param flags Applicable send flags.
- * @return Bytes staged or -1 with errno set.
- */
-extern "C" ssize_t send(int fd, const void* buffer, size_t length, int flags) noexcept {
-    return PosixResult(
-        Invoke(Syscall::SEND, fd, reinterpret_cast<uintptr_t>(buffer), length, flags));
-}
-
-/**
- * @brief Reads available TCP bytes into caller-owned memory.
- * @param fd Stream descriptor.
- * @param buffer Writable destination.
- * @param length Available bytes in buffer.
- * @param flags Applicable receive flags.
- * @return Byte count, EOF or -1 with errno set.
- */
-extern "C" ssize_t recv(int fd, void* buffer, size_t length, int flags) noexcept {
-    return PosixResult(
-        Invoke(Syscall::RECV, fd, reinterpret_cast<uintptr_t>(buffer), length, flags));
-}
-
-/**
- * @brief Closes one or both directions of a connected stream.
- * @param fd Stream descriptor.
- * @param how Requested shutdown direction.
- * @return Zero or -1 with errno set.
- */
-extern "C" int shutdown(int fd, int how) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::SHUTDOWN, fd, how)));
-}
-
-/**
- * @brief Applies a socket option at the requested protocol level.
- * @param fd Socket descriptor.
- * @param level Socket option level.
- * @param option Option identifier.
- * @param value Borrowed option data.
- * @param length Number of option bytes.
- * @return Zero or -1 with errno set.
- */
-extern "C" int
-setsockopt(int fd, int level, int option, const void* value, socklen_t length) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::SETSOCKOPT, fd, level, option, reinterpret_cast<uintptr_t>(value), length)));
-}
+#endif
 
 /**
  * @brief Opens an anonymous pipe with explicit flags.
@@ -918,54 +707,6 @@ extern "C" int pipe2(int fds[2], int flags) noexcept {
  */
 extern "C" int pipe(int fds[2]) noexcept {
     return pipe2(fds, 0);
-}
-
-/**
- * @brief Converts the positive kernel priority encoding to the signed public range.
- * @param which Priority selector.
- * @param who Process identifier or zero for the caller.
- * @return Signed adjustment or -1 with errno set on failure.
- */
-extern "C" int getpriority(int which, int who) noexcept {
-    const auto encoded = PosixResult(Invoke(Syscall::GET_PRIORITY, which, who));
-    return encoded < 0 ? -1 : 20 - static_cast<int>(encoded);
-}
-
-/**
- * @brief Requests a process-wide normal scheduler weight.
- * @param which Priority selector.
- * @param who Process identifier or zero for the caller.
- * @param value Requested nice value.
- * @return Zero on success or -1 with errno set.
- */
-extern "C" int setpriority(int which, int who, int value) noexcept {
-    return PosixResult(Invoke(Syscall::SET_PRIORITY, which, who, value));
-}
-
-/**
- * @brief Exchanges the per-process descriptor limits in one validated system call.
- */
-extern "C" int prlimit(pid_t pid, int resource, const rlimit* value, rlimit* previous) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::PRLIMIT,
-        pid,
-        resource,
-        reinterpret_cast<uintptr_t>(value),
-        reinterpret_cast<uintptr_t>(previous))));
-}
-
-/**
- * @brief Returns the current soft and hard limit pair.
- */
-extern "C" int getrlimit(int resource, rlimit* value) noexcept {
-    return value ? prlimit(0, resource, nullptr, value) : static_cast<int>(PosixResult(-EFAULT));
-}
-
-/**
- * @brief Adjusts limits within the inherited maximum.
- */
-extern "C" int setrlimit(int resource, const rlimit* value) noexcept {
-    return value ? prlimit(0, resource, value, nullptr) : static_cast<int>(PosixResult(-EFAULT));
 }
 
 /**
@@ -1238,6 +979,7 @@ extern "C" int fstatat(int dirfd, const char* path, struct stat* output, int fla
         flags)));
 }
 
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_symlinks
 /**
  * @brief Creates a symbolic link in the current directory or an absolute pathname.
  * @param target Literal link target.
@@ -1290,6 +1032,7 @@ extern "C" ssize_t readlinkat(int dirfd, const char* path, char* output, size_t 
         reinterpret_cast<uintptr_t>(output),
         capacity));
 }
+#endif
 
 /**
  * @brief Retrieves metadata of the named entry itself.
@@ -1381,6 +1124,7 @@ extern "C" int ppoll(
         sizeof(sigset_t))));
 }
 
+#if MINIOS_MODULE_select
 /**
  * @brief Submits an atomic signal-aware descriptor wait to the kernel.
  * @param count Highest inspected descriptor plus one.
@@ -1408,33 +1152,7 @@ extern "C" int pselect(
         reinterpret_cast<uintptr_t>(timeout),
         reinterpret_cast<uintptr_t>(mask))));
 }
-
-/**
- * @brief Converts select's microsecond interval and performs the same descriptor scan as pselect.
- * @param count Highest inspected descriptor plus one.
- * @param readers Optional input readiness bitset.
- * @param writers Optional output readiness bitset.
- * @param exceptions Optional priority event bitset.
- * @param timeout Optional relative interval in microseconds.
- * @return Total ready bits or -1 with errno set.
- */
-extern "C" int select(
-    int             count,
-    fd_set*         readers,
-    fd_set*         writers,
-    fd_set*         exceptions,
-    struct timeval* timeout) noexcept {
-    if (timeout == nullptr) {
-        return pselect(count, readers, writers, exceptions, nullptr, nullptr);
-    }
-    if (timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    const timespec interval{timeout->tv_sec, timeout->tv_usec * 1000};
-    return pselect(count, readers, writers, exceptions, &interval, nullptr);
-}
+#endif
 
 /**
  * @brief Reads a supported clock.
@@ -1494,55 +1212,6 @@ extern "C" int clock_nanosleep(
         reinterpret_cast<uintptr_t>(remaining)));
 }
 
-/**
- * @brief Reads one socket option into a caller-owned buffer.
- * @param fd Socket descriptor.
- * @param level Socket option protocol level.
- * @param option Option identifier.
- * @param value Writable option bytes.
- * @param length Supplied capacity and returned byte count.
- * @return Zero or -1 with errno set.
- */
-extern "C" int getsockopt(int fd, int level, int option, void* value, socklen_t* length) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::GETSOCKOPT,
-        fd,
-        level,
-        option,
-        reinterpret_cast<uintptr_t>(value),
-        reinterpret_cast<uintptr_t>(length))));
-}
-
-/**
- * @brief Reads the local address of the socket.
- * @param fd Socket descriptor.
- * @param address Writable socket address.
- * @param length Supplied capacity and actual socket address length.
- * @return Zero or -1 with errno set.
- */
-extern "C" int getsockname(int fd, sockaddr* address, socklen_t* length) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::GETSOCKNAME,
-        fd,
-        reinterpret_cast<uintptr_t>(address),
-        reinterpret_cast<uintptr_t>(length))));
-}
-
-/**
- * @brief Returns the address of the connected peer.
- * @param fd Connected socket descriptor.
- * @param address Writable peer address.
- * @param length Supplied capacity and actual peer address length.
- * @return Zero or -1 with errno set.
- */
-extern "C" int getpeername(int fd, sockaddr* address, socklen_t* length) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::GETPEERNAME,
-        fd,
-        reinterpret_cast<uintptr_t>(address),
-        reinterpret_cast<uintptr_t>(length))));
-}
-
 extern "C" int minios_suspend(unsigned milliseconds) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::SYSTEM_SUSPEND, milliseconds)));
 }
@@ -1566,58 +1235,6 @@ extern "C" pid_t _Fork() noexcept {
  */
 extern "C" pthread_t pthread_self() noexcept {
     return static_cast<pthread_t>(Invoke(Syscall::GETTID));
-}
-
-/**
- * @brief Clears all bits in the caller's set at set.
- */
-extern "C" int sigemptyset(sigset_t* set) noexcept {
-    *set = 0;
-    return 0;
-}
-
-/**
- * @brief Sets all representable signal bits in set.
- */
-extern "C" int sigfillset(sigset_t* set) noexcept {
-    *set = UINT64_MAX;
-    return 0;
-}
-
-/**
- * @brief Adds a validated signal number to set.
- */
-extern "C" int sigaddset(sigset_t* set, int number) noexcept {
-    if (number <= 0 || number > 64) {
-        errno = EINVAL;
-        return -1;
-    }
-    *set |= uint64_t{1} << (number - 1);
-    return 0;
-}
-
-/**
- * @brief Removes a validated signal number from set.
- */
-extern "C" int sigdelset(sigset_t* set, int number) noexcept {
-    if (number <= 0 || number > 64) {
-        errno = EINVAL;
-        return -1;
-    }
-    *set &= ~(uint64_t{1} << (number - 1));
-    return 0;
-}
-
-/**
- * @brief Tests the membership of a validated signal number in set.
- */
-extern "C" int sigismember(const sigset_t* set, int number) noexcept {
-    if (number <= 0 || number > 64) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    return (*set >> (number - 1)) & 1;
 }
 
 /**
@@ -1853,240 +1470,6 @@ extern "C" pid_t setsid() noexcept {
     return static_cast<pid_t>(PosixResult(Invoke(Syscall::SETSID)));
 }
 
-/**
- * @brief Sends a terminal control request to a descriptor.
- * @param fd Terminal descriptor.
- * @param request Ioctl number. An additional argument depends on the request.
- * @return Request result or -1 with errno set.
- */
-extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
-    using namespace XOS::MiniOS::Abi;
-    uintptr_t value = 0;
-    va_list   arguments;
-    va_start(arguments, request);
-    switch (request) {
-    case EPIOCSPARAMS:
-    case EPIOCGPARAMS:
-        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct epoll_params*));
-        break;
-    case kTtySetControlling:
-    case kTtyPtyPeer:
-    case kTcBreak:
-    case kTcFlush:           value = static_cast<unsigned>(va_arg(arguments, int)); break;
-    case kTcGet:
-    case kTcSet:
-    case kTcSetDrain:
-    case kTcSetFlush:
-        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct termios*));
-        break;
-    case kTtyGetSize:
-    case kTtySetSize:
-        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct winsize*));
-        break;
-    case kTtyGetGroup:
-    case kTtySetGroup:
-    case kTtyGetSession:
-    case kTtyBytes:
-    case kTtyPtyLock:    value = reinterpret_cast<uintptr_t>(va_arg(arguments, int*)); break;
-    case kTtyPtyNumber:  value = reinterpret_cast<uintptr_t>(va_arg(arguments, unsigned*)); break;
-    default:             break;
-    }
-    va_end(arguments);
-    return static_cast<int>(PosixResult(Invoke(Syscall::TERMINAL, fd, request, value)));
-}
-
-/**
- * @brief Opens a fresh pseudoterminal master.
- * @param flags File status flags such as O_RDWR and O_NOCTTY.
- * @return Master descriptor or -1 with errno set.
- */
-extern "C" int posix_openpt(int flags) noexcept {
-    const int fd = open("/dev/ptmx", flags);
-    if (fd < 0 && errno == ENOSPC) {
-        errno = EAGAIN;
-    }
-    return fd;
-}
-
-/**
- * @brief Verifies the master descriptor. Access to the slave is set on creation.
- * @param fd Master descriptor.
- * @return Zero or -1 with errno set.
- */
-extern "C" int grantpt(int fd) noexcept {
-    unsigned number;
-    return ioctl(fd, TIOCGPTN, &number);
-}
-
-/**
- * @brief Unlocks a pseudoterminal slave so that it can be opened.
- * @param fd Master descriptor.
- * @return Zero or -1 with errno set.
- */
-extern "C" int unlockpt(int fd) noexcept {
-    int locked = 0;
-    return ioctl(fd, TIOCSPTLCK, &locked);
-}
-
-/**
- * @brief Returns the pathname of the master descriptor's slave.
- * @param fd Master descriptor.
- * @param buffer Writable pathname buffer.
- * @param size Buffer bytes.
- * @return Zero or a positive errno value.
- */
-extern "C" int ptsname_r(int fd, char* buffer, size_t size) noexcept {
-    unsigned number;
-    if (ioctl(fd, TIOCGPTN, &number) != 0) {
-        return errno;
-    }
-
-    constexpr char prefix[] = "/dev/pts/";
-    char           digits[10];
-    size_t         count = 0;
-    do {
-        digits[count++] = static_cast<char>('0' + number % 10);
-        number /= 10;
-    } while (number != 0);
-    if (buffer == nullptr || size < sizeof(prefix) + count) {
-        return ERANGE;
-    }
-    size_t offset = 0;
-    while (offset < sizeof(prefix) - 1) {
-        buffer[offset] = prefix[offset];
-        ++offset;
-    }
-    while (count != 0) {
-        buffer[offset++] = digits[--count];
-    }
-    buffer[offset] = '\0';
-    return 0;
-}
-
-/**
- * @brief Returns the slave pathname using storage valid until the next call.
- * @param fd Master descriptor.
- * @return Pathname or null with errno set.
- */
-extern "C" char* ptsname(int fd) noexcept {
-    static char path[sizeof("/dev/pts/") + 10];
-    const int   error = ptsname_r(fd, path, sizeof(path));
-    if (error != 0) {
-        errno = error;
-        return nullptr;
-    }
-
-    return path;
-}
-
-static_assert(sizeof(termios) == sizeof(XOS::MiniOS::Abi::TerminalAttributes));
-
-/**
- * @brief Reads the active line discipline settings.
- * @param fd Terminal descriptor.
- * @param attributes Destination settings buffer.
- * @return Zero or -1 with errno.
- */
-extern "C" int tcgetattr(int fd, struct termios* attributes) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::TERMINAL, fd, XOS::MiniOS::Abi::kTcGet, reinterpret_cast<uintptr_t>(attributes))));
-}
-
-/**
- * @brief Writes the current terminal settings using the requested queue policy.
- * @param fd Terminal descriptor.
- * @param action POSIX attribute update mode.
- * @param attributes Borrowed settings buffer.
- * @return Zero or -1 with errno.
- */
-extern "C" int tcsetattr(int fd, int action, const struct termios* attributes) noexcept {
-    if (action < TCSANOW || action > TCSAFLUSH) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::TERMINAL,
-        fd,
-        XOS::MiniOS::Abi::kTcSet + action,
-        reinterpret_cast<uintptr_t>(attributes))));
-}
-
-/**
- * @brief Waits for queued UART output to drain.
- * @param fd Terminal descriptor.
- * @return Zero or -1 with errno.
- */
-extern "C" int tcdrain(int fd) noexcept {
-    return static_cast<int>(
-        PosixResult(Invoke(Syscall::TERMINAL, fd, XOS::MiniOS::Abi::kTcBreak, 1)));
-}
-
-/**
- * @brief Discards pending bytes in the selected direction.
- * @param fd Terminal descriptor.
- * @param selector POSIX input or output queue selector.
- * @return Zero or -1 with errno.
- */
-extern "C" int tcflush(int fd, int selector) noexcept {
-    return static_cast<int>(
-        PosixResult(Invoke(Syscall::TERMINAL, fd, XOS::MiniOS::Abi::kTcFlush, selector)));
-}
-
-/**
- * @brief Tests terminal membership through an ordinary attribute query.
- * @param fd Candidate descriptor.
- * @return One for a terminal or zero with errno.
- */
-extern "C" int isatty(int fd) noexcept {
-    termios attributes;
-    return tcgetattr(fd, &attributes) == 0;
-}
-
-/**
- * @brief Reads the terminal's foreground process group.
- * @param fd Controlling terminal descriptor.
- * @return Group ID or -1 with errno.
- */
-extern "C" pid_t tcgetpgrp(int fd) noexcept {
-    pid_t         group;
-    const int64_t result = PosixResult(Invoke(
-        Syscall::TERMINAL,
-        fd,
-        XOS::MiniOS::Abi::kTtyGetGroup,
-        reinterpret_cast<uintptr_t>(&group)));
-    return result == 0 ? group : -1;
-}
-
-/**
- * @brief Changes the foreground process group.
- * @param fd Controlling terminal descriptor.
- * @param group New foreground group.
- * @return Zero or -1 with errno.
- */
-extern "C" int tcsetpgrp(int fd, pid_t group) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::TERMINAL,
-        fd,
-        XOS::MiniOS::Abi::kTtySetGroup,
-        reinterpret_cast<uintptr_t>(&group))));
-}
-
-/**
- * @brief Reads the terminal's controlling session ID.
- * @param fd Controlling terminal descriptor.
- * @return Session ID or -1 with errno.
- */
-extern "C" pid_t tcgetsid(int fd) noexcept {
-    pid_t         session;
-    const int64_t result = PosixResult(Invoke(
-        Syscall::TERMINAL,
-        fd,
-        XOS::MiniOS::Abi::kTtyGetSession,
-        reinterpret_cast<uintptr_t>(&session)));
-    return result == 0 ? session : -1;
-}
-
 namespace XOS::MiniOS::User {
 
 /**
@@ -2309,100 +1692,6 @@ extern "C" int epoll_pwait2(
         sizeof(sigset_t)));
 }
 
-extern "C" sem_t* sem_open(const char* name, int flags, ...) noexcept {
-    unsigned initial = 0;
-    if (flags & O_CREAT) {
-        va_list options;
-        va_start(options, flags);
-        static_cast<void>(va_arg(options, unsigned));
-        initial = va_arg(options, unsigned);
-        va_end(options);
-    }
-    const auto result =
-        PosixResult(Invoke(Syscall::SEM_OPEN, reinterpret_cast<uintptr_t>(name), flags, initial));
-    return result < 0 ? SEM_FAILED : reinterpret_cast<sem_t*>(result);
-}
-
-extern "C" int sem_close(sem_t* value) noexcept {
-    return PosixResult(Invoke(Syscall::SEM_CLOSE, reinterpret_cast<uintptr_t>(value)));
-}
-
-extern "C" int sem_unlink(const char* name) noexcept {
-    return PosixResult(Invoke(Syscall::SEM_UNLINK, reinterpret_cast<uintptr_t>(name)));
-}
-
-extern "C" mqd_t mq_open(const char* name, int flags, ...) noexcept {
-    const mq_attr* attr = nullptr;
-    if (flags & O_CREAT) {
-        va_list options;
-        va_start(options, flags);
-        static_cast<void>(va_arg(options, unsigned));
-        attr = va_arg(options, const mq_attr*);
-        va_end(options);
-    }
-    return PosixResult(Invoke(
-        Syscall::MQ_OPEN,
-        reinterpret_cast<uintptr_t>(name),
-        flags,
-        reinterpret_cast<uintptr_t>(attr)));
-}
-
-extern "C" int mq_notify(mqd_t queue, const sigevent* event) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_NOTIFY, queue, reinterpret_cast<uintptr_t>(event)));
-}
-
-extern "C" int mq_close(mqd_t queue) noexcept {
-    return close(queue);
-}
-
-extern "C" int mq_unlink(const char* name) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_UNLINK, reinterpret_cast<uintptr_t>(name)));
-}
-
-extern "C" int mq_send(mqd_t queue, const char* data, size_t size, unsigned priority) noexcept {
-    return PosixResult(
-        Invoke(Syscall::MQ_SEND, queue, reinterpret_cast<uintptr_t>(data), size, priority));
-}
-
-extern "C" ssize_t mq_receive(mqd_t queue, char* data, size_t size, unsigned* priority) noexcept {
-    return PosixResult(Invoke(
-        Syscall::MQ_RECEIVE,
-        queue,
-        reinterpret_cast<uintptr_t>(data),
-        size,
-        reinterpret_cast<uintptr_t>(priority)));
-}
-
-extern "C" int mq_timedsend(
-    mqd_t           queue,
-    const char*     data,
-    size_t          size,
-    unsigned        priority,
-    const timespec* deadline) noexcept {
-    return PosixResult(Invoke(
-        Syscall::MQ_SEND,
-        queue,
-        reinterpret_cast<uintptr_t>(data),
-        size,
-        priority,
-        reinterpret_cast<uintptr_t>(deadline)));
-}
-
-extern "C" ssize_t mq_timedreceive(
-    mqd_t           queue,
-    char*           data,
-    size_t          size,
-    unsigned*       priority,
-    const timespec* deadline) noexcept {
-    return PosixResult(Invoke(
-        Syscall::MQ_RECEIVE,
-        queue,
-        reinterpret_cast<uintptr_t>(data),
-        size,
-        reinterpret_cast<uintptr_t>(priority),
-        reinterpret_cast<uintptr_t>(deadline)));
-}
-
 #if MINIOS_MODULE_named_memory
 /**
  * @brief Opens shared storage outside the regular directory namespace.
@@ -2424,18 +1713,6 @@ extern "C" int shm_unlink(const char* name) noexcept {
     return PosixResult(Invoke(Syscall::SHM_UNLINK, reinterpret_cast<uintptr_t>(name)));
 }
 #endif
-
-extern "C" int mq_getattr(mqd_t queue, mq_attr* attr) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_ATTR, queue, 0, reinterpret_cast<uintptr_t>(attr)));
-}
-
-extern "C" int mq_setattr(mqd_t queue, const mq_attr* attr, mq_attr* old) noexcept {
-    return PosixResult(Invoke(
-        Syscall::MQ_ATTR,
-        queue,
-        reinterpret_cast<uintptr_t>(attr),
-        reinterpret_cast<uintptr_t>(old)));
-}
 
 /**
  * @brief Attaches a volume in the current namespace.

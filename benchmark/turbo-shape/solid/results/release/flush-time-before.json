@@ -1,0 +1,48 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "seed": 762378,
+  "cases": 400,
+  "counts": {
+    "local_0": 180,
+    "rust_0": 180,
+    "local_1": 220,
+    "rust_1": 220
+  },
+  "errors": {},
+  "maximum": {
+    "area_relative": 8.782922668683233e-12,
+    "centroid": 4.439958378654713e-09,
+    "point": 4.439976831688613e-09
+  },
+  "sha256": {
+    "input": "fa1e851cd4fcee6b59f79603f53432204cab24c5b528420a33ecd488dc2bac36",
+    "native": "7f7bb4286f44237c0a43dbc67f6ae97ec40b795b27d1dec0232df1a5f2555087",
+    "rust": "ed9f6c518679aa7e35e2b2e263cf6ee03a8d68f7ccfff412ef145b041a5a958d"
+  },
+  "examples": {},
+  "timing": {
+    "warmup": 40,
+    "total_ns": {
+      "native": [
+        12168739,
+        11938879,
+        11834496,
+        11904980,
+        12822405,
+        20941654
+      ],
+      "rust": [
+        765743627,
+        695243419,
+        1103261742,
+        879078997,
+        718494582,
+        890680241
+      ]
+    },
+    "median_ns_per_call": {
+      "native": 30134.5225,
+      "rust": 2056028.28
+    }
+  }
+}

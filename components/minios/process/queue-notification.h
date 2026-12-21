@@ -17,7 +17,7 @@ struct QueueNotification {
     /**
      * @brief Opaque signal payload passed back to the subscriber.
      */
-    uint64_t value_;
+    uintptr_t value_;
 
     /**
      * @brief Signal number, ignored for silent notification.

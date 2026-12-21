@@ -3,12 +3,14 @@
  * @brief Verify the UI clock, reversible panes and pixel alignment, optionally on a live surface.
  */
 
-#include "ui/animation/frame-clock.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/view/animation/frame-clock.h"
+#include "ui/view/animation/animate.h"
+#include "ui/backend/application.h"
+#include "ui/backend/display-clock.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/base/hairline.h"
-#include "ui/view/container/sliding-pane.h"
+#include "ui/view/controller/container/sliding-pane.h"
 #if !defined(XOS_UI_DISABLE_VIEW_LABEL)
 #include "ui/view/controller/basic/label.h"
 #endif
@@ -89,7 +91,42 @@ void TestClock() {
         CHECK_MOTION(clock.Sample({}, base + 5s, true) == base + 5s);
         CHECK_MOTION(clock.Sample({}, base + 6s, false) == base + 6s);
     }
-    std::puts("PASS 60/90/120/144 Hz, extra paints, late ticks and fallback");
+    Detail::FrameClock frozen;
+    CHECK_MOTION(frozen.Sample(base, base, true) == base);
+    for (int i = 1; i <= 4; ++i) {
+        CHECK_MOTION(frozen.Sample(base, base + i * 10ms, true) == base);
+    }
+    CHECK_MOTION(frozen.Sample(base, base + 60ms, true) == base + 60ms);
+    Detail::DisplayClock delayed;
+    CHECK_MOTION(delayed.Sample(1000, base) == base);
+    CHECK_MOTION(delayed.Sample(17667, base + 300ms) == base + 300ms);
+    CHECK_MOTION(delayed.Sample(26000, base + 310ms) == base + 308333us);
+    std::puts("PASS 60/90/120/144 Hz, extra paints, stale timestamps, queue stalls and fallback");
+}
+
+// A zero-width item cannot be painted yet, but its layout clock must keep running.
+void TestAnimatedDimensions() {
+    auto window = std::make_shared<SurfaceWindow>();
+    auto root = std::make_shared<ElementGroup>();
+    auto left = std::make_shared<Element>();
+    auto right = std::make_shared<Element>();
+    CHECK_MOTION(root->SetAttribute("flex-direction", "row"));
+    CHECK_MOTION(left->SetSize({0, 32}) && right->SetAttribute("flex-grow", "1"));
+    CHECK_MOTION(root->AddChild(left) && root->AddChild(right));
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(960, 480));
+    CHECK_MOTION(host && surface);
+    surface->getCanvas()->scale(2, 2);
+    auto draw = [&] { host->Draw(*surface->getCanvas(), {960, 480, 2, 60}); };
+    draw();
+    CHECK_MOTION(left->GetBounds().width() == 0);
+    auto handle = Animate(*left, {.width_ = 127.5f}, {.duration_ = 1ms});
+    CHECK_MOTION(static_cast<bool>(handle));
+    std::this_thread::sleep_for(4ms);
+    draw();
+    CHECK_MOTION(!handle && left->GetBounds().width() == 127.5f);
+    CHECK_MOTION(right->GetBounds().left() == 127.5f && right->GetBounds().right() == 480);
+    std::puts("PASS animated expansion from zero with a shared fractional edge");
 }
 
 /**
@@ -275,6 +312,54 @@ void TestTextReflow() {
 }
 #endif
 
+// Sample the same normalized fills on a native surface and the CPU reference. Use
+// device coordinates so an odd backing-store dimension cannot shift a probe point.
+void TestNativeFills(SkCanvas& canvas) {
+    using Kind = BackgroundFill::Kind;
+    constexpr int width = 192, height = 32, top = 14;
+    const auto info = SkImageInfo::MakeN32Premul(width, height);
+    const auto raster = SkSurfaces::Raster(info);
+    CHECK_MOTION(raster != nullptr);
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.resetMatrix();
+    canvas.translate(0, top);
+    int x = 0;
+    for (auto kind : {Kind::LINEAR, Kind::RADIAL, Kind::ANGULAR, Kind::DIAMOND}) {
+        Element swatch;
+        CHECK_MOTION(swatch.SetBackgroundFills({
+            {.color_ = 0xff111827},
+            {.kind_ = kind, .from_ = {0.5f, 0.5f}, .to_ = {1, 0.5f},
+             .axis_ = SkPoint{0.5f, 1}, .stops_ = {{0, 0xffff1111}, {.5f, 0xdd33bb55}, {1, 0xff1144ff}}}
+        }));
+        CHECK_MOTION(swatch.SetOutlineStrokes({{.width_ = 1, .paint_ = {.color_ = SK_ColorWHITE}}}));
+        swatch.Layout({48, 32});
+        for (auto* target : {&canvas, raster->getCanvas()}) {
+            SkAutoCanvasRestore shift(target, true);
+            target->translate(x, 0);
+            swatch.Paint(*target);
+        }
+        x += 48;
+    }
+    std::vector<SkColor> data(width * height);
+    SkPixmap actual(info, data.data(), info.minRowBytes()), expected;
+    CHECK_MOTION(canvas.readPixels(actual, 0, top) && raster->peekPixels(&expected));
+    int peak = 0;
+    for (int y = 3; y < height - 2; y += 5) {
+        for (int column = 0; column < width; column += 48) {
+            for (int offset = 3; offset < 46; offset += 4) {
+                const auto a = actual.getColor(column + offset, y);
+                const auto b = expected.getColor(column + offset, y);
+                for (int shift : {0, 8, 16, 24}) {
+                    const int lhs = (a >> shift) & 255, rhs = (b >> shift) & 255;
+                    peak = std::max(peak, std::abs(lhs - rhs));
+                }
+            }
+        }
+    }
+    std::printf("Native fill comparison, maximum channel delta %d\n", peak);
+    CHECK_MOTION(peak <= 4);
+}
+
 /** @brief Read one scanline after the animated layout has painted its last child. */
 class EdgeProbe final : public Element {
 public:
@@ -297,15 +382,16 @@ private:
                                 : x >= start && x < end ? SK_ColorGREEN : SK_ColorBLUE;
             CHECK_MOTION(pixels.getColor(x, 0) == expected);
         }
+        if (!samples_) TestNativeFills(canvas);
         ++samples_;
     }
     std::vector<SkColor> row_;
 };
 
 /** @brief Exercise actual display ticks, including reversals during an unfinished slide. */
-void TestNativeReflow(RenderMode mode) {
-    auto app = Application::Create();
-    CHECK_MOTION(app != nullptr);
+void TestNativeReflow(RenderMode mode, BackendKind backend) {
+    auto app = Application::Create(backend);
+    CHECK_MOTION(app && (backend == BackendKind::AUTOMATIC || app->GetBackend() == backend));
     const auto window = app->OpenWindow(
         {.title_ = "UI reflow check", .width_ = 360, .height_ = 160, .render_mode_ = mode});
     CHECK_MOTION(window && window->HasVSync());
@@ -392,18 +478,22 @@ void TestRules() {
 
 /** @brief Execute the portable UI motion checks. */
 int main(int argc, char** argv) {
-    if (argc == 3 && std::string_view(argv[1]) == "--native") {
+    if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--native") {
         const std::string_view mode(argv[2]);
-        if (mode == "cpu" || mode == "gpu") {
-            TestNativeReflow(mode == "cpu" ? RenderMode::CPU : RenderMode::GPU);
+        const std::string_view option = argc == 4 ? argv[3] : "";
+        const auto backend = option == "--x11" ? BackendKind::X11
+                           : option == "--wayland" ? BackendKind::WAYLAND : BackendKind::AUTOMATIC;
+        if ((mode == "cpu" || mode == "gpu") && (argc == 3 || backend != BackendKind::AUTOMATIC)) {
+            TestNativeReflow(mode == "cpu" ? RenderMode::CPU : RenderMode::GPU, backend);
             return 0;
         }
     }
     if (argc != 1) {
-        std::fprintf(stderr, "Usage: ui_motion_tests [--native cpu|gpu]\n");
+        std::fprintf(stderr, "Usage: ui_motion_tests [--native cpu|gpu [--x11|--wayland]]\n");
         return 1;
     }
     TestClock();
+    TestAnimatedDimensions();
     TestPane();
     TestReflow();
     TestDisplayChange();

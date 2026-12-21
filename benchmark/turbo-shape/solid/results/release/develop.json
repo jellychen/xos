@@ -1,0 +1,227 @@
+{
+  "seed": 593501,
+  "count": 2500,
+  "stats": {
+    "chart_point": {
+      "cases": 500,
+      "matched": 375,
+      "both_empty": 125
+    },
+    "chart_param": {
+      "cases": 500,
+      "matched": 375,
+      "both_empty": 125
+    },
+    "chart_jacobian": {
+      "cases": 500,
+      "matched": 375,
+      "both_empty": 125
+    },
+    "hermite_fourth": {
+      "cases": 500,
+      "matched": 500
+    },
+    "hermite_remainder": {
+      "cases": 500,
+      "matched": 500
+    },
+    "hermite_cubic": {
+      "cases": 500,
+      "matched": 500
+    },
+    "hermite_nodes": {
+      "cases": 500,
+      "matched": 500
+    },
+    "smooth_pieces": {
+      "cases": 500,
+      "matched": 475,
+      "both_empty": 25
+    },
+    "smooth_span": {
+      "cases": 500,
+      "matched": 475,
+      "both_empty": 25
+    },
+    "smooth_rates": {
+      "cases": 500,
+      "matched": 475,
+      "both_empty": 25
+    },
+    "smooth_slack": {
+      "cases": 500,
+      "matched": 475,
+      "both_empty": 25
+    },
+    "smooth_at": {
+      "cases": 500,
+      "matched": 475,
+      "both_empty": 25
+    },
+    "flatten_curves": {
+      "cases": 500,
+      "matched": 449,
+      "both_empty": 50,
+      "difference": 1
+    },
+    "zone_tolerance_for_size": {
+      "cases": 500,
+      "matched": 474,
+      "max_delta": 1.2924697071141057e-26,
+      "max_ulp": 1.0,
+      "difference": 26
+    },
+    "point_frames": {
+      "cases": 500,
+      "both_empty": 128,
+      "matched": 372
+    },
+    "open_section_turns": {
+      "cases": 500,
+      "matched": 450,
+      "both_empty": 50
+    },
+    "smlib_zone": {
+      "cases": 500,
+      "matched": 500
+    }
+  },
+  "independent": {
+    "metrics": 350,
+    "hermite": 500,
+    "smooth_samples": 2928,
+    "exact_samples": 1350,
+    "frames": 8282,
+    "cubics": 2624,
+    "samples": 23616,
+    "largest_gap": 0.048552274356727335,
+    "largest_fraction": 0.9817411364382511
+  },
+  "rechecked": {
+    "cubics": 20,
+    "samples": 20500,
+    "largest_gap": 0.0003466867177724071,
+    "largest_fraction": 0.42435154801312697,
+    "rust_errors": [
+      "1558 Develop(DevelopRefusal { face: None, why: NotFinite })"
+    ]
+  },
+  "differences": {
+    "zone_tolerance_for_size": [
+      {
+        "id": 74,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 84,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 94,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 199,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 264,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 269,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 359,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 684,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 879,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      },
+      {
+        "id": 899,
+        "rust": [
+          1e-10
+        ],
+        "solid": [
+          1.0000000000000002e-10
+        ]
+      }
+    ],
+    "flatten_curves": [
+      {
+        "id": 1558,
+        "rust": null,
+        "solid": [
+          4,
+          20.0,
+          0.0,
+          0.03125,
+          0.00011079708898853516,
+          12.561083326237593,
+          0.0,
+          12.580842032727993,
+          -0.32798892231781374,
+          12.584805412810502,
+          -0.6305553516128388,
+          12.578610030485795,
+          -0.9157599889517933,
+          0.03125,
+          0.0625,
+          6.27307086206293e-05
+        ]
+      }
+    ]
+  }
+}

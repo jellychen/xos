@@ -13,8 +13,8 @@ namespace XOS::PocketFolder::Platform {
  * @param options Main window geometry and decoration flags.
  */
 void ConfigureClientFrame(UI::WindowOptions& options) {
-    options.borderless_ = true;
-    options.draggable_  = true;
+    options.custom_title_bar_ = true;
+    options.draggable_ = true;
     options.height_ += 36;
     if (options.min_height_) {
         options.min_height_ += 36;

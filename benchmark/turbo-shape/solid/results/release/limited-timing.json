@@ -1,0 +1,102 @@
+{
+  "uv": {
+    "samples": 6250,
+    "native_ns": 625.0,
+    "reference_ns": 4541.0
+  },
+  "outside": {
+    "samples": 6250,
+    "native_ns": 83.0,
+    "reference_ns": 250.0
+  },
+  "ray": {
+    "samples": 6250,
+    "native_ns": 625.0,
+    "reference_ns": 4459.0
+  },
+  "segment": {
+    "samples": 6250,
+    "native_ns": 625.0,
+    "reference_ns": 4458.0
+  },
+  "backward": {
+    "samples": 6250,
+    "native_ns": 125.0,
+    "reference_ns": 125.0
+  },
+  "endpoint": {
+    "samples": 6250,
+    "native_ns": 708.0,
+    "reference_ns": 4458.0
+  },
+  "left": {
+    "samples": 6250,
+    "native_ns": 8292.0,
+    "reference_ns": 28666.0
+  },
+  "right": {
+    "samples": 6250,
+    "native_ns": 8208.0,
+    "reference_ns": 28333.5
+  },
+  "both": {
+    "samples": 6250,
+    "native_ns": 13958.0,
+    "reference_ns": 53125.0
+  },
+  "first": {
+    "samples": 6250,
+    "native_ns": 13500.0,
+    "reference_ns": 49770.5
+  },
+  "second": {
+    "samples": 6250,
+    "native_ns": 8083.0,
+    "reference_ns": 29167.0
+  },
+  "interval": {
+    "samples": 6250,
+    "native_ns": 9666.0,
+    "reference_ns": 34270.5
+  },
+  "tangent": {
+    "samples": 6250,
+    "native_ns": 14667.0,
+    "reference_ns": 44709.0
+  },
+  "overlap": {
+    "samples": 6250,
+    "native_ns": 22479.5,
+    "reference_ns": 162521.0
+  },
+  "trim-edge": {
+    "samples": 6250,
+    "native_ns": 709.0,
+    "reference_ns": 5042.0
+  },
+  "reverse": {
+    "samples": 6250,
+    "native_ns": 9667.0,
+    "reference_ns": 34187.5
+  },
+  "roof-left": {
+    "samples": 1024,
+    "native_ns": 10875.0,
+    "reference_ns": 30750.0
+  },
+  "roof-right": {
+    "samples": 1024,
+    "native_ns": 3625.0,
+    "reference_ns": 21625.0
+  },
+  "segment-left": {
+    "samples": 1024,
+    "native_ns": 13250.0,
+    "reference_ns": 67083.0
+  },
+  "segment-right": {
+    "samples": 1024,
+    "native_ns": 13375.0,
+    "reference_ns": 67771.0
+  }
+}

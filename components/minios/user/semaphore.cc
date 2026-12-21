@@ -6,6 +6,7 @@
 #include "user/include/semaphore.h"
 #include "user/include/pthread.h"
 
+#include "abi/semaphore.h"
 #include "user/include/errno.h"
 #include "user/thread-word.h"
 
@@ -155,11 +156,7 @@ extern "C" int sem_init(sem_t* semaphore, int shared, unsigned value) noexcept {
     if (semaphore == nullptr || value > SEM_VALUE_MAX) {
         return Fail(EINVAL);
     }
-#if UINTPTR_MAX == UINT32_MAX
-    *semaphore = {value, shared ? kShared : 0};
-#else
-    *semaphore = {value | (shared ? kShared : 0)};
-#endif
+    XOS::MiniOS::Abi::InitializeSemaphore(*semaphore, shared != 0, value);
     return 0;
 }
 

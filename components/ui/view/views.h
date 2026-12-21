@@ -10,48 +10,48 @@
 #include "animation/timeline.h"
 #include "system-support.h"
 #include "base/hairline.h"
-#include "container/sliding-pane.h"
+#include "controller/container/sliding-pane.h"
 #if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
-#include "container/carousel.h"
+#include "controller/container/carousel.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CHARTS)
 #include "controller/ext/charts/charts.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_FILE_PICKER)
-#include "interaction/file-picker-window.h"
+#include "x/file-picker-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_DIALOG)
-#include "interaction/dialog.h"
+#include "x/dialog.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "interaction/menu-window.h"
+#include "x/menu-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_POPUP)
-#include "interaction/popup.h"
+#include "x/popup.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SCROLL_VIEW)
-#include "container/scroll-view.h"
+#include "controller/container/scroll-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SPLIT_PANE)
-#include "container/split-pane.h"
+#include "controller/container/split-pane.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SPLIT_VIEW)
-#include "container/split-view.h"
+#include "controller/container/split-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_STACKED_VIEW)
-#include "container/stacked-view.h"
+#include "controller/container/stacked-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TAB_PAGE)
-#include "container/tab-page.h"
+#include "controller/container/tab-page.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
-#include "container/tab-view.h"
+#include "controller/container/tab-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
-#include "container/list-view.h"
+#include "controller/container/list-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
-#include "container/tree-view.h"
+#include "controller/container/tree-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
 #include "controller/basic/activity-indicator.h"
@@ -132,10 +132,10 @@
 #include "controller/ext/markdown-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
-#include "interaction/message-box.h"
+#include "x/message-box.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_COLOR_PICKER)
-#include "interaction/color-picker-window.h"
+#include "x/color-picker-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
 #include "controller/ext/rich-editor.h"

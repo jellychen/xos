@@ -61,6 +61,9 @@ int MiniOSReadBoard(u32* value) {
 
 static const struct of_device_id board_ids[] = {
     {.compatible = "arm,pl031"},
+#if defined(__riscv)
+    {.compatible = "google,goldfish-rtc"},
+#endif
     {.compatible = "mti,malta-switch"},
     {}};
 MODULE_DEVICE_TABLE(of, board_ids);

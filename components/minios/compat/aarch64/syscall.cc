@@ -311,16 +311,25 @@ bool TranslateCompatSyscall(
     case 125: native = Syscall::SCHED_GET_PRIORITY_MAX; break;
     case 126: native = Syscall::SCHED_GET_PRIORITY_MIN; break;
     case 127: native = Syscall::SCHED_RR_GET_INTERVAL; break;
-    case 180:  // mq_open receives the creation mode before the optional attributes.
-        args[2] = args[3];
-        native  = Syscall::MQ_OPEN;
+#if MINIOS_MODULE_mqueue
+    case 180: {
+        /*
+         * The native ABI places the optional attribute address before mode.
+         */
+        const auto mode = args[2];
+        args[2]         = args[3];
+        args[3]         = mode;
+        native          = Syscall::MQ_OPEN;
         break;
+    }
     case 181: native = Syscall::MQ_UNLINK; break;
     case 182:
     case 183: native = number == 182 ? Syscall::MQ_SEND : Syscall::MQ_RECEIVE; break;
+    case 184: native = Syscall::MQ_NOTIFY; break;
+    case 185: native = Syscall::MQ_ATTR; break;
+#endif
     case 140: native = Syscall::SET_PRIORITY; break;
     case 141: native = Syscall::GET_PRIORITY; break;
-    case 184: native = Syscall::MQ_NOTIFY; break;
     case 198: native = Syscall::SOCKET; break;
     case 199: native = Syscall::SOCKETPAIR; break;
     case 200: native = Syscall::BIND; break;

@@ -19,6 +19,7 @@ EXIT_MARKERS = {
     "fork": 42,
     "cancel": 43,
     "policy": 44,
+    "resources": 71,
     "pipe": 45,
     "exec": 46,
     "inet": 47,
@@ -27,6 +28,22 @@ EXIT_MARKERS = {
     "named": 50,
     "truncate": 51,
     "residency": 52,
+    "sigmask": 53,
+    "sigwait": 54,
+    "jobs": 55,
+    "handlers": 56,
+    "interrupt": 57,
+    "sigstack": 58,
+    "mux": 59,
+    "muxwait": 60,
+    "gate": 61,
+    "paths": 63,
+    "streams": 64,
+    "format": 65,
+    "links": 66,
+    "messages": 67,
+    "terminal": 70,
+    "sockets": 68,
 }
 
 
@@ -54,6 +71,7 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
     settings = (*settings, f"SYSTEM_IMAGE={image}")
     make(*settings, "all")
     samples = []
+    timings = []
     failures = []
 
     def verify(console):
@@ -95,6 +113,12 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
                     if not pid.isdigit() or not int(pid):
                         raise AssertionError((access, pid))
             result = console.line()
+            if program in ("gate", "paths", "streams", "format", "links", "messages", "sockets", "terminal", "resources") and result.startswith(program.encode() + b" "):
+                measurement = int(result[len(program) + 1:], 16)
+                if measurement <= 0:
+                    raise AssertionError(result)
+                timings.append(measurement)
+                result = console.line()
             if arch == "arm64":
                 passed = result.startswith(f"posix: status {marker << 8},".encode())
             else:
@@ -112,6 +136,10 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
 
     while len(samples) + len(failures) < repeat:
         boot(settings, "run-command", 15, verify)
+    if program in ("gate", "paths", "streams", "format", "links", "messages", "sockets", "terminal", "resources") and not failures:
+        if len(timings) != repeat:
+            raise AssertionError((arch, cores, f"missing {program} samples", timings))
+        print(f"{arch} SMP={cores} {program}-cycle ns/op {timings}", flush=True)
     status = "FAIL" if failures else "PASS"
     print(f"{arch} SMP={cores} {program} {status} ns {samples}", flush=True)
     if failures:
@@ -127,7 +155,7 @@ if __name__ == "__main__":
     parser.add_argument("--wrap", action="store_true",
                         help="Check single-core Malta Count across a 29-second idle interval")
     parser.add_argument("--repeat", type=int, default=5)
-    parser.add_argument("--cores", type=int, choices=(1, 4, 8))
+    parser.add_argument("--cores", type=int, choices=range(1, 9))
     args = parser.parse_args()
     if args.repeat < 1 or (args.wrap and (args.repeat < 2 or args.cores not in (None, 1))):
         parser.error("invalid repetition or wrap configuration")
@@ -139,7 +167,11 @@ if __name__ == "__main__":
     modules = set(make("list-modules", capture=True).split())
     programs = [args.program] if args.program else list(EXIT_MARKERS)
     for name, option in (("named", "named_memory"), ("truncate", "named_memory"),
-                         ("inet", "network")):
+                         ("terminal", "pty"),
+                         ("sockets", "local_sockets"),
+                         ("messages", "mqueue"),
+                         ("links", "symlinks"), ("paths", "glob"), ("streams", "stdio"), ("format", "stdio"),
+                         ("gate", "named_semaphore"), ("inet", "network")):
         if name in programs and option not in modules:
             if args.program:
                 parser.error(f"{name} requires the {option} module")
@@ -149,7 +181,7 @@ if __name__ == "__main__":
         success = True
         for target in args.arches or make("list-archs", capture=True).split():
             available = (1,) if args.wrap or target == "armv6" else (1, 4, 8)
-            if args.cores and args.cores not in available:
+            if args.cores and available == (1,) and args.cores != 1:
                 parser.error(f"{target} does not support this topology")
             for count in ((args.cores,) if args.cores else available):
                 for program in programs:

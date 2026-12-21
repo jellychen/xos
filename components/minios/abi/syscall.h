@@ -562,6 +562,17 @@ enum class Syscall : uint64_t {
     MLOCK,
     MUNLOCK,
     CREATE_FOREGROUND_THREAD,
+    FOREGROUND_LOCAL_BASE,
+
+    /**
+     * @brief Closes a queue descriptor only after verifying its type.
+     */
+    MQ_CLOSE,
+
+    /**
+     * @brief Atomically increments the calling process's scheduling adjustment.
+     */
+    NICE,
 };
 
 /*
@@ -606,6 +617,7 @@ constexpr int kDestinationRequired   = 89;
 constexpr int kMessageSize           = 90;
 constexpr int kNoProtocolOption      = 92;
 constexpr int kProtocolUnsupported   = 93;
+constexpr int kNotSocket             = 88;
 constexpr int kSocketTypeUnsupported = 94;
 constexpr int kUnsupported           = 95;
 constexpr int kFamilyUnsupported     = 97;
@@ -623,37 +635,43 @@ constexpr int kInProgress            = 115;
 /*
  * POSIX argument values supported by the MiniOS runtime on its AArch64 ABI.
  */
-constexpr int kWaitNoHang     = 1;
-constexpr int kProtRead       = 1;
-constexpr int kProtWrite      = 2;
-constexpr int kMapShared      = 1;
-constexpr int kMapNoReserve   = 0x4000;
-constexpr int kAdviseNormal   = 0;
-constexpr int kAdviseWillNeed = 3;
-constexpr int kAdviseCold     = 20;
-constexpr int kAdvisePageOut  = 21;
-constexpr int kMapPrivate     = 2;
-constexpr int kMapAnonymous   = 0x20;
-constexpr int kUnix           = 1;
-constexpr int kSequencePacket = 5;
-constexpr int kPeek           = 2;
-constexpr int kWaitAll        = 0x100;
-constexpr int kTruncated      = 0x20;
-constexpr int kNoSignal       = 0x4000;
-constexpr int kInet           = 2;
-constexpr int kInet6          = 10;
-constexpr int kStream         = 1;
-constexpr int kTcp            = 6;
-constexpr int kSocketLevel    = 1;
-constexpr int kReuseAddress   = 2;
-constexpr int kSocketType     = 3;
-constexpr int kSocketError    = 4;
-constexpr int kReceiveBuffer  = 8;
-constexpr int kReceiveTimeout = 20;
-constexpr int kSendTimeout    = 21;
-constexpr int kDatagram       = 2;
-constexpr int kUdp            = 17;
-constexpr int kDontWait       = 0x40;
+constexpr int kWaitNoHang        = 1;
+constexpr int kWaitStopped       = 2;
+constexpr int kWaitContinued     = 8;
+constexpr int kProtRead          = 1;
+constexpr int kProtWrite         = 2;
+constexpr int kMapShared         = 1;
+constexpr int kMapNoReserve      = 0x4000;
+constexpr int kAdviseNormal      = 0;
+constexpr int kAdviseWillNeed    = 3;
+constexpr int kAdviseCold        = 20;
+constexpr int kAdvisePageOut     = 21;
+constexpr int kMapPrivate        = 2;
+constexpr int kMapAnonymous      = 0x20;
+constexpr int kUnix              = 1;
+constexpr int kSequencePacket    = 5;
+constexpr int kPeek              = 2;
+constexpr int kWaitAll           = 0x100;
+constexpr int kTruncated         = 0x20;
+constexpr int kNoSignal          = 0x4000;
+constexpr int kInet              = 2;
+constexpr int kInet6             = 10;
+constexpr int kStream            = 1;
+constexpr int kTcp               = 6;
+constexpr int kSocketLevel       = 1;
+constexpr int kReuseAddress      = 2;
+constexpr int kSocketType        = 3;
+constexpr int kSocketError       = 4;
+constexpr int kReceiveBuffer     = 8;
+constexpr int kReceiveTimeout    = 20;
+constexpr int kSendTimeout       = 21;
+constexpr int kAcceptConnections = 30;
+constexpr int kSocketProtocol    = 38;
+constexpr int kSocketDomain      = 39;
+constexpr int kMaxBacklog        = 4096;
+constexpr int kDatagram          = 2;
+constexpr int kUdp               = 17;
+constexpr int kDontWait          = 0x40;
 
 }  // namespace XOS::MiniOS::Abi
 

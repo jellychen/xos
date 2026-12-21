@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_WEB_NAVIGATION_DELEGATE_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_WEB_NAVIGATION_DELEGATE_H
 
-#include "platform/web-navigation-state.h"
+#include "backend/web-navigation-state.h"
 
 #include <string_view>
 

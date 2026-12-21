@@ -21,6 +21,8 @@ bool MeshToGLB(const std::filesystem::path& path, std::string& glb, std::string&
 
 `SoupIO::Load(bytes, format, options, &error)` 接受 `std::string_view` 或 `std::span<const uint8_t>`。读文件时优先使用明确指定的格式或文件扩展名。写文件可用 `SoupIO::SaveFile(*soup, file, format, &error)` 覆盖扩展名。只有完整编码并写入同目录临时文件后才替换目的文件。内存编码失败时保留原缓冲区。
 
+OBJ、STL、3MF 与 glTF 的底层编解码由 [Base](../../base/io/mesh) 共享。`SoupIO` 继续负责 Soup 的读写、属性传递和多边形三角化。使用 [Solid 曲面接口](../../doc/solid/guide.md) 时可独立关闭 Soup。
+
 ## 当前可用范围
 
 | 格式 | 读取与写出范围 |

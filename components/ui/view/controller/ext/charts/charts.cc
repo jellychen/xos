@@ -6,7 +6,7 @@
 #include "charts.h"
 
 #include "chart-plot.h"
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 #include <algorithm>
 #include <cmath>

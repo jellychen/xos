@@ -7,10 +7,10 @@
 #include "mounted.h"
 #include <components/ui/view/controller/basic/combo-box.h>
 #include <components/ui/view/controller/basic/svg.h>
-#include <components/ui/view/container/list-view.h>
+#include <components/ui/view/controller/container/list-view.h>
 #include <app/pocket-folder/biz/storage/entries.h>
 #include <app/pocket-folder/biz/storage/cache-policy.h>
-#include <components/ui/platform/frame-submission.h>
+#include <components/ui/backend/frame-submission.h>
 #include <app/pocket-folder/biz/storage/preview.h>
 #include <app/pocket-folder/interaction/shared/preview-image.h>
 #ifdef __APPLE__
@@ -31,7 +31,7 @@
 #include <app/pocket-folder/interaction/shared/workspace-art.h>
 #include <app/pocket-folder/interaction/shared/version-rail.h>
 #include <components/ui/view/controller/basic/scroll-bar.h>
-#include <components/ui/platform/key-event.h>
+#include <components/ui/backend/key-event.h>
 #include <thread>
 #include <algorithm>
 #include <app/pocket-folder/biz/history/version-log.h>

@@ -5,9 +5,9 @@
 
 #include "console.h"
 
-#include "attr/attributes.h"
-#include "platform/pointer-event.h"
-#include "view/container/list-view.h"
+#include "view/attr/attributes.h"
+#include "backend/pointer-event.h"
+#include "view/controller/container/list-view.h"
 #include "console-input.h"
 #include "view/controller/basic/label.h"
 

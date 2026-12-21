@@ -8,7 +8,7 @@
 
 #include "layout-builder.h"
 
-#include "platform/window-options.h"
+#include "backend/window-options.h"
 #include "view/base/element-host.h"
 
 namespace XOS::UI {

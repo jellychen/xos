@@ -1,0 +1,29 @@
+{
+  "seed": 230179,
+  "operations": 100000,
+  "families": {
+    "offset": 11112,
+    "shell": 11111,
+    "transform": 11111,
+    "draft": 11111,
+    "thicken": 11111,
+    "symmetric": 11111,
+    "round_offset": 11111,
+    "round_shell": 11111,
+    "round_draft": 11111
+  },
+  "failures": {},
+  "metrics": [
+    "relative_area",
+    "relative_volume",
+    "absolute_centroid"
+  ],
+  "maximum_error": {
+    "cpp": [
+      1.9984014443252818e-15,
+      6.461498003318411e-14,
+      1.3464784842653899e-12
+    ]
+  },
+  "witnesses": []
+}

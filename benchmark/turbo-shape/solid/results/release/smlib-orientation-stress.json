@@ -1,0 +1,147 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 8753,
+  "count": 8192,
+  "stress": true,
+  "input_sha256": "3c336b041f6ed578f7a341f4e0d30a786daa689c2d9a2aa3c449e0d1fd9ebc3f",
+  "raw_sha256": "bf110dd6bb05b96aa178223886c646f29ba86026a59c3e08a58fef578cc5173f",
+  "native_sha256": "2c5cde8c2775512332db7abb3b63d1af173704dd3a054ffcd0bcee76553679dc",
+  "reference_sha256": "bf110dd6bb05b96aa178223886c646f29ba86026a59c3e08a58fef578cc5173f",
+  "checked_sha256": "00af0454c6ebf7dd80a4e0216e4f25482504083a8cda1d5b0aa2b9b0e0c6a63e",
+  "before_sha256": "9eb1e818f5a7edca39bb9fa07ef78c89fd91560c37b00344b94743b120371752",
+  "groups": {
+    "near_start": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 1024
+    },
+    "near_end": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 1024
+    },
+    "merged": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 0,
+      "collapsed": 1024,
+      "accepted": 0
+    },
+    "large_sum": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 204,
+      "old_vector": 205,
+      "coincident": 204,
+      "invalid_basis": 1024
+    },
+    "offset": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 204,
+      "coincident": 205,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 1024,
+      "stations": 3072,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    },
+    "negative_sum": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 1024
+    },
+    "lost_step": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 0,
+      "additional_refusal": 1024,
+      "stations": 3072,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    },
+    "tiny": {
+      "calls": 1024,
+      "old_curve": 1024,
+      "old_knots": 1024,
+      "old_weights": 0,
+      "old_line": 205,
+      "old_vector": 205,
+      "coincident": 205,
+      "invalid_basis": 0,
+      "collapsed": 0,
+      "accepted": 0,
+      "additional_refusal": 1024,
+      "stations": 3072,
+      "shape_failed": 0,
+      "accepted_issue": 0
+    }
+  },
+  "worst": {
+    "near_start": {
+      "index": 0,
+      "error": 0.0
+    },
+    "near_end": {
+      "index": 16,
+      "error": 0.0
+    },
+    "merged": {
+      "index": 32,
+      "error": 0.0
+    },
+    "large_sum": {
+      "index": 48,
+      "error": 0.0
+    },
+    "offset": {
+      "index": 64,
+      "error": 0.0
+    },
+    "negative_sum": {
+      "index": 80,
+      "error": 0.0
+    },
+    "lost_step": {
+      "index": 3822,
+      "error": 1.326395306093647e-14
+    },
+    "tiny": {
+      "index": 3579,
+      "error": 8.814579240285389e-16
+    }
+  }
+}

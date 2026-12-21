@@ -6,7 +6,7 @@
 #include "rich-text-xml.h"
 #include "view/controller/ext/rich-strings.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "renderer/image-asset.h"
 #include "view/controller/ext/rich-text.h"
 #include "xml/xml-element.h"
@@ -132,6 +132,7 @@ bool Fail(const XmlElement& element, std::string message, std::string& error) {
 bool ApplyRichTextXml(
     RichText&                                                          view,
     const XmlElement&                                                  element,
+    std::span<const XmlElement>                                        children,
     const std::filesystem::path&                                       directory,
     const std::function<std::optional<std::string>(std::string_view)>& resolve,
     std::string&                                                       error) {
@@ -140,8 +141,8 @@ bool ApplyRichTextXml(
         return Fail(element, RichStrings::kErrorMixedContent, error);
     }
     std::vector<RichTextRun> runs;
-    runs.reserve(element.children_.size());
-    for (const auto& child : element.children_) {
+    runs.reserve(children.size());
+    for (const auto& child : children) {
         if (!child.children_.empty()) {
             return Fail(child, RichStrings::kErrorNestedInline, error);
         }

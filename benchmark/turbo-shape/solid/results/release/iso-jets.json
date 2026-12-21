@@ -1,0 +1,15 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 55801,
+  "per_pair": 2500,
+  "totals": {
+    "boundary": 50000,
+    "interior": 50000
+  },
+  "examples": {},
+  "sha256": {
+    "input": "0573f77180ea482dc0f00c3af4223778404e9408feb75009dcd8c748f83d2774",
+    "native": "995a95856e6348c39c86a36aaae0f65fac3a4a924c895bd64899b1d1b688d2eb",
+    "smlib": "995a95856e6348c39c86a36aaae0f65fac3a4a924c895bd64899b1d1b688d2eb"
+  }
+}

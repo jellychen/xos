@@ -5,7 +5,7 @@
 
 #include "button.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
 #include "image.h"
 #endif
@@ -104,13 +104,16 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
         if (value != kLeading && value != kTrailing) {
             return false;
         }
+        if (trailing_icon_ == (value == kTrailing)) return true;
         trailing_icon_ = value == kTrailing;
         Invalidate();
         return true;
     }
     if (name == kIconSizeAttribute || name == kIconGapAttribute) {
         if (auto number = Detail::ParseNumber(value); number && *number >= 0) {
-            (name == kIconSizeAttribute ? icon_size_ : icon_gap_) = *number;
+            auto& current = name == kIconSizeAttribute ? icon_size_ : icon_gap_;
+            if (current == *number) return true;
+            current = *number;
             InvalidateMeasurement();
             return true;
         }
@@ -133,8 +136,10 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kPressedColorAttribute || name == kDisabledColorAttribute) {
         auto& state = name == kPressedColorAttribute ? pressed_color_ : disabled_color_;
         if (value == kInherit) {
+            if (!state) return true;
             state.reset();
         } else if (const auto color = Detail::ParseColor(value)) {
+            if (state == *color) return true;
             state = *color;
         } else {
             return false;
@@ -144,6 +149,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kFocusRingColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
+            if (focus_ring_color_ == *color) return true;
             focus_ring_color_ = *color;
             Invalidate();
             return true;
@@ -152,6 +158,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kFocusRingWidthAttribute) {
         if (const auto width = Detail::ParseNumber(value); width && *width >= 0) {
+            if (focus_ring_width_ == *width) return true;
             focus_ring_width_ = *width;
             Invalidate();
             return true;

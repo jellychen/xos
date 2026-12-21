@@ -71,13 +71,13 @@ const Detail::ChildSpatialIndex* Element::ReadChildSpatialIndex(
             index->transformed_ordinals_.push_back(static_cast<int>(bounds.size()));
         }
         auto region = child->GetTransformedBounds();
-        if (child->decoration_ && child->decoration_->has_outer_shadows_) {
+        if (child->decoration_ && child->decoration_->HasOuterPaint()) {
             if (transformed) {
                 const auto local = SkRect::MakeWH(child->bounds_.width(), child->bounds_.height());
-                const auto outer = child->GetOuterShadowBounds(local);
+                const auto outer = child->GetOuterPaintBounds(local);
                 region.join(child->GetParentTransform({}).mapRect(outer));
             } else {
-                region.join(child->GetOuterShadowBounds(region));
+                region.join(child->GetOuterPaintBounds(region));
             }
         }
         bounds.push_back(region.isFinite() ? region : extent);
@@ -164,6 +164,7 @@ bool Element::FindChildHitCandidates(
 void Element::InvalidateChildSpatialIndex() noexcept {
     child_spatial_index_.reset();
     child_hit_queries_ = 0;
+    child_clip_queries_ = 0;
 }
 
 /**

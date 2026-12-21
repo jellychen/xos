@@ -1,0 +1,43 @@
+{
+  "reference": "SolidCraft 2e34587e cad-values Brep::part",
+  "count": 100000,
+  "seed": 4297,
+  "families": {
+    "single": 4000,
+    "reverse": 4000,
+    "cavity": 4000,
+    "island": 4000,
+    "omit-parent": 4000,
+    "omit-island": 4000,
+    "chain": 4000,
+    "siblings": 4000,
+    "recursive": 4000,
+    "open": 4000,
+    "pole": 4000,
+    "wire": 4000,
+    "mixed": 4000,
+    "shared-edge": 4000,
+    "radial": 4000,
+    "empty-list": 4000,
+    "duplicate": 4000,
+    "empty-group": 4000,
+    "range": 4000,
+    "bad-parent": 4000,
+    "bad-chain": 4000,
+    "bad-open": 4000,
+    "bad-wire": 4000,
+    "bad-face": 4000,
+    "bad-outer": 4000
+  },
+  "totals": {
+    "accepted": 64000,
+    "parts": 116000,
+    "rejected": 36000
+  },
+  "sha256": {
+    "source": "ec87b66c07af26a55e33dcb618651c2e1a5f903a4d79e4d106bd65f995523260",
+    "native": "388dd4a36e295b73fc1149436a0d8313ee0da09e3391cbbcb6d5ee9eed50dbdb",
+    "reference": "388dd4a36e295b73fc1149436a0d8313ee0da09e3391cbbcb6d5ee9eed50dbdb"
+  },
+  "mismatches": 0
+}

@@ -7,6 +7,7 @@
 #define MINIOS_NET_SOCKET_ADDRESS_H
 
 #include "arch/arm64/mmu.h"
+#include "net/socket-options.h"
 #include "net/endpoint.h"
 
 namespace XOS::MiniOS::Detail {
@@ -57,17 +58,6 @@ WriteEndpoint(AddressSpace& space, Endpoint endpoint, uintptr_t name, uintptr_t 
  */
 [[nodiscard]] int
 ReadSocketName(AddressSpace& space, Endpoint endpoint, uintptr_t name, uintptr_t size) noexcept;
-
-/**
- * @brief Writes a possibly truncated integer socket option.
- * @param space Calling address space.
- * @param value Kernel option value.
- * @param output User option data pointer.
- * @param length User pointer to byte capacity on input and copied byte count on output.
- * @return Zero or a negative ABI error.
- */
-[[nodiscard]] int
-WriteSocketOption(AddressSpace& space, int value, uintptr_t output, uintptr_t length) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

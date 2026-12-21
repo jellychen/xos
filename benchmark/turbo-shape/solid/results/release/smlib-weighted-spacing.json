@@ -1,0 +1,36 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 61979,
+  "count": 30720,
+  "groups": {
+    "curve_uniform": {
+      "calls": 5120,
+      "values": 167586
+    },
+    "surface_uniform": {
+      "calls": 5120,
+      "values": 79360
+    },
+    "curve_chord": {
+      "calls": 5120,
+      "values": 168209
+    },
+    "surface_chord": {
+      "calls": 5120,
+      "values": 59594,
+      "rejected": 1280
+    },
+    "curve_centripetal": {
+      "calls": 5120,
+      "values": 169074
+    },
+    "surface_centripetal": {
+      "calls": 5120,
+      "values": 69763,
+      "rejected": 640
+    }
+  },
+  "input_sha256": "72d83d5c7a30e01b79eece548b6ee929b3ed46d8ef5faffc5d0a45fa68991b36",
+  "native_sha256": "98a317acb52f496654f9b7262e3449ec2b90611c6afd9687fc6bff2e2db8263a",
+  "reference_sha256": "98a317acb52f496654f9b7262e3449ec2b90611c6afd9687fc6bff2e2db8263a"
+}

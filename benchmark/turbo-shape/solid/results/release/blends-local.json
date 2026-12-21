@@ -1,0 +1,73 @@
+{
+  "description": "Local serial Apple Clang -O3 C++ snapshots before and after the mass integration fix. Timing excludes pick lookup. Five rounds, identical dimensions. No SolidCore binary in this comparison.",
+  "seed": 347291,
+  "per_family": 128,
+  "operator_ms": {
+    "each": {
+      "before": [
+        18.259873,
+        16.419707,
+        16.13296,
+        16.181086,
+        16.231324
+      ],
+      "after": [
+        13.287743,
+        13.877549,
+        15.466665,
+        13.209626,
+        13.061499
+      ],
+      "median_ratio": 1.2215260334279494,
+      "maximum_pair_errors": [
+        2.220446049250313e-16,
+        2.220446049250313e-16,
+        1.7763568394002505e-15
+      ]
+    },
+    "rim": {
+      "before": [
+        43.800413,
+        42.691667,
+        42.525751,
+        42.377038,
+        43.346798
+      ],
+      "after": [
+        36.619871,
+        35.76129,
+        35.53467,
+        35.775082,
+        35.971421
+      ],
+      "median_ratio": 1.1933352661497745,
+      "maximum_pair_errors": [
+        3.3306690738754696e-16,
+        2.220446049250313e-16,
+        3.552713678800501e-15
+      ]
+    },
+    "torus": {
+      "before": [
+        81.339335,
+        81.52283,
+        82.460912,
+        82.405663,
+        82.093419
+      ],
+      "after": [
+        81.114377,
+        81.161997,
+        82.029663,
+        81.123505,
+        81.550718
+      ],
+      "median_ratio": 1.0114760852914941,
+      "maximum_pair_errors": [
+        4.440892098500626e-16,
+        0.0,
+        0.0
+      ]
+    }
+  }
+}

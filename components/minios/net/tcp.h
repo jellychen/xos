@@ -44,6 +44,13 @@ void SetTcpReuseAddress(TcpStream& stream, bool enabled) noexcept;
 [[nodiscard]] int ListenTcp(TcpStream& stream, int backlog) noexcept;
 
 /**
+ * @brief Tests whether a TCP endpoint is currently accepting connections.
+ * @param stream Live endpoint.
+ * @return True only in the listening state.
+ */
+[[nodiscard]] bool IsTcpListener(const TcpStream& stream) noexcept;
+
+/**
  * @brief Locates the first established child without transferring its ownership.
  * @param listener Stream in the listening state.
  * @param child Borrowed ready child on success.

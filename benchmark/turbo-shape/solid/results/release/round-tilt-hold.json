@@ -1,0 +1,30 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 931229,
+  "bodies": 16384,
+  "caps": 32768,
+  "chart_fields": 61,
+  "bit_differences": {},
+  "outside": {},
+  "maximum": {
+    "native_area_relative": 1.647966325994377e-10,
+    "native_center": 3.484389795250231e-08,
+    "smlib_area_relative": 1.647966325994377e-10,
+    "smlib_center": 3.484389795250231e-08,
+    "replay_area_relative": 1.647966325994377e-10,
+    "replay_center": 3.484389795250231e-08,
+    "area_relative": 0,
+    "center": 0
+  },
+  "examples": {},
+  "sha256": {
+    "input": "914034304e4a79b830d818f2441affa286eba7f4b6add14a5cda4829ec8757fb",
+    "uv": "81dc5c51496c1da76fc770cd2a317b13e61b09e17e517d08c54a9a7909295b7f",
+    "native": "5aad53bcf1c277b2f6fd69d9e240befde87b3f98355680740af87879a4326b37",
+    "smlib": "5aad53bcf1c277b2f6fd69d9e240befde87b3f98355680740af87879a4326b37",
+    "replay": "5aad53bcf1c277b2f6fd69d9e240befde87b3f98355680740af87879a4326b37",
+    "local_chart": "2ded8c372f889da7c13704af91cbd045b3fc913dc23c91fd96c44a9a601bea1e",
+    "smlib_chart": "2ded8c372f889da7c13704af91cbd045b3fc913dc23c91fd96c44a9a601bea1e"
+  },
+  "distribution": "uniform rotation axis and seam angle"
+}

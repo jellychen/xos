@@ -7,7 +7,7 @@
 #define APP_POCKET_FOLDER_INTERACTION_SHARED_MOTION_H
 
 #include <components/ui/view/base/element.h>
-#include <components/ui/animation/easing.h>
+#include <components/ui/view/animation/easing.h>
 #include <chrono>
 
 namespace XOS::PocketFolder {

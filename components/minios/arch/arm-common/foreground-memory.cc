@@ -4,6 +4,9 @@
  */
 
 #include "arch/foreground.h"
+#if defined(MINIOS_COMPACT_ARM)
+#include "arch/armv6/adaptive-pages.h"
+#endif
 #if defined(MINIOS_FOREGROUND_SMP)
 #include "arch/arm-common/foreground-smp.h"
 #endif
@@ -90,7 +93,15 @@ bool InitializeForeground() noexcept {
         return true;
     }
 #if defined(MINIOS_ARM_VERSATILE)
+#if defined(MINIOS_COMPACT_ARM)
+    for (uintptr_t base = 0; base < AdaptiveRamEnd(); base += kSectionSize) {
+        if (base != kForegroundBase) {
+            MapSection(base, kKernelSection);
+        }
+    }
+#else
     MapSection(0x00000000, kKernelSection);
+#endif
     MapSection(0x10100000, kDeviceSection);
 #else
     MapSection(0x40200000, kKernelSection);

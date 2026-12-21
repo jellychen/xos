@@ -256,6 +256,7 @@ def toolchain(args):
     flags.extend(["-x", "c++", "-std=c++20", "-DNDEBUG", "-DGLM_ENABLE_EXPERIMENTAL",
                   "-ferror-limit=0", f"-I{ROOT}", f"-I{TESTS}", f"-I{ROOT.parents[1]}",
                   f'-DTS_SCRIPTER_TEST_PATH="{TESTS.as_posix()}/scripter-test.py"',
+                  f'-DTS_SOLID_FIXTURES="{TESTS.as_posix()}/solid"',
                   '-DTS_SCRIPTER_TEST_MODULES="base"'])
     flags.extend(f"-DTS_HAS_{name.upper()}=1" for name in NAMES)
     return args.libclang or str(default), flags

@@ -1,0 +1,127 @@
+{
+  "groups": {
+    "error_u": {
+      "calls": 1024,
+      "missing": 251
+    },
+    "single_u": {
+      "calls": 1024,
+      "removed": 419,
+      "samples": 12013,
+      "rejected": 44,
+      "certified": 951,
+      "unchanged": 763,
+      "certified_changes": 188,
+      "partial_write": 13,
+      "over_budget": 7
+    },
+    "global_u": {
+      "calls": 1024,
+      "removed": 1691,
+      "samples": 16202,
+      "certified": 1001,
+      "unchanged": 726,
+      "certified_changes": 275,
+      "over_budget": 4
+    },
+    "error_v": {
+      "calls": 1024,
+      "missing": 242
+    },
+    "single_v": {
+      "calls": 1024,
+      "removed": 458,
+      "samples": 11806,
+      "rejected": 44,
+      "certified": 952,
+      "unchanged": 762,
+      "certified_changes": 190,
+      "partial_write": 17,
+      "over_budget": 2
+    },
+    "global_v": {
+      "calls": 1024,
+      "removed": 1979,
+      "samples": 15877,
+      "certified": 996,
+      "unchanged": 733,
+      "certified_changes": 263,
+      "over_budget": 1
+    },
+    "global_uv": {
+      "calls": 1024,
+      "both": 179,
+      "removed": 3544,
+      "samples": 19090,
+      "certified": 992,
+      "unchanged": 636,
+      "certified_changes": 356,
+      "over_budget": 5
+    }
+  },
+  "worst": {
+    "single_u": {
+      "index": 5363,
+      "distance": 48703852.12209269,
+      "tolerance": 10000000000.0
+    },
+    "global_u": {
+      "index": 5364,
+      "distance": 4056528222.814723,
+      "tolerance": 10000000000.0
+    },
+    "single_v": {
+      "index": 3693,
+      "distance": 6525628.286733286,
+      "tolerance": 10000000000.0
+    },
+    "global_v": {
+      "index": 6032,
+      "distance": 7141269148.850818,
+      "tolerance": 10000000000.0
+    },
+    "global_uv": {
+      "index": 5368,
+      "distance": 4056528222.814723,
+      "tolerance": 10000000000.0
+    }
+  },
+  "different_examples": [],
+  "shape_examples": [
+    291,
+    445,
+    491,
+    855,
+    856,
+    860,
+    960,
+    1009,
+    1010,
+    1014,
+    1509,
+    1579,
+    1611,
+    1803,
+    1857,
+    1861,
+    1950,
+    2111,
+    2262,
+    2836,
+    3284,
+    3434,
+    3708,
+    3709
+  ],
+  "timeouts": {},
+  "seed": 71213,
+  "count": 1024,
+  "stress": false,
+  "partial": false,
+  "modeling": false,
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "input_sha256": "44aacf7dcf2b608372c19afb054c9961dae0c72fd01dc3e70334fdced7325f00",
+  "native_sha256": "da8f51826a812a02dc073e45413954adba1696f393daca9ded3ec98f7c374e78",
+  "reference_sha256": "da8f51826a812a02dc073e45413954adba1696f393daca9ded3ec98f7c374e78",
+  "checked_sha256": "288131ab624844ec3d65aced9b4d87a894da5181005fb4671afbd878d2e69c28"
+}

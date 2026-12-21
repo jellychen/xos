@@ -1,0 +1,73 @@
+/**
+ * @file microfacet-model.h
+ * @brief Preserve the optical model chosen by the material graph.
+ */
+
+#ifndef NXR_RENDER_SCENE_MATERIAL_MICROFACET_MODEL_H
+#define NXR_RENDER_SCENE_MATERIAL_MICROFACET_MODEL_H
+
+#include <cstdint>
+
+namespace XOS::Nerion {
+
+/**
+ * @brief Distinguish scattering laws with the same roughness and base color.
+ * @details The three optical interfaces occupy bits five and six of the tracer flags.
+ * Diffuse has a separate forward tag and uses the native diffuse lobe in the tracer.
+ */
+enum class MicrofacetModel : std::uint8_t {
+    /**
+     * @brief Native metallic-roughness material, including imported glTF.
+     */
+    STANDARD = 0,
+
+    /**
+     * @brief A colored reflection with constant Fresnel.
+     */
+    GLOSSY = 1,
+
+    /**
+     * @brief Weighted F82 metal and dielectric reflection above a diffuse layer.
+     */
+    PRINCIPLED = 2,
+
+    /**
+     * @brief Colored dielectric reflection and refraction at a boundary.
+     */
+    GLASS = 3,
+
+    /**
+     * @brief Graph diffuse uses Lambert in the forward pass and rough diffuse in path tracing.
+     */
+    DIFFUSE = 4,
+
+    /**
+     * @brief Cosine-weighted transmission with no change of medium.
+     * @details Forward codes five through seven are single-scattering GGX variants.
+     */
+    TRANSLUCENT = 8,
+
+    /**
+     * @brief Refractive interface with a GGX distribution and no reflection lobe.
+     */
+    REFRACTION_GGX = 9,
+
+    /**
+     * @brief Refractive interface with Gaussian microfacet slopes.
+     */
+    REFRACTION_BECKMANN = 10,
+};
+
+/**
+ * @brief Identify transmission-only boundaries, independently of microfacet distribution.
+ * @param model Optical response selected by the shader graph.
+ * @return Whether reflection and Fresnel attenuation are absent.
+ */
+[[nodiscard]] constexpr bool IsRefraction(MicrofacetModel model) noexcept {
+    return model == MicrofacetModel::REFRACTION_GGX ||
+           model == MicrofacetModel::REFRACTION_BECKMANN;
+}
+
+}  // namespace XOS::Nerion
+
+#endif

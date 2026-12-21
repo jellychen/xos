@@ -1,0 +1,90 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 512,
+  "seed": 23617,
+  "groups": {
+    "spans": {
+      "records": 20480,
+      "different": 0,
+      "failed": [],
+      "reference_failed": [],
+      "native_sha256": "2829f43189f21f1499534edefabf95668f27c9099b7d6f410f20a339c456bb4a",
+      "reference_sha256": "2829f43189f21f1499534edefabf95668f27c9099b7d6f410f20a339c456bb4a"
+    },
+    "point": {
+      "records": 51200,
+      "different": 0,
+      "failed": [],
+      "reference_failed": [],
+      "native_sha256": "8cf28d62a9d17fc0bdd9645b96670516b0c67868a4f3cf1e1dd1b17acf7efe8e",
+      "reference_sha256": "8cf28d62a9d17fc0bdd9645b96670516b0c67868a4f3cf1e1dd1b17acf7efe8e"
+    },
+    "first": {
+      "records": 51100,
+      "different": 0,
+      "failed": [
+        256
+      ],
+      "reference_failed": [
+        256
+      ],
+      "native_sha256": "773a89fd5ec513412f6a10807692564d8d9c5ceeba8d72433418bade7919f25f",
+      "reference_sha256": "773a89fd5ec513412f6a10807692564d8d9c5ceeba8d72433418bade7919f25f"
+    },
+    "grid-first": {
+      "records": 51100,
+      "different": 0,
+      "failed": [
+        256
+      ],
+      "reference_failed": [
+        256
+      ],
+      "native_sha256": "773a89fd5ec513412f6a10807692564d8d9c5ceeba8d72433418bade7919f25f",
+      "reference_sha256": "773a89fd5ec513412f6a10807692564d8d9c5ceeba8d72433418bade7919f25f"
+    },
+    "scalar": {
+      "records": 51100,
+      "different": 0,
+      "failed": [
+        256
+      ],
+      "reference_failed": [
+        256
+      ],
+      "native_sha256": "8c79f0bc77e0adc7dd106766c9272a8f8e3d005ba78a6ecf3f3524b7c47f4883",
+      "reference_sha256": "8c79f0bc77e0adc7dd106766c9272a8f8e3d005ba78a6ecf3f3524b7c47f4883"
+    },
+    "grid": {
+      "records": 51100,
+      "different": 0,
+      "failed": [
+        256
+      ],
+      "reference_failed": [
+        256
+      ],
+      "native_sha256": "8c79f0bc77e0adc7dd106766c9272a8f8e3d005ba78a6ecf3f3524b7c47f4883",
+      "reference_sha256": "8c79f0bc77e0adc7dd106766c9272a8f8e3d005ba78a6ecf3f3524b7c47f4883"
+    },
+    "partials": {
+      "records": 51100,
+      "different": 0,
+      "failed": [
+        256
+      ],
+      "reference_failed": [
+        256
+      ],
+      "native_sha256": "d37a3dd86766c8388f20c3fd3982173da627f37977a66771a0561f94001ba409",
+      "reference_sha256": "d37a3dd86766c8388f20c3fd3982173da627f37977a66771a0561f94001ba409"
+    }
+  },
+  "reference_position_drift": {
+    "checked": 51100,
+    "outside": 6682,
+    "maximum": 9.448661804041919e+24,
+    "index": 611
+  },
+  "input_sha256": "1e948113f73d6d808b063cd40b3b12b6c5a144545d3e6a1b402d69b75c33d1a2"
+}

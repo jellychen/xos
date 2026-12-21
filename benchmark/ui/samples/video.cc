@@ -4,8 +4,8 @@
  */
 
 #include "ui/builder/layout-builder.h"
-#include "ui/platform/application.h"
-#include "ui/platform/window-options.h"
+#include "ui/backend/application.h"
+#include "ui/backend/window-options.h"
 #include "ui/view/views.h"
 #include "design/png-proof.h"
 

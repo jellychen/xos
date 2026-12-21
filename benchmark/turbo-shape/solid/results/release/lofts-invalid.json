@@ -1,0 +1,41 @@
+{
+  "seed": 812650,
+  "limit": 1e-08,
+  "cases": 10240,
+  "passed": 10240,
+  "stats": {
+    "coplanar": {
+      "pass": 1024
+    },
+    "zero_height": {
+      "pass": 1024
+    },
+    "open": {
+      "pass": 1024
+    },
+    "repeated": {
+      "pass": 1024
+    },
+    "pierced": {
+      "pass": 1024
+    },
+    "pinch": {
+      "pass": 1024
+    },
+    "apex_in_plane": {
+      "pass": 1024
+    },
+    "hole_to_pole": {
+      "pass": 1024
+    },
+    "degree": {
+      "pass": 1024
+    },
+    "backtrack": {
+      "pass": 1024
+    }
+  },
+  "failures": [],
+  "worst": {},
+  "different_counts": 0
+}

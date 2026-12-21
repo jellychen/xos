@@ -3,7 +3,7 @@
  * @brief Runs the viewport through the same AppKit Metal target used by desktop windows.
  */
 #include "viewport.h"
-#include "../../../../components/ui/platform/backend/macos/metal-renderer.h"
+#include "../../../../components/ui/backend/platform/macos/metal-renderer.h"
 
 #include <stdexcept>
 

@@ -1,0 +1,282 @@
+{
+  "seed": 671023,
+  "cases": 835,
+  "limit": 1e-08,
+  "stats": {
+    "rectangle": {
+      "pass": 64
+    },
+    "notch": {
+      "pass": 64
+    },
+    "disc": {
+      "pass": 64
+    },
+    "half": {
+      "pass": 64
+    },
+    "slot": {
+      "pass": 64
+    },
+    "round": {
+      "pass": 64
+    },
+    "tube": {
+      "pass": 64
+    },
+    "plate": {
+      "pass": 64
+    },
+    "arch": {
+      "pass": 64
+    },
+    "ellipse": {
+      "pass": 64
+    },
+    "draft_box": {
+      "pass": 64
+    },
+    "draft_disc": {
+      "pass": 64
+    },
+    "draft_round": {
+      "pass": 27,
+      "rust_area": 40
+    }
+  },
+  "different_counts": 448,
+  "worst": {
+    "cpp_area": 1.223116582353519e-15,
+    "cpp_volume": 7.333507534065628e-15,
+    "cpp_centroid": 7.105427357601002e-14,
+    "cpp_inertia": 1.89669579555455e-14,
+    "rust_area": 1.1186673068430487e-07,
+    "rust_volume": 5.20355120663417e-13,
+    "rust_centroid": 4.495293026707259e-13,
+    "rust_inertia": 1.0874954303278648e-12,
+    "pair_area": 9.66439413199838e-09,
+    "pair_volume": 5.207241668485556e-13,
+    "pair_centroid": 2.3281376826389533e-13,
+    "pair_inertia": 1.0881837185760912e-12
+  },
+  "failures": [
+    [
+      54,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      106,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      119,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      132,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      145,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      158,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      184,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      197,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      210,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      236,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      249,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      262,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      288,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      314,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      353,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      366,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      392,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      418,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      431,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      444,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      457,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      470,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      496,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      509,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      522,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      535,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      574,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      600,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      652,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      678,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      691,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      704,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      730,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      743,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      756,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      769,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      782,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      808,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      821,
+      "draft_round",
+      "rust_area"
+    ],
+    [
+      834,
+      "draft_round",
+      "rust_area"
+    ]
+  ],
+  "compared": 795,
+  "ns": {
+    "cpp": [
+      205476290,
+      220383339,
+      117868463,
+      117896755,
+      122587718
+    ],
+    "rust": [
+      15106023304,
+      13022344656,
+      6293859158,
+      8497353315,
+      8255727744
+    ]
+  },
+  "rust_over_cpp": 69.31651435913017
+}

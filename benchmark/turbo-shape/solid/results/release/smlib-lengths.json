@@ -1,0 +1,17 @@
+{
+  "different": {},
+  "accepted": {
+    "length": 10000,
+    "parameter": 10000,
+    "frame": 10000,
+    "midpoint": 10000,
+    "point": 9999
+  },
+  "examples": {},
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 10000,
+  "seed": 76121,
+  "input_sha256": "579d9f19dd707a20b61086ad4ed6d51e8b2b0db09b58adcb792caf4769c5f542",
+  "reference_sha256": "0438c53ede28e4b3247b99f5121b9ac2d1cc31d359a57f6f909c878fe3ce4f38",
+  "native_sha256": "0438c53ede28e4b3247b99f5121b9ac2d1cc31d359a57f6f909c878fe3ce4f38"
+}

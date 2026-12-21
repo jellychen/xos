@@ -3,11 +3,11 @@
  * @brief Verifies that an offline WPE page feeds independently retained Skia images.
  */
 
-#include "ui/platform/backend/linux/event-poll.h"
-#include "ui/platform/backend/linux/wpe-web-view.h"
-#include "ui/platform/key-event.h"
-#include "ui/platform/pointer-event.h"
-#include "ui/platform/text-input-state.h"
+#include "ui/backend/platform/linux/event-poll.h"
+#include "ui/backend/platform/linux/wpe-web-view.h"
+#include "ui/backend/key-event.h"
+#include "ui/backend/pointer-event.h"
+#include "ui/backend/text-input-state.h"
 
 #include "include/core/SkImage.h"
 #include "include/core/SkPixmap.h"

@@ -1,0 +1,65 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 84433,
+  "count": 1024,
+  "samples": {
+    "global": 1024
+  },
+  "accepted": {
+    "global": 1024
+  },
+  "different": {},
+  "by_category": {},
+  "examples": {},
+  "shape": {
+    "failed": {},
+    "maximum_scaled": {
+      "global": 5.3151322198807e-15
+    }
+  },
+  "dataset": "cases",
+  "statuses": {},
+  "sampled_minimum": {
+    "misses": {
+      "native": 1,
+      "reference": 1
+    },
+    "indices": {
+      "native": [
+        21
+      ],
+      "reference": [
+        21
+      ]
+    },
+    "examples": {
+      "native": {
+        "index": 21,
+        "bound": 20050.019314123507,
+        "result": [
+          1.0,
+          -76.86275693849113,
+          20401.38573438627,
+          -4232.749374854423,
+          -4598.13898010112,
+          -1307.4773834186306
+        ]
+      },
+      "reference": {
+        "index": 21,
+        "bound": 20050.019314123507,
+        "result": [
+          1.0,
+          -76.86275693849113,
+          20401.38573438627,
+          -4232.749374854423,
+          -4598.13898010112,
+          -1307.4773834186306
+        ]
+      }
+    }
+  },
+  "input_sha256": "7cfc9c64749c094787651aa480fd639440a2a7e9d377cc0a8094dd8ee7470241",
+  "reference_sha256": "a547ee31e74b8891a25a4971b075272e312aa36dbdc29fafd4ccdfaf7280bad4",
+  "native_sha256": "a547ee31e74b8891a25a4971b075272e312aa36dbdc29fafd4ccdfaf7280bad4"
+}

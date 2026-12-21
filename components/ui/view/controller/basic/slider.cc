@@ -5,8 +5,8 @@
 
 #include "slider.h"
 
-#include "attr/attributes.h"
-#include "platform/text-input-event.h"
+#include "view/attr/attributes.h"
+#include "backend/text-input-event.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

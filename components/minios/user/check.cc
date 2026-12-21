@@ -125,9 +125,13 @@ bool CheckFiles() noexcept {
         return false;
     }
 
-    const int sock = socket(AF_INET, SOCK_DGRAM, 0);
+#if MINIOS_MODULE_network
+    const int reserved = socket(AF_INET, SOCK_DGRAM, 0);
+#else
+    const int reserved = dup(1);
+#endif
     const int file = open(path, O_CREAT | O_EXCL | O_RDWR, 0644);
-    if (sock != 3 || file != 4 || close(sock) != 0 || write(file, "ab", 2) != 2 ||
+    if (reserved != 3 || file != 4 || close(reserved) != 0 || write(file, "ab", 2) != 2 ||
         lseek(file, 4, SEEK_SET) != 4 || write(file, "z", 1) != 1 ||
         lseek(file, 0, SEEK_SET) != 0) {
         return false;

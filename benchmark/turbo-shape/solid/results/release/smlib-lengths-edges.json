@@ -1,0 +1,46 @@
+{
+  "different": {},
+  "accepted": {
+    "length": 4498,
+    "parameter": 4498,
+    "frame": 4288,
+    "midpoint": 3469,
+    "point": 4498
+  },
+  "examples": {},
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 4498,
+  "seed": null,
+  "input_sha256": "07db37dd09e0d05886612824d4ec87f84384cb4c15eae98c4ff205927bbbb05d",
+  "reference_sha256": "ea0f5d055c31c4ff68443abc2517dac0621c9f968ab445404f094ceaf8c01a65",
+  "native_sha256": "ea0f5d055c31c4ff68443abc2517dac0621c9f968ab445404f094ceaf8c01a65",
+  "analytic": {
+    "unexpected_full_domain_past_end": [
+      35,
+      531,
+      563,
+      635,
+      1091,
+      1195,
+      1507,
+      1715,
+      1755,
+      1859,
+      1891,
+      2139,
+      2243,
+      2907,
+      2979,
+      3155,
+      3259,
+      3291,
+      3435,
+      3539
+    ],
+    "circle_samples": 514,
+    "outside_1e_9": 437,
+    "maximum": 1.6725643504727785e-07,
+    "reference_checksum": "0xb9c20e6870c4b4e9",
+    "negative_domain_checksum": "0xba74b760687b3ec5"
+  }
+}

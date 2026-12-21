@@ -17,6 +17,24 @@ namespace XOS::MiniOS::Detail {
 void InitializePhysicalPages() noexcept;
 
 /**
+ * @brief Registers a privileged GiB mapping during the boot table walk.
+ * @param base Aligned address of the mapped block.
+ * @param limit Exclusive physical allocation limit.
+ */
+void AddMappedBank(uintptr_t base, uintptr_t limit) noexcept;
+
+/**
+ * @brief Allocates a data frame from high memory first, preserving low boot and DMA space.
+ * @return Directly addressable frame or zero when both pools are exhausted.
+ */
+[[nodiscard]] uintptr_t ClaimMappedPage() noexcept;
+
+/**
+ * @brief Reports the detected bank and current high page usage.
+ */
+void ReportPhysicalMemory() noexcept;
+
+/**
  * @brief Returns the unallocated contiguous RAM available for scheduler tables.
  * @return Available bytes beyond the fixed boot reservations.
  */

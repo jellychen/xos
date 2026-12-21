@@ -1,0 +1,116 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 100000,
+  "seed": 201392,
+  "groups": {
+    "arc": {
+      "curves": 6250,
+      "circles": 6250,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "closed": {
+      "curves": 6250,
+      "circles": 6250,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "reverse": {
+      "curves": 6250,
+      "circles": 6250,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "tilted": {
+      "curves": 6250,
+      "circles": 6250,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "tiny": {
+      "curves": 6250,
+      "circles": 3484,
+      "points": 43750,
+      "tangents": 43701
+    },
+    "far": {
+      "curves": 6250,
+      "circles": 4006,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "ellipse": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "perturbed": {
+      "curves": 6250,
+      "circles": 4360,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "wavy": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "piecewise": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "line": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "corner": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "stop": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 37500
+    },
+    "constant": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 0
+    },
+    "quadratic": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    },
+    "higher": {
+      "curves": 6250,
+      "circles": 0,
+      "points": 43750,
+      "tangents": 43750
+    }
+  },
+  "totals": {
+    "curves": 100000,
+    "circles": 36850,
+    "points": 700000,
+    "tangents": 649951
+  },
+  "differences": {},
+  "examples": [],
+  "sha256": {
+    "input": "1d51200cc5f7a7f0c4d5ad4df6f7aaa7ff7571d0e82eb738215a53ec8028148e",
+    "native": "7909ffa6095bd66b4e7b3b17f4d0ea86dd3afabd458527f912c817f9404b9044",
+    "smlib": "7909ffa6095bd66b4e7b3b17f4d0ea86dd3afabd458527f912c817f9404b9044"
+  }
+}

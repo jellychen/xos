@@ -5,22 +5,39 @@
 
 #include "arch/arm64/physical-pages.h"
 
+#include "arch/arm64/boot-system.h"
 #include "arch/arm64/mmu.h"
+#include "arch/arm64/high-memory.h"
+#include "kernel/console.h"
 #include "arch/arm64/smp.h"
 #include "arch/arm64/virt-topology.h"
 #include "kernel/placement.h"
+
+extern "C" char __image_end[];
 
 namespace XOS::MiniOS::Detail {
 
 namespace {
 
 /*
- * The fixed reserve also supports the original 8 MiB configuration with a framebuffer.
+ * The linker keeps the kernel and its boot stack in one writable image aperture.
+ * Reuse whole trailing pages up to the first firmware reservation or system volume.
+ * The reference table covers at most one aperture, independent of installed RAM.
  */
-constexpr size_t kReservePages = 128;
-alignas(kUserPage) constinit unsigned char g_reserve[kReservePages][kUserPage]{};
-constinit size_t   g_reserveUsed = 0;
-constinit uint32_t g_reserveReferences[kReservePages]{};
+constexpr size_t    kReserveLimit  = kUserAperture / kUserPage;
+constinit uintptr_t g_reserveStart = 0;
+constinit size_t    g_reservePages = 0;
+constinit size_t    g_reserveUsed  = 0;
+constinit uint32_t  g_reserveReferences[kReserveLimit]{};
+
+/**
+ * @brief Locates a page in the verified tail of the kernel mapping.
+ * @param index Page number below the boot-time reserve size.
+ * @return Aligned physical address with a writable supervisor mapping.
+ */
+uintptr_t ReserveFrame(size_t index) noexcept {
+    return g_reserveStart + index * kUserPage;
+}
 
 /*
  * Store links only in free frames. The incoming link permits direct removal
@@ -52,8 +69,22 @@ constinit uint32_t*  g_ramReferences = nullptr;
  * Only consulted when a contiguous allocation cannot use fresh RAM. Never inspect
  * the reference counters of live pages, which other CPUs can be updating.
  */
-constinit uint64_t  g_reserveFree[(kReservePages + 63) / 64]{};
+constinit uint64_t  g_reserveFree[(kReserveLimit + 63) / 64]{};
 constinit uint64_t* g_ramFree = nullptr;
+
+/*
+ * Store each block's real length, including partial banks. Metadata for
+ * individual pages lives in that block and is initialized only on demand.
+ */
+constexpr size_t     kBanks = HighMemory::kLimit / HighMemory::kBlock;
+constinit uint32_t   g_bankPages[kBanks]{};
+constinit size_t     g_bankCount    = 0;
+constinit uintptr_t  g_highNext     = 0;
+constinit uintptr_t  g_highFloor    = 0;
+constinit FreeFrame* g_highFree     = nullptr;
+constinit size_t     g_highCapacity = 0;
+constinit size_t     g_highLive     = 0;
+constinit uintptr_t  g_highest      = 0;
 
 /**
  * @brief Takes the shared pool lock. Allocator paths never sleep or issue remote callbacks.
@@ -93,11 +124,15 @@ uintptr_t TakeCachedFrame(unsigned cpu) noexcept {
  * @return Counter stored independently of the page contents.
  */
 uint32_t& References(uintptr_t page) noexcept {
-    const auto reserve = reinterpret_cast<uintptr_t>(g_reserve);
-    if (page >= reserve && page - reserve < sizeof(g_reserve)) {
+    const auto reserve = g_reserveStart;
+    if (page >= reserve && page - reserve < g_reservePages * kUserPage) {
         return g_reserveReferences[(page - reserve) / kUserPage];
     }
 
+    if (page >= HighMemory::kFirst) {
+        const auto base = page & ~(HighMemory::kBlock - 1);
+        return reinterpret_cast<uint32_t*>(base)[(page - base) / kUserPage];
+    }
     return g_ramReferences[(page - g_ramBase) / kUserPage];
 }
 
@@ -105,8 +140,8 @@ uint32_t& References(uintptr_t page) noexcept {
  * @brief Marks pages on the shared free list under the pool lock.
  */
 void MarkFree(uintptr_t page, bool free) noexcept {
-    const uintptr_t reserve = reinterpret_cast<uintptr_t>(g_reserve);
-    const bool      small   = page >= reserve && page - reserve < sizeof(g_reserve);
+    const uintptr_t reserve = g_reserveStart;
+    const bool      small   = page >= reserve && page - reserve < g_reservePages * kUserPage;
     const size_t    index   = (page - (small ? reserve : g_ramBase)) / kUserPage;
     auto&           word    = (small ? g_reserveFree : g_ramFree)[index / 64];
     const uint64_t  bit     = uint64_t{1} << (index % 64);
@@ -135,15 +170,15 @@ uintptr_t FindSpan(uintptr_t base, const uint64_t* free, size_t pages, size_t co
 
 /**
  * @brief Keep small systems' single frames and task records at opposite ends.
- * @details With only the built-in reserve, scanning two bitmap words is bounded.
+ * @details On small systems at most eight bitmap words cover the entire reserve.
  * The free list can otherwise scatter private pages over every six-page span.
  * Called under the pool lock with at least one free frame.
  */
 uintptr_t LowestReserveFrame() noexcept {
-    for (size_t word = 0; word < (kReservePages + 63) / 64; ++word) {
+    for (size_t word = 0; word < (g_reservePages + 63) / 64; ++word) {
         if (const uint64_t bits = g_reserveFree[word]) {
             const size_t index = word * 64 + __builtin_ctzll(bits);
-            return reinterpret_cast<uintptr_t>(g_reserve[index]);
+            return ReserveFrame(index);
         }
     }
     return reinterpret_cast<uintptr_t>(g_free);
@@ -179,8 +214,18 @@ void RemoveFree(uintptr_t page) noexcept {
  * @brief Finds the page-aligned interval outside the kernel, devices, CPU stacks and firmware data.
  */
 void InitializePhysicalPages() noexcept {
+    const auto top   = reinterpret_cast<uintptr_t>(__image_end);
+    g_reserveStart   = (top + kUserPage - 1) & ~(kUserPage - 1);
+    const auto limit = kBootSystemBase < VirtRamEnd() ? kBootSystemBase : VirtRamEnd();
+    const auto end   = VirtAllocationEnd(g_reserveStart, limit);
+    if (end > g_reserveStart && end - g_reserveStart <= kUserAperture) {
+        g_reservePages = (end - g_reserveStart) / kUserPage;
+    }
+
     g_next = (CpuStorageEnd() + kUserPage - 1) & ~(kUserPage - 1);
-    g_end  = VirtAllocationEnd(g_next) & ~(kUserPage - 1);
+    g_end  = VirtAllocationEnd(
+                 g_next, VirtRamEnd() < HighMemory::kFirst ? VirtRamEnd() : HighMemory::kFirst) &
+             ~(kUserPage - 1);
 
     /*
      * Reserve a dense counter array before handing out scheduler memory or frames.
@@ -220,6 +265,81 @@ void* ReserveBootRam(size_t bytes) noexcept {
 }
 
 /**
+ * @brief Adds one eligible direct block without clearing a RAM-sized reference array.
+ * @param base Start of an installed privileged block.
+ * @param limit Exclusive RAM bound after firmware and CPU limits.
+ */
+void AddMappedBank(uintptr_t base, uintptr_t limit) noexcept {
+    const size_t bank = base / HighMemory::kBlock;
+    const auto   end  = base + HighMemory::kBlock;
+    g_bankPages[bank] = static_cast<uint32_t>(((end < limit ? end : limit) - base) / kUserPage);
+    if (bank >= g_bankCount) {
+        g_bankCount = bank + 1;
+    }
+    g_highCapacity += HighMemory::Payload(base, limit);
+}
+
+/**
+ * @brief Takes one frame from a recycled list or a lazily opened GiB block.
+ * @return Direct address or zero if no frame is available.
+ */
+uintptr_t ClaimMappedPage() noexcept {
+    if (!g_highCapacity) {
+        return ClaimPhysicalPage();
+    }
+    LockPool();
+    uintptr_t page = 0;
+    if (g_highFree) {
+        page       = reinterpret_cast<uintptr_t>(g_highFree);
+        g_highFree = g_highFree->next_;
+    } else {
+        if (g_highNext == g_highFloor) {
+            while (g_bankCount) {
+                const auto bank = --g_bankCount;
+                if (g_bankPages[bank]) {
+                    const auto base = bank * HighMemory::kBlock;
+                    g_highNext      = base + g_bankPages[bank] * kUserPage;
+                    g_highFloor = g_highNext - HighMemory::Payload(base, g_highNext) * kUserPage;
+                    break;
+                }
+            }
+        }
+        if (g_highNext > g_highFloor) {
+            g_highNext -= kUserPage;
+            page = g_highNext;
+        }
+    }
+    if (page) {
+        ++g_highLive;
+        if (page > g_highest) {
+            g_highest = page;
+        }
+        References(page) = 1;
+    }
+    UnlockPool();
+    return page ? page : ClaimPhysicalPage();
+}
+
+/**
+ * @brief Prints independent discovery, mapping and allocation measurements.
+ */
+void ReportPhysicalMemory() noexcept {
+    LockPool();
+    const auto live    = g_highLive;
+    const auto highest = g_highest;
+    UnlockPool();
+    WriteText("ram MiB ");
+    WriteNumber((VirtRamEnd() - HighMemory::kBlock) >> 20);
+    WriteText(" high pages ");
+    WriteNumber(g_highCapacity);
+    WriteText(" live ");
+    WriteNumber(live);
+    WriteText(" highest MiB ");
+    WriteNumber(highest >> 20);
+    WriteCharacter('\n');
+}
+
+/**
  * @brief Reuses an old frame before claiming previously unused RAM.
  * @return Frame address or zero if no memory remains.
  */
@@ -239,8 +359,8 @@ uintptr_t ClaimPhysicalPage() noexcept {
             page = LowestReserveFrame();
         }
         RemoveFree(page);
-    } else if (g_reserveUsed < kReservePages) {
-        page = reinterpret_cast<uintptr_t>(g_reserve[g_reserveUsed++]);
+    } else if (g_reserveUsed < g_reservePages) {
+        page = ReserveFrame(g_reserveUsed++);
     } else {
         page = reinterpret_cast<uintptr_t>(ReserveBootRam(kUserPage));
     }
@@ -278,13 +398,13 @@ uintptr_t ClaimPhysicalRun(size_t count) noexcept {
         LockPool();
     }
     uintptr_t base = reinterpret_cast<uintptr_t>(ReserveBootRam(count * kUserPage));
-    if (!base && g_ramFree && count <= kReservePages - g_reserveUsed) {
-        base = reinterpret_cast<uintptr_t>(g_reserve[g_reserveUsed]);
+    if (!base && g_ramFree && count <= g_reservePages - g_reserveUsed) {
+        base = ReserveFrame(g_reserveUsed);
         g_reserveUsed += count;
     }
     if (!base) {
-        while (g_reserveUsed < kReservePages) {
-            PushFree(reinterpret_cast<uintptr_t>(g_reserve[g_reserveUsed++]));
+        while (g_reserveUsed < g_reservePages) {
+            PushFree(ReserveFrame(g_reserveUsed++));
         }
         while (AvailableBootRam()) {
             PushFree(reinterpret_cast<uintptr_t>(ReserveBootRam(kUserPage)));
@@ -301,10 +421,10 @@ uintptr_t ClaimPhysicalRun(size_t count) noexcept {
          * Prefer high reserve addresses, keeping low frames together for single-page churn.
          */
         size_t span = 0;
-        for (size_t i = kReservePages; i-- > 0;) {
+        for (size_t i = g_reservePages; i-- > 0;) {
             span = (g_reserveFree[i / 64] >> (i % 64)) & 1 ? span + 1 : 0;
             if (span == count) {
-                base = reinterpret_cast<uintptr_t>(g_reserve[i]);
+                base = ReserveFrame(i);
                 break;
             }
         }
@@ -348,7 +468,7 @@ void ReleasePhysicalRun(uintptr_t base, size_t count) noexcept {
     /*
      * Preserve a contiguous tail for the next grow, including on fragmented systems.
      */
-    const uintptr_t reserve = reinterpret_cast<uintptr_t>(g_reserve);
+    const uintptr_t reserve = g_reserveStart;
     const uintptr_t end     = base + count * kUserPage;
     if (base >= g_ramBase && end == g_next) {
         g_next = base;
@@ -390,6 +510,13 @@ void ReleasePhysicalPage(uintptr_t page) noexcept {
     if (remaining == 1 && g_exclusiveFrameHook) {
         g_exclusiveFrameHook(page);
     } else if (!remaining) {
+        if (page >= HighMemory::kFirst) {
+            LockPool();
+            g_highFree = new (reinterpret_cast<void*>(page)) FreeFrame{g_highFree, nullptr};
+            --g_highLive;
+            UnlockPool();
+            return;
+        }
         const bool parallel = CpuCount() > 1;
         if (parallel) {
             auto& slot = CpuFrameSlot(CpuIndex());

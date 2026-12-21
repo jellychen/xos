@@ -1,6 +1,6 @@
 /**
  * @file fat32.cc
- * @brief FAT32 cluster chains and VFAT directory name resolution.
+ * @brief FAT12, FAT16 and FAT32 cluster chains and VFAT directory name resolution.
  */
 
 #include "fs/media.h"
@@ -11,10 +11,17 @@ namespace {
 
 using namespace Abi;
 
-constinit uint32_t g_table = 0;
-constinit uint32_t g_data  = 0;
-constinit uint32_t g_limit = 0;
-constinit unsigned g_shift = 0;
+/*
+ * Legacy volumes have a fixed root between the tables and cluster two.
+ * The scheduler serializes access to one attached volume.
+ */
+constinit unsigned g_width    = 0;
+constinit uint32_t g_root     = 0;
+constinit uint32_t g_reserved = 0;
+constinit uint32_t g_table    = 0;
+constinit uint32_t g_data     = 0;
+constinit uint32_t g_limit    = 0;
+constinit unsigned g_shift    = 0;
 
 /**
  * @brief Tests a data cluster against the BPB-derived data area.
@@ -22,7 +29,7 @@ constinit unsigned g_shift = 0;
  * @return True for a physical allocation unit.
  */
 bool ValidCluster(uint32_t cluster) noexcept {
-    return cluster >= 2 && cluster < g_limit;
+    return cluster >= 2 && cluster < g_limit && cluster < g_reserved;
 }
 
 /**
@@ -31,8 +38,42 @@ bool ValidCluster(uint32_t cluster) noexcept {
  * @return Next cluster, end marker or zero on failure.
  */
 uint32_t Next(uint32_t cluster) noexcept {
+#if MINIOS_MODULE_fat12
+    if (g_width == 12) {
+        const unsigned offset = cluster + (cluster >> 1);
+        const auto*    bytes  = MediaSector(g_table + (offset >> 9));
+        if (!bytes) {
+            return 0;
+        }
+
+        /*
+         * Packed 12-bit entries can straddle sectors. Save the low byte
+         * before the single sector cache is replaced.
+         */
+        const unsigned index = offset & 511;
+        const unsigned low   = bytes[index];
+        if (index == 511) {
+            bytes = MediaSector(g_table + (offset >> 9) + 1);
+            if (!bytes) {
+                return 0;
+            }
+        }
+        const unsigned pair = low | (unsigned{bytes[(index + 1) & 511]} << 8);
+        return cluster & 1 ? pair >> 4 : pair & 0xfff;
+    }
+#endif
+#if MINIOS_MODULE_fat16
+    if (g_width == 16) {
+        const auto* bytes = MediaSector(g_table + cluster / 256);
+        return bytes ? Media16(bytes + cluster % 256 * 2) : 0;
+    }
+#endif
+#if MINIOS_MODULE_fat32
     const auto* bytes = MediaSector(g_table + cluster / 128);
     return bytes ? Media32(bytes + cluster % 128 * 4) & 0x0fffffff : 0;
+#else
+    return 0;
+#endif
 }
 
 /**
@@ -80,16 +121,19 @@ int Lookup(MediaEntry& entry, const char* name, unsigned length) noexcept {
     if (!entry.directory_) {
         return -kNotDirectory;
     }
-    uint32_t cluster   = entry.id_;
-    unsigned remaining = 0;
-    unsigned checksum  = 0;
-    bool     matches   = false;
+    uint32_t   cluster   = entry.id_;
+    const bool fixed     = !cluster && g_width != 32;
+    unsigned   remaining = 0;
+    unsigned   checksum  = 0;
+    bool       matches   = false;
     for (unsigned visited = 0; visited < g_limit - 2 && visited < (32768u >> g_shift); ++visited) {
-        if (!ValidCluster(cluster)) {
+        if (!fixed && !ValidCluster(cluster)) {
             return -kIo;
         }
-        for (unsigned page = 0; page < (1u << g_shift); ++page) {
-            const auto* bytes = MediaSector(g_data + ((cluster - 2) << g_shift) + page);
+        const uint32_t first = fixed ? g_root : g_data + ((cluster - 2) << g_shift);
+        const uint32_t pages = fixed ? g_data - g_root : 1u << g_shift;
+        for (unsigned page = 0; page < pages; ++page) {
+            const auto* bytes = MediaSector(first + page);
             if (!bytes) {
                 return -kIo;
             }
@@ -133,13 +177,17 @@ int Lookup(MediaEntry& entry, const char* name, unsigned length) noexcept {
                 if ((record[11] & 8) || (!named && !ShortName(record, name, length))) {
                     continue;
                 }
-                const uint32_t id = (uint32_t{Media16(record + 20)} << 16) | Media16(record + 26);
+                const uint32_t high = g_width == 32 ? Media16(record + 20) & 0xfff : 0;
+                const uint32_t id   = (high << 16) | Media16(record + 26);
                 entry = {id, Media32(record + 28), (record[11] & 16) != 0, !(record[11] & 1)};
                 return ValidCluster(id) || (!id && !entry.directory_ && !entry.size_) ? 0 : -kIo;
             }
         }
+        if (fixed) {
+            return -kNoEntry;
+        }
         cluster = Next(cluster);
-        if (cluster >= 0x0ffffff8) {
+        if (cluster >= g_reserved + 8) {
             return -kNoEntry;
         }
     }
@@ -178,28 +226,56 @@ bool FatSector(uint32_t first, uint32_t index, uint32_t& sector) noexcept {
  */
 int FindFatFile(const char* path, MediaEntry& entry) noexcept {
     const auto* boot = MediaSector(0);
-    if (!boot || !boot[13] || (boot[13] & (boot[13] - 1)) || Media16(boot + 42)) {
+    if (!boot || !boot[13] || (boot[13] & (boot[13] - 1))) {
         return -kIo;
     }
+
+    /*
+     * Infer width from the data cluster count. OEM strings and labels are
+     * descriptive only. Check the BPB and table capacity before following links.
+     */
     const unsigned tables   = boot[16];
     const unsigned reserved = Media16(boot + 14);
-    const unsigned active   = boot[40] & 128 ? boot[40] & 15 : 0;
-    const uint32_t sectors  = Media32(boot + 32);
-    const uint32_t size     = Media32(boot + 36);
-    const uint64_t start    = reserved + uint64_t{tables} * size;
-    if (!reserved || active >= tables || start >= sectors || sectors > MediaCapacity()) {
+    const unsigned roots    = Media16(boot + 17);
+    const bool     legacy   = roots != 0;
+    const unsigned active   = !legacy && (boot[40] & 128) ? boot[40] & 15 : 0;
+    const uint32_t sectors  = Media16(boot + 19) ? Media16(boot + 19) : Media32(boot + 32);
+    const uint32_t size     = legacy ? Media16(boot + 22) : Media32(boot + 36);
+    const uint64_t root     = reserved + uint64_t{tables} * size;
+    const uint64_t start    = root + roots / 16;
+    if (!reserved || !size || active >= tables || roots % 16 || start >= sectors ||
+        sectors > MediaCapacity() || (!legacy && (Media16(boot + 42) || Media16(boot + 19)))) {
         return -kIo;
     }
     const unsigned shift = __builtin_ctz(boot[13]);
     const uint32_t count = (sectors - start) >> shift;
-    if (count < 65525 || count > 0x0fffffee || count + 2 > uint64_t{size} * 128) {
+    const unsigned width = count < 4085 ? 12 : count < 65525 ? 16 : 32;
+    if (!count || legacy != (width != 32) || count > 0x0fffffee ||
+        uint64_t{count + 2} * width > uint64_t{size} * 4096) {
         return -kIo;
     }
+    switch (width) {
+#if MINIOS_MODULE_fat12
+    case 12: g_reserved = 0xff0; break;
+#endif
+#if MINIOS_MODULE_fat16
+    case 16: g_reserved = 0xfff0; break;
+#endif
+#if MINIOS_MODULE_fat32
+    case 32: g_reserved = 0x0ffffff0; break;
+#endif
+    default: return -kUnsupported;
+    }
+    g_width = width;
     g_shift = shift;
     g_limit = count + 2;
+    g_root  = root;
     g_table = reserved + active * size;
     g_data  = start;
-    entry   = {Media32(boot + 44), 0, true, false};
+    entry   = {legacy ? 0u : Media32(boot + 44), 0, true, false};
+    if (!legacy && !ValidCluster(entry.id_)) {
+        return -kIo;
+    }
     while (*path) {
         const char* name = path;
         while (*path && *path != '/') {

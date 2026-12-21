@@ -5,7 +5,7 @@
 
 #include "progress-bar.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -66,7 +66,9 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kProgressColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == kProgressColorAttribute ? progress_ : track_) = *color;
+            auto& current = name == kProgressColorAttribute ? progress_ : track_;
+            if (current == *color) return true;
+            current = *color;
             Invalidate();
             return true;
         }

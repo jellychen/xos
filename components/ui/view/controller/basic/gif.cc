@@ -5,7 +5,7 @@
 
 #include "gif.h"
 
-#include "attr/attributes.h"
+#include "view/attr/attributes.h"
 #include "renderer/gif-animation.h"
 #include "renderer/fit-rect.h"
 #include "common/files/util.h"
@@ -139,7 +139,7 @@ bool GifView::LoadData(sk_sp<const SkData> data) {
     image_     = std::move(first);
     elapsed_   = 0;
     frame_     = 0;
-    SetState(autoplay_ && GetFrameCount() > 1 ? State::PLAYING : State::STOPPED);
+    SetState(autoplay_ && CanStartAnimation() && GetFrameCount() > 1 ? State::PLAYING : State::STOPPED);
     InvalidateMeasurement();
     Invalidate();
     return true;
@@ -150,6 +150,7 @@ bool GifView::LoadData(sk_sp<const SkData> data) {
  * @return True for an animation with multiple frames.
  */
 bool GifView::Play() {
+    if (!CanStartAnimation()) return false;
     if (GetFrameCount() <= 1) {
         return false;
     }

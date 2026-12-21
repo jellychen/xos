@@ -123,8 +123,14 @@ static void ExpiredBootTimer(void) {
 }
 
 void MeasureResources(void (*measure)(const char*, void (*)(void)));
+void MeasureResourceUpdates(void (*measure)(const char*, void (*)(void)));
 void MeasureDetach(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureSync(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureSignals(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+#ifdef MINIOS_NATIVE_POSIX
+void MeasureNamedSemaphore(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+#endif
+void MeasureReadiness(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureResize(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureShared(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureFork(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
@@ -134,7 +140,10 @@ void MeasureExec(
     void (*measure)(const char*, void (*)(void), unsigned, unsigned),
     const char* path);
 void MeasurePolicy(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
-void MeasureNetwork(void (*measure)(const char*, void (*)(void)));
+void MeasureTerminal(void (*batches)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureNetwork(
+    void (*measure)(const char*, void (*)(void)),
+    void (*batches)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureTimedQueue(void (*measure)(const char*, void (*)(void)));
 
 static mqd_t messages;
@@ -1047,6 +1056,26 @@ static void MeasurePaging(void) {
 void MeasureFixedRing(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureRing(void (*measure)(const char*, void (*)(void)));
 
+/**
+ * @brief Creates, inspects, follows and removes one relative link on the root device.
+ */
+static void SymbolicLinkCycle(void) {
+    /*
+     * Both boot images provide a populated bin directory. Check the byte beyond
+     * the result as well as the target and the followed directory descriptor.
+     */
+    char target[4] = {0, 0, 0, '!'};
+    if (symlinkat("bin", AT_FDCWD, "/bench-link") ||
+        readlinkat(AT_FDCWD, "/bench-link", target, sizeof(target)) != 3 || target[0] != 'b' ||
+        target[1] != 'i' || target[2] != 'n' || target[3] != '!') {
+        _exit(186);
+    }
+    const int fd = open("/bench-link", O_RDONLY | O_DIRECTORY);
+    if (fd < 0 || close(fd) || unlink("/bench-link")) {
+        _exit(187);
+    }
+}
+
 static int Run(void) {
     if (pipe(requests) || pipe(replies)) {
         return 8;
@@ -1156,8 +1185,10 @@ static int Run(void) {
      */
     MeasureFixedRing(MeasureBatches);
     MeasureTimedQueue(Measure);
-    MeasureNetwork(Measure);
+    MeasureNetwork(Measure, MeasureBatches);
+    MeasureTerminal(MeasureBatches);
     MeasureResources(Measure);
+    MeasureResourceUpdates(Measure);
     MeasureDetach(MeasureBatches);
     MeasureSync(MeasureBatches);
     MeasureFork(MeasureBatches);
@@ -1172,6 +1203,12 @@ static int Run(void) {
 #endif
     MeasureShared(MeasureBatches);
     MeasureResize(MeasureBatches);
+    MeasureSignals(MeasureBatches);
+    MeasureReadiness(MeasureBatches);
+    MeasureBatches("symlink-cycle", SymbolicLinkCycle, 64, 64);
+#ifdef MINIOS_NATIVE_POSIX
+    MeasureNamedSemaphore(MeasureBatches);
+#endif
     return 0;
 }
 

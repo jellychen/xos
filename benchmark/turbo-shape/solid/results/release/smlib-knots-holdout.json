@@ -1,0 +1,106 @@
+{
+  "groups": {
+    "error": {
+      "calls": 4096
+    },
+    "single": {
+      "calls": 4096,
+      "certified": 3761,
+      "unchanged": 3088,
+      "rejected": 266,
+      "certified_changes": 673,
+      "removed": 1852,
+      "samples": 15514
+    },
+    "global": {
+      "calls": 4096,
+      "removed": 16055,
+      "samples": 32390,
+      "certified": 3765,
+      "unchanged": 2620,
+      "certified_changes": 1145,
+      "rejected": 2,
+      "unexpected_status": 2,
+      "over_budget": 1,
+      "shape_failed": 1
+    },
+    "constrained": {
+      "calls": 4096,
+      "removed": 8354,
+      "samples": 27606,
+      "point_checks": 1289,
+      "certified": 3793,
+      "unchanged": 3048,
+      "certified_changes": 745,
+      "tangent_checks": 1344,
+      "tangent_failed": 33,
+      "endpoint_tangent_failed": 25,
+      "constraint_failed": 30,
+      "over_budget": 1,
+      "shape_failed": 1
+    }
+  },
+  "worst": {
+    "single": {
+      "index": 4729,
+      "distance": 269820579.6800467,
+      "degree": 15,
+      "tolerance": 10000000000.0
+    },
+    "global": {
+      "index": 3386,
+      "distance": 9221721497.672436,
+      "degree": 15,
+      "tolerance": 10000000000.0
+    },
+    "constrained": {
+      "index": 3387,
+      "distance": 9221721497.672436,
+      "degree": 15,
+      "tolerance": 10000000000.0
+    }
+  },
+  "guarded_joints": {},
+  "different_examples": [],
+  "shape_examples": [
+    12650,
+    12651
+  ],
+  "constraint_examples": [
+    195,
+    391,
+    1091,
+    2179,
+    2627,
+    3271,
+    3911,
+    4615,
+    5319,
+    5763,
+    6019,
+    6215,
+    7107,
+    8195,
+    8451,
+    8707,
+    8903,
+    9095,
+    9539,
+    11591,
+    11779,
+    12487,
+    12931,
+    13827
+  ],
+  "checked_sha256": "7af4377a2a2b6c64255c4dd91ccfeb8ebe16b0ec4b31671beabf2915b3cd5312",
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 38111,
+  "count": 4096,
+  "stress": false,
+  "modeling": false,
+  "edges": false,
+  "joints": null,
+  "input_sha256": "305aea74207b57b5905c25ab57075ee9b9e76e5ef8804b3cdcee49d30184e0aa",
+  "native_sha256": "aeb7631c5da40bb0d31e7f19ad45e01f521638ac237a0db8a6a7c41d71a46dba",
+  "reference_sha256": "aeb7631c5da40bb0d31e7f19ad45e01f521638ac237a0db8a6a7c41d71a46dba"
+}

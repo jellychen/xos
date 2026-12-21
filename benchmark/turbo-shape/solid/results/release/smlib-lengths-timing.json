@@ -1,0 +1,39 @@
+{
+  "different": {},
+  "accepted": {
+    "length": 1024,
+    "parameter": 1024,
+    "frame": 1024,
+    "midpoint": 1024,
+    "point": 1024
+  },
+  "examples": {},
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "count": 1024,
+  "seed": 76121,
+  "input_sha256": "680a3e96c4ab192f99197e018652a7d8d89bd5cc9276d485ac8a5d2e9249b660",
+  "reference_sha256": "b4a2a5d83eb201990eff7af99738ef60b154969d5db49e89e6c92b6d7c301fb1",
+  "native_sha256": "b4a2a5d83eb201990eff7af99738ef60b154969d5db49e89e6c92b6d7c301fb1",
+  "milliseconds": {
+    "native": [
+      718.673217,
+      694.032213,
+      692.805557,
+      724.067895,
+      699.953165,
+      704.131537
+    ],
+    "reference": [
+      1079.599266,
+      1081.531621,
+      1095.960578,
+      1092.996063,
+      1083.459369,
+      1084.24066
+    ]
+  },
+  "median_ms": {
+    "native": 699.953165,
+    "reference": 1084.24066
+  }
+}

@@ -6,6 +6,7 @@
 #ifndef MINIOS_PROCESS_PTY_H
 #define MINIOS_PROCESS_PTY_H
 
+#include "abi/file.h"
 #include "process/io-vector.h"
 
 #include <stdint.h>
@@ -15,6 +16,23 @@ namespace XOS::MiniOS::Detail {
 struct OpenDescription;
 struct Process;
 struct Thread;
+
+/**
+ * @brief Looks up a live pseudoterminal without opening the device.
+ * @param session Session used by the controlling terminal alias.
+ * @param path Absolute device path.
+ * @param output Metadata for the resolved endpoint.
+ * @return One for a live device, zero for unrelated paths or a negative error.
+ */
+[[nodiscard]] int
+InspectPtyDevice(unsigned session, const char* path, Abi::FileInfo& output) noexcept;
+
+/**
+ * @brief Returns stable device numbers and permissions for one open endpoint.
+ * @param file Live master or slave description.
+ * @return Metadata for this endpoint.
+ */
+[[nodiscard]] Abi::FileInfo DescribePty(const OpenDescription& file) noexcept;
 
 /**
  * @brief Opens a Unix98 pseudoterminal device or reports an unrelated path.
