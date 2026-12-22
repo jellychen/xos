@@ -27,7 +27,7 @@ class Runtime;
 
 namespace XOS::Interpreter::Inspector {
 
-class Transport;
+class WebSocket;
 
 /**
  * @brief Owns the V8 Inspector and a single DevTools session on the interpreter thread.
@@ -44,7 +44,7 @@ public:
      */
     Session(
         const std::shared_ptr<Detail::Runtime>& runtime,
-        Transport&                              transport,
+        WebSocket&                              transport,
         const ServerOptions&                    options);
 
     /**
@@ -142,7 +142,7 @@ private:
     v8::Locker lock_;
 
     /** @brief Local network transport, owned by the enclosing server. */
-    Transport& transport_;
+    WebSocket& transport_;
 
     /** @brief Maximum time to keep the interpreter paused at a single breakpoint. */
     std::chrono::milliseconds pause_timeout_;

@@ -117,6 +117,21 @@ int main() {
 
     Require(!TraceAsync("127.0.0.1", {}), "Empty completion accepted");
 
+    const auto caller = std::this_thread::get_id();
+    int callbacks = 0;
+    options.timeout_ = 60001ms;
+    Require(TraceAsync("127.0.0.1", [&](TraceResult result) {
+        Require(std::this_thread::get_id() == caller, "Invalid input must complete inline");
+        Require(result.status_ == TraceStatus::INVALID_ARGUMENT && result.hops_.empty(),
+                "Invalid timeout produced a trace");
+        ++callbacks;
+    }, options), "Invalid input must still deliver its error");
+    Require(callbacks == 1, "Expected exactly one inline completion");
+    options.timeout_ = 500ms;
+    options.family_ = static_cast<AddressFamily>(-1);
+    Require(Trace("127.0.0.1", options).status_ == TraceStatus::INVALID_ARGUMENT,
+            "Unknown address family accepted");
+
     options.family_ = AddressFamily::IPV4;
     CheckLoopback(Trace("127.0.0.1", options), "127.0.0.1");
     // The temporary input strings expire before these futures are retrieved.

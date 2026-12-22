@@ -71,6 +71,9 @@ DesktopWindow::DesktopWindow(
     if (!state.window_) {
         throw std::runtime_error("Could not create a borderless transparent window");
     }
+    UI::Cursor cursor;
+    cursor.shape_ = UI::CursorKind::ARROW;
+    state.window_->SetCursor(cursor);
     static_cast<void>(state.Place({}, false));
 
     /*

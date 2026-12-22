@@ -168,14 +168,9 @@ std::vector<Interface> GetInterfaces() {
     if (status == ERROR_NO_DATA) {
         return interfaces;
     }
-    if (status == ERROR_NOT_SUPPORTED) {
-        throw std::system_error(
-            std::make_error_code(std::errc::operation_not_supported),
-            "LanHello: GetAdaptersAddresses");
-    }
     if (status != NO_ERROR) {
         throw std::system_error(
-            static_cast<int>(status), std::system_category(), "LanHello: GetAdaptersAddresses");
+            NetworkError(static_cast<int>(status)), "LanHello: GetAdaptersAddresses");
     }
     for (auto* adapter = adapters; adapter; adapter = adapter->Next) {
         if (adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||

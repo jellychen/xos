@@ -60,7 +60,7 @@ inline constexpr std::size_t kDefaultBufferSize = 128 * 1024;
 /**
  * @brief Size sentinel for reading through EOF.
  */
-inline constexpr std::size_t kReadAll = std::numeric_limits<std::size_t>::max();
+inline constexpr std::size_t kReadAll = (std::numeric_limits<std::size_t>::max)();
 
 /**
  * @brief Check for an operation unsupported by the stream.

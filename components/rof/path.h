@@ -11,6 +11,11 @@
 
 namespace XOS::Rof::Detail {
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+/** Check one output basename before passing it to Win32. */
+[[nodiscard]] bool IsNativeName(std::string_view name);
+#endif
+
 /**
  * @brief Borrow native UTF-8 string storage as bytes for lookup.
  * @param path UTF-8 storage that outlives the returned view.

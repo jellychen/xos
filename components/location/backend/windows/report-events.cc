@@ -79,9 +79,18 @@ HRESULT STDMETHODCALLTYPE ReportEvents::OnLocationChanged(REFIID type, ILocation
 HRESULT STDMETHODCALLTYPE
 ReportEvents::OnStatusChanged(REFIID type, LOCATION_REPORT_STATUS status) {
     static_cast<void>(type);
-    static_cast<void>(status);
+    status_.store(status, std::memory_order_relaxed);
     SetEvent(event_);
     return S_OK;
+}
+
+std::optional<Error> ReportEvents::Failure() const noexcept {
+    switch (status_.load(std::memory_order_relaxed)) {
+    case REPORT_ACCESS_DENIED: return Error::PERMISSION_DENIED;
+    case REPORT_NOT_SUPPORTED: return Error::UNSUPPORTED;
+    case REPORT_ERROR:         return Error::PROVIDER_UNAVAILABLE;
+    default:                   return std::nullopt;
+    }
 }
 
 /**

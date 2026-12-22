@@ -7,6 +7,7 @@
 #include "ui/backend/window-options.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
+#include "ui/view/base/element-draw-timing.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -1081,6 +1082,176 @@ bool CheckClippedTileViewport(SkCanvas& canvas) {
            recordings == 6 && clipped;
 }
 
+/** A full CPU repaint must split into the same pixels as the normal tile path. */
+bool CheckWholeTileRefresh(SkCanvas& canvas, bool dense) {
+    const auto info = SkImageInfo::MakeN32Premul(720, 530, SkColorSpace::MakeSRGB());
+    auto target = canvas.makeSurface(info);
+    auto reference = canvas.makeSurface(info);
+    if (!target || !reference) return false;
+    const auto bounds = SkRect::MakeXYWH(8, 4, 547, 401);
+    const auto marker = SkRect::MakeXYWH(204, 200, 28, 25);
+    std::vector<SkColor> actual(720 * 530), expected(actual.size());
+    Detail::TileCache cache;
+    int calls = 0;
+    bool rasterPass = false;
+    const auto compare = [&](int revision, bool clipped = false) {
+        auto& cached = *target->getCanvas();
+        auto& direct = *reference->getCanvas();
+        SkAutoCanvasRestore preserveCached(&cached, true);
+        SkAutoCanvasRestore preserveDirect(&direct, true);
+        for (auto* dest : {&cached, &direct}) {
+            dest->clear(0xff142030);
+            dest->translate(2.25f, 1.25f);
+            dest->scale(1.25f, 1.25f);
+            dest->clipRect(clipped ? marker : bounds);
+        }
+        const auto draw = [&](SkCanvas& drawing) {
+            SkPaint fill;
+            fill.setColor(revision == 1 ? SK_ColorRED : 0x8000ff00);
+            drawing.drawRect(revision == 1 ? bounds : SkRect::MakeXYWH(245, 28, 310, 370), fill);
+            if (dense) {
+                fill.setColor(0xff556677);
+                for (int i = 0; i < 9000; ++i) {
+                    drawing.drawRect(SkRect::MakeXYWH(12 + i % 150 * 3, 8 + i / 150 * 3, 2, 2), fill);
+                }
+            }
+            fill.setColor(revision >= 3 ? SK_ColorYELLOW : SK_ColorBLUE);
+            drawing.drawRect(marker, fill);
+        };
+        if (!cache.Draw(cached, bounds, revision, [&](SkCanvas& drawing, auto) {
+                ++calls;
+                SkPixmap pixels;
+                if (revision == 2 && drawing.peekPixels(&pixels)) rasterPass = true;
+                draw(drawing);
+            })) return false;
+        draw(direct);
+        return target->readPixels(info, actual.data(), info.minRowBytes(), 0, 0) &&
+               reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0) &&
+               actual == expected;
+    };
+    if (!compare(1) || !compare(1) || calls != 1 || !compare(2) ||
+        rasterPass != (dense && canvas.recordingContext() == nullptr) ||
+        !compare(2, true) || !compare(2) || calls != 2) return false;
+    cache.InvalidateRegion(marker, 3);
+    return compare(3) && compare(3) && calls == 3;
+}
+
+/** Exercise mixed edge sizes and ensure reusing storage never reuses old pixels. */
+bool CheckTileBackingReuse(SkCanvas& canvas) {
+    const auto info = SkImageInfo::MakeN32Premul(768, 512);
+    auto target = canvas.makeSurface(info);
+    if (!target) return false;
+    auto& output = *target->getCanvas();
+    ElementDrawTiming timing{};
+    Detail::DrawObserverScope observe(&timing);
+    Detail::TileCache cache;
+    const auto visit = [&](int x, int y) {
+        SkAutoCanvasRestore restore(&output, true);
+        output.clipRect(SkRect::MakeWH(512, 512));
+        output.translate(-512.f * x, -512.f * y);
+        return cache.Draw(output, SkRect::MakeWH(4095, 4095), 1,
+                          [](SkCanvas& drawing, auto) { drawing.drawColor(SK_ColorRED); });
+    };
+    for (int i = 0; i < 8; ++i) {
+        if (!visit(i % 4, i / 4)) return false;
+    }
+    // Three clipped edge cells and one full cell enter an all-full pool.
+    if (!visit(7, 7)) return false;
+    const auto corner = timing.recycled_tiles_;
+    cache.ReleaseBacking();
+    std::vector<SkColor> pixels(768 * 512);
+    int step = 0;
+    const auto draw = [&](int width, float scale) {
+        SkAutoCanvasRestore restore(&output, true);
+        output.clear(SK_ColorBLACK);
+        output.scale(scale, scale);
+        const bool sparse = (++step % 2) == 0;
+        if (!cache.Draw(output, SkRect::MakeWH(width, 512), step, [&](SkCanvas& drawing, auto) {
+                SkPaint paint;
+                paint.setColor(sparse ? SK_ColorGREEN : SK_ColorRED);
+                drawing.drawRect(SkRect::MakeWH(sparse ? 220 : width, 512), paint);
+            }) || !target->readPixels(info, pixels.data(), info.minRowBytes(), 0, 0)) return false;
+        const int painted = static_cast<int>((sparse ? 220 : width) * scale);
+        for (int i = 0; i < 768 * 512; ++i) {
+            const auto expected = i % 768 < painted ? (sparse ? SK_ColorGREEN : SK_ColorRED)
+                                                     : SK_ColorBLACK;
+            if (pixels[i] != expected) return false;
+        }
+        return true;
+    };
+    if (!draw(768, 1) || !draw(767, 1) || !draw(768, 1) || !draw(768, 1.25f) ||
+        !draw(768, 1)) return false;
+    const auto resized = timing.recycled_tiles_ - corner;
+    std::printf("Tile reuse: corner %zu/1, resize and scale %zu/20\n", corner, resized);
+    if (corner != 1 || resized != 20 || cache.GetBackingBytes() != 768 * 512 * 4) return false;
+    // A native hide or memory pressure notification can arrive during recording.
+    bool releasedDuringPaint = false;
+    if (!cache.Draw(output, SkRect::MakeWH(766, 512), ++step, [&](SkCanvas& drawing, auto) {
+            releasedDuringPaint = cache.ReleaseBacking() == 0;
+            drawing.drawColor(SK_ColorBLUE);
+        }) || !releasedDuringPaint || cache.GetBackingBytes() || cache.GetResidentTextureCount() ||
+        !target->readPixels(info, pixels.data(), info.minRowBytes(), 0, 0) ||
+        pixels[511 * 768 + 765] != SK_ColorBLUE) return false;
+    return draw(768, 1) && cache.GetBackingBytes() == 768 * 512 * 4;
+}
+
+/** Scroll a 64 MiB grid through a 1 MiB viewport and revisit evicted damage. */
+bool CheckTileResidency(SkCanvas& canvas) {
+    const auto info = SkImageInfo::Make(512, 512, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+    const auto target = canvas.makeSurface(SkImageInfo::MakeN32Premul(512, 512));
+    if (!target) return false;
+    Detail::TileCache cache;
+    const auto bounds = SkRect::MakeWH(4096, 4096);
+    const auto patch = SkRect::MakeXYWH(250, 250, 12, 12);
+    std::uint64_t revision = 1;
+    int records = 0;
+    ElementDrawTiming timing{};
+    Detail::DrawObserverScope observe(&timing);
+    std::vector<SkColor> pixels(512 * 512);
+    const auto visit = [&](int page) {
+        auto& output = *target->getCanvas();
+        SkAutoCanvasRestore restore(&output, true);
+        output.clear(SK_ColorBLACK);
+        output.translate(-512.f * (page % 8), -512.f * (page / 8));
+        const auto color = SkColorSetRGB(20 + page, 30 + page, 60 + page);
+        const auto paint = [&](SkCanvas& drawing, std::span<const SkRect>) {
+            ++records;
+            drawing.drawColor(color);
+            if (revision > 1) {
+                SkPaint marker;
+                marker.setColor(SK_ColorRED);
+                drawing.drawRect(patch, marker);
+            }
+        };
+        if (!cache.Draw(output, bounds, revision, paint) || cache.GetBackingBytes() > 8 * 1024 * 1024 ||
+            !target->readPixels(info, pixels.data(), info.minRowBytes(), 0, 0)) return false;
+        const auto expected = color;
+        for (int y = 0; y < 512; ++y) {
+            for (int x = 0; x < 512; ++x) {
+                const bool marked = !page && revision > 1 && x >= 250 && x < 262 && y >= 250 && y < 262;
+                const auto pixel = pixels[y * 512 + x];
+                const auto wanted = marked ? SK_ColorRED : expected;
+                if (pixel != wanted) return false;
+            }
+        }
+        return true;
+    };
+    if (!visit(0)) return false;
+    cache.InvalidateRegion(patch, ++revision);
+    for (int i = 1; i < 64; ++i) {
+        if (!visit(i)) return false;
+    }
+    const auto before = records;
+    if (!visit(62) || !visit(63) || records != before || !visit(0) || records != before + 1 ||
+        timing.recycled_tiles_ < 224 || cache.GetBackingBytes() != 8 * 1024 * 1024 ||
+        (canvas.recordingContext() && cache.GetResidentTextureCount() != 32)) return false;
+    std::printf("Tile residency: %zu bytes, %zu recycled backings, %zu textures\n",
+                cache.GetBackingBytes(), timing.recycled_tiles_, cache.GetResidentTextureCount());
+    const bool fallback = !cache.Draw(*target->getCanvas(), SkRect::MakeWH(4097, 4096),
+                                      revision, [](SkCanvas&, auto) {});
+    return fallback && !cache.GetBackingBytes() && !cache.GetResidentTextureCount() && visit(0);
+}
+
 /**
  * @brief Compare a strided GPU batch or raster viewport with direct drawing across revisions.
  * @param canvas Native device supplying the surfaces used for both drawing paths.
@@ -1269,6 +1440,13 @@ bool CheckSeparateTileDamage(SkCanvas& canvas) {
         SkRect::MakeXYWH(142, 180, 6, 6),
         SkRect::MakeXYWH(186, 180, 6, 6),
     };
+    background = SK_ColorBLUE;
+    if (!update(std::span(separated).first(1), 1) ||
+        !surface->readPixels(pixel, 20, 20) || pixel.getColor(0, 0) != SK_ColorBLUE ||
+        !surface->readPixels(pixel, 228, 228) || pixel.getColor(0, 0) != SK_ColorRED ||
+        !surface->readPixels(pixel, 100, 100) || pixel.getColor(0, 0) != SK_ColorWHITE) {
+        return false;
+    }
     return update(overlapping, 1) && update(many, 1);
 }
 
@@ -1334,7 +1512,7 @@ bool CheckTileDamageAndScale(SkCanvas& canvas) {
             return false;
         }
         const auto                         matrix = expectedCanvas.getLocalToDeviceAs3x3();
-        std::array<SkRect, regions.size()> edges;
+        std::array<SkRect, std::tuple_size_v<decltype(regions)>> edges;
         std::ranges::transform(
             regions, edges.begin(), [&](const auto& region) { return matrix.mapRect(region); });
         for (std::size_t index = 0; index < actual.size(); ++index) {
@@ -1401,7 +1579,9 @@ bool CheckTileDamageAndScale(SkCanvas& canvas) {
     colors[0] = SK_ColorCYAN;
     cache.InvalidateRegion(regions[0], ++revision);
     return compare(2.f, 6.5f, 8.75f) && missing == 0 && CheckClippedTileViewport(canvas) &&
-           CheckTileClipEdges(canvas) && CheckSeparateTileDamage(canvas) && CheckTileBatchRefresh(canvas);
+           CheckTileClipEdges(canvas) && CheckSeparateTileDamage(canvas) && CheckTileBatchRefresh(canvas) &&
+           CheckTileResidency(canvas) && CheckTileBackingReuse(canvas) &&
+           CheckWholeTileRefresh(canvas, false) && CheckWholeTileRefresh(canvas, true);
 }
 
 namespace {
@@ -1533,6 +1713,31 @@ bool CheckTilePaint(std::ostream& output) {
                << " rectangles (ms)  " << std::fixed << std::setprecision(3)
                << "p50 " << times[kFrames / 2] << "  p95 " << times[kFrames * 95 / 100 - 1]
                << "  max " << times.back() << '\n';
+    }
+    // Vary scene density at fixed resolution to expose full-frame copy overhead.
+    for (const int commands : {16, 256, 1024, 4096, 8192}) {
+        Detail::TileCache cache;
+        std::array<double, kFrames> times{};
+        const auto paint = [&](SkCanvas& drawing, auto) {
+            SkPaint fill;
+            fill.setColor(SK_ColorGREEN);
+            for (int i = 0; i < commands; ++i) {
+                drawing.drawRect(SkRect::MakeXYWH(i % 192 * 4, i / 192 * 4, 2, 2), fill);
+            }
+        };
+        for (int frame = 0; frame < kFrames; ++frame) {
+            if (frame && !cache.Draw(canvas, bounds, frame - 1, paint)) return false;
+            const auto start = Window::Clock::now();
+            canvas.clear(SK_ColorTRANSPARENT);
+            if (!cache.Draw(canvas, bounds, frame, paint)) return false;
+            times[frame] = Milliseconds(Window::Clock::now() - start).count();
+        }
+        SkPixmap pixels;
+        if (!surface->peekPixels(&pixels) || pixels.getColor(1, 1) != SK_ColorGREEN ||
+            pixels.getColor(3, 3) != SK_ColorTRANSPARENT) return false;
+        std::ranges::sort(times);
+        output << "Full refresh, " << commands << " rectangles (ms)  p50 " << times[kFrames / 2]
+               << "  p95 " << times[kFrames * 95 / 100 - 1] << '\n';
     }
     return CheckTileViewportWork(output) && CheckTilePatchWork(output);
 }

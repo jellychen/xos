@@ -22,7 +22,11 @@ namespace {
 /**
  * @brief Optional app-owned provider retained throughout each active call.
  */
+#if defined(__cpp_lib_atomic_shared_ptr) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+std::atomic<std::shared_ptr<const Host>> currentHost;
+#else
 std::shared_ptr<const Host> currentHost;
+#endif
 
 /**
  * @brief Retain the current provider before using its callbacks outside the publication lock.

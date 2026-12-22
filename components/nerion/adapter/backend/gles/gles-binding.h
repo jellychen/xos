@@ -28,5 +28,16 @@ enum class GlesBinding {
     LINKED,
 };
 
+/** Select the ANGLE translation backend when Nerion owns the EGL context. */
+enum class AngleBackend {
+    AUTOMATIC,
+    D3D11,
+    D3D11_ON_12,
+    VULKAN,
+    OPENGL,
+    OPENGL_ES,
+    METAL,
+};
+
 }  // namespace XOS::Nerion
 #endif

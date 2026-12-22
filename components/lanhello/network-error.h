@@ -14,18 +14,21 @@ namespace XOS::LanHello::Detail {
 
 /**
  * @brief Translate socket errors that callers handle uniformly across platforms.
- * @param code Native socket error value.
+ * @param code Native socket error or Windows IP Helper status.
  * @return Portable error when available, or the original system error.
  */
 [[nodiscard]] inline std::error_code NetworkError(int code) noexcept {
 #ifdef XOS_LANHELLO_WINSOCK
     switch (code) {
+    case ERROR_CALL_NOT_IMPLEMENTED:
+    case ERROR_NOT_SUPPORTED:
     case WSAVERNOTSUPPORTED:
     case WSAEOPNOTSUPP:
     case WSAEAFNOSUPPORT:
     case WSAEPROTONOSUPPORT:
     case WSAESOCKTNOSUPPORT:
     case WSAENOPROTOOPT:     return std::make_error_code(std::errc::operation_not_supported);
+    case ERROR_ACCESS_DENIED:
     case WSAEACCES:          return std::make_error_code(std::errc::permission_denied);
     case WSAEADDRINUSE:      return std::make_error_code(std::errc::address_in_use);
     case WSAEADDRNOTAVAIL:   return std::make_error_code(std::errc::address_not_available);

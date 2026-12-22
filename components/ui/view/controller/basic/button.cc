@@ -4,6 +4,7 @@
  */
 
 #include "button.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
@@ -14,6 +15,7 @@
 #endif
 
 #include "include/core/SkImage.h"
+#include "include/core/SkColorFilter.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -61,7 +63,7 @@ constexpr char kClickEvent[] = "click";
  * @param text Initial UTF-8 caption.
  */
 Button::Button(std::string_view text) : Label(text) {
-    SetTextColor(SK_ColorWHITE);
+    SetDefaultTextColor(SK_ColorWHITE);
     static_cast<void>(SetCornerRadius(6));
     EditLayout([](YGNodeRef node) {
         YGNodeStyleSetMinHeight(node, 26);
@@ -77,6 +79,40 @@ Button::Button(std::string_view text) : Label(text) {
  * @return True for recognized valid attributes.
  */
 bool Button::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "borderless") {
+        const auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) return false;
+        SetBorderless(*enabled);
+        return true;
+    }
+    if (name == "icon") {
+        const auto glyph = Detail::ParseControlGlyph(value);
+        if (!glyph) return false;
+        if (*glyph != glyph_ || icon_) {
+            icon_.reset();
+            glyph_ = *glyph;
+            InvalidateMeasurement();
+        }
+        return true;
+    }
+    if (name == "raised") {
+        const auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) return false;
+        if (*enabled != relief_) {
+            relief_ = *enabled;
+            InvalidateAppearance();
+        }
+        return true;
+    }
+    if (name == "icon-color") {
+        const auto color = Detail::ParseColor(value);
+        if (!color && value != "original") return false;
+        if (color != icon_color_) {
+            icon_color_ = color;
+            InvalidateAppearance();
+        }
+        return true;
+    }
     if (name == kSvgIconAttribute) {
         return SetSvgIcon(value);
     }
@@ -149,7 +185,8 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kFocusRingColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            if (focus_ring_color_ == *color) return true;
+            if (explicit_focus_color_ && focus_ring_color_ == *color) return true;
+            explicit_focus_color_ = true;
             focus_ring_color_ = *color;
             Invalidate();
             return true;
@@ -236,6 +273,7 @@ void Button::SetIconView(std::unique_ptr<Element> icon) {
             YGNodeStyleSetHeightPercent(node, 100);
         });
     }
+    glyph_ = Detail::ControlGlyph::None;
     icon_ = std::move(icon);
     InvalidateMeasurement();
 }
@@ -245,8 +283,11 @@ void Button::SetIconView(std::unique_ptr<Element> icon) {
  * @return Natural size of the combined content.
  */
 SkSize Button::MeasureContent() const {
+    if (GetText().empty() && (icon_ || glyph_ != Detail::ControlGlyph::None) && icon_size_ > 0) {
+        return SkSize::Make(icon_size_, icon_size_);
+    }
     const auto label = Label::MeasureContent();
-    if (!icon_ || icon_size_ <= 0) {
+    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ <= 0) {
         return label;
     }
     const float gap = GetText().empty() ? 0 : icon_gap_;
@@ -261,27 +302,49 @@ SkSize Button::MeasureContent() const {
  */
 void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const bool enabled = IsEnabled();
-    const auto state   = !enabled ? disabled_color_ : armed_ ? pressed_color_ : std::nullopt;
-    if (state || (!GetStateBackground() && !HasBackgroundGradient())) {
+    const auto state   = !enabled ? disabled_color_ : IsArmed() ? pressed_color_ : std::nullopt;
+    // Legacy pressed-color without a pressed style still arms synchronously.
+    const bool directPress = enabled && armed_ && !GetStates().Has(ElementState::PRESSED);
+    if (IsBorderless()) {
+        const float press = directPress ? 1.f : GetStateWeight(ElementState::PRESSED);
+        const float hover = GetStateWeight(ElementState::HOVER);
+        const auto ink = GetTextColor();
+        const bool dark = SkColorGetR(ink) + SkColorGetG(ink) + SkColorGetB(ink) > 430;
+        const float alpha = std::lerp((dark ? 22.f : 14.f) * hover, dark ? 40.f : 28.f, press);
+        if (enabled && alpha > 0) {
+            SkPaint paint;
+            paint.setAntiAlias(true);
+            paint.setColor(SkColorSetA(dark ? SK_ColorWHITE : 0xff122038, static_cast<unsigned>(alpha)));
+            canvas.drawRRect(GetPaintOutline(bounds), paint);
+        }
+    } else if ((directPress && state) || (!GetStateBackground() && (state || !HasBackgroundGradient()))) {
         SkPaint paint;
         paint.setAntiAlias(true);
         paint.setColor(state.value_or(button_color_));
-        if (!state && (!enabled || armed_)) {
+        if (!state && (!enabled || IsArmed())) {
             paint.setAlphaf(paint.getAlphaf() * (enabled ? 0.75f : 0.4f));
         }
         canvas.drawRRect(GetPaintOutline(bounds), paint);
     }
-    if (enabled && focused_ && focus_ring_width_ > 0 && SkColorGetA(focus_ring_color_) != 0 &&
-        HasActiveWindow()) {
-        const auto inset = 1 + focus_ring_width_ / 2;
+    if (enabled && HasRelief() && !IsBorderless()) {
+        Detail::ControlRelief(canvas, GetPaintOutline(bounds), GetStateWeight(ElementState::PRESSED),
+                              GetStateWeight(ElementState::HOVER));
+    }
+    const float focus = IsBorderless() && HasPointerFocus() ? 0 : GetStateWeight(ElementState::FOCUS);
+    const float ringWidth = focus_ring_width_;
+    if (enabled && focus > 0 && ringWidth > 0 && HasActiveWindow()) {
+        const bool useAccent = IsBorderless() && !explicit_focus_color_ && AcceptsFocus();
+        const auto color = useAccent ? GetWindowAppearance().accent_ : focus_ring_color_;
+        const auto inset = 1 + ringWidth / 2;
         auto       ring  = GetPaintOutline(bounds);
         ring.inset(inset, inset);
-        if (!ring.isEmpty()) {
+        if (!ring.isEmpty() && SkColorGetA(color) != 0) {
             SkPaint paint;
             paint.setAntiAlias(true);
-            paint.setColor(focus_ring_color_);
+            paint.setColor(color);
+            paint.setAlphaf(paint.getAlphaf() * focus);
             paint.setStyle(SkPaint::kStroke_Style);
-            paint.setStrokeWidth(focus_ring_width_);
+            paint.setStrokeWidth(ringWidth);
             canvas.drawRRect(ring, paint);
         }
     }
@@ -291,43 +354,43 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     }
     SkAutoCanvasRestore restoreContent(&canvas, true);
     canvas.clipRect(content);
-    if (!icon_ || icon_size_ <= 0) {
-        DrawText(canvas, content, !trailing_icon_);
+    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ <= 0) {
+        DrawText(canvas, content, !trailing_icon_ || IsBorderless());
         return;
     }
     const auto iconSize   = std::min({icon_size_, content.height(), content.width()});
     const auto gap        = GetText().empty() ? 0 : icon_gap_;
     const bool rtl        = GetWritingDirection() == YGDirectionRTL;
-    auto       textBounds = content;
-    float      iconX;
-    if (trailing_icon_) {
-        iconX = rtl ? content.left() : content.right() - iconSize;
-        if (rtl) {
-            textBounds.fLeft += iconSize + gap;
-        } else {
-            textBounds.fRight -= iconSize + gap;
-        }
+    // Align the complete group. Extra width belongs outside the group, never
+    // inside the requested icon gap, including trailing icons and RTL text.
+    const float textWidth = GetText().empty() ? 0 : std::ceil(Label::MeasureContent().width());
+    const float total = std::min(content.width(), textWidth + gap + iconSize);
+    const auto alignment = GetHorizontalAlignment();
+    const float start = alignment == Alignment::LEFT ? content.left()
+                      : alignment == Alignment::RIGHT ? content.right() - total
+                      : content.centerX() - total * .5f;
+    const bool iconRight = rtl != trailing_icon_;
+    const float iconX = iconRight ? start + total - iconSize : start;
+    const auto textBounds = SkRect::MakeLTRB(iconRight ? start : iconX + iconSize + gap, content.top(),
+                                             iconRight ? iconX - gap : start + total, content.bottom());
+    if (glyph_ != Detail::ControlGlyph::None) {
+        auto ink = icon_color_.value_or(GetTextColor());
+        if (!enabled) ink = SkColorSetA(ink, SkColorGetA(ink) * 115 / 255);
+        Detail::DrawControlGlyph(canvas, glyph_, {iconX + iconSize / 2, content.centerY()}, iconSize, ink);
     } else {
-        const auto textWidth = Label::MeasureContent().width();
-        // SkParagraph lays out ellipsized text in whole logical pixels.
-        const auto total     = std::min(content.width(), std::ceil(textWidth) + gap + iconSize);
-        const auto alignment = GetHorizontalAlignment();
-        const auto start     = alignment == Alignment::LEFT    ? content.left()
-                               : alignment == Alignment::RIGHT ? content.right() - total
-                                                               : content.centerX() - total / 2;
-        iconX                = rtl ? start + total - iconSize : start;
-        textBounds.fLeft     = rtl ? start : iconX + iconSize + gap;
-        textBounds.fRight    = rtl ? iconX - gap : start + total;
-        if (alignment == Alignment::LEFT && !rtl) {
-            textBounds.fRight = content.right();
-        } else if (alignment == Alignment::RIGHT && rtl) {
-            textBounds.fLeft = content.left();
-        }
-    }
-    icon_->Layout(SkSize::Make(iconSize, iconSize));
-    {
+        const auto viewport = SkSize::Make(iconSize, iconSize);
+        if (icon_->NeedsLayout(viewport)) icon_->Layout(viewport);
         SkAutoCanvasRestore restoreIcon(&canvas, true);
         canvas.translate(iconX, content.centerY() - iconSize / 2);
+        if (icon_color_ || !enabled) {
+            SkPaint paint;
+            if (icon_color_) {
+                paint.setColorFilter(SkColorFilters::Blend(*icon_color_, SkBlendMode::kSrcIn));
+            }
+            if (!enabled) paint.setAlpha(115);
+            const auto bounds = SkRect::MakeWH(iconSize, iconSize);
+            canvas.saveLayer(&bounds, &paint);
+        }
         icon_->Paint(canvas);
     }
     if (!textBounds.isEmpty()) {
@@ -400,13 +463,19 @@ CursorKind Button::GetDefaultCursorKind() const noexcept {
     return IsEnabled() ? CursorKind::POINTER : CursorKind::AUTO;
 }
 
+std::optional<SkColor> Button::ResolveTransitionFill(ElementStates state) const noexcept {
+    if (state.Has(ElementState::PRESSED) && pressed_color_) return pressed_color_;
+    if (state.Has(ElementState::DISABLED) && disabled_color_) return disabled_color_;
+    return Element::ResolveTransitionFill(state);
+}
+
 /**
  * @brief Start hover transitions at the computed normal button fill.
  * @return Solid button or inherited background, or empty for layered fills.
  */
 std::optional<SkColor> Button::GetBaseTransitionFill() const noexcept {
     const auto backing = Element::GetBaseTransitionFill();
-    if (!backing || !IsEnabled()) {
+    if (!backing) {
         return {};
     }
     if (SkColorGetA(button_color_) == SK_AlphaOPAQUE || SkColorGetA(*backing) == 0) {
@@ -496,7 +565,7 @@ SkColor Button::GetFocusRingColor() const noexcept {
  * @return True while a pointer press is armed.
  */
 bool Button::IsArmed() const noexcept {
-    return armed_;
+    return armed_ || GetState() == ElementState::PRESSED;
 }
 
 /**

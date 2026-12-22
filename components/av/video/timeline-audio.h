@@ -6,7 +6,7 @@
 #ifndef XOS_AV_VIDEO_TIMELINE_AUDIO_H
 #define XOS_AV_VIDEO_TIMELINE_AUDIO_H
 
-#include "video-info.h"
+#include "clip-fade.h"
 #include "../audio/audio-reader.h"
 
 #include <span>
@@ -27,6 +27,7 @@ public:
      * @param end Exclusive end on the output timeline.
      * @param source First offset relative to the stream start.
      * @param gain Per-clip volume in [0, 4].
+     * @param fade Validated fades relative to the audible range.
      */
     TimelineAudio(
         const std::filesystem::path& path,
@@ -34,7 +35,8 @@ public:
         MediaTime                    begin,
         MediaTime                    end,
         MediaTime                    source,
-        float                        gain);
+        float                        gain,
+        ClipFade                     fade);
 
     /**
      * @brief Decode the part of this clip overlapping a mix block.
@@ -54,6 +56,8 @@ private:
     std::int64_t          end_;            ///< Exclusive last output sample.
     std::int64_t          start_;          ///< First relative sample in the source audio.
     float                 gain_;           ///< Linear clip gain.
+    std::int64_t          fade_in_;        ///< Rising edge in sample frames.
+    std::int64_t          fade_out_;       ///< Falling edge in sample frames.
     std::int64_t          position_{};     ///< Next relative source sample when the reader is live.
     std::optional<std::int64_t>  eof_;     ///< Earliest known exhausted sample in the clip.
     std::unique_ptr<AudioReader> reader_;  ///< Reused across contiguous reads and seeks.

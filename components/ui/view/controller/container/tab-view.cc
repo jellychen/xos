@@ -79,6 +79,13 @@ TabView::~TabView() {
  * @return True for a recognized valid property.
  */
 bool TabView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "raised-tabs") {
+        auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) return false;
+        raised_tabs_ = *enabled;
+        RefreshSelection();
+        return true;
+    }
     if (name == kTabFontSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         if (!size || *size <= 0) {
@@ -292,11 +299,14 @@ void TabView::RefreshSelection() {
         button->SetText(page.GetTitle());
         button->SetFontSize(tab_font_size_);
         const bool active = index == selected;
+        button->SetVisualState(ElementState::SELECTED, active);
         button->SetAttribute(
             kButtonColorAttribute, active ? std::string_view(tab_color_) : kTransparent);
         button->SetAttribute(kFocusRingColorAttribute, tab_focus_color_);
         button->SetTextColor(active ? selected_tab_text_color_ : tab_text_color_);
         button->SetBorder(1, active ? tab_border_color_ : SK_ColorTRANSPARENT);
+        button->SetAttribute("raised", active && raised_tabs_ ? "true" : "false");
+        if (raised_tabs_) button->SetAttribute("border-width", "1px");
     }
 }
 

@@ -532,6 +532,20 @@ int main() {
     CheckSimpleCharacteristicCalls();
     CheckCharacteristicLookupErrors();
     CheckHostReplies();
+#if defined(_WIN32)
+    if (IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED) {
+        // Exercise the native worker and MTA without scanning or touching a peripheral.
+        Client native;
+        Require(native.Connect(Device{.id_ = "not-scanned"}).GetError() == Error::NOT_FOUND,
+                "Windows must reject an unknown device ID");
+        Require(native.GetServicesAsync().get().GetError() == Error::DISCONNECTED,
+                "Windows service discovery requires a connection");
+        Require(native.WaitForNotificationAsync(100ms).get().GetError() == Error::DISCONNECTED,
+                "failed Windows connect must leave notifications disconnected");
+        Require(native.Disconnect() && native.DisconnectAsync().get(),
+                "Windows disconnect is idempotent");
+    }
+#endif
 #endif
 #if defined(XOS_BLUETOOTH_EXPECT_STATUS_ONLY)
     Require(IsCurrentSystemSupported() == XOS::SystemSupport::PARTIALLY_SUPPORTED, "status only");

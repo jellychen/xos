@@ -221,6 +221,13 @@ python3 benchmark/run-clean.py --ipc_only=y -- xmake test ipc_tests/ipc
 python3 benchmark/run-clean.py --ipc_only=y --ipc_stub=y -- xmake test ipc_tests/ipc
 ```
 
+Windows 上也可在 Visual Studio 的 x64 开发者命令提示符中独立验证 SDK，无需安装 Abseil。原生测试覆盖命名管道等待超时后的再次接入、实例忙时的错误分类和并发收发。
+
+```bat
+py -3 benchmark/ipc/release-check.py --generator "NMake Makefiles" --expect native
+py -3 benchmark/ipc/release-check.py --generator "NMake Makefiles" --stub --expect stub
+```
+
 启动两个独立进程，预热连接后测量 32 字节、4 KiB 和 64 KiB 消息。输出平均往返时间、P50、P99 和双向有效负载吞吐量。收发两端使用可复用缓冲区。启动、预热和退出时间不计入结果。
 
 ```sh

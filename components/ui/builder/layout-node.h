@@ -9,7 +9,9 @@
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -19,6 +21,7 @@
 namespace XOS::UI {
 
 class ViewEvent;
+class Element;
 
 using LayoutAction = std::function<void(ViewEvent&)>;
 using LayoutActions = std::map<std::string, LayoutAction, std::less<>>;
@@ -32,6 +35,26 @@ struct LayoutNode {
 
     // Only allocated for inline C++ callbacks. Named actions need no per-node table.
     std::shared_ptr<const LayoutActions> callbacks_;
+
+    using Initializer = std::function<bool(Element&)>;
+    std::shared_ptr<const Initializer> initialize_;
+
+    /** Configure each fresh instance after attributes and children, before initial animation. */
+    template<class T = Element, class Action>
+    LayoutNode& OnCreate(Action&& action) & {
+        return AddInitializer([fn = std::forward<Action>(action)](Element& view) mutable {
+            auto* typed = dynamic_cast<T*>(&view);
+            if (!typed) return false;
+            std::invoke(fn, *typed);
+            return true;
+        });
+    }
+    template<class T = Element, class Action>
+    LayoutNode&& OnCreate(Action&& action) && {
+        return std::move(OnCreate<T>(std::forward<Action>(action)));
+    }
+    LayoutNode& LayerCache(bool enabled = true) & { return Attr("layer-cache", enabled); }
+    LayoutNode&& LayerCache(bool enabled = true) && { return std::move(LayerCache(enabled)); }
 
     LayoutNode& Attr(std::string_view name, std::string_view value) &;
     LayoutNode&& Attr(std::string_view name, std::string_view value) && {
@@ -60,8 +83,8 @@ struct LayoutNode {
     /** Move temporary subtrees. A named subtree can be copied into multiple layouts. */
     template<class... Nodes>
     LayoutNode& Children(Nodes&&... children) & {
-        if (children_.empty()) children_.reserve(sizeof...(children));
-        (children_.emplace_back(std::forward<Nodes>(children)), ...);
+        if (children_.empty()) children_.reserve((std::size_t{0} + ... + ChildCount(children)));
+        (AppendChild(std::forward<Nodes>(children)), ...);
         return *this;
     }
     template<class... Nodes>
@@ -84,6 +107,47 @@ struct LayoutNode {
     LayoutNode&& OnClick(Action&& action) && {
         return std::move(OnClick(std::forward<Action>(action)));
     }
+
+    template<class Action>
+    LayoutNode& OnTextChanged(Action&& action) & {
+        return On("text-changed", std::forward<Action>(action));
+    }
+    template<class Action>
+    LayoutNode&& OnTextChanged(Action&& action) && {
+        return std::move(OnTextChanged(std::forward<Action>(action)));
+    }
+    template<class Action>
+    LayoutNode& OnCheckedChanged(Action&& action) & {
+        return On("checked-changed", std::forward<Action>(action));
+    }
+    template<class Action>
+    LayoutNode&& OnCheckedChanged(Action&& action) && {
+        return std::move(OnCheckedChanged(std::forward<Action>(action)));
+    }
+    template<class Action>
+    LayoutNode& OnValueChanged(Action&& action) & {
+        return On("value-changed", std::forward<Action>(action));
+    }
+    template<class Action>
+    LayoutNode&& OnValueChanged(Action&& action) && {
+        return std::move(OnValueChanged(std::forward<Action>(action)));
+    }
+    template<class Action>
+    LayoutNode& OnSelectionChanged(Action&& action) & {
+        return On("selection-changed", std::forward<Action>(action));
+    }
+    template<class Action>
+    LayoutNode&& OnSelectionChanged(Action&& action) && {
+        return std::move(OnSelectionChanged(std::forward<Action>(action)));
+    }
+    LayoutNode& PaddingHorizontal(const auto& value) & { return Attr("padding-horizontal", value); }
+    LayoutNode&& PaddingHorizontal(const auto& value) && { return std::move(PaddingHorizontal(value)); }
+    LayoutNode& PaddingVertical(const auto& value) & { return Attr("padding-vertical", value); }
+    LayoutNode&& PaddingVertical(const auto& value) && { return std::move(PaddingVertical(value)); }
+    LayoutNode& Value(float value) & { return Attr("value", value); }
+    LayoutNode&& Value(float value) && { return std::move(Value(value)); }
+    LayoutNode& SelectedIndex(int value) & { return Attr("selected-index", value); }
+    LayoutNode&& SelectedIndex(int value) && { return std::move(SelectedIndex(value)); }
 
     LayoutNode& Id(std::string_view value) & { return Attr("id", value); }
     LayoutNode&& Id(std::string_view value) && { return std::move(Id(value)); }
@@ -129,8 +193,44 @@ struct LayoutNode {
     LayoutNode& Visible(bool value) & { return Attr("visible", value ? "true" : "false"); }
     LayoutNode&& Visible(bool value) && { return std::move(Visible(value)); }
 
+    LayoutNode& Borderless(bool enabled = true) & { return Attr("borderless", enabled); }
+    LayoutNode&& Borderless(bool enabled = true) && { return std::move(Borderless(enabled)); }
+    LayoutNode& IconSize(float size) & { return Attr("icon-size", size); }
+    LayoutNode&& IconSize(float size) && { return std::move(IconSize(size)); }
+    LayoutNode& IconGap(float gap) & { return Attr("icon-gap", gap); }
+    LayoutNode&& IconGap(float gap) && { return std::move(IconGap(gap)); }
+    LayoutNode& Icon(std::string_view nameOrFile) &;
+    LayoutNode&& Icon(std::string_view nameOrFile) && { return std::move(Icon(nameOrFile)); }
+    LayoutNode& Center() & { return Attr("align-items", "center").Attr("justify-content", "center"); }
+    LayoutNode&& Center() && { return std::move(Center()); }
+    LayoutNode& Transition(std::string_view timing = "desktop") & { return Attr("transition", timing); }
+    LayoutNode&& Transition(std::string_view timing = "desktop") && { return std::move(Transition(timing)); }
+    LayoutNode& WindowDrag(bool enabled = true) & { return Attr("window-drag", enabled ? "true" : "false"); }
+    LayoutNode&& WindowDrag(bool enabled = true) && { return std::move(WindowDrag(enabled)); }
+    LayoutNode& InSlot(std::string_view name) & { return Attr("slot", name); }
+    LayoutNode&& InSlot(std::string_view name) && { return std::move(InSlot(name)); }
+
     LayoutNode& Primary() & { return Attr("button-color", "#2563eb").Color("#ffffff"); }
     LayoutNode&& Primary() && { return std::move(Primary()); }
+
+    LayoutNode& AddInitializer(Initializer next);
+
+private:
+    static std::size_t ChildCount(const LayoutNode&) { return 1; }
+    static std::size_t ChildCount(const std::optional<LayoutNode>& node) { return node.has_value(); }
+    static std::size_t ChildCount(const std::vector<LayoutNode>& nodes) { return nodes.size(); }
+    void AppendChild(const LayoutNode& node) { children_.push_back(node); }
+    void AppendChild(LayoutNode&& node) { children_.push_back(std::move(node)); }
+    void AppendChild(std::optional<LayoutNode> node) {
+        if (node) children_.push_back(std::move(*node));
+    }
+    void AppendChild(const std::vector<LayoutNode>& nodes) {
+        children_.insert(children_.end(), nodes.begin(), nodes.end());
+    }
+    void AppendChild(std::vector<LayoutNode>&& nodes) {
+        children_.insert(children_.end(), std::make_move_iterator(nodes.begin()),
+                         std::make_move_iterator(nodes.end()));
+    }
 };
 
 }

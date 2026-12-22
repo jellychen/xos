@@ -22,7 +22,7 @@
 class SkCanvas;
 
 namespace skia::textlayout {
-class ParagraphStyle;
+struct ParagraphStyle;
 }
 
 namespace XOS::UI::Detail {

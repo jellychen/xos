@@ -250,10 +250,10 @@ void CheckDirectories(const Backend& platform) {
           Directory::DATA,
           Directory::CONFIGURATION,
           Directory::CACHE}) {
-        Require(
-            platform.Query(directory) == Availability::AVAILABLE &&
-                Value(platform.GetDirectory(directory)).is_absolute(),
-            "A required desktop storage directory was unavailable or relative");
+        const auto path = Value(platform.GetDirectory(directory));
+        Require(path.is_absolute(), "A required desktop storage directory was relative");
+        Require(platform.Query(directory) == Availability::AVAILABLE,
+                "Directory query disagreed with successful resolution");
     }
 }
 

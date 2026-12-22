@@ -4,7 +4,6 @@
  */
 
 #include <components/interpreter-binding/interpreter-binding.h>
-#include <components/interpreter-binding/performance/performance.h>
 #include <components/interpreter/interpreter.h>
 
 #include <string_view>

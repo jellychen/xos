@@ -53,6 +53,17 @@ IP 字面量直接提交到事件循环。主机名由 c-ares 的原生事件循
 
 ## 测试
 
+在仓库根目录用 PowerShell 独立构建 Windows 版本并执行本机回环测试。已有 c-ares 静态库时，可在配置命令后添加 `--link_probe_cares_root="D:/deps/c-ares"`，该目录应包含 `include/ares.h` 和 `lib` 下的静态库。请确保架构与 MSVC 运行库一致。
+
+```powershell
+xmake f -P components/link-probe -m release --link_probe_stub=n
+xmake test -P components/link-probe
+```
+
+Windows 的 TCP 栈可能在连接被拒后重试。默认 1 秒时限内未收到最终结果时，`CheckTcp` 会返回 `TIMEOUT`。如需等待明确的拒绝结果，可用 `Run` 设置更长的 `timeout_`。本机回环测试为关闭端口的用例预留了 5 秒，仍要求返回 `REFUSED`。
+
+无法使用回环网络时，可配置 `--link_probe_stub=y` 测试参数校验、取消和降级返回值。以下命令用于仓库级测试与 SDK 发布检查。
+
 ```sh
 python3 benchmark/run-clean.py --link_probe_only=y
 xmake lua benchmark/link-probe/platform-tests.lua

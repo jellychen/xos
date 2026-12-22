@@ -30,12 +30,16 @@ namespace {
 /**
  * @brief Protects cold service initialization and the wait graph across registry instances.
  */
-constinit std::mutex serviceMutex;
+std::mutex& ServiceMutex() {
+    // Older MSVC runtimes cannot constant-initialize std::mutex.
+    static std::mutex mutex;
+    return mutex;
+}
 
 /**
  * @brief Graph node for the current thread, valid while the thread constructs or waits.
  */
-constinit thread_local Detail::ServiceThread serviceThread;
+thread_local Detail::ServiceThread serviceThread{nullptr};
 
 /**
  * @brief Keeps a wait edge in the graph until the waiter resumes with the lock again held.
@@ -98,7 +102,7 @@ XComStatus Registry::ResolveService(Detail::ClassEntry& entry, const XComPtr<>*&
         return XCOM_SERVICE_CYCLE;
     }
 #else
-    std::unique_lock lock(serviceMutex);
+    std::unique_lock lock(ServiceMutex());
     while (entry.builder_) {
         if (HasCycle(entry)) {
             return XCOM_SERVICE_CYCLE;

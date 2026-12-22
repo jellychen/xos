@@ -6,6 +6,8 @@
 #ifndef NXR_UI_VIEW_ANIMATION_STATE_TRANSITION_H
 #define NXR_UI_VIEW_ANIMATION_STATE_TRANSITION_H
 
+#include <array>
+#include "view/base/element-state.h"
 #include "affine-interpolation.h"
 #include "easing.h"
 #include "view/attr/element-state-style.h"
@@ -66,6 +68,14 @@ struct StateTransition {
      * @brief True while a native frame source is registered.
      */
     bool running_ = false;
+
+    // Preserve partially displayed hover/press/focus across rapid reversals.
+    using Weights = std::array<float, static_cast<std::size_t>(ElementState::ERROR_STATE) + 1>;
+    Weights start_weights_{};
+    Weights weights_{};
+    ElementStates target_;
+    bool desktop_timing_ = false;
+    std::chrono::milliseconds active_duration_{};
 };
 
 }

@@ -132,6 +132,12 @@ Dup2([[maybe_unused]] int fd, [[maybe_unused]] int destination, [[maybe_unused]]
 Result<void> CloseRange([[maybe_unused]] int first, [[maybe_unused]] int end) {
 #if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
     first = std::max(0, first);
+#if defined(NXR_OS_HAS_WINDOWS_CRT) && (defined(_MSC_VER) || defined(_UCRT))
+    // UCRT low-level descriptors occupy 128 blocks of 64 slots. Avoid billions
+    // of invalid CRT calls when the caller supplies INT_MAX as the upper bound.
+    constexpr int kDescriptorLimit = 8192;
+    end = std::min(end, kDescriptorLimit);
+#endif
     if (first >= end) {
         return Result<void>::Success();
     }

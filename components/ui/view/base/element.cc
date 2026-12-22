@@ -347,7 +347,7 @@ void Element::UpdateVisibility() noexcept {
     InvalidateAppearance();
     if (!IsPresented()) {
         const auto keepAlive = weak_from_this().lock();
-        StopAnimationTree();
+        StopAnimationTree(true);
         if (const auto host = GetElementHost(); host && !IsPresented()) {
             host->RetireSubtreeInput(*this);
         }

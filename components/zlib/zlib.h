@@ -109,7 +109,7 @@ using CodecResult = Common::Result<T, std::errc>;
 [[nodiscard]] CodecResult<Buffer> TryDecompress(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)()) noexcept;
 
 /**
  * @brief Decode directly into a string without throwing.
@@ -121,7 +121,7 @@ using CodecResult = Common::Result<T, std::errc>;
 [[nodiscard]] CodecResult<std::string> TryDecompressText(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)()) noexcept;
 
 /**
  * @brief Read a decoded size hint without decompressing the payload.
@@ -150,7 +150,7 @@ using CodecResult = Common::Result<T, std::errc>;
 [[nodiscard]] CodecResult<std::size_t> TryMeasureDecompressedSize(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)()) noexcept;
 
 /**
  * @brief Decode into existing storage without throwing.
@@ -226,7 +226,7 @@ using CodecResult = Common::Result<T, std::errc>;
 [[nodiscard]] std::size_t MeasureDecompressedSize(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
 /**
  * @brief Decompress a whole buffer into preallocated storage.
@@ -256,7 +256,7 @@ DecompressInto(Bytes input, std::span<std::uint8_t> output, Format format = Form
 [[nodiscard]] Buffer Decompress(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
 /**
  * @brief Decompress a whole buffer directly to a string.
@@ -272,7 +272,7 @@ DecompressInto(Bytes input, std::span<std::uint8_t> output, Format format = Form
 [[nodiscard]] std::string DecompressText(
     Bytes       input,
     Format      format          = Format::GZIP,
-    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+    std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
 /**
  * @brief Compresses data with a zlib wrapper.

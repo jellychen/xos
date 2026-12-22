@@ -8,8 +8,15 @@
 
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 
 namespace XOS::Onnx::Detail {
+
+/** @brief Encode a native path for ONNX diagnostics without using the Windows ANSI code page. */
+inline std::string Utf8Path(const std::filesystem::path& path) {
+    const auto utf8 = path.u8string();
+    return {utf8.begin(), utf8.end()};
+}
 
 /**
  * @brief Rejects paths that would be empty or truncated by a native API.

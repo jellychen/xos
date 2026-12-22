@@ -19,6 +19,9 @@ if desktop and not has_config("ipc_demo_only") then
         add_deps("ipc", "common")
         set_exceptions("cxx")
         add_files("ipc-tests.cc")
+        if is_plat("mingw") then
+            add_ldflags("-municode", {force = true})
+        end
         add_tests("ipc", {timeout = 30})
     target_end()
 end
@@ -30,7 +33,7 @@ if desktop or is_plat("solaris", "illumos") then
         add_deps("ipc")
         set_exceptions("cxx")
         add_files("activation-demo.cc", "../../common/json/parser.cc", "../../common/json/writer.cc",
-            "../../common/types/value.cc")
+            "../../common/types/value.cc", "../../common/strings/utf8.cc")
         if is_plat("mingw") then
             add_ldflags("-municode", {force = true})
         end

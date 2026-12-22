@@ -6,6 +6,7 @@
 #ifndef NXR_UI_BACKEND_WINDOW_BACKDROP_H
 #define NXR_UI_BACKEND_WINDOW_BACKDROP_H
 
+#include "include/core/SkColor.h"
 #include <optional>
 #include <string_view>
 
@@ -35,10 +36,21 @@ enum class WindowBackdrop {
      * @brief Use the material intended for a window with tabs when available.
      */
     TABBED,
+    /** Native frosted glass, independent of the window's role. */
+    GLASS,
 };
 
 /** Native facility used by this particular window, independent of its Skia renderer. */
-enum class WindowBackdropProvider { NONE, APPKIT, DWM, X11_KDE, WAYLAND_EXT, WAYLAND_KDE };
+enum class WindowBackdropProvider { NONE, APPKIT, DWM, X11_KDE, WAYLAND_EXT, WAYLAND_KDE,
+                                    APPKIT_LIQUID_GLASS, WIN32_ACCENT };
+
+/** Client tint over an installed GLASS material. Alpha controls coverage, not blur radius. */
+struct WindowGlassOptions {
+    bool enabled_ = true;
+    std::optional<SkColor> tint_;
+    std::optional<SkColor> inactive_tint_;
+    bool operator==(const WindowGlassOptions&) const = default;
+};
 
 /** Native installation status. Desktops may reduce transparency after accepting a request. */
 struct WindowBackdropState {
@@ -46,6 +58,7 @@ struct WindowBackdropState {
     WindowBackdrop effective_ = WindowBackdrop::NONE;
     WindowBackdropProvider provider_ = WindowBackdropProvider::NONE;
     bool transparent_ = false;
+    bool suppressed_ = false;
 
     [[nodiscard]] constexpr bool IsFallback() const noexcept {
         return requested_ != WindowBackdrop::NONE && effective_ == WindowBackdrop::NONE;
@@ -53,7 +66,7 @@ struct WindowBackdropState {
 };
 
 [[nodiscard]] constexpr bool IsValidWindowBackdrop(WindowBackdrop role) noexcept {
-    return role >= WindowBackdrop::NONE && role <= WindowBackdrop::TABBED;
+    return role >= WindowBackdrop::NONE && role <= WindowBackdrop::GLASS;
 }
 
 [[nodiscard]] constexpr std::optional<WindowBackdrop> ParseWindowBackdrop(
@@ -62,6 +75,7 @@ struct WindowBackdropState {
     if (role == "window") return WindowBackdrop::WINDOW;
     if (role == "sidebar") return WindowBackdrop::SIDEBAR;
     if (role == "transient") return WindowBackdrop::TRANSIENT;
+    if (role == "glass") return WindowBackdrop::GLASS;
     if (role == "tabbed") return WindowBackdrop::TABBED;
     return std::nullopt;
 }

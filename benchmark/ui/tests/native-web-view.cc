@@ -5,7 +5,11 @@
 
 #include "ui/builder/layout-builder.h"
 #include "ui/backend/application.h"
-#include "ui/view/views.h"
+#include "ui/backend/window-options.h"
+#include "ui/view/base/element-host.h"
+#include "ui/view/base/element-group.h"
+#include "ui/view/controller/basic/button.h"
+#include "ui/view/controller/ext/web.h"
 
 #include <cmath>
 #include <functional>
@@ -126,6 +130,7 @@ bool CheckScript(Application& app, WebView& browser, std::string_view script) {
 bool CheckLayeredBrowser(
     Application&         app,
     Window&              window,
+    ElementGroup&        root,
     WebView&             browser,
     const WindowMetrics& submitted) {
     const auto native = FindWindowW(nullptr, L"UI WebView release check");
@@ -186,6 +191,31 @@ bool CheckLayeredBrowser(
         return false;
     }
     const auto location = MAKELPARAM(click.x, click.y);
+    // Put a live Skia control over the DOM button. Both paint and input must
+    // switch layers together, including capture, keyboard activation and removal.
+    auto overlay = std::make_shared<Button>();
+    auto clicks = std::make_shared<int>(0);
+    overlay->SetOnClick([clicks] { ++*clicks; });
+    if (!overlay->SetAttribute("position", "absolute") ||
+        !overlay->SetAttribute("left", std::to_string(bounds.left() + 8)) ||
+        !overlay->SetAttribute("top", std::to_string(bounds.top() + 8)) ||
+        !overlay->SetAttribute("button-color", "#1070D0") ||
+        !overlay->SetSize({48, 48}) || !root.AddChild(overlay)) return false;
+    browser.SetForegroundElement(overlay);
+    if (!PumpUntil(app, [&] { return match(click, RGB(16, 112, 208)); })) return false;
+    const auto outside = MAKELPARAM(clear.x, clear.y);
+    SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, location);
+    SendMessageW(native, WM_MOUSEMOVE, MK_LBUTTON, outside);
+    SendMessageW(native, WM_LBUTTONUP, 0, outside);
+    if (*clicks != 0 || GetCapture() == native) return false;
+    SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, location);
+    SendMessageW(native, WM_LBUTTONUP, 0, location);
+    if (*clicks != 1) return false;
+    SendMessageW(native, WM_KEYDOWN, VK_RETURN, 1);
+    if (*clicks != 2 || !CheckScript(app, browser, "document.title !== 'layered click'")) {
+        return false;
+    }
+    if (!root.RemoveChild(*overlay) || !PumpUntil(app, paintsExpectedPixels)) return false;
     SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, location);
     SendMessageW(native, WM_LBUTTONUP, 0, location);
     if (!PumpUntil(app, [&] { return browser.GetNavigationState().title_ == "layered click"; })) {
@@ -294,7 +324,13 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
                 *app,
                 *browser,
                 "navigator.userAgent === 'UI-Release/1.0' && "
+#if defined(_WIN32)
+                      // WebView2 rounds through device pixels at fractional DPI (350 px
+                      // at 175% can be reported as 201 CSS px). Keep integral scales exact.
+                      "Math.abs(window.innerWidth - 200) <= (Number.isInteger(devicePixelRatio) ? 0 : 1) && "
+#else
                       "window.innerWidth === 200 && "
+#endif
                       "document.querySelector('input').value === 'offline'")) {
             return false;
         }
@@ -371,7 +407,7 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
 #if defined(_WIN32)
         if (layered) {
             phase = "blend the webpage over Skia and deliver an HWND mouse click";
-            if (!CheckLayeredBrowser(*app, *window, *browser, submitted)) {
+            if (!CheckLayeredBrowser(*app, *window, *root, *browser, submitted)) {
                 return false;
             }
         }
@@ -394,7 +430,16 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
                 return false;
             }
         }
-        return PumpUntil(*app, [&] { return browser->GetNavigationState().title_ == "186x120"; });
+        return PumpUntil(*app, [&] {
+            const auto title = browser->GetNavigationState().title_;
+#if defined(_WIN32)
+            if (submitted.scale_ != std::floor(submitted.scale_)) {
+                return title == "186x120" || title == "187x120" ||
+                       title == "186x121" || title == "187x121";
+            }
+#endif
+            return title == "186x120";
+        });
     }();
     if (!passed) {
         std::cerr << "WebView release check failed while trying to " << phase << " (status "
@@ -411,4 +456,40 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
     return passed;
 }
 
+int RunNativeWebViewChecks(int argc, char** argv) {
+    auto kind = BackendKind::AUTOMATIC;
+    auto mode = RenderMode::GPU;
+    bool layered = false;
+    const auto usage = [] {
+        std::cerr << "WebView arguments: "
+                     "[x11|wayland] [--cpu] or [layered|layered-gpu]\n";
+        return 1;
+    };
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view argument(argv[index]);
+        if (argument == "--cpu" && !layered && mode == RenderMode::GPU) {
+            mode = RenderMode::CPU;
+        } else if ((argument == "x11" || argument == "wayland") && !layered &&
+                   kind == BackendKind::AUTOMATIC) {
+            kind = argument == "x11" ? BackendKind::X11 : BackendKind::WAYLAND;
+#if defined(_WIN32)
+        } else if ((argument == "layered" || argument == "layered-gpu") && argc == 2) {
+            layered = true;
+            mode = argument == "layered" ? RenderMode::CPU : RenderMode::GPU;
+#endif
+        } else {
+            return usage();
+        }
+    }
+    if (!CheckNativeWebView(kind, layered, mode)) return 1;
+    std::cout << "Native WebView release check passed\n";
+    return 0;
 }
+
+}
+
+#if defined(XOS_UI_STANDALONE_WEBVIEW_TEST)
+int main(int argc, char** argv) {
+    return XOS::UI::RunNativeWebViewChecks(argc, argv);
+}
+#endif

@@ -4,14 +4,63 @@
  */
 
 /**
- * @brief Exclude examples documented to need an XR session or to display video embeds.
+ * r187 pages that explicitly draw Canvas2D content or use CanvasTexture or
+ * OffscreenCanvas. A WebGL or WebGPU presentation canvas alone is in scope.
+ */
+const canvasExamples = new Set([
+    "css3d_molecules",
+    "misc_exporter_gltf",
+    "misc_uv_tests",
+    "webgl_geometry_colors",
+    "webgl_geometry_colors_lookuptable",
+    "webgl_geometry_terrain",
+    "webgl_geometry_terrain_raycast",
+    "webgl_lights_rectarealight",
+    "webgl_loader_imagebitmap",
+    "webgl_loader_texture_lottie",
+    "webgl_loader_vox",
+    "webgl_materials_blending",
+    "webgl_materials_blending_custom",
+    "webgl_materials_physical_clearcoat",
+    "webgl_materials_physical_transmission",
+    "webgl_materials_texture_canvas",
+    "webgl_materials_texture_filters",
+    "webgl_materials_texture_manualmipmap",
+    "webgl_multiple_elements_text",
+    "webgl_multiple_views",
+    "webgl_panorama_cube",
+    "webgl_raycaster_texture",
+    "webgl_shadowmap_pointlight",
+    "webgl_test_memory",
+    "webgl_texture3d_partialupdate",
+    "webgl_tsl_clearcoat",
+    "webgl_volume_cloud",
+    "webgl_worker_offscreencanvas",
+    "webgpu_centroid_sampling",
+    "webgpu_clearcoat",
+    "webgpu_color_grading",
+    "webgpu_compute_texture_3d",
+    "webgpu_materials_texture_manualmipmap",
+    "webgpu_materials_transmission",
+    "webgpu_multiple_canvas",
+    "webgpu_postprocessing_ao",
+    "webgpu_shadowmap_pointlight",
+    "webgpu_test_memory",
+    "webgpu_tsl_vfx_flames",
+    "webgpu_unwrap",
+    "webgpu_volume_cloud",
+]);
+
+/**
+ * @brief Skip XR, video, camera and Canvas examples before opening a page.
  * @param {{id: string, group: string}} entry Example in the pinned manifest.
  * @return {string | null} Known exclusion before loading the page.
  */
 export function KnownExclusion(entry) {
     if (entry.group === "webxr" || /^(?:webgl|webgpu)_xr_/.test(entry.id)) return "xr";
-    // This CSS3D example positions YouTube embeds without rendering its own scene.
-    if (entry.id === "css3d_youtube") return "video";
+    if (/(?:^|_)(?:video|webcam|youtube)(?:_|$)/.test(entry.id) ||
+        entry.id === "webgpu_lights_projector") return "video";
+    if (canvasExamples.has(entry.id)) return "canvas2d";
     return null;
 }
 

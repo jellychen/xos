@@ -261,6 +261,7 @@ WideLineVarying WideLineVertex(uint id : SV_VertexID, uint instance : SV_Instanc
     return result;
 }
 
+)hlsl" R"hlsl(
 float WideLineWorldDistance(WideLineVarying input, bool ortho, int joined) {
     float3 delta = input.strokeEnd - input.strokeStart;
     if (ortho) {

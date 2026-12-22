@@ -160,7 +160,7 @@ public:
 
     /**
      * @brief Select software, automatic or required hardware decoding for the next open.
-     * @param policy Decoder policy, independent of the window rendering backend.
+     * @param policy AUTO prefers software on an explicit CPU window with default device and presentation.
      */
     void SetHardwareAcceleration(AV::Acceleration policy) noexcept;
 

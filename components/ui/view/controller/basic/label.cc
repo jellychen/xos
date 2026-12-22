@@ -380,11 +380,18 @@ float Label::GetFontSize() const noexcept {
  * @param color New glyph color.
  */
 void Label::SetTextColor(SkColor color) noexcept {
-    if (text_color_ != color) {
+    const bool changed = text_color_ != color || (!explicit_ink_ && IsContentOnly());
+    explicit_ink_ = true;
+    if (changed) {
         text_color_ = color;
         paragraph_.reset();
         Invalidate();
     }
+}
+
+SkColor Label::GetTextColor() const noexcept {
+    if (explicit_ink_ || !IsContentOnly()) return text_color_;
+    return GetWindowAppearance().dark_ ? 0xfff3f3f5 : 0xff1d1d21;
 }
 
 /**
@@ -650,8 +657,9 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
 void Label::EnsureParagraph(float width) const {
     const auto direction = GetWritingDirection();
     const bool isLink    = !GetLinkTarget().empty();
-    const auto color     = IsEnabled() ? (isLink ? link_color_ : text_color_)
-                                       : disabled_text_color_.value_or(text_color_);
+    const auto ink = GetTextColor();
+    const auto color = IsEnabled() ? (isLink ? link_color_ : ink)
+        : disabled_text_color_.value_or(IsContentOnly() ? SkColorSetA(ink, SkColorGetA(ink) * 115 / 255) : ink);
     if (paragraph_direction_ != direction || paragraph_color_ != color) {
         paragraph_.reset();
         paragraph_direction_ = direction;

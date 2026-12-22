@@ -237,6 +237,7 @@ ConsoleView::~ConsoleView() {
  * @return True if the attribute was applied.
  */
 bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "accessibility-label") return output_->SetAttribute(name, value);
     if (name == kPromptAttribute) {
         SetPrompt(value);
         return true;

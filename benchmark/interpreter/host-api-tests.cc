@@ -7,12 +7,72 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace XOS::Interpreter::Test {
 namespace {
+
+/**
+ * @brief Names exposed to JavaScript by the optional argument fixture.
+ */
+constexpr char kAbsent[]        = "absent";
+constexpr char kAssigned[]      = "assigned";
+constexpr char kDefaults[]      = "defaults";
+constexpr char kMissing[]       = "missing";
+constexpr char kEmpty[]         = "empty";
+constexpr char kScale[]         = "scale";
+constexpr char kMiddle[]        = "middle";
+constexpr char kInvoke[]        = "invoke";
+constexpr char kOptionalMeter[] = "OptionalMeter";
+constexpr char kValueField[]    = "value";
+constexpr char kReset[]         = "reset";
+constexpr char kHint[]          = "hint";
+
+/**
+ * @brief Borrowed member defaults and callback input with static storage.
+ */
+constexpr char kMeterUnit[]    = "ms";
+constexpr char kMeterHint[]    = "elapsed";
+constexpr char kCallbackText[] = "abc";
+
+/**
+ * @brief Script and diagnostics for omitted inputs and explicit undefined values.
+ */
+constexpr char kDefaultFunction[] = "(value = 42) => value";
+constexpr char kOptionalArgumentsError[] =
+    "optional arguments, borrowed methods or undefined results";
+constexpr char kUndefinedDefaultError[] = "undefined did not select a JS default";
+constexpr char kNullDefaultError[]      = "null unexpectedly selected a JS default";
+constexpr char kPlaceholderError[]      = "explicit optional placeholder";
+
+/**
+ * @brief Check optional arguments, default parameters and borrowed read-only fields.
+ */
+constexpr std::string_view kOptionalArgumentsScript = R"JS(
+    (() => {
+        if (absent !== undefined || assigned !== undefined ||
+            !Object.hasOwn(defaults, 'missing') || defaults.missing !== undefined ||
+            defaults.empty() !== undefined) return false;
+        for (const bad of [() => scale(), () => scale(1, 2, 3, 4), () => scale(1, '2'),
+                           () => middle(5), () => invoke(3)]) {
+            try { bad(); return false; } catch {}
+        }
+        const m = new OptionalMeter();
+        if (m.value !== 7 || m.hint !== 'elapsed' || Reflect.set(m, 'hint', 'stale') ||
+            m.reset(4) !== undefined || m.value !== 4 || m.reset() !== undefined ||
+            m.value !== 0) return false;
+        const callback = text => text.length;
+        callback.self = callback;
+        return scale(21) === 42 && scale(10, 4) === 40 && scale(20, undefined, 2) === 42 &&
+            scale(3, 0, null) === 0 && middle(null, 41) === 42 &&
+            invoke() === 0 && invoke(null) === 0 && invoke(callback) === 3 &&
+            invoke(callback, 'a\0bc') === 4;
+    })()
+)JS";
 
 /**
  * @brief An immovable receiver to verify direct construction in shared storage.
@@ -41,12 +101,23 @@ struct Meter final {
     }
 
     /**
+     * @brief Exercise an optional method parameter and a JS undefined result.
+     * @param value New reading or no value to reset the meter.
+     * @return JavaScript undefined.
+     */
+    Undefined Reset(std::optional<int> value) {
+        value_ = value.value_or(0);
+        return {};
+    }
+
+    /**
      * @brief Live reading, immutable limit, writable label and borrowed unit name.
      */
-    int              value_;
-    const int        limit_ = 100;
-    std::string      label_;
-    std::string_view unit_ = "ms";
+    int                             value_;
+    const int                       limit_ = 100;
+    std::string                     label_;
+    std::string_view                unit_ = kMeterUnit;
+    std::optional<std::string_view> hint_ = kMeterHint;
 };
 
 /**
@@ -201,6 +272,40 @@ void CheckCalls(Interpreter& js) {
     )JS");
     Check(receiver.CallMethod<bool>("read", bytes, text), "reentrant getter invalidated inputs");
     Check(bytes.empty() && text.empty(), "missing getter side effect");
+}
+
+/**
+ * @brief Test omitted parameters, explicit undefined and borrowed argument lifetimes.
+ * @param js Context used by the native functions and their callers.
+ */
+void CheckOptionalArguments(Interpreter& js) {
+    js.Bind(kAbsent, Undefined{}).Set(kAssigned, Undefined{});
+    js.Bind(
+        kDefaults,
+        {
+            {kMissing,                Undefined{}},
+            {  kEmpty, [] { return Undefined{}; }}
+    });
+    js.Bind(
+          kScale,
+          [](int n, const std::optional<int>& factor, std::optional<int> offset) {
+              return n * factor.value_or(2) + offset.value_or(0);
+    })
+        .Bind(kMiddle, [](std::optional<int> a, int b) { return a.value_or(1) + b; })
+        .Bind(
+            kInvoke,
+            [](std::optional<Object> callback, std::optional<std::string_view> text) {
+                return callback ? callback->Call<int>(text.value_or(kCallbackText)) : 0;
+            })
+        .BindClass(
+            kOptionalMeter,
+            [](std::optional<int> value) { return Meter(value.value_or(7)); },
+            {{kValueField, &Meter::value_}, {kReset, &Meter::Reset}, {kHint, &Meter::hint_}});
+    Check(js.Evaluate<bool>(kOptionalArgumentsScript), kOptionalArgumentsError);
+    const auto useDefault = js.Evaluate<Object>(kDefaultFunction);
+    Check(useDefault.Call<int>(Undefined{}) == 42, kUndefinedDefaultError);
+    Check(useDefault.Call<Value>(nullptr).IsNull(), kNullDefaultError);
+    Check(js.Call<int>(kScale, 20, Undefined{}, 2) == 42, kPlaceholderError);
 }
 
 /**
@@ -416,6 +521,7 @@ void CheckHostApi() {
     Interpreter js;
     CheckMembers(js);
     CheckCalls(js);
+    CheckOptionalArguments(js);
     CheckTypes(js);
     CheckPinnedMemory();
     CheckSharedMemory();

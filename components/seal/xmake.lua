@@ -32,6 +32,8 @@ target("seal")
         add_deps("common")
     else
         add_files("../../common/strings/base64.cc")
+        add_headerfiles("../../common/(strings/base64.h)", "../../common/(types/result.h)",
+            {prefixdir = "common"})
     end
 target_end()
 

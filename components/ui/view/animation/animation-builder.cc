@@ -42,6 +42,24 @@ AnimationBuilder& AnimationBuilder::Ease(std::string_view name) noexcept {
     return *this;
 }
 
+AnimationBuilder& AnimationBuilder::OnUpdate(std::function<void(double)> callback) {
+    if (!callback) update_ = {};
+    else update_ = [fn = std::move(callback)](Element&, double t) { fn(t); };
+    return *this;
+}
+
+AnimationBuilder& AnimationBuilder::Value(
+    double from, double to, std::function<void(double)> callback) {
+    if (!std::isfinite(from) || !std::isfinite(to) || !callback) {
+        valid_ = false;
+        return *this;
+    }
+    update_ = [from, to, fn = std::move(callback)](Element&, double t) {
+        fn(std::lerp(from, to, t));
+    };
+    return *this;
+}
+
 AnimationHandle AnimationBuilder::Play() const {
     auto target = target_.lock();
     if (!target || !valid_ || (scale_ && (!std::isfinite(*scale_) || *scale_ < 0)) ||
@@ -61,10 +79,21 @@ AnimationHandle AnimationBuilder::Play() const {
         if (y_) transform.setTranslateY(*y_);
         values.transform_ = transform;
     }
-    if (!values.IsValid()) return {};
+    const bool properties = opacity_ || width_ || height_ || values.transform_;
+    if (properties ? !values.IsValid() : !update_) return {};
+    Element::AnimationStep update;
+    if (update_) {
+        update = [fn = update_](Element& owner, double progress) {
+            fn(owner, progress);
+            owner.Invalidate();
+        };
+    }
     std::function<void(Element&)> done;
     if (complete_) done = [callback = complete_](Element&) { callback(); };
-    AnimationHandle handle(target_, target->AnimateValues(values, options_, std::move(done), rotation));
+    const auto id = properties
+        ? target->AnimateValues(values, options_, std::move(done), rotation, std::move(update))
+        : target->Animate(options_, std::move(update), std::move(done));
+    AnimationHandle handle(target_, id);
     if (state_) handle.OnState(state_);
     return handle;
 }

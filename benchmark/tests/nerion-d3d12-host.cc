@@ -41,6 +41,7 @@
 #include <numeric>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -980,6 +981,52 @@ void VerifyMipRounding() {
     if (color.size() != 1 || color[0].pixels_ != std::vector<std::uint8_t>{188, 188, 188, 128}) {
         throw std::runtime_error("D3D12 sRGB mip changed the linear alpha channel");
     }
+    // Cover every byte pair, including sRGB quantization boundaries. Offset the
+    // second row's channels so carries or swapped lanes are observable.
+    Image pairs{{512, 512}, std::vector<std::uint8_t>(512 * 512 * 4)};
+    const auto decode = [](unsigned value) {
+        const auto x = float(value) / 255.0f;
+        return x < 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+    };
+    for (int y = 0; y < 512; ++y) {
+        for (int x = 0; x < 512; ++x) {
+            for (int channel = 0; channel < 4; ++channel) {
+                const int value = (x & 1) ? y / 2 : x / 2;
+                pairs.pixels_[(y * 512 + x) * 4 + channel] =
+                    std::uint8_t(value + 37 * channel + (y & 1) * channel);
+            }
+        }
+    }
+    for (const auto space : {TextureColorSpace::LINEAR, TextureColorSpace::SRGB}) {
+        const auto levels = Detail::D3D::GenerateMipChain(Texture{pairs, space, sampling});
+        const Image* previous = &pairs;
+        for (const auto& level : levels) {
+            const auto stride = previous->size_.width_ * 4;
+            for (int y = 0; y < level.size_.height_; ++y) {
+                for (int x = 0; x < level.size_.width_; ++x) {
+                    for (int i = 0; i < 4; ++i) {
+                        const auto* p = previous->pixels_.data() + 2 * y * stride + 8 * x + i;
+                        unsigned expected{};
+                        if (space == TextureColorSpace::SRGB && i < 3) {
+                            const auto a = std::lerp(decode(p[0]), decode(p[4]), 0.5f);
+                            const auto b = std::lerp(decode(p[stride]), decode(p[stride + 4]), 0.5f);
+                            const auto t = std::lerp(a, b, 0.5f);
+                            const auto v = t < 0.0031308f ? 12.92f * t
+                                : 1.055f * std::pow(t, 1.0f / 2.4f) - 0.055f;
+                            expected = unsigned(v * 255.0f + 0.5f);
+                        } else {
+                            const auto sum = p[0] + p[4] + p[stride] + p[stride + 4];
+                            expected = unsigned(std::nearbyint(sum * 0.25));
+                        }
+                        if (level.pixels_[(y * level.size_.width_ + x) * 4 + i] != expected) {
+                            throw std::runtime_error("D3D12 mip byte differs from scalar filtering");
+                        }
+                    }
+                }
+            }
+            previous = &level;
+        }
+    }
     std::cout << "D3D12 mip rounding and sRGB alpha passed\n";
 }
 
@@ -1672,13 +1719,17 @@ void VerifyCanceledStreamLeases() {
     if (awaitingQueue.expired()) {
         throw std::runtime_error("D3D12 canceled a host lease before shared queue work retired");
     }
-    Check(gate->Signal(1), "release shared cancel work");
-    openGate.Release();
+    // A host may hold its queue longer than one device-removal poll interval.
+    std::jthread release([gate] {
+        Sleep(650);
+        static_cast<void>(gate->Signal(1));
+    });
     static_cast<void>(stream.Begin());
     stream.Wait(stream.Submit());
-    if (!awaitingQueue.expired()) {
+    if (gate->GetCompletedValue() < 1 || !awaitingQueue.expired()) {
         throw std::runtime_error("D3D12 kept the canceled shared lease after its fence completed");
     }
+    openGate.Release();
     std::cout << "D3D12 canceled and completed recordings released their host leases\n";
 }
 
@@ -1701,13 +1752,16 @@ void VerifySkiaHandoff(const Scene& scene, const PerspectiveCamera& camera) {
     ViewGroup root;
     root.Add(SceneView{scene, camera});
     SkColor tint = SK_ColorBLUE;
+    unsigned paints = 0;
     auto& hud = root.Add(SkiaView{[&](SkCanvas& canvas) {
+        ++paints;
         if (!canvas.recordingContext()) {
             throw std::runtime_error("Hosted D3D12 SkiaView received a CPU canvas");
         }
         canvas.drawColor(tint);
     }});
     hud.SetBounds({0, 0, 13, 11});
+    hud.SetCacheEnabled(true);
 
     /*
      * Hold GPU execution while recording two updates to the same retained layer.
@@ -1720,6 +1774,7 @@ void VerifySkiaHandoff(const Scene& scene, const PerspectiveCamera& camera) {
     renderer.RenderToTexture(root, HostTexture::D3D12(
         before.Get(), kSize, D3D12_RESOURCE_STATE_COPY_SOURCE));
     tint = SK_ColorGREEN;
+    hud.Invalidate();
     renderer.RenderToTexture(root, HostTexture::D3D12(
         after.Get(), kSize, D3D12_RESOURCE_STATE_COPY_SOURCE));
     Check(gate->Signal(1), "release Skia and composite submissions");
@@ -1738,7 +1793,21 @@ void VerifySkiaHandoff(const Scene& scene, const PerspectiveCamera& camera) {
         blue.pixels_[kScenePixel] != 255 || green.pixels_[kScenePixel] != 255) {
         throw std::runtime_error("Hosted D3D12 Skia repaint changed another submitted texture");
     }
-    std::cout << "D3D12 GPU Skia layers preserved both asynchronous host textures\n";
+    const auto snapshot = [&] {
+        auto output = MakeHostImage(device.Get(), kSize);
+        renderer.RenderToTexture(root, HostTexture::D3D12(
+            output.Get(), kSize, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        return ReadHostImage(device.Get(), queue.Get(), output.Get());
+    };
+    tint = SK_ColorBLUE;
+    if (snapshot().pixels_ != green.pixels_ || paints != 2) {
+        throw std::runtime_error("Cached SkiaView did not retain its last submitted image");
+    }
+    hud.Invalidate();
+    if (snapshot().pixels_ != blue.pixels_ || paints != 3) {
+        throw std::runtime_error("Invalidated SkiaView did not refresh the host texture");
+    }
+    std::cout << "D3D12 GPU Skia layers preserved asynchronous textures and cached paints\n";
 }
 #endif
 

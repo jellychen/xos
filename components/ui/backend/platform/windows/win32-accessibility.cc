@@ -9,6 +9,7 @@
 #include "backend/unicode.h"
 #include "backend/window.h"
 
+#include <ole2.h>
 #include <uiautomation.h>
 
 #include <algorithm>
@@ -29,6 +30,11 @@ namespace {
  */
 CONTROLTYPEID ControlType(AccessibilityRole role) noexcept {
     switch (role) {
+    case AccessibilityRole::COMBO_BOX:      return UIA_ComboBoxControlTypeId;
+    case AccessibilityRole::IMAGE:          return UIA_ImageControlTypeId;
+    case AccessibilityRole::SCROLL_BAR:     return UIA_ScrollBarControlTypeId;
+    case AccessibilityRole::SLIDER:         return UIA_SliderControlTypeId;
+    case AccessibilityRole::PROGRESS_BAR:   return UIA_ProgressBarControlTypeId;
     case AccessibilityRole::LABEL:          return UIA_TextControlTypeId;
     case AccessibilityRole::LINK:           return UIA_HyperlinkControlTypeId;
     case AccessibilityRole::BUTTON:         return UIA_ButtonControlTypeId;
@@ -107,7 +113,9 @@ class Win32AccessibilityProvider final : public IRawElementProviderSimple,
                                          public IRawElementProviderFragment,
                                          public IRawElementProviderFragmentRoot,
                                          public IInvokeProvider,
+                                         public IExpandCollapseProvider,
                                          public IValueProvider,
+                                         public IRangeValueProvider,
                                          public IToggleProvider,
                                          public IScrollItemProvider {
 public:
@@ -146,6 +154,10 @@ public:
             *output = static_cast<IRawElementProviderFragmentRoot*>(this);
         } else if (!IsRoot() && iid == __uuidof(IInvokeProvider)) {
             *output = static_cast<IInvokeProvider*>(this);
+        } else if (!IsRoot() && iid == __uuidof(IExpandCollapseProvider)) {
+            *output = static_cast<IExpandCollapseProvider*>(this);
+        } else if (!IsRoot() && iid == __uuidof(IRangeValueProvider)) {
+            *output = static_cast<IRangeValueProvider*>(this);
         } else if (!IsRoot() && iid == __uuidof(IValueProvider)) {
             *output = static_cast<IValueProvider*>(this);
         } else if (!IsRoot() && iid == __uuidof(IToggleProvider)) {
@@ -207,9 +219,14 @@ public:
             if (!node) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            if (pattern == UIA_InvokePatternId && CanInvoke(*node)) {
+            if (pattern == UIA_RangeValuePatternId && std::holds_alternative<double>(node->value_)) {
+                *output = static_cast<IRangeValueProvider*>(this);
+            } else if (pattern == UIA_InvokePatternId && CanInvoke(*node)) {
                 *output = static_cast<IInvokeProvider*>(this);
-            } else if (pattern == UIA_ValuePatternId && CanSetValue(*node)) {
+            } else if (pattern == UIA_ExpandCollapsePatternId && node->role_ == AccessibilityRole::COMBO_BOX) {
+                *output = static_cast<IExpandCollapseProvider*>(this);
+            } else if (pattern == UIA_ValuePatternId &&
+                       (CanSetValue(*node) || node->role_ == AccessibilityRole::COMBO_BOX)) {
                 *output = static_cast<IValueProvider*>(this);
             } else if (
                 pattern == UIA_TogglePatternId && node->role_ == AccessibilityRole::CHECK_BOX) {
@@ -269,9 +286,7 @@ public:
             case UIA_IsEnabledPropertyId:        setFlag(node->enabled_); break;
             case UIA_HasKeyboardFocusPropertyId: setFlag(node->focused_); break;
             case UIA_IsKeyboardFocusablePropertyId:
-                setFlag(
-                    node->enabled_ && node->role_ != AccessibilityRole::LABEL &&
-                    node->role_ != AccessibilityRole::LIST && !row_);
+                setFlag(node->enabled_ && node->focusable_ && !row_);
                 break;
             case UIA_IsOffscreenPropertyId: setFlag(node->bounds_.isEmpty()); break;
             case UIA_IsPasswordPropertyId:
@@ -603,6 +618,26 @@ public:
         return RunAction(AccessibilityAction::SCROLL_TO_VISIBLE);
     }
 
+    HRESULT STDMETHODCALLTYPE Expand() override {
+        return RunAction(AccessibilityAction::EXPAND);
+    }
+
+    HRESULT STDMETHODCALLTYPE Collapse() override {
+        return RunAction(AccessibilityAction::COLLAPSE);
+    }
+
+    HRESULT STDMETHODCALLTYPE get_ExpandCollapseState(ExpandCollapseState* output) override {
+        if (!output) return E_POINTER;
+        *output = ExpandCollapseState_LeafNode;
+        return Guard([&]() -> HRESULT {
+            const auto node = ReadNode();
+            if (!node) return UIA_E_ELEMENTNOTAVAILABLE;
+            if (node->role_ != AccessibilityRole::COMBO_BOX) return UIA_E_NOTSUPPORTED;
+            *output = node->expanded_ ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+            return S_OK;
+        });
+    }
+
     /**
      * @brief Replace a public editor value using its existing undoable input path.
      * @param value NUL-terminated native text.
@@ -634,7 +669,7 @@ public:
             if (!node) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            if (!CanSetValue(*node)) {
+            if (!CanSetValue(*node) && node->role_ != AccessibilityRole::COMBO_BOX) {
                 return UIA_E_NOTSUPPORTED;
             }
             const auto* value = std::get_if<std::string>(&node->value_);
@@ -657,10 +692,31 @@ public:
             if (!node) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            *output = !CanSetValue(*node) || !node->enabled_;
+            *output = !node->enabled_ ||
+                      (!IsEditableRange(node->role_) &&
+                       (!CanSetValue(*node) || !node->focusable_));
             return S_OK;
         });
     }
+
+    HRESULT STDMETHODCALLTYPE SetValue(double value) override {
+        if (!(value >= 0 && value <= 1)) return E_INVALIDARG;
+        return Guard([&]() -> HRESULT {
+            const auto window = LockWindow();
+            const auto element = element_.lock();
+            const auto node = ReadNode();
+            if (!window || !element || !node) return UIA_E_ELEMENTNOTAVAILABLE;
+            if (!node->enabled_) return UIA_E_ELEMENTNOTENABLED;
+            if (row_ || !IsEditableRange(node->role_)) return UIA_E_NOTSUPPORTED;
+            return window->SetAccessibilityRangeValue(*element, value) ? S_OK : UIA_E_NOTSUPPORTED;
+        });
+    }
+
+    HRESULT STDMETHODCALLTYPE get_Value(double* out) override { return ReadRange(out); }
+    HRESULT STDMETHODCALLTYPE get_Minimum(double* out) override { return ReadRange(out, 0.); }
+    HRESULT STDMETHODCALLTYPE get_Maximum(double* out) override { return ReadRange(out, 1.); }
+    HRESULT STDMETHODCALLTYPE get_SmallChange(double* out) override { return ReadRange(out, .01, true); }
+    HRESULT STDMETHODCALLTYPE get_LargeChange(double* out) override { return ReadRange(out, .1, true); }
 
     /** @brief Invalidate all related providers before releasing the native window. */
     void Disconnect() noexcept {
@@ -735,6 +791,20 @@ private:
         const auto identity = state_->next_id_++;
         state_->element_ids_.emplace(key, identity);
         return new Win32AccessibilityProvider(state_, key, row, identity);
+    }
+
+    HRESULT ReadRange(double* out, std::optional<double> fixed = {}, bool step = false) {
+        if (!out) return E_POINTER;
+        *out = 0;
+        return Guard([&]() -> HRESULT {
+            const auto node = ReadNode();
+            if (!node) return UIA_E_ELEMENTNOTAVAILABLE;
+            const auto* value = std::get_if<double>(&node->value_);
+            if (!value) return UIA_E_NOTSUPPORTED;
+            *out = step && node->role_ == AccessibilityRole::PROGRESS_BAR
+                ? std::numeric_limits<double>::quiet_NaN() : fixed.value_or(*value);
+            return S_OK;
+        });
     }
 
     /**

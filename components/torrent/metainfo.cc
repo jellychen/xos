@@ -62,7 +62,18 @@ fs::path DecodeName(std::string_view name) {
         std::any_of(name.begin(), name.end(), [](unsigned char byte) { return byte < 32; })) {
         throw std::invalid_argument("Unsafe torrent file name");
     }
-    const auto stem = Fold(name.substr(0, name.find('.')));
+    auto stem = Fold(name.substr(0, name.find('.')));
+#if defined(_WIN32)
+    while (!stem.empty() && stem.back() == ' ') {
+        stem.pop_back();
+    }
+    if (stem == "conin$" || stem == "conout$" ||
+        ((stem.starts_with("com") || stem.starts_with("lpt")) &&
+         (stem.substr(3) == "\xc2\xb9" || stem.substr(3) == "\xc2\xb2" ||
+          stem.substr(3) == "\xc2\xb3"))) {
+        throw std::invalid_argument("Reserved Windows device name");
+    }
+#endif
     if (stem == "con" || stem == "aux" || stem == "prn" || stem == "nul" ||
         ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.size() == 4 &&
          stem.back() >= '0' && stem.back() <= '9')) {

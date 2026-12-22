@@ -11,8 +11,11 @@
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/container/list-view.h"
 #include "ui/view/controller/basic/button.h"
+#include "ui/view/controller/basic/combo-box.h"
+#include "ui/view/controller/basic/image.h"
 #include "ui/view/controller/basic/check-box.h"
 #include "ui/view/controller/basic/label.h"
+#include "ui/view/controller/basic/slider.h"
 #include "ui/view/controller/basic/text-field.h"
 
 #include <algorithm>
@@ -252,7 +255,7 @@ bool CheckAppKitAccessibility(Application& app) {
         auto window = app.OpenWindow(
             {.title_       = "NXR accessibility check",
              .width_       = 420,
-             .height_      = 280,
+             .height_      = 352,
              .render_mode_ = RenderMode::CPU});
         auto               root          = std::make_shared<ElementGroup>();
         auto               label         = std::make_shared<Label>("Preferences");
@@ -263,6 +266,12 @@ bool CheckAppKitAccessibility(Application& app) {
         auto               below         = std::make_shared<Button>("Outside viewport");
         auto               underneath    = std::make_shared<Button>("Underneath");
         auto               list          = std::make_shared<ListView>();
+        auto combo = std::make_shared<ComboBox>();
+        auto image = std::make_shared<ImageView>();
+        auto slider = std::make_shared<Slider>();
+        auto progress = std::make_shared<ProgressBar>();
+        slider->SetValue(.25f);
+        progress->SetValue(.25f);
         std::size_t        rowActivated  = 0;
         std::size_t        bound         = 0;
         std::size_t        describedRows = 0;
@@ -297,7 +306,19 @@ bool CheckAppKitAccessibility(Application& app) {
                 heights,
                 [] { return std::make_shared<Label>(); },
                 [&](Element&, std::size_t) { ++bound; }) ||
-            !root->AddChild(list) || !root->AddChild(underneath)) {
+            !root->AddChild(list) || !root->AddChild(underneath) ||
+            !slider->SetSize({160, 28}) || !progress->SetSize({160, 28}) ||
+            !slider->SetAttribute("accessibility-label", "Volume") ||
+            !progress->SetAttribute("accessibility-label", "Transfer") ||
+            !root->AddChild(slider) || !root->AddChild(progress) ||
+            !combo->SetSize({140, 30}) || !combo->SetAttribute("position", "absolute") ||
+            !combo->SetAttribute("left", "260") || !combo->SetAttribute("top", "10") ||
+            !combo->SetItems({"Light", "Dark"}) || !combo->SetSelectedIndex(1) ||
+            !combo->SetAttribute("accessibility-label", "Theme") ||
+            !image->SetSize({40, 30}) || !image->SetAttribute("position", "absolute") ||
+            !image->SetAttribute("left", "260") || !image->SetAttribute("top", "60") ||
+            !image->SetAttribute("accessibility-label", "Logo") ||
+            !root->AddChild(combo) || !root->AddChild(image)) {
             return false;
         }
         auto      host   = ElementHost::Attach(window, root);
@@ -325,6 +346,27 @@ bool CheckAppKitAccessibility(Application& app) {
         auto remember   = FindControl(view, @"Remember");
         auto notes      = FindControl(view, @"Notes");
         auto secret     = FindControl(view, @"Secret");
+        auto picture = FindControl(view, @"Logo");
+        auto choice = FindControl(view, @"Theme");
+        if (![picture.accessibilityRole isEqual:NSAccessibilityImageRole] ||
+            ![choice.accessibilityRole isEqual:NSAccessibilityPopUpButtonRole] ||
+            ![choice.accessibilityValue isEqual:@"Dark"] || [choice isAccessibilityExpanded] ||
+            ![choice accessibilityPerformPress] || ![choice isAccessibilityExpanded]) return false;
+        [choice setAccessibilityExpanded:NO];
+        if ([choice isAccessibilityExpanded] || ![choice.accessibilityValue isEqual:@"Dark"]) return false;
+        auto volume = FindControl(view, @"Volume");
+        auto transfer = FindControl(view, @"Transfer");
+        if (![volume.accessibilityRole isEqual:NSAccessibilitySliderRole] ||
+            ![transfer.accessibilityRole isEqual:NSAccessibilityProgressIndicatorRole] ||
+            ![volume.accessibilityMinValue isEqual:@0] || ![volume.accessibilityMaxValue isEqual:@1] ||
+            ![volume.accessibilityValue isEqual:@0.25] || ![transfer.accessibilityValue isEqual:@0.25]) {
+            return false;
+        }
+        [transfer setAccessibilityValue:@0.75];
+        [volume setAccessibilityValue:@0.75];
+        if (progress->GetValue() != .25f || slider->GetValue() != .75f ||
+            ![volume accessibilityPerformIncrement] || slider->GetValue() <= .75f ||
+            ![volume accessibilityPerformDecrement] || slider->GetValue() != .75f) return false;
         bool foundLabel = false;
         for (id<NSAccessibility> child in view.accessibilityChildren) {
             if ([child.accessibilityRole isEqualToString:NSAccessibilityStaticTextRole] &&

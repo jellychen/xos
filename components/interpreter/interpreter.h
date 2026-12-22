@@ -525,6 +525,8 @@ public:
 
     /**
      * @brief Bind a free function or lambda with a concrete signature.
+     * @details JavaScript may omit trailing std::optional parameters. Return Undefined{}
+     *          explicitly for JavaScript undefined. A void function still returns null.
      * @param name Nonempty unused global name.
      * @param function Native callable copied or moved into the interpreter.
      * @return This interpreter for chaining.
@@ -594,6 +596,7 @@ public:
      * @param name Nonempty unused global name.
      * @param factory Typed callable returning a class instance, shared pointer or unique pointer.
      * @param methods JavaScript names paired with data members or member functions.
+     * @param destination Optional namespace in this context, null for global publication.
      * @return This interpreter for chaining.
      * @throws std::invalid_argument If the factory or a member descriptor is invalid.
      */
@@ -601,13 +604,13 @@ public:
     Interpreter& BindClass(
         std::string_view                                                 name,
         F&&                                                              factory,
-        std::initializer_list<MethodBinding<Detail::FactoryClass<T, F>>> methods = {}) {
-        using Receiver  = Detail::FactoryClass<T, F>;
-        using Signature = decltype(std::function(std::forward<F>(factory)));
+        std::initializer_list<MethodBinding<Detail::FactoryClass<T, F>>> methods = {},
+        const Object* destination = nullptr) {
+        using Receiver = Detail::FactoryClass<T, F>;
         ExposeClass(
             name,
             Class<Receiver>(methods).UseFactory(
-                std::forward<F>(factory), std::type_identity<Signature>{}));
+                std::forward<F>(factory), std::type_identity<Detail::NativeSignature<F>>{}), destination);
         return *this;
     }
 
@@ -663,11 +666,13 @@ public:
      * @brief Publish a C++ class as a JavaScript constructor and prototype methods.
      * @param name Nonempty unused JavaScript global property name.
      * @param binding Descriptor with a constructor and optional methods.
+     * @param destination Optional namespace in this context, null for global publication.
      * @throws std::exception If registration fails.
      */
     template <class T>
-    void ExposeClass(std::string_view name, const Class<T>& binding) {
-        ExposeClassImpl(name, &Detail::kNativeType<T>, binding.constructor_, binding.methods_);
+    void ExposeClass(std::string_view name, const Class<T>& binding,
+                     const Object* destination = nullptr) {
+        ExposeClassImpl(name, &Detail::kNativeType<T>, binding.constructor_, binding.methods_, destination);
     }
 
 private:
@@ -847,16 +852,18 @@ private:
 
     /**
      * @brief Install a type-erased class constructor and its methods.
-     * @param name Nonempty unused global name.
+     * @param name Nonempty unused property name.
      * @param nativeType Identity of the C++ type produced by this class.
      * @param constructor Factory copied during registration.
      * @param methods Borrowed method descriptors copied during registration.
+     * @param destination Optional namespace in this context, null for global publication.
      */
     void ExposeClassImpl(
         std::string_view                      name,
         const void*                           nativeType,
         const Detail::NativeConstructor&      constructor,
-        std::span<const Detail::NativeMethod> methods);
+        std::span<const Detail::NativeMethod> methods,
+        const Object* destination);
 
     /**
      * @brief Owns the runtime, global context and callback storage.

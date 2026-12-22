@@ -105,7 +105,7 @@ public:
      * @details Pass Deadline::TimePoint::min() to drive the channel without waiting.
      */
     [[nodiscard]] PacketCompletions Dispatch(
-        Common::Deadline deadline = Common::Deadline(Common::Deadline::TimePoint::min())) noexcept;
+        Common::Deadline deadline = Common::Deadline((Common::Deadline::TimePoint::min)())) noexcept;
 
     /**
      * @brief Read packet and byte totals for successfully completed transfers.

@@ -312,6 +312,15 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
             if (swapchain) {
                 enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
             }
+#if defined(_WIN32)
+            win32_composition_ = swapchain &&
+                HasExtension(extensions, "VK_KHR_external_memory_win32") &&
+                HasExtension(extensions, "VK_KHR_win32_keyed_mutex");
+            if (win32_composition_) {
+                enabledExtensions.push_back("VK_KHR_external_memory_win32");
+                enabledExtensions.push_back("VK_KHR_win32_keyed_mutex");
+            }
+#endif
             advertisedSampleLocations =
                 HasExtension(extensions, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
             physical_          = candidate;
@@ -446,13 +455,36 @@ VkSurfaceKHR VulkanContext::CreateSurface(const Surface& surface) const {
  * @throws std::runtime_error When no compatible Vulkan memory type is available.
  */
 uint32_t VulkanContext::MemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const {
+    const auto type = FindMemoryType(bits, properties);
+    if (type == UINT32_MAX) {
+        throw std::runtime_error("No Vulkan memory type satisfies this allocation");
+    }
+    return type;
+}
+
+uint32_t VulkanContext::FindMemoryType(
+    uint32_t bits, VkMemoryPropertyFlags properties) const noexcept {
     for (uint32_t type = 0; type < memory_.memoryTypeCount; ++type) {
         if ((bits & (uint32_t{1} << type)) != 0 &&
             (memory_.memoryTypes[type].propertyFlags & properties) == properties) {
             return type;
         }
     }
-    throw std::runtime_error("No Vulkan memory type satisfies this allocation");
+    return UINT32_MAX;
+}
+
+bool VulkanContext::ReserveMappedGeometry(uint32_t type, VkDeviceSize bytes) const noexcept {
+    // Leave room for the driver and the host, even when the renderer borrows a device.
+    const auto heap = memory_.memoryTypes[type].heapIndex;
+    const auto limit = std::min<VkDeviceSize>(memory_.memoryHeaps[heap].size / 4, 256ull << 20);
+    auto used = mapped_geometry_.load(std::memory_order_relaxed);
+    while (used <= limit && bytes <= limit - used) {
+        if (mapped_geometry_.compare_exchange_weak(
+                used, used + bytes, std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace XOS::Nerion::Detail

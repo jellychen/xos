@@ -140,7 +140,12 @@ Result<std::unique_ptr<PacketEventQueue>> PacketEventQueue::Open(std::intptr_t s
     if (!IsSupported()) {
         return QueueResult::Failure(std::make_error_code(std::errc::operation_not_supported));
     }
-#if !defined(XOS_NET_PROXY_IOCP)
+#if defined(XOS_NET_PROXY_IOCP)
+    // A null HANDLE disarms SetThreadpoolWait instead of registering a readiness source.
+    if (source == 0 || source == -1) {
+        return QueueResult::Failure(std::make_error_code(std::errc::bad_file_descriptor));
+    }
+#else
     /* A packet source uses a signed descriptor on every POSIX readiness backend. */
     if (source < 0 || source > INT_MAX) {
         return QueueResult::Failure(std::make_error_code(std::errc::bad_file_descriptor));
@@ -195,8 +200,8 @@ PacketEventQueue::~PacketEventQueue() = default;
 std::error_code PacketEventQueue::Wait(bool read, bool write, Common::Deadline deadline) noexcept {
     auto& state = *state_;
 #if defined(XOS_NET_PROXY_IOCP)
-    static_cast<void>(write);
-    if (read && !state.armed_) {
+    // Adopt accepts a shared event for both directions. A write may be the only pending I/O.
+    if ((read || write) && !state.armed_) {
         state.armed_ = true;
         SetThreadpoolWait(state.wait_, reinterpret_cast<HANDLE>(state.source_), nullptr);
     }

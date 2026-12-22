@@ -23,7 +23,7 @@ namespace {
  * @brief Text, formats and tokens used by this implementation.
  */
 constexpr char kDialogLayout[] =
-    R"(<Flex padding="18" gap="14">
+    R"(<Flex padding="18" gap="14" window-drag="true">
             <ScrollView flex-grow="1" flex-shrink="1" min-height="0">
                 <Label id="message" wrap="true" flex-shrink="0" padding-right="14" />
             </ScrollView>

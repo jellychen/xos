@@ -3,7 +3,17 @@
  * @brief Verifies all delivery modes without a system position source or a worker pool.
  */
 
+#if defined(_WIN32)
+#include <windows.h>
+#include <winsvc.h>
+constexpr auto kWindowsDisabled = SERVICE_DISABLED;
+#endif
+
 #include "components/location/location.h"
+
+#if defined(_WIN32)
+static_assert(SERVICE_DISABLED == kWindowsDisabled);
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +39,7 @@ void Require(bool passed, const char* message) {
  * @param status Snapshot from a synchronous or asynchronous query.
  */
 void CheckStatus(const LocationStatus& status) {
+    Require(!DescribeError(Error::LOCATION_SERVICE_DISABLED).empty(), "Missing service error");
     Require(status.support_ == XOS::SystemSupport::UNSUPPORTED, "Unexpected system support");
     Require(status.services_ == LocationServiceStatus::UNKNOWN, "Unexpected switch state");
     Require(status.permission_ == LocationPermissionStatus::UNKNOWN, "Unexpected permission");

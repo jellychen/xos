@@ -11,6 +11,20 @@ end
 
 includes("motion.lua")
 
+if has_config("ui_scripter") then
+    for name, source in pairs({ui_js = "samples/script/main.cc", ui_scripter_tests = "tests/scripter.cc"}) do
+        target(name)
+            set_kind("binary")
+            set_default(false)
+            set_languages("cxx20")
+            set_exceptions("cxx")
+            add_deps("ui_scripter")
+            add_files(source)
+            if name == "ui_scripter_tests" then add_tests("script") end
+        target_end()
+    end
+end
+
 target("ui_update_tests")
     set_kind("binary")
     set_default(false)
@@ -43,6 +57,7 @@ if has_views("label", "text_field", "button", "check_box") then
         set_kind("binary")
         set_default(false)
         add_deps("ui")
+        if is_plat("windows") then add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}}) end
         add_files("samples/studio/main.cc", "samples/design/png-proof.cc")
         add_tests("studio", {runargs = {"--check"}})
     target_end()
@@ -235,6 +250,22 @@ if has_views("list_view", "rich_text") then
     target_end()
 end
 
+if has_views("button", "web_view") then
+    target("ui_webview_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_defines("XOS_UI_STANDALONE_WEBVIEW_TEST")
+        add_files("tests/native-web-view.cc")
+        if is_plat("windows") then
+            add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00")
+        elseif is_plat("linux") then
+            add_files("tests/x11-webview-input.cc")
+            add_syslinks("Xtst")
+        end
+    target_end()
+end
+
 if all_views then
     target("ui_tests")
         set_kind("binary")
@@ -250,7 +281,10 @@ if all_views then
             path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
         add_defines('NXR_UI_SUBLIME_THEME_PACKAGE="' ..
             path.join(os.scriptdir(), "samples", "sublime-editor-theme.json"):gsub("\\", "/") .. '"')
-        add_installfiles("tests/(release-check.py)", "tests/(webview-release.py)",
+        if is_plat("windows") then
+            add_installfiles("tests/(win32-resize-pixels.py)", {prefixdir = "share/nxr-ui/tests"})
+        end
+        add_installfiles("tests/(quick-package.py)", "tests/(release-check.py)", "tests/(webview-release.py)",
             {prefixdir = "share/nxr-ui/tests"})
         if is_plat("macosx") then
             add_files("tests/appkit-*.mm")
@@ -260,7 +294,7 @@ if all_views then
             add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00")
         elseif is_plat("linux") then
             add_rules("xos.ui.linux-glib")
-            add_files("tests/x11-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
+            add_files("tests/x11-input.cc", "tests/x11-webview-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
             add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc", "tests/linux-event-poll.cc")
             add_syslinks("Xtst")
             add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers",
@@ -379,7 +413,11 @@ if not XOS_AV_TARGET.stub and has_views("video_view", "button", "label", "slider
         set_kind("binary")
         set_default(false)
         add_deps("ui")
+        if is_plat("windows") then add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}}) end
         add_files("samples/video.cc", "samples/design/png-proof.cc")
+        add_defines('NXR_UI_VIDEO_DIRECTORY="' ..
+            path.join(os.scriptdir(), "samples", "video"):gsub("\\", "/") .. '"')
+        add_installfiles("samples/video/(afterglow.mp4)", {prefixdir = "share/nxr-ui/video"})
     target_end()
 end
 

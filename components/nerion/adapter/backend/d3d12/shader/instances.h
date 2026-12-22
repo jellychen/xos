@@ -47,8 +47,10 @@ float4 InstanceClip(uint offset, bool compact, float4 local, float3 raster) {
 }
 
 float4x4 InstanceModel(uint offset, bool compact) {
-    return compact ? InstanceMatrix(48, float4(InstanceVector(offset + 16).xyz, 1))
-                   : InstanceMatrix(offset + 64, InstanceVector(offset + 112));
+    const uint basis = compact ? 48 : offset + 64;
+    float4 translation = InstanceVector(offset + (compact ? 16 : 112));
+    if (compact) translation.w = 1.0;
+    return InstanceMatrix(basis, translation);
 }
 
 float4x4 InstanceNormal(uint offset, bool compact) {
@@ -65,8 +67,10 @@ float3 InstanceTint(uint offset, bool compact) {
 }
 
 uint2 InstanceMorph(uint offset, bool compact) {
-    return compact ? uint2(placements.Load(offset + 28), placements.Load(offset + 44))
-                   : placements.Load2(offset + 176);
+    // Select the byte offsets before reading the root SRV. Compact placements
+    // are only 48 bytes long, including the last placement in the buffer.
+    return uint2(placements.Load(offset + (compact ? 28 : 176)),
+                 placements.Load(offset + (compact ? 44 : 180)));
 }
 )hlsl";
 

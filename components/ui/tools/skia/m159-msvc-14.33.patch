@@ -1,0 +1,211 @@
+--- a/modules/skunicode/src/SkUnicode_icu_builtin.cpp
++++ b/modules/skunicode/src/SkUnicode_icu_builtin.cpp
+@@ -29,5 +29,9 @@
+ struct SkUbrkClone<T, std::void_t<decltype(ubrk_clone(std::declval<T>(), nullptr))>> {
+     static UBreakIterator* clone(T bi, UErrorCode* status) {
++#if defined(_WIN32)
++        return ubrk_safeClone(bi, nullptr, nullptr, status);
++#else
+         return ubrk_clone(bi, status);
++#endif
+     }
+ };
+--- a/src/core/SkBlitRow_D32.cpp
++++ b/src/core/SkBlitRow_D32.cpp
+@@ -540,10 +540,10 @@
+ 
+ SkBlitRow::Proc32 SkBlitRow::Factory32(unsigned flags) {
+-    static constexpr auto kProcs = std::to_array<SkBlitRow::Proc32>({
++    static constexpr SkBlitRow::Proc32 kProcs[] = {
+         blit_row_s32_opaque,
+         blit_row_s32_blend,
+         nullptr,  // blit_row_s32a_opaque is in SkOpts
+         blit_row_s32a_blend
+-    });
++    };
+ 
+     SkASSERT(flags < std::size(kProcs));
+--- a/src/pathops/SkPathOpsCurve.h
++++ b/src/pathops/SkPathOpsCurve.h
+@@ -132,5 +132,5 @@
+ }
+ 
+-static const auto CurveDPointAtT = std::to_array<SkDPoint (*)(const SkPoint *, SkScalar, double)>({
++static const auto CurveDPointAtT = std::array<SkDPoint (*)(const SkPoint *, SkScalar, double), 5>{
+     nullptr,
+     dline_xy_at_t,
+@@ -138,5 +138,5 @@
+     dconic_xy_at_t,
+     dcubic_xy_at_t
+-});
++};
+ 
+ static SkDPoint ddline_xy_at_t(const SkDCurve& c, double t) {
+@@ -156,5 +156,5 @@
+ }
+ 
+-static const auto CurveDDPointAtT = std::to_array<SkDPoint (*)(const SkDCurve &, double)>({
++static const auto CurveDDPointAtT = std::array<SkDPoint (*)(const SkDCurve &, double), 5>{
+     nullptr,
+     ddline_xy_at_t,
+@@ -162,5 +162,5 @@
+     ddconic_xy_at_t,
+     ddcubic_xy_at_t
+-});
++};
+ 
+ static SkPoint fline_xy_at_t(const SkPoint a[2], SkScalar weight, double t) {
+@@ -180,5 +180,5 @@
+ }
+ 
+-static const auto CurvePointAtT = std::to_array<SkPoint (*)(const SkPoint *, SkScalar, double)>({
++static const auto CurvePointAtT = std::array<SkPoint (*)(const SkPoint *, SkScalar, double), 5>{
+     nullptr,
+     fline_xy_at_t,
+@@ -186,5 +186,5 @@
+     fconic_xy_at_t,
+     fcubic_xy_at_t
+-});
++};
+ 
+ static SkDVector dline_dxdy_at_t(const SkPoint a[2], SkScalar , double ) {
+@@ -212,5 +212,5 @@
+ }
+ 
+-static const auto CurveDSlopeAtT = std::to_array<SkDVector (*)(const SkPoint *, SkScalar, double)>({
++static const auto CurveDSlopeAtT = std::array<SkDVector (*)(const SkPoint *, SkScalar, double), 5>{
+     nullptr,
+     dline_dxdy_at_t,
+@@ -218,5 +218,5 @@
+     dconic_dxdy_at_t,
+     dcubic_dxdy_at_t
+-});
++};
+ 
+ static SkDVector ddline_dxdy_at_t(const SkDCurve& c, double ) {
+@@ -236,5 +236,5 @@
+ }
+ 
+-static const auto CurveDDSlopeAtT = std::to_array<SkDVector (*)(const SkDCurve &, double)>({
++static const auto CurveDDSlopeAtT = std::array<SkDVector (*)(const SkDCurve &, double), 5>{
+     nullptr,
+     ddline_dxdy_at_t,
+@@ -242,5 +242,5 @@
+     ddconic_dxdy_at_t,
+     ddcubic_dxdy_at_t
+-});
++};
+ 
+ static SkVector fline_dxdy_at_t(const SkPoint a[2], SkScalar , double ) {
+@@ -260,5 +260,5 @@
+ }
+ 
+-static const auto CurveSlopeAtT = std::to_array<SkVector (*)(const SkPoint *, SkScalar, double)>({
++static const auto CurveSlopeAtT = std::array<SkVector (*)(const SkPoint *, SkScalar, double), 5>{
+     nullptr,
+     fline_dxdy_at_t,
+@@ -266,5 +266,5 @@
+     fconic_dxdy_at_t,
+     fcubic_dxdy_at_t
+-});
++};
+ 
+ static bool line_is_vertical(const SkPoint a[2], SkScalar , double startT, double endT) {
+@@ -297,5 +297,5 @@
+ }
+ 
+-static const auto CurveIsVertical = std::to_array<bool (*)(const SkPoint *, SkScalar, double, double)>({
++static const auto CurveIsVertical = std::array<bool (*)(const SkPoint *, SkScalar, double, double), 5>{
+     nullptr,
+     line_is_vertical,
+@@ -303,5 +303,5 @@
+     conic_is_vertical,
+     cubic_is_vertical
+-});
++};
+ 
+ static void line_intersect_ray(const SkPoint a[2], SkScalar , const SkDLine& ray,
+@@ -333,5 +333,5 @@
+ }
+ 
+-static const auto CurveIntersectRay = std::to_array<void (*)(const SkPoint *, SkScalar, const SkDLine &, SkIntersections *)>({
++static const auto CurveIntersectRay = std::array<void (*)(const SkPoint *, SkScalar, const SkDLine &, SkIntersections *), 5>{
+     nullptr,
+     line_intersect_ray,
+@@ -339,5 +339,5 @@
+     conic_intersect_ray,
+     cubic_intersect_ray
+-});
++};
+ 
+ static void dline_intersect_ray(const SkDCurve& c, const SkDLine& ray,  SkIntersections* i) {
+@@ -357,5 +357,5 @@
+ }
+ 
+-static const auto CurveDIntersectRay = std::to_array<void (*)(const SkDCurve &, const SkDLine &, SkIntersections *)>({
++static const auto CurveDIntersectRay = std::array<void (*)(const SkDCurve &, const SkDLine &, SkIntersections *), 5>{
+     nullptr,
+     dline_intersect_ray,
+@@ -363,5 +363,5 @@
+     dconic_intersect_ray,
+     dcubic_intersect_ray
+-});
++};
+ 
+ static int line_intercept_h(const SkPoint a[2], SkScalar , SkScalar y, double* roots) {
+@@ -413,5 +413,5 @@
+ }
+ 
+-static const auto CurveIntercept = std::to_array<int (*)(const SkPoint *, SkScalar, SkScalar, double *)>({
++static const auto CurveIntercept = std::array<int (*)(const SkPoint *, SkScalar, SkScalar, double *), 10>{
+     nullptr,
+     nullptr,
+@@ -424,5 +424,5 @@
+     cubic_intercept_h,
+     cubic_intercept_v,
+-});
++};
+ 
+ #endif
+--- a/src/ports/SkFontMgr_win_dw.cpp
++++ b/src/ports/SkFontMgr_win_dw.cpp
+@@ -659,4 +659,7 @@
+     }
+ 
++#if !defined(NTDDI_WIN10_NI)
++    return this->SkFontMgr::onMatch(request);
++#else
+     SkTScopedComPtr<IDWriteFontCollection1> fontCollection1;
+     fFontCollection->QueryInterface(&fontCollection1);
+@@ -742,4 +745,5 @@
+     HRNM(matches->CreateFontFace(0, &fontFace5), "Failed to create match");
+     return this->makeTypefaceFromDWriteFontFace(fontFace5.get());
++#endif
+ }
+ 
+--- a/src/svg/SkSVGDevice.cpp
++++ b/src/svg/SkSVGDevice.cpp
+@@ -130,9 +130,9 @@
+ 
+ // Keep in sync with SkPaint::Cap
+-static constexpr auto cap_map = std::to_array<const char*>({
++static constexpr auto cap_map = std::array<const char*, 3>{
+         nullptr,   // kButt_Cap (default)
+         "round",   // kRound_Cap
+         "square",  // kSquare_Cap
+-});
++};
+ static_assert(std::size(cap_map) == SkPaint::kCapCount, "missing_cap_map_entry");
+ 
+@@ -143,9 +143,9 @@
+ 
+ // Keep in sync with SkPaint::Join
+-static constexpr auto join_map = std::to_array<const char*>({
++static constexpr auto join_map = std::array<const char*, 3>{
+         nullptr,  // kMiter_Join (default)
+         "round",  // kRound_Join
+         "bevel",  // kBevel_Join
+-});
++};
+ static_assert(std::size(join_map) == SkPaint::kJoinCount, "missing_join_map_entry");
+ 

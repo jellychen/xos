@@ -2,6 +2,20 @@
 
 `nxr_surface_smoke` 在宿主的 UI 线程创建原生窗口，由宿主提供物理像素尺寸和缩放比例。测试会首先呈现 3D View 和独立的 HUD，修改场景颜色后只更新 3D View，再通过 `Compose()` 呈现。它随后检查零尺寸跳过呈现、调整尺寸、销毁原窗口、离屏读回已保留的 View，以及替换窗口后直接合成首帧。成功时输出 `NXR_SURFACE_SMOKE_PASSED`。
 
+## 透明窗口预览
+
+桌面示例使用无边框窗口，整个窗口都是客户区。默认背景透明，显式绘制的场景背景或覆盖层仍然有效。Windows 使用 DirectComposition，macOS 使用透明 CAMetalLayer，Linux 需要支持透明窗口的 X11 合成器或 Wayland 环境。移动端的透明画面由平台窗口系统合成，能看到哪些下层内容取决于宿主。
+
+在 Windows 上可用以下命令运行持续预览。模型路径指向本地带有 SambaDance 动画的 GLB。
+
+```powershell
+nxr_surface_smoke --backend=d3d12 --show "--samba=$model"
+nxr_surface_smoke --backend=vulkan --show "--samba=$model"
+nxr_surface_smoke --backend=gles --angle-backend=d3d11 "--angle-dir=$angle" --show "--samba=$model"
+```
+
+Windows 下可用左键拖动，按 Esc 退出。省略 `--show` 会运行有固定结束条件的窗口测试，传入 `--captures=DIR` 可同时保存透明 PNG。预览分别统计提交间隔和渲染调用时间，便于检查繁忙时的帧间隔波动。
+
 ## 输出颜色
 
 创建 `Isolated(surface, options)` 或调用 `AttachSurface()` 后，默认由合成器把线性 RGB 转成显示用的 sRGB，Alpha 保持线性。直接显示时无需额外的 Gamma 滤镜。无头渲染和 `DetachSurface()` 后的离屏合成默认输出线性值。读回和 PNG 标记跟随当前输出设置。

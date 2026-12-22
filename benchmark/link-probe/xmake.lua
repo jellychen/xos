@@ -3,6 +3,8 @@ if not backend or is_plat("macosx", "linux", "windows", "mingw", "bsd", "freebsd
     "netbsd", "dragonfly", "dragonflybsd") then
     target("link_probe_tests")
         set_kind("binary")
+        set_languages("cxx20")
+        add_cxxflags("/utf-8", {tools = "cl"})
         set_default(false)
         set_exceptions(XOS_LINK_PROBE_BUILD.platform.system == "wasi" and "no-cxx" or "cxx")
         add_deps("link-probe")

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nerion × Three.js · 图像对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101319;color:#e5eaf2;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+header,.bar,.controls,nav,figcaption,.counter,.summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:16px 24px;border-bottom:1px solid #303643;background:#151922}header strong{font-size:19px;letter-spacing:.2px}
+small,.minor,.metric{color:#a5afc1}small{font-size:12px}a{color:#91c7ff;text-decoration:none}a:hover{text-decoration:underline}
+.grow{flex:1}button,select,input{background:#202634;color:#e7edf8;border:1px solid #364052;border-radius:6px;padding:7px 10px;font:inherit}
+button,select{cursor:pointer}button:hover,button.selected{background:#2b394c;border-color:#699dcc}button:disabled{opacity:.35}
+input[type=range]{padding:0;accent-color:#7abaff;min-width:100px}main{display:grid;grid-template-columns:minmax(280px,24%) 1fr;min-height:90vh}
+aside{background:#151a22;border-right:1px solid #303643;padding:14px 12px;position:sticky;top:0;height:calc(100vh - 64px);display:flex;flex-direction:column}
+.controls{gap:7px}.controls>*{min-width:0;flex:1 0 46%}#q,#group,#order{width:100%;flex-basis:100%}.counter{padding:12px 2px}
+#list{overflow:auto;scrollbar-color:#424d61 transparent}#list button{text-align:left;width:100%;font:12px/1.5 Consolas,monospace;padding:9px 6px;display:flex;gap:7px;align-items:center;border:none;border-bottom:1px solid #272e3a;border-radius:0;background:none}
+#list button.selected{background:#293952;color:#c4dfff}#list button:hover{background:#222d3b}#list span:first-child{flex:1;overflow-wrap:anywhere}
+.dot{border-radius:50%;width:8px;height:8px;background:currentColor;flex-shrink:0}.pass{color:#63d9b2}.error{color:#ff898b}.diff{color:#edb866}.unavailable,.flat{color:#98a7c6}
+article{padding:18px 24px;min-width:0}.summary{font-size:13px;border-bottom:1px solid #303643;padding-bottom:13px;gap:8px 20px}
+.summary b{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}#title{font:600 19px/1.4 Consolas,monospace;overflow-wrap:anywhere;margin:0}
+nav{margin:16px 0 5px}.bar{margin:14px 0;gap:7px}#notes{overflow-wrap:anywhere}#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+figure{margin:0;background:#161b24;border:1px solid #303948;border-radius:8px;overflow:hidden;min-width:0}
+figcaption{padding:8px 12px;gap:7px}figcaption strong{font-size:14px}.metric{font-size:12px;font-variant-numeric:tabular-nums}
+img{width:100%;display:block;max-height:clamp(160px,calc((100vh - 435px)/2),46vh);object-fit:contain}.empty{display:grid;place-items:center;text-align:center;padding:28px;color:#b5bdc9;min-height:140px;overflow-wrap:anywhere}
+#grid.large{grid-template-columns:1fr}#grid.large img,#grid.pair img{max-height:72vh}.stage{position:relative;isolation:isolate;background:black}.stage .cover{position:absolute;inset:0;height:100%;width:100%}
+.divider{position:absolute;top:0;bottom:0;width:2px;background:white;box-shadow:0 0 5px #000}details{font-size:13px;color:#b6becc;margin:14px 0}summary{cursor:pointer}
+[hidden]{display:none!important}#details{white-space:pre-wrap;overflow-wrap:anywhere}.source{margin-top:8px}label{display:inline-flex;align-items:center;gap:6px}code{color:#c2d3e8}
+@media(max-width:920px){img{max-height:48vh}main{display:block}aside{position:relative;height:auto;padding:12px;max-height:40vh}#list{max-height:14vh}.controls>*{flex-basis:28%!important}article,header{padding:12px}#grid{grid-template-columns:1fr}.controls{flex-shrink:0}.counter{padding:5px 0}}
+</style>
+<header><strong>Nerion × Three.js</strong><span class="minor" id="platform"></span>
+<div class="grow"></div><a href="metrics.csv">逐帧 CSV</a><a href="results.json">完整数据</a><a href="skipped.json">跳过清单</a></header>
+<main>
+<aside>
+<div class="controls">
+<input id="q" type="search" placeholder="查找场景、材质、姿势…" aria-label="查找场景">
+<select id="group" aria-label="类别"><option value="">全部类别</option><option value="skin">骨骼与蒙皮</option><option value="morph">BlendShape / Morph</option><option value="animation">动画与混合</option><option value="material">材质与光照</option><option value="webgl">WebGL</option><option value="webgpu">WebGPU</option></select>
+<select id="scope" aria-label="来源"><option value="">全部来源</option><option value="native">原生固定帧</option><option value="official">官方示例</option></select>
+<select id="state" aria-label="结果"><option value="">全部结果</option><option value="pass">通过</option><option value="diff">超出阈值</option><option value="flat">纯色帧</option><option value="error">执行失败</option><option value="unavailable">缺少对照</option></select>
+<select id="order" aria-label="排序"><option value="default">默认顺序</option><option value="mean">平均误差从高到低</option><option value="name">按名称排序</option></select>
+</div>
+<div class="counter"><span id="count"></span><small class="grow"></small><small id="legend"></small></div>
+<div id="list"></div>
+</aside>
+<article>
+<div class="summary" id="summary"></div>
+<details><summary>查看测试范围、判定标准与限制</summary>
+<p id="method"></p>
+<p>原生固定帧独立加载模型或构建材质，逐帧比较同一姿势和参数。官方示例以浏览器导出的场景包进行原生回放，可能固化姿态、简化着色器或省略后期处理。像素通过仅表示这一帧符合阈值，不能证明完整示例、交互、动画时序或性能一致。浏览器整页截图仅用于查看上下文。</p>
+<p>逐像素比较原始尺寸的 RGB8，平均绝对误差 ≤ 0.35 且任一通道误差大于 8 的像素占比 ≤ 0.5%。纯色帧、缺图和失败均不通过。平均误差与最大误差按 0–255 计算。列表色点顺序见左栏。<span class="pass">绿色通过</span>，<span class="diff">黄色超限</span>，<span class="error">红色失败</span>，灰色表示纯色或缺图。</p>
+<a href="https://github.com/mrdoob/three.js/blob/r187/examples/files.json" target="_blank" rel="noopener">Three.js r187 官方清单 ↗</a>
+</details>
+<section id="scene">
+<nav><h1 id="title" class="grow"></h1><button id="prev" aria-label="上一项">←</button><button id="next" aria-label="下一项">→</button></nav>
+<div class="minor" id="notes"></div>
+<div class="bar"><button id="tiles">并排</button><button id="split">滑动对比</button><button id="difference">绝对差值</button><div class="grow"></div>
+<select id="api" aria-label="当前后端"></select>
+<input type="range" id="divider" min="0" max="100" value="50" aria-label="拖动分界线" hidden></div>
+<div id="grid"></div>
+<div class="source bar" id="links"></div>
+<details><summary>查看采集信息、差异原因与运行错误</summary><div id="details"></div></details>
+</section>
+<div class="empty" id="none" hidden>没有匹配的场景</div>
+</article></main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), apis=data.backends;
+$('platform').textContent='r187 · '+data.platform+' · 实时渲染';
+$('legend').textContent=Object.values(apis).join(' · ');
+for(const [id,label] of Object.entries(apis))$('api').add(new Option(label,id));
+const labels={pass:'通过',diff:'超出阈值',flat:'纯色帧',error:'执行失败',unavailable:'缺少对照'};
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
+const link=(text,src)=>{const n=el('a',text);n.href=src;n.target='_blank';n.rel='noopener';return n};
+const {official:o,native:f}=data.summary;
+$('method').textContent='Chrome '+data.browser+' · 621 个官方示例，跳过 '+Object.values(data.exclusions).reduce((a,b)=>a+b,0)+' 个 XR、Canvas 和视频示例。保留 '+o.count+' 个，取得 '+o.exported+' 个场景包。另测 '+f.count+' 个原生固定帧。';
+let current=location.hash.slice(1), filtered=[], mode='tiles';
+function choose(key,scroll=true){
+ current=key; location.hash=key;
+ document.querySelectorAll('#list .selected').forEach(n=>n.classList.remove('selected'));
+ const n=$('i-'+key);if(n){n.classList.add('selected');if(scroll)n.scrollIntoView({block:'nearest'})}
+ show();
+}
+function filter(){
+ const [q,group,scope,state,order,api]=['q','group','scope','state','order','api'].map(v=>$(v).value.toLowerCase());
+ filtered=data.samples.filter(s=>(!scope||s.fixed===(scope==='native'))&&(!group||s.tags.includes(group)||s.group===group)&&
+  (!q||(s.id+' '+s.pose+' '+s.tags.join(' ')).toLowerCase().includes(q))&&(!state||s.results[api].state===state));
+ if(order==='mean') filtered.sort((a,b)=>(b.results[api].metric?.mean??-1)-(a.results[api].metric?.mean??-1));
+ if(order==='name') filtered.sort((a,b)=>a.name.localeCompare(b.name));
+ $('list').replaceChildren(); $('summary').replaceChildren();
+ const item=(label,num)=>{const n=el('span');n.append(el('b',num),' '+label);$('summary').append(n)};
+ item('筛选帧',filtered.length);
+ for(const [key,name] of Object.entries(apis))item(name+' 通过',filtered.filter(s=>s.results[key].state==='pass').length);
+ $('count').textContent=filtered.length+' / '+data.samples.length;
+ for(const s of filtered){
+  const b=el('button');b.id='i-'+s.id;b.append(el('span',(s.fixed?'◆ ':'')+s.name));
+  for(const [k,name] of Object.entries(apis)){const state=s.results[k].state;const dot=el('i',null,'dot '+state);dot.title=name+' · '+labels[state];b.append(dot)}
+  b.onclick=()=>choose(s.id,false);$('list').append(b);
+ }
+ $('scene').hidden=!filtered.length;$('none').hidden=!!filtered.length;
+ if(filtered.length)choose(filtered.find(s=>s.id===current)?.id||filtered[0].id);
+}
+function image(path,title,cls){
+ const img=el('img',null,cls);img.src=path;img.alt=title;return img;
+}
+function panel(title,r){
+ const n=el('figure'), cap=el('figcaption');cap.append(el('strong',title));
+ if(r.state)cap.append(el('span',labels[r.state],r.state));
+ if(r.metric?.mean!=null)cap.append(el('span','均差 '+r.metric.mean.toFixed(3)+' · >8 占 '+r.metric.above8.toFixed(2)+'% · 最大 '+r.metric.max,'metric'));
+ cap.append(el('span',null,'grow'));if(r.path)cap.append(link('原图 ↗',r.path));n.append(cap);
+ if(r.path){const a=link('',r.path);a.append(image(r.path,title));n.append(a)}
+ else n.append(el('div',r.reason||'无可比帧','empty'));
+ return n;
+}
+function show(){
+ const s=filtered.find(x=>x.id===current);if(!s)return;
+ const index=filtered.indexOf(s), api=$('api').value, r=s.results[api], grid=$('grid');
+ $('prev').disabled=!index;$('next').disabled=index===filtered.length-1;
+ $('title').textContent=s.name;
+ $('notes').textContent=(s.fixed?'原生固定帧 · '+s.pose:'官方示例 · '+s.status+
+  (s.exported?' · '+s.capture.width+' × '+s.capture.height+' · '+s.capture.meshes+' 个网格 · '+s.capture.materials+' 种材质':' · 未导出场景'))+
+  (s.flat?' · 纯色参考帧':'')+(s.pending?' · 待加载资源 '+s.pending:'')+
+  (s.capture.reasons?.length?' · '+s.capture.reasons.join(' / '):'');
+ const compare=!!(s.reference&&r.path&&!r.metric?.error);
+ $('split').disabled=$('difference').disabled=!compare;
+ const view=compare?mode:'tiles';
+ for(const m of ['tiles','split','difference'])$(m).classList.toggle('selected',view===m);
+ $('divider').hidden=view!=='split';grid.classList.toggle('large',view!=='tiles');
+ grid.classList.toggle('pair',Object.keys(apis).length===1);grid.replaceChildren();
+ if(view==='tiles'){
+  grid.append(panel(s.reference?'Three.js r187':'浏览器截图 · 不计分',{path:s.reference||s.browser}));
+  for(const [key,name] of Object.entries(apis)) grid.append(panel(name,s.results[key]));
+ }else{
+  const n=el('figure'),cap=el('figcaption');
+  cap.append(el('strong',view==='split'?'左侧 Three.js · 右侧 '+apis[api]:'绝对差值 · Three.js 与 '+apis[api]),
+   el('span',labels[r.state],r.state),el('span','均差 '+r.metric.mean.toFixed(3)+' · >8 占 '+r.metric.above8.toFixed(2)+'%','metric'));
+  const stage=el('div',null,'stage'),cover=image(s.reference,'Three.js','cover');
+  stage.append(image(r.path,apis[api]),cover);
+  if(view==='difference') cover.style.mixBlendMode='difference';
+  else{
+   const bar=el('span',null,'divider');stage.append(bar);
+   const slide=()=>{cover.style.clipPath='inset(0 '+(100-$('divider').value)+'% 0 0)';bar.style.left=$('divider').value+'%'};
+   $('divider').oninput=slide;slide();
+   stage.style.cursor='ew-resize';stage.style.touchAction='pan-y';
+   const drag=e=>{const b=stage.getBoundingClientRect();$('divider').value=100*(e.clientX-b.left)/b.width;slide()};
+   stage.onpointerdown=e=>{e.preventDefault();stage.setPointerCapture(e.pointerId);drag(e)};
+   stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))drag(e)};
+  }
+  n.append(cap,stage);grid.append(n);
+ }
+ const links=$('links');links.replaceChildren();
+ if(s.browser)links.append(link('浏览器整页截图 ↗',s.browser));
+ if(!s.fixed)links.append(link('r187 源码 ↗','https://github.com/mrdoob/three.js/blob/r187/examples/'+s.id+'.html'));
+ if(view!=='tiles')links.append(link('Three.js PNG',s.reference),link(apis[api]+' PNG',r.path));
+ $('details').textContent=JSON.stringify(s,null,2);
+}
+function move(i){const s=filtered[filtered.findIndex(s=>s.id===current)+i];if(s)choose(s.id)}
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
+for(const id of ['scope','group','state','order','api'])$(id).onchange=filter;
+$('q').oninput=filter;
+for(const key of ['tiles','split','difference'])$(key).onclick=()=>{mode=key;show()};
+document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowRight')move(1);if(e.key==='ArrowLeft')move(-1)};
+window.onhashchange=()=>{const id=location.hash.slice(1);if(current!==id&&filtered.some(x=>x.id===id))choose(id)};
+filter();
+</script>
+</html>

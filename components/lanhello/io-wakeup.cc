@@ -22,39 +22,14 @@ namespace XOS::LanHello::Detail {
  */
 IoWakeup::IoWakeup() {
 #ifdef XOS_LANHELLO_WINSOCK
+    // Initialize before the shared reactor completes construction so it shuts down first.
     EnsureWinsock();
-    for (const int family : {AF_INET, AF_INET6}) {
-        sockaddr_storage endpoint{};
-        int              size;
-        if (family == AF_INET) {
-            auto& address           = reinterpret_cast<sockaddr_in&>(endpoint);
-            address.sin_family      = AF_INET;
-            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            size                    = sizeof(address);
-        } else {
-            auto& address                 = reinterpret_cast<sockaddr_in6&>(endpoint);
-            address.sin6_family           = AF_INET6;
-            address.sin6_addr.s6_addr[15] = 1;
-            size                          = sizeof(address);
-        }
-        const auto handle =
-            WSASocketW(family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
-        if (handle == kInvalidSocket) {
-            continue;
-        }
-        auto*  address     = reinterpret_cast<sockaddr*>(&endpoint);
-        u_long nonblocking = 1;
-        if (bind(handle, address, size) == 0 && getsockname(handle, address, &size) == 0 &&
-            connect(handle, address, size) == 0 &&
-            ioctlsocket(handle, FIONBIO, &nonblocking) == 0) {
-            reader_ = writer_ = handle;
-            return;
-        }
-        const int error = WSAGetLastError();
-        closesocket(handle);
-        WSASetLastError(error);
+    // Signals coalesce until the reactor wakes and checks all queued work.
+    event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!event_) {
+        throw std::system_error(
+            static_cast<int>(GetLastError()), std::system_category(), "LanHello: wake event");
     }
-    throw std::system_error(NetworkError(WSAGetLastError()), "LanHello: open wake socket");
 #else
     int handles[2];
     if (pipe(handles) != 0) {
@@ -78,13 +53,14 @@ IoWakeup::IoWakeup() {
  */
 IoWakeup::~IoWakeup() {
 #ifdef XOS_LANHELLO_WINSOCK
-    closesocket(reader_);
+    CloseHandle(event_);
 #else
     close(writer_);
     close(reader_);
 #endif
 }
 
+#ifndef XOS_LANHELLO_WINSOCK
 /**
  * @brief Expose the end that becomes readable on notification.
  * @return Borrowed native descriptor.
@@ -92,21 +68,22 @@ IoWakeup::~IoWakeup() {
 SocketHandle IoWakeup::Handle() const noexcept {
     return reader_;
 }
+#endif
 
 /**
  * @brief Signal the reactor without waiting for it to consume the notification.
  */
 void IoWakeup::Signal() const noexcept {
-    constexpr char kByte = 0;
 #ifdef XOS_LANHELLO_WINSOCK
-    while (send(writer_, &kByte, 1, 0) < 0 && WSAGetLastError() == WSAEINTR) {
-    }
+    SetEvent(event_);
 #else
+    constexpr char kByte = 0;
     while (write(writer_, &kByte, 1) < 0 && errno == EINTR) {
     }
 #endif
 }
 
+#ifndef XOS_LANHELLO_WINSOCK
 /**
  * @brief Clear enough notifications for one event-loop iteration.
  */
@@ -114,16 +91,12 @@ void IoWakeup::Drain() const noexcept {
     std::array<char, 256> bytes;
     // Keep the drain bounded if other threads continue to post while the loop wakes.
     for (unsigned pass = 0; pass < 16; ++pass) {
-#ifdef XOS_LANHELLO_WINSOCK
-        const auto count = recv(reader_, bytes.data(), static_cast<int>(bytes.size()), 0);
-        if (count < 0 && WSAGetLastError() != WSAEINTR) {
-#else
         const auto count = read(reader_, bytes.data(), bytes.size());
         if (count < 0 && errno != EINTR) {
-#endif
             return;
         }
     }
 }
+#endif
 
 }  // namespace XOS::LanHello::Detail

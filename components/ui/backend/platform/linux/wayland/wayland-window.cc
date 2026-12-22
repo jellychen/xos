@@ -78,22 +78,29 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
     }();
     wl_surface_add_listener(surface_, &kSurfaceListener, this);
     UpdateBackdrop();
-    const auto manager    = backend_.GetFractionalScaleManager();
-    const auto viewporter = backend_.GetViewporter();
-    if (manager && viewporter) {
+    const auto scaleManager = backend_.GetFractionalScaleManager();
+    const auto viewporter   = backend_.GetViewporter();
+    if (scaleManager && viewporter) {
         viewport_ = WaylandScaling::CreateViewport(viewporter, surface_);
         if (viewport_) {
             static void (*kScaleListener[])(void) = {
                 reinterpret_cast<void (*)(void)>(OnPreferredScale),
             };
             fractional_scale_ = WaylandScaling::ObserveScale(
-                manager, surface_, kScaleListener, this);
+                scaleManager, surface_, kScaleListener, this);
             if (!fractional_scale_) {
                 WaylandScaling::Destroy(std::exchange(viewport_, nullptr));
             }
         }
     }
-    if (GetRequestedRenderMode() == RenderMode::EXTERNAL && backend_.GetLayerShell()) {
+    const bool palette = !IsFocusable() && !options.popup_placement_;
+    // An xdg_toplevel cannot promise never to take focus. Do not silently
+    // turn a nonactivating palette into a regular keyboard recipient.
+    auto* manager = backend_.GetLayerShell();
+    const bool positionedTool = options.anchor_ && options.tool_window_ && !options.modal_;
+    if (palette && !manager) return;
+    if (positionedTool && IsFocusable() && (!manager || wl_proxy_get_version(manager) < 4)) return;
+    if ((positionedTool || palette || GetRequestedRenderMode() == RenderMode::EXTERNAL) && manager) {
         overlay_ = LayerShell::Create(backend_.GetLayerShell(), surface_, options.always_on_top_);
         if (!overlay_) {
             return;
@@ -120,7 +127,12 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
                 static_cast<void>(static_cast<WaylandWindow*>(data)->RequestClose());
             })};
         wl_proxy_add_listener(overlay_, listeners, this);
+        if (positionedTool && IsFocusable()) LayerShell::EnableOnDemandFocus(overlay_);
         LayerShell::Place(overlay_, width_, height_, 0, 0);
+        if (options.anchor_ || palette) {
+            compositor_anchored_ = true;
+            LayerShell::Anchor(overlay_, static_cast<unsigned>(options.anchor_.value_or(WindowAnchor::CENTER)));
+        }
         wl_surface_commit(surface_);
         return;
     }
@@ -174,7 +186,7 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
     decoration_ = XdgShell::RequestDecoration(
         backend_.GetDecorationManager(),
         toplevel_,
-        options.borderless_ || options.layered_,
+        options.borderless_ || options.layered_ || !HasCaptionButtons(),
         kDecorationListener,
         this);
     SetClientTitleBarRequired(options.custom_title_bar_ || (wants_decorations_ && !decoration_));
@@ -423,6 +435,17 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
             scale = static_cast<int>(output.scale_);
         }
     }
+    if (overlay_ && compositor_anchored_ && selected) {
+        for (auto* native : outputs_) {
+            const auto screen = backend_.GetOutput(native);
+            if (screen.id_ != selected || screen.width_ < 1 || screen.height_ < 1) continue;
+            if (width_ > screen.width_ || height_ > screen.height_) {
+                static_cast<void>(SetClientSize(std::min(width_, screen.width_),
+                                                std::min(height_, screen.height_)));
+            }
+            break;
+        }
+    }
     const bool moved         = std::exchange(output_origin_, origin) != origin;
     const bool outputChanged = std::exchange(output_id_, selected) != selected;
     const bool scaleChanged = std::exchange(scale_, scale) != scale;
@@ -664,7 +687,7 @@ NativeDrawable WaylandWindow::GetExternalDrawable() const noexcept {
         .handle_    = surface_,
         .display_   = backend_.GetNativeDisplay(),
         .screen_id_ = output_id_};
-    if (overlay_ && output_id_) {
+    if (overlay_ && output_id_ && !compositor_anchored_) {
         result.position_ = std::pair{
             output_origin_.first + overlay_offset_.first,
             output_origin_.second + overlay_offset_.second};
@@ -709,6 +732,15 @@ bool WaylandWindow::SetNativeAlwaysOnTop(bool enabled) {
     return true;
 }
 
+bool WaylandWindow::PlaceNative(WindowAnchor anchor) {
+    if (!overlay_ || !surface_) return false;
+    compositor_anchored_ = true;
+    overlay_offset_ = {};
+    LayerShell::Anchor(overlay_, static_cast<unsigned>(anchor));
+    wl_surface_commit(surface_);
+    return true;
+}
+
 /**
  * @brief Position the top-left corner in this backend's desktop coordinate system.
  * @param x Left edge in desktop units.
@@ -731,6 +763,10 @@ bool WaylandWindow::SetDesktopPosition(int x, int y) {
             std::int64_t(y) + height_ > std::int64_t(screen.y_) + screen.height_) {
             continue;
         }
+        compositor_anchored_ = false;
+        // Absolute desktop coordinates include panel reservations.
+        wl_proxy_marshal_flags(overlay_, 1, nullptr, 2, 0, 5u);
+        wl_proxy_marshal_flags(overlay_, 2, nullptr, 2, 0, -1);
         overlay_offset_ = {x - screen.x_, y - screen.y_};
         LayerShell::Place(overlay_, width_, height_, overlay_offset_.first, overlay_offset_.second);
         wl_surface_commit(surface_);
@@ -1128,7 +1164,7 @@ void WaylandWindow::DestroyNative() noexcept {
  */
 bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
     if (overlay_) {
-        return (action == WindowFrameAction::BRING_TO_TOP ||
+        return IsFocusable() && (action == WindowFrameAction::BRING_TO_TOP ||
                 action == WindowFrameAction::ACTIVATE) && RequestActivation();
     }
     if (!toplevel_) {
@@ -1138,6 +1174,7 @@ bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
     case WindowFrameAction::MINIMIZE:
         XdgShell::Minimize(toplevel_);
         minimize_requested_ = true;
+        ReleaseTileCaches();
         return true;
     case WindowFrameAction::MAXIMIZE:
         if (minimize_requested_ && !RequestActivation()) {

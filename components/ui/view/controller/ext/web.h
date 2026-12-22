@@ -144,6 +144,12 @@ public:
      */
     void SetForegroundImage(sk_sp<SkImage> image, const SkRect& bounds);
 
+    /** @brief Mirror a later, untransformed sibling above the native browser.
+     * The sibling stays in the host tree for layout, hit testing and keyboard focus.
+     * Use a layered window for WebView2. Pass null to remove the overlay.
+     */
+    void SetForegroundElement(const std::shared_ptr<Element>& element);
+
 private:
 
     friend class ElementHost;
@@ -282,6 +288,9 @@ private:
      * @brief Optional passive Skia overlay composited over the browser by the platform.
      */
     sk_sp<SkImage> foreground_;
+    std::weak_ptr<Element> foreground_element_;
+    std::uint64_t foreground_revision_ = 0;
+    float foreground_scale_ = 0;
 
     /**
      * @brief Destination of the overlay in browser-local logical pixels.

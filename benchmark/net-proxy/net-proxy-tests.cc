@@ -3,6 +3,13 @@
  * @brief Exercises packet accounting and errors without changing host networking.
  */
 
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_NET_PROXY_TEST_PORTABLE) && \
+    !defined(XOS_NET_PROXY_TEST_HOST)
+#define XOS_NET_PROXY_TEST_WINDOWS
+// Exercise the public headers with the default Windows min/max macros.
+#include <windows.h>
+#endif
+
 #include <net-proxy/net-proxy.h>
 
 #include <algorithm>
@@ -20,15 +27,6 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#endif
-
-#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_NET_PROXY_TEST_PORTABLE) && \
-    !defined(XOS_NET_PROXY_TEST_HOST)
-#define XOS_NET_PROXY_TEST_WINDOWS
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 #endif
 
 namespace {
@@ -86,11 +84,12 @@ public:
 
     /**
      * @brief Report the optional Windows test event supplied by the caller.
-     * @param write Select the direction that has no readiness event.
-     * @return Borrowed read event, or -1.
+     * @param write Both directions share the same event.
+     * @return Borrowed event, or -1.
      */
     std::intptr_t GetReadinessSource(bool write) const noexcept override {
-        return write ? -1 : readiness_;
+        static_cast<void>(write);
+        return readiness_;
     }
 
     /**
@@ -133,6 +132,12 @@ public:
         override {
         static_cast<void>(packet);
         static_cast<void>(deadline);
+#if defined(XOS_NET_PROXY_TEST_WINDOWS)
+        if (readiness_ != -1 &&
+            WaitForSingleObject(reinterpret_cast<HANDLE>(readiness_), 0) != WAIT_OBJECT_0) {
+            return Result<void>::Failure(std::make_error_code(std::errc::timed_out));
+        }
+#endif
         return std::exchange(failed_, true)
                    ? Result<void>::Failure(std::make_error_code(std::errc::no_buffer_space))
                    : Result<void>::Success();
@@ -698,6 +703,12 @@ void CALLBACK SignalRead(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) {
  * @brief Verify that a signal arriving during Dispatch wakes the IOCP consumer.
  */
 void TestAsyncWindowsEvent() {
+    auto invalid = VirtualNetwork::Adopt(std::make_unique<TestDevice>(kPacket, 0));
+    Expect(static_cast<bool>(invalid), "test device adoption failed");
+    auto rejected = AsyncVirtualNetwork::Adopt(std::move(invalid).GetValue());
+    Expect(!rejected && rejected.GetError() == std::errc::bad_file_descriptor,
+           "IOCP accepted a null event");
+
     const auto event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     Expect(event != nullptr, "async event creation failed");
     const auto timer = CreateThreadpoolTimer(SignalRead, event, nullptr);
@@ -724,6 +735,17 @@ void TestAsyncWindowsEvent() {
             ready.read_ && *ready.read_ && ready.read_->GetValue() == 1 &&
                 EqualPackets(slots[0].GetPacket(), kPacket),
             "IOCP event did not dispatch a packet");
+
+        ResetEvent(event);
+        const std::array<PacketView, 1> packets{kPacket};
+        Expect(static_cast<bool>(channel.SubmitWrite(packets)), "IOCP write submission failed");
+        Expect(!channel.Dispatch().write_, "IOCP wrote before the event was signalled");
+        SetThreadpoolTimer(timer, &due, 0, 0);
+        const auto deadline = Deadline::After(std::chrono::seconds(2));
+        const auto sent = channel.Dispatch(deadline);
+        Expect(sent.write_ && sent.write_->packets_written_ == 1 && !sent.write_->error_ &&
+                   !deadline.IsExpired(),
+               "IOCP did not wake a write-only wait");
     }
     SetThreadpoolTimer(timer, nullptr, 0, 0);
     WaitForThreadpoolTimerCallbacks(timer, TRUE);

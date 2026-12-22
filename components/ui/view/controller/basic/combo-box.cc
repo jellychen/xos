@@ -4,6 +4,7 @@
  */
 
 #include "combo-box.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 #include "renderer/control-glyph.h"
@@ -48,13 +49,13 @@ constexpr char kPopupCheckColorAttribute[]     = "popup-check-color";
 constexpr char kEnabledAttribute[]             = "enabled";
 constexpr char kMinHeightAttribute[]           = "min-height";
 constexpr char kFlexGrowAttribute[]            = "flex-grow";
-constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kScrollbarAttribute[] = "scrollbar";
 
 /**
  * @brief Text, formats and tokens used by this implementation.
  */
 constexpr char kTrailing[]    = "trailing";
-constexpr char kTransparent[] = "transparent";
+constexpr char kHidden[] = "false";
 
 /**
  * @brief Event names used to route actions through the view tree.
@@ -95,6 +96,9 @@ public:
             YGNodeStyleSetPadding(node, YGEdgeVertical, 0);
         });
         SetCornerRadius(6);
+        // Drive the artwork weights without filling the full hit rectangle.
+        SetStateStyle(ElementState::HOVER, {.background_ = SK_ColorTRANSPARENT});
+        SetStateStyle(ElementState::PRESSED, {.background_ = SK_ColorTRANSPARENT});
         if (animate) {
             SetStateTransition(std::chrono::milliseconds(75), Easing::EaseOut());
         }
@@ -120,14 +124,7 @@ public:
         bool             active) {
         SetText(text);
         SetTextColor(ink);
-        const auto normal  = active ? highlight : SK_ColorTRANSPARENT;
-        const auto hovered = active ? highlight : hover;
-        if (normal_ != normal || hover_ != hovered) {
-            normal_ = normal;
-            hover_  = hovered;
-            SetStateStyle(ElementState::NORMAL, {.background_ = normal_});
-            SetStateStyle(ElementState::HOVER, {.background_ = hover_});
-        }
+        hover_ = hover;
         highlight_color_ = highlight;
         check_color_     = check;
         selected_        = selected;
@@ -143,23 +140,12 @@ protected:
      * @param bounds Row bounds including its click area.
      */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
-        const auto fill = bounds.makeInset(1, 1);
-        if (fill.isEmpty()) {
-            return;
-        }
         const bool rtl = GetWritingDirection() == YGDirectionRTL;
-        SkPaint    paint;
-        paint.setAntiAlias(true);
-        if (IsArmed()) {
-            paint.setColor(highlight_color_);
-            canvas.drawRoundRect(fill, 6, 6, paint);
-        }
-        if (active_ && GetState() == ElementState::HOVER) {
-            paint.setColor(SkColorSetA(check_color_, 95));
-            paint.setStyle(SkPaint::kStroke_Style);
-            paint.setStrokeWidth(1);
-            canvas.drawRoundRect(fill.makeInset(.5f, .5f), 6, 6, paint);
-        }
+        const float hover = GetStateWeight(ElementState::HOVER);
+        if (active_) Detail::DrawMenuHighlight(canvas, bounds, highlight_color_, 1);
+        Detail::DrawMenuHighlight(canvas, bounds, hover_, IsArmed() ? 1.f : hover);
+        Detail::DrawMenuHighlight(canvas, bounds, SkColorSetA(check_color_, 44),
+                                  GetStateWeight(ElementState::PRESSED));
         if (selected_) {
             const float x = rtl ? bounds.right() - 10 : bounds.left() + 10;
             Detail::DrawControlCheck(canvas, {x, bounds.centerY()}, check_color_);
@@ -186,11 +172,6 @@ protected:
     }
 
 private:
-
-    /**
-     * @brief Last installed normal fill including the keyboard highlight.
-     */
-    SkColor normal_ = SK_ColorTRANSPARENT;
 
     /**
      * @brief Last installed hover fill.
@@ -299,11 +280,11 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == kSvgIconAttribute || name == kSvgIconSrcAttribute || name == kIconSrcAttribute) {
+    if (name == "icon" || name == kSvgIconAttribute || name == kSvgIconSrcAttribute || name == kIconSrcAttribute) {
         if (!Button::SetAttribute(name, value)) {
             return false;
         }
-        custom_icon_ = true;
+        custom_icon_ = name != "icon" || value != "none";
         return true;
     }
     constexpr std::pair<std::string_view, SkColor ComboBox::*> kPopupColors[]{
@@ -501,7 +482,7 @@ bool ComboBox::OpenOptions() {
     auto list = std::make_shared<ListView>();
     list->SetAttribute(kMinHeightAttribute, kDefaultMinHeight);
     list->SetAttribute(kFlexGrowAttribute, kDefaultFlexGrow);
-    list->SetAttribute(kScrollbarTrackColorAttribute, kTransparent);
+    list->SetAttribute(kScrollbarAttribute, kHidden);
     static_cast<void>(list->SetRowHeight(row_height_));
     highlighted_       = selected_.value_or(0);
     const auto owner   = weak_from_this();
@@ -534,6 +515,16 @@ bool ComboBox::OpenOptions() {
             })) {
         return false;
     }
+    list->SetAccessibleRows(
+        [owner](std::size_t index) {
+            const auto combo = std::static_pointer_cast<ComboBox>(owner.lock());
+            return combo && index < combo->items_.size() ? combo->items_[index] : std::string{};
+        },
+        [owner, source](std::size_t index) {
+            if (auto combo = owner.lock()) {
+                if (auto popup = source.lock()) static_cast<ComboBox&>(*combo).Choose(*popup, index);
+            }
+        });
     if (!panel->AddChild(list) ||
         !Popup::OpenToolWindow(
             *this, panel, GetOptionsExtent(), {}, false, RenderMode::CPU, popup_gap_)) {
@@ -593,6 +584,20 @@ void ComboBox::CloseOptions() {
  */
 bool ComboBox::IsOpen() const noexcept {
     return !list_.expired() && Popup::IsOpen(*this);
+}
+
+void ComboBox::DescribeAccessibility(AccessibilityNode& node) const {
+    node.name_ = placeholder_.empty() ? GetText() : placeholder_;
+    node.expanded_ = IsOpen();
+    if (node.query_ == AccessibilityQuery::FULL)
+        node.value_ = selected_ ? items_[*selected_] : std::string{};
+}
+
+bool ComboBox::SetAccessibleExpanded(bool expanded) {
+    if (expanded == IsOpen()) return true;
+    if (expanded && items_.empty()) return false;
+    Activate();
+    return expanded == IsOpen();
 }
 
 /**
@@ -666,6 +671,24 @@ void ComboBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         const auto x =
             GetWritingDirection() == YGDirectionRTL ? bounds.left() + 12 : bounds.right() - 12;
         const auto color = IsEnabled() ? indicator_ : SkColorSetA(indicator_, 130);
+        if (HasRelief() && bounds.height() >= 21 && bounds.width() >= 26) {
+            const auto y = bounds.centerY();
+            const float r = std::min(9.f, bounds.height() * .5f - 2);
+            const auto chip = SkRRect::MakeRectXY(SkRect::MakeLTRB(x-r, y-r, x+r, y+r), 4, 4);
+            SkPaint paint;
+            paint.setAntiAlias(true);
+            paint.setColor(IsEnabled() ? color : 0x887D828B);
+            canvas.drawRRect(chip, paint);
+            if (IsEnabled()) Detail::ControlRelief(canvas, chip, IsArmed() || IsOpen());
+            paint.setStrokeCap(SkPaint::kRound_Cap);
+            paint.setStrokeWidth(1.4f);
+            paint.setColor(SK_ColorWHITE);
+            for (float dir : {-1.f, 1.f}) {
+                canvas.drawLine(x-2.6f, y+dir*1.8f, x, y+dir*4.2f, paint);
+                canvas.drawLine(x, y+dir*4.2f, x+2.6f, y+dir*1.8f, paint);
+            }
+            return;
+        }
         Detail::DrawControlChevron(canvas, {x, bounds.centerY()}, color, IsOpen() ? 180 : 0);
     }
 }

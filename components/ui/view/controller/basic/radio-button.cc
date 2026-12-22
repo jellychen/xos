@@ -4,6 +4,7 @@
  */
 
 #include "radio-button.h"
+#include "renderer/control-relief.h"
 
 #include "view/base/element-group.h"
 
@@ -75,14 +76,20 @@ void RadioButton::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     paint.setAntiAlias(true);
     paint.setColor(GetIndicatorFill());
     canvas.drawCircle(x, bounds.centerY(), radius, paint);
+    if (HasRelief() && IsEnabled()) {
+        const auto circle = SkRect::MakeXYWH(x - radius, bounds.centerY() - radius, 2 * radius, 2 * radius);
+        Detail::ControlRelief(canvas, SkRRect::MakeOval(circle), GetStateWeight(ElementState::PRESSED),
+                              GetStateWeight(ElementState::HOVER));
+    }
     paint.setColor(GetIndicatorBorder());
-    paint.setStrokeWidth(1);
+    paint.setStrokeWidth(HasRelief() ? 0 : 1);
     paint.setStyle(SkPaint::kStroke_Style);
     canvas.drawCircle(x, bounds.centerY(), radius, paint);
-    if (IsChecked()) {
+    const float amount = GetStateWeight(ElementState::CHECKED);
+    if (amount > 0) {
         paint.setColor(GetIndicatorMark());
         paint.setStyle(SkPaint::kFill_Style);
-        canvas.drawCircle(x, bounds.centerY(), radius * .48f, paint);
+        canvas.drawCircle(x, bounds.centerY(), radius * .48f * amount, paint);
     }
 }
 

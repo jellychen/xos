@@ -55,6 +55,16 @@ public:
      */
     VulkanTextureFrame& operator=(const VulkanTextureFrame&) = delete;
 
+    /** Called only after this slot's submission has completed. */
+    void RetireUploads() noexcept {
+        // Keep a modest reusable transfer buffer. Large one-off scene loads must
+        // not pin hundreds of MiB of coherent memory in every idle frame slot.
+        constexpr VkDeviceSize retainedBytes = 16ull << 20;
+        if (staging_ && staging_->Size() > retainedBytes) {
+            staging_.reset();
+        }
+    }
+
     /**
      * @brief Borrow the draw's material binding, or return null for an untextured basic draw.
      */

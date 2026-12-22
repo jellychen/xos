@@ -55,8 +55,7 @@ def main() -> None:
         build(benchmark / "sdk-consumer", consumer, f"-DXOSLinkProbe_DIR={packages[0].parent}",
               f"-DXOS_LINK_PROBE_EXPECT_UNSUPPORTED={fallback}")
         if not args.build_only:
-            # Unsupported targets deliberately register only the installed consumer test.
-            native_status = test(producer, "--no-tests=" + ("error" if args.require_loopback else "ignore"))
+            native_status = test(producer, "--no-tests=error")
             consumer_status = test(consumer, "--no-tests=error")
             if native_status or consumer_status:
                 raise SystemExit(native_status or consumer_status)

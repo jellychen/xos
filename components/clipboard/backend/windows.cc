@@ -4,6 +4,7 @@
  */
 
 #include "windows-data.h"
+#include "../mime-name.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -28,14 +29,66 @@ using Detail::GlobalMemory;
  * @brief Portable namespace for private registered formats on the Windows clipboard.
  */
 constexpr std::wstring_view kFormatPrefix = L"XOS MIME ";
+constexpr std::wstring_view kPackedPrefix = L"XOS MIME2 ";
+constexpr std::size_t kMaxFormatName = 255;
+constexpr std::size_t kMaxPlainMime = kMaxFormatName - kFormatPrefix.size();
+constexpr int kPairBase = 0x4e00;
 
 /**
- * @brief Widen an ASCII MIME identifier for clipboard format registration.
+ * @brief Keep existing format names where possible and pack longer ASCII names.
  * @param name Borrowed ASCII name.
  * @return Owned native identifier.
  */
-std::wstring Widen(std::string_view name) {
-    return {name.begin(), name.end()};
+std::wstring FormatName(std::string_view name) {
+    if (name.size() <= kMaxPlainMime) {
+        std::wstring result(kFormatPrefix);
+        result.append(name.begin(), name.end());
+        return result;
+    }
+    // Win32 compares names case-insensitively. Map pairs of 7-bit characters
+    // to uncased BMP code points U+4E00..U+8DFF, padding an odd tail with zero.
+    std::wstring result(kPackedPrefix);
+    result.reserve(result.size() + (name.size() + 1) / 2);
+    for (std::size_t i = 0; i < name.size(); i += 2) {
+        const int second = i + 1 < name.size() ? name[i + 1] : 0;
+        result.push_back(static_cast<wchar_t>(kPairBase + name[i] * 128 + second));
+    }
+    return result;
+}
+
+/** Decode only canonical private formats, including names supplied by other apps. */
+std::string PrivateMime(std::wstring_view name) {
+    std::string mime;
+    if (name.starts_with(kFormatPrefix)) {
+        name.remove_prefix(kFormatPrefix.size());
+        mime.reserve(name.size());
+        for (wchar_t ch : name) {
+            if (ch > 127) {
+                return {};
+            }
+            mime.push_back(static_cast<char>(ch));
+        }
+    } else if (name.starts_with(kPackedPrefix)) {
+        name.remove_prefix(kPackedPrefix.size());
+        mime.reserve(name.size() * 2);
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            const int pair = name[i] - kPairBase;
+            if (pair < 0 || pair >= 128 * 128) {
+                return {};
+            }
+            mime.push_back(static_cast<char>(pair / 128));
+            if (pair % 128 || i + 1 < name.size()) {
+                mime.push_back(static_cast<char>(pair % 128));
+            }
+        }
+        if (mime.size() <= kMaxPlainMime) {
+            return {};
+        }
+    }
+    if (!Detail::IsMimeName(mime)) {
+        return {};
+    }
+    return mime;
 }
 
 /**
@@ -202,17 +255,12 @@ std::string MimeFor(UINT format, UINT htmlFormat, UINT pngFormat) {
     if (format == CF_HDROP) {
         return std::string(kUriList);
     }
-    wchar_t    name[256]{};
+    wchar_t    name[kMaxFormatName + 1]{};
     const auto count = GetClipboardFormatNameW(format, name, static_cast<int>(std::size(name)));
     if (count <= 0) {
         return {};
     }
-    const std::wstring_view native(name, static_cast<std::size_t>(count));
-    if (!native.starts_with(kFormatPrefix)) {
-        return {};
-    }
-    const auto value = native.substr(kFormatPrefix.size());
-    return {value.begin(), value.end()};
+    return PrivateMime({name, static_cast<std::size_t>(count)});
 }
 
 /**
@@ -410,7 +458,7 @@ Common::Result<Detail::WindowsFormats, std::error_code> Detail::PrepareWindowsFo
             format = RegisterClipboardFormatW(L"PNG");
             memory = Allocate(bytes, false);
         } else {
-            const auto name = std::wstring(kFormatPrefix) + Widen(mime);
+            const auto name = FormatName(mime);
             format          = RegisterClipboardFormatW(name.c_str());
             memory          = Allocate(bytes, true);
         }

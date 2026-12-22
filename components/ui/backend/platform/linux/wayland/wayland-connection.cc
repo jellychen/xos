@@ -983,7 +983,7 @@ void WaylandConnection::OnGlobal(
             wl_shm_add_listener(self.shm_, &kShmListener, nullptr);
         }
     } else if (name == LayerShell::kManager.name && version >= 2 && !self.layer_shell_) {
-        self.layer_shell_ = static_cast<wl_proxy*>(wl_registry_bind(registry,id,&LayerShell::kManager,2));
+        self.layer_shell_ = static_cast<wl_proxy*>(wl_registry_bind(registry, id, &LayerShell::kManager, std::min(version, 4u)));
     } else if (name == XdgShell::kShellInterface.name && !self.shell_) {
         self.shell_ = static_cast<wl_proxy*>(
             wl_registry_bind(registry, id, &XdgShell::kShellInterface, std::min(version, 3u)));

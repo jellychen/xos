@@ -28,7 +28,7 @@ void SavePreferences() {
 - `Get(key, fallback)` 从默认值推断请求类型。缺少键或类型不匹配时返回默认值，读取不会把默认值写回。
 - `Get<T>(key)` 返回 `std::optional<T>`。省略 `T` 时读取字符串。零、`false`、空字符串和空数组都是有效值。
 - `Remove(key)` 按键移除任意类型。成功删除返回 `true`，键不存在或底层拒绝删除时返回 `false`。重复删除不会创建键。
-- 键不能为空。空键和传给 `Set` 的空字符指针会触发 `std::invalid_argument`。所有返回值均拥有自己的数据。
+- 键不能为空。空键、传给 `Set` 的空指针和传给 `Get` 的空指针默认值会触发 `std::invalid_argument`。空字符串 `""` 是有效值。所有返回值均拥有自己的数据。
 
 ## 初始化和文件位置
 
@@ -87,10 +87,21 @@ auto packet = Get<std::vector<std::byte>>("packet");
 
 - 组件以多进程模式打开专用实例 `settings`。同一进程内可从多个线程读写。每次操作独立，跨多次调用的读改写需要调用方协调。进程结束前应停止所有调用，组件会自动关闭实例。
 - 文件为 `settings` 和 `settings.crc`。离线迁移时应在所有使用者退出后一起复制，缺少其中一个时组件会拒绝打开。请为组件预留专用目录，避免其他代码单独关闭该实例或调用全局 `MMKV::onExit()`。
+- Windows 在目录中保留空文件 `settings.init.lock`，仅在检查和打开文件对时持有锁，避免多个进程同时首次打开时误判文件缺失。该文件不存储设置，迁移时无需复制。
 - 每个值使用一条 MMKV 长度编码记录。记录头包含 `X1`、标量或数组标识及元素类型。数值使用小端存储，字符串数组逐项记录 32 位字节长度。类型和值一次写入，覆盖和删除都只操作一个键。直接使用原生 MMKV 数值接口无法解析该格式。组件不自动迁移既有 LevelDB 或原生 MMKV 数据。
 - 写入沿用 MMKV 的内存映射机制，无需手工保存。写入成功代表 MMKV 接受了修改，突然断电时最后的写入仍可能丢失。当前构建关闭了加密，适合普通应用偏好设置。
 
 ## 构建和验证
+
+在 Windows PowerShell 中从仓库根目录独立构建和安装。
+
+```powershell
+xmake f -P components/mmkv -m release --mmkv_stub=n -y
+xmake test -P components/mmkv
+xmake install -P components/mmkv -o build/mmkv-sdk mmkv
+```
+
+MSVC 项目使用 C++20 和与库一致的运行库设置，将安装目录的 `include` 加入头文件搜索路径，并链接 `lib/mmkv.lib`、`shell32.lib`、`ole32.lib` 和 `advapi32.lib`。Windows 测试还会让两个进程同时打开临时目录，检查扩容写入与删除是否对另一进程可见。自动路径测试只查询 Local AppData 下的目标位置，不写入用户配置。
 
 从仓库根目录运行。测试使用临时目录，在独立进程间验证写入、重新打开和删除，也覆盖并发初始化、类型不匹配、损坏记录和目录冲突。
 

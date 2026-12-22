@@ -15,6 +15,41 @@
 namespace XOS::Interpreter::Detail {
 
 /**
+ * @brief Check the primitive tag before choosing a typed argument reader.
+ * @param index Zero-based argument position.
+ * @return True only for a present string.
+ */
+bool NativeArguments::IsString(std::size_t index) const noexcept {
+    if (index >= Size()) {
+        return false;
+    }
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return JS_IsString(static_cast<const JSValue*>(info_)[index]);
+#else
+    /*
+     * The callback record is borrowed from the active V8 scope.
+     */
+    const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    return info[static_cast<int>(index)]->IsString();
+#endif
+}
+
+/**
+ * @brief Inspect an optional argument before choosing its value or handle converter.
+ * @param index Validated callback argument position.
+ * @return True when the argument is null or undefined.
+ */
+bool NativeArguments::IsNullish(std::size_t index) const noexcept {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    const auto value = static_cast<const JSValue*>(info_)[index];
+    return JS_IsNull(value) || JS_IsUndefined(value);
+#else
+    const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    return info[static_cast<int>(index)]->IsNullOrUndefined();
+#endif
+}
+
+/**
  * @brief Read an exact signed 32-bit Number without materializing a transfer value.
  * @param index Zero-based argument position.
  * @return Integer if available without coercion.

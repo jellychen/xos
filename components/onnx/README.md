@@ -154,7 +154,19 @@ auto session = XOS::Onnx::Session::Open("model.onnx", options);
 
 `GetAvailableProviders()` 列出 SDK 提供的 Provider，`GetSelectedProvider()` 查看当前会话选择，`GetProviderErrors()` 查看候选失败原因。具体算子分配可通过运行时 profiling 查看。
 
-xmake 管理 ONNX 1.18.0 和 ONNX Runtime 1.22.0。Windows x64 或 Linux x86-64 可用 `--onnx_runtime_gpu=y` 选择 NVIDIA SDK，并安装匹配的 CUDA 和 cuDNN。其他 SDK 可用 `--onnx_runtime_root=/path/to/sdk` 指定 ONNX Runtime 1.22 或更新版。Windows 运行时把所需 DLL 放在程序目录或加入 `PATH`。
+xmake 管理 ONNX 1.18.0 和 ONNX Runtime 1.22.0。Windows x64 或 Linux x86-64 可用 `--onnx_runtime_gpu=y` 选择 NVIDIA SDK，并安装匹配的 CUDA 和 cuDNN。其他 SDK 可用 `--onnx_runtime_root=/path/to/sdk` 指定 ONNX Runtime 1.22 或更新版。
+
+Windows 也可以使用本地静态模型库和解压后的 Microsoft.ML.OnnxRuntime NuGet 包。例如在仓库根目录运行以下命令。
+
+```powershell
+xmake f --onnx_only=y --onnx_model_root=D:/sdk/onnx --onnx_runtime_root=D:/sdk/ort
+xmake build onnx_tests
+xmake test onnx_tests/onnx
+```
+
+模型 SDK 的 `include` 目录需要包含 ONNX 和 Protobuf 头文件，`lib` 目录需要包含 `onnx.lib`、`onnx_proto.lib` 和 `libprotobuf.lib`。本地验证使用 ONNX 1.18.0（启用 ONNX_ML、异常和算子注册）与 Protobuf 3.21.12，均使用 MSVC x64 Release 和 `/MD`。使用其他 Protobuf 版本时，若需要额外链接 Abseil 等库，请在宿主目标中补充依赖。
+
+Windows 测试构建会将所选 SDK 的 `onnxruntime*.dll` 复制到测试程序目录。部署应用时也建议把对应版本的 DLL 放在可执行文件旁，避免系统目录里的旧版运行时优先于 `PATH` 加载。
 
 [ONNX 项目](https://github.com/onnx/onnx) · [ONNX Runtime Provider 文档](https://onnxruntime.ai/docs/execution-providers/)
 

@@ -43,15 +43,13 @@ inline std::string GlesSceneFragment(std::string source) {
  * @param instanceTexture Whether to use a texture-backed instance stream.
  */
 inline std::string GlesMeshVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
-    return "#version 300 es\n" + GlesDeformationSource() +
-        GlesMeshInstances(instanceCapacity, instanceTexture) +
-        kGlesTextureUv + R"glsl(
+    // Keep inputs in location order for ANGLE's D3D11 vertex layout with gl_VertexID.
+    return R"glsl(#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
-layout(location=6) in vec2 uv1;
-layout(location=7) in vec2 uv2;
-layout(location=8) in vec2 uv3;
-layout(location=9) in vec4 vertexColor;
+)glsl" + GlesDeformationSource() +
+        GlesMeshInstances(instanceCapacity, instanceTexture) +
+        kGlesTextureUv + R"glsl(
 uniform vec4 baseUv[2];
 uniform mat4 transform;
 out vec2 texcoord;

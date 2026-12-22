@@ -10,6 +10,7 @@
 #include "../../../platform/surface.h"
 #include "../../point-raster-limits.h"
 
+#include <atomic>
 #include <string>
 #include <string_view>
 
@@ -65,6 +66,15 @@ public:
      * @param properties Required memory property flags.
      */
     [[nodiscard]] uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const;
+
+    /** Return UINT32_MAX when an optional memory class is not exposed by this driver. */
+    [[nodiscard]] uint32_t FindMemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const noexcept;
+
+    /** Bound persistent geometry in the CPU-visible device heap, which may be a small BAR. */
+    [[nodiscard]] bool ReserveMappedGeometry(uint32_t type, VkDeviceSize bytes) const noexcept;
+    void ReleaseMappedGeometry(VkDeviceSize bytes) const noexcept {
+        mapped_geometry_.fetch_sub(bytes, std::memory_order_relaxed);
+    }
 
     /**
      * @brief Read the properties of a memory type selected by MemoryType().
@@ -141,6 +151,10 @@ public:
      * @brief Queue family used to create command pools for the device.
      */
     uint32_t graphics_family_{};
+#if defined(_WIN32)
+    // Optional Win32 composition interop, enabled only on our own logical device.
+    bool win32_composition_{};
+#endif
 
 private:
 
@@ -153,6 +167,7 @@ private:
      * @brief Copy of the selected device's memory-type table.
      */
     VkPhysicalDeviceMemoryProperties memory_{};
+    mutable std::atomic<VkDeviceSize> mapped_geometry_{};
 
     /**
      * @brief Diameter and size step supported by the enabled Vulkan point feature.

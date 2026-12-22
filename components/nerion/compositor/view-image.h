@@ -15,6 +15,7 @@
 #include "../postprocess/pass/taa-history.h"
 #include "../scene/lod-history.h"
 
+#include <cstdint>
 #include <optional>
 
 namespace XOS::Nerion::Detail {
@@ -87,6 +88,15 @@ struct ViewImage {
      * @brief Pixels per logical point in the retained raster, before upscaling for composition.
      */
     std::optional<float> raster_ratio_;
+
+    // Captured before invoking the painter and published only on successful submission.
+    // Integer translations and parent clips change composition without changing local pixels.
+    struct SkiaPaint {
+        std::uint64_t revision_;
+        float origin_x_, origin_y_, width_, height_;
+        bool operator==(const SkiaPaint&) const = default;
+    };
+    std::optional<SkiaPaint> skia_paint_;
 };
 
 }  // namespace XOS::Nerion::Detail

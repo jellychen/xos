@@ -50,10 +50,10 @@
       </Flex>
       <Button id="details-button" style="QuietButton" height="34" text="@string/details" on-click="details"/>
       <Flex id="frame-controls" visible="false" flex-direction="row" align-items="center" gap="4">
-        <Button style="RailButton" width="29" height="30" text="−" window-action="minimize"/>
-        <Button style="RailButton" width="29" height="30" text="□" window-action="maximize"/>
-        <Button style="RailButton" width="29" height="30" text="↙" window-action="restore"/>
-        <Button style="RailButton" width="29" height="30" text="×" window-action="close"/>
+        <Button style="RailButton" width="29" height="30" icon="minimize" icon-size="16" borderless="true" accessibility-label="Minimize" window-action="minimize"/>
+        <Button style="RailButton" width="29" height="30" icon="maximize" icon-size="16" borderless="true" accessibility-label="Maximize" window-action="maximize"/>
+        <Button style="RailButton" width="29" height="30" icon="restore" icon-size="16" borderless="true" accessibility-label="Restore" window-action="restore"/>
+        <Button style="RailButton" width="29" height="30" icon="close" icon-size="16" borderless="true" accessibility-label="Close" window-action="close"/>
       </Flex>
     </Flex>
     <View height="1" flex-shrink="0" background="@color/rule"/>

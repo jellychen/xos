@@ -31,6 +31,8 @@ public:
     LinuxWindow(int width, int height) {
         // The renderer is the sole Vulkan presenter for this window.
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+        glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, GLFW_TRUE);
         window_ = glfwCreateWindow(width, height, "Nerion Surface Smoke", nullptr, nullptr);
         if (!window_) {
             throw std::runtime_error("Could not create Linux native test window");
@@ -79,9 +81,11 @@ public:
      */
     [[nodiscard]] Surface PresentationSurface() const {
         if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
-            return Surface::BorrowWayland(glfwGetWaylandDisplay(), glfwGetWaylandWindow(window_));
+            return Surface::BorrowWayland(glfwGetWaylandDisplay(), glfwGetWaylandWindow(window_))
+                .WithCompositorAlpha();
         }
-        return Surface::BorrowX11(glfwGetX11Display(), glfwGetX11Window(window_));
+        return Surface::BorrowX11(glfwGetX11Display(), glfwGetX11Window(window_))
+            .WithCompositorAlpha();
     }
 
     /**
@@ -90,9 +94,16 @@ public:
      * @param scale Backing scale used for presentation.
      */
     void VerifyLayout(PixelSize size, float scale) const {
+        if (glfwGetWindowAttrib(window_, GLFW_DECORATED)) {
+            throw std::runtime_error("Linux host unexpectedly created window decorations");
+        }
         if (Layout() != std::pair{size, scale}) {
             throw std::runtime_error("Linux native framebuffer changed before presentation");
         }
+    }
+
+    [[nodiscard]] bool ShouldClose() const {
+        return glfwWindowShouldClose(window_) || glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
     }
 
 private:

@@ -98,12 +98,15 @@ enum class Phase {
     static_cast<void>(options);
     auto* controller = [[UIViewController alloc] init];
     [controller loadViewIfNeeded];
-    controller.view.backgroundColor = UIColor.blackColor;
+    controller.view.opaque          = NO;
+    controller.view.backgroundColor = UIColor.clearColor;
     status_                         = [[UILabel alloc] initWithFrame:CGRectMake(16, 48, 320, 32)];
     status_.textColor               = UIColor.whiteColor;
     status_.text                    = @"Running Nerion Surface smoke";
     [controller.view addSubview:status_];
     window_                    = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
+    window_.opaque             = NO;
+    window_.backgroundColor    = UIColor.clearColor;
     window_.rootViewController = controller;
     [window_ makeKeyAndVisible];
 }
@@ -115,7 +118,10 @@ enum class Phase {
 - (void)InstallHost:(CGRect)frame {
     [host_ removeFromSuperview];
     host_        = [[UIView alloc] initWithFrame:frame];
+    host_.opaque = NO;
+    host_.backgroundColor = UIColor.clearColor;
     layer_       = [CAMetalLayer layer];
+    layer_.opaque = NO;
     layer_.frame = host_.bounds;
     [host_.layer addSublayer:layer_];
     [window_.rootViewController.view addSubview:host_];
@@ -187,11 +193,12 @@ enum class Phase {
                                   std::min(205.0, room.height - 110))];
             const bool skia = [NSProcessInfo.processInfo.arguments containsObject:@"--skia"];
             smoke_ = std::make_unique<XOS::Nerion::Benchmark::SurfaceSmoke>(
-                XOS::Nerion::IsolatedOptions{.backend_ = XOS::Nerion::Backend::METAL}, skia);
+                XOS::Nerion::IsolatedOptions{
+                    .backend_ = XOS::Nerion::Backend::METAL, .transparent_background_ = true}, skia);
         }
         // Resuming the scene and replacing its layer use the same native attach path.
         if (!attached_) {
-            smoke_->Attach(XOS::Nerion::AppleLayerSurface((__bridge void*)layer_));
+            smoke_->Attach(XOS::Nerion::AppleLayerSurface((__bridge void*)layer_).WithCompositorAlpha());
             [self ResizeRenderer];
             attached_ = true;
         }

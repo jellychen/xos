@@ -80,6 +80,15 @@ public:
     void SetOnScroll(std::function<void(double)> callback);
 
 private:
+    AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return HasAccessibilityLabel() && content_ > viewport_ ? AccessibilityRole::SCROLL_BAR
+                                                               : AccessibilityRole::NONE;
+    }
+    void DescribeAccessibility(AccessibilityNode& node) const override {
+        node.value_ = content_ > viewport_ ? offset_ / (content_ - viewport_) : 0.;
+    }
+    bool SetAccessibleRangeValue(double fraction) override;
+    void ApplyScrollFraction(double fraction);
 
     /**
      * @brief Return a typical scrollbar's logical dimensions.

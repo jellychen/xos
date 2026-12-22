@@ -396,7 +396,7 @@ public:
 
     /**
      * @brief Gets the configured outgoing wire protocol version.
-     * @return Current protocol version in the range 1–5.
+     * @return Current protocol version in the range 1 to 5.
      */
     [[nodiscard]] std::uint8_t ProtocolVersion() const;
 

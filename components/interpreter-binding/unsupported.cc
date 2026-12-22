@@ -4,7 +4,6 @@
  */
 
 #include "interpreter-binding.h"
-#include "performance/performance.h"
 
 namespace XOS::InterpreterBinding {
 

@@ -8,7 +8,12 @@
 
 #include "hardware-code.h"
 
+// In the installed SDK, common and hardware-code share the same include directory.
+#if __has_include("../common/strings/base64.h")
+#include "../common/strings/base64.h"
+#else
 #include "../../common/strings/base64.h"
+#endif
 #include "../seal/seal.h"
 
 #include <algorithm>

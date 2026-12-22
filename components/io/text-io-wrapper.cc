@@ -17,6 +17,11 @@ namespace XOS::IO {
 
 namespace {
 
+constexpr bool UsesSignature(Encoding encoding) noexcept {
+    return encoding == Encoding::UTF8_SIG || encoding == Encoding::UTF16 ||
+           encoding == Encoding::UTF32;
+}
+
 /**
  * @brief Create a seek cookie that also represents a split preserved CRLF.
  * @param bytePosition Nonnegative binary position.
@@ -310,12 +315,9 @@ Result<std::int64_t> TextIOWrapper::Seek(std::int64_t offset, SeekOrigin origin)
     }
     ResetRead();
     read_started_ = position.GetValue() != 0;
-    if (!read_started_) {
-        ConfigureEncoding(true);
-    } else {
-        read_signature_  = false;
-        write_signature_ = false;
-    }
+    // Re-arm BOM detection on rewind without forgetting the byte order of saved cookies.
+    read_signature_  = !read_started_ && UsesSignature(options_.encoding_);
+    write_signature_ = read_signature_;
     crlf_tail_ = offset % 2 != 0;
     return MakeCookie(position.GetValue(), crlf_tail_);
 }
@@ -553,8 +555,7 @@ std::error_code TextIOWrapper::FillRead() {
 void TextIOWrapper::ConfigureEncoding(bool atStart) noexcept {
     constexpr bool kLittle  = std::endian::native == std::endian::little;
     const auto     encoding = options_.encoding_;
-    read_signature_  = atStart && (encoding == Encoding::UTF8_SIG || encoding == Encoding::UTF16 ||
-                                  encoding == Encoding::UTF32);
+    read_signature_  = atStart && UsesSignature(encoding);
     write_signature_ = read_signature_;
     switch (encoding) {
     case Encoding::UTF8_SIG: read_encoding_ = Encoding::UTF8; break;

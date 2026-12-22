@@ -40,6 +40,12 @@ public:
      */
     virtual ~WindowClient() = default;
 
+    /** Change a live slider without moving keyboard focus. */
+    virtual bool SetAccessibilityRangeValue(Element&, double) { return false; }
+
+    /** Release reconstructible raster caches while the window is not in use. */
+    virtual void OnReleaseTileCaches() noexcept {}
+
     /**
      * @brief Detach native child content before the owning window is destroyed.
      */

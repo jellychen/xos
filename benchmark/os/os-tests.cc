@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <future>
 #include <iostream>
@@ -207,7 +208,15 @@ void CheckFiles() {
     Check(seek && seek.GetValue() == 0, "Seek to the start");
     const auto read = Os::Read(fd, kBytes.size() + 5);
     Check(read && std::ranges::equal(read.GetValue(), kBytes), "Short read preserves binary bytes");
-#ifdef __linux__
+#ifdef _WIN32
+    const auto invalidSize = Os::FTruncate(fd, -1);
+    Check(!invalidSize && invalidSize.GetError() == std::errc::invalid_argument,
+          "Reject negative file lengths");
+    Check(static_cast<bool>(Os::FTruncate(fd, 2)), "Truncate a writable Windows file");
+    const auto shortened = Os::FStat(fd);
+    Check(shortened && shortened.GetValue().size_ == 2, "Query the truncated length");
+#endif
+#if defined(__linux__) || defined(_WIN32)
     constexpr std::int64_t kLargeOffset = 5LL << 30;
     const auto             positioned   = Os::LSeek(fd, kLargeOffset, SEEK_SET);
     Check(positioned && positioned.GetValue() == kLargeOffset, "Seek beyond a 32-bit file offset");
@@ -247,6 +256,9 @@ void CheckPipes() {
     Check(static_cast<bool>(ends), "Create a pipe");
     const auto [reader, writer] = ends.GetValue();
     Check(static_cast<bool>(Os::CloseRange(reader, reader)), "Empty descriptor range is a no-op");
+#if defined(_WIN32) && (defined(_MSC_VER) || defined(_UCRT))
+    Check(static_cast<bool>(Os::CloseRange(8192, INT_MAX)), "Ignore ranges beyond UCRT descriptors");
+#endif
     const auto inheritable      = Os::GetInheritable(reader);
     Check(inheritable && !inheritable.GetValue(), "Pipe reader is non-inheritable");
     constexpr std::array kData{std::byte{0x41}, std::byte{0}, std::byte{0x42}};

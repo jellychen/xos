@@ -27,9 +27,16 @@ endforeach()
 set(_ui_libs "@LINKS@;@SYSLINKS@")
 # Xmake includes the current archive in its public link list. CMake already imports it above.
 list(REMOVE_ITEM _ui_libs "ui" "")
-if(WIN32 AND NOT "expat" IN_LIST _ui_libs)
-    find_dependency(EXPAT)
-    list(APPEND _ui_libs EXPAT::EXPAT)
+if(WIN32)
+    # The Skia archive directory can contain its own, unrelated expat.lib.
+    list(REMOVE_ITEM _ui_libs "expat")
+    find_package(expat CONFIG QUIET)
+    if(TARGET expat::expat)
+        list(APPEND _ui_libs expat::expat)
+    else()
+        find_dependency(EXPAT)
+        list(APPEND _ui_libs EXPAT::EXPAT)
+    endif()
 endif()
 set(_ui_frameworks "@FRAMEWORKS@")
 list(REMOVE_DUPLICATES _ui_frameworks)
@@ -38,8 +45,18 @@ foreach(_framework IN LISTS _ui_frameworks)
         list(APPEND _ui_libs "-framework ${_framework}")
     endif()
 endforeach()
+set(_ui_loader "@WEBVIEW2_LOADER@")
+if(_ui_loader)
+    get_filename_component(_ui_loader "${_ui_lib}/../bin/${_ui_loader}" ABSOLUTE)
+    if(NOT EXISTS "${_ui_loader}")
+        set(XOSUI_FOUND FALSE)
+        set(XOSUI_NOT_FOUND_MESSAGE "The installed WebView2 SDK is missing ${_ui_loader}")
+        return()
+    endif()
+endif()
 add_library(XOS::UI STATIC IMPORTED)
 set_target_properties(XOS::UI PROPERTIES
+    XOS_UI_WEBVIEW2_LOADER "${_ui_loader}"
     IMPORTED_LOCATION "${_ui_lib}/@ARCHIVE@"
     INTERFACE_COMPILE_FEATURES cxx_std_20
     INTERFACE_INCLUDE_DIRECTORIES "${_ui_include};${_ui_include}/ui;${XOS_SKIA_ROOT}"
@@ -47,6 +64,15 @@ set_target_properties(XOS::UI PROPERTIES
     INTERFACE_LINK_DIRECTORIES "${XOS_SKIA_LIBDIR}"
     INTERFACE_LINK_LIBRARIES "${_ui_links};XOS::Common;${_ui_libs};${XOS_UI_EXTRA_LIBRARIES}"
 )
+function(xos_ui_deploy_runtime app)
+    get_target_property(loader XOS::UI XOS_UI_WEBVIEW2_LOADER)
+    if(loader)
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${loader}" "$<TARGET_FILE_DIR:${app}>"
+            VERBATIM)
+    endif()
+endfunction()
+unset(_ui_loader)
 unset(_ui_links)
 unset(_ui_archives)
 unset(_ui_include)

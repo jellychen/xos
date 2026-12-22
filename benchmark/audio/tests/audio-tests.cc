@@ -268,12 +268,14 @@ void TestBufferedStreamFailure() {
     }
 
     std::atomic<bool>        fail{};
+    std::atomic<bool>        injected{};
     XOS::Detail::AudioStream stream(
         [&](Net::StopToken stop) {
             return std::make_unique<XOS::AudioReader>(
                 media.size(),
                 [&](std::uint64_t offset, std::span<std::byte> bytes) {
                     if (fail.load()) {
+                        injected.store(true);
                         throw std::runtime_error("Injected playback input failure");
                     }
                     std::memcpy(bytes.data(), media.data() + offset, bytes.size());
@@ -294,6 +296,7 @@ void TestBufferedStreamFailure() {
         }
         std::this_thread::sleep_for(1ms);
     }
+    Expect(injected.load(), "Buffered playback never requested more input after startup");
     Expect(stream.Error() && stream.IsFinished(), "A failed voice kept an active stream slot");
     Expect(stream.Mix(block, 1, 1) == 0, "A failed voice continued mixing buffered PCM");
 }

@@ -7,6 +7,10 @@
 #include "components/location/nmea.h"
 #include "components/location/position-feed.h"
 
+#if defined(XOS_TEST_WINDOWS_LOCATION) && __has_include(<locationapi.h>)
+#include "components/location/backend/windows/report-events.h"
+#endif
+
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -33,6 +37,24 @@ void Require(bool valid, const char* message) {
         std::exit(EXIT_FAILURE);
     }
 }
+
+#if defined(XOS_TEST_WINDOWS_LOCATION) && __has_include(<locationapi.h>)
+void CheckWindowsNotifications() {
+    auto* listener = new Detail::ReportEvents;
+    Require(listener->IsReady() && !listener->Failure(), "Invalid initial report state");
+    const auto& type = __uuidof(ILatLongReport);
+    listener->OnStatusChanged(type, REPORT_ACCESS_DENIED);
+    listener->OnLocationChanged(type, nullptr);
+    Require(listener->Failure() == Error::PERMISSION_DENIED, "Permission denial lost");
+    listener->OnStatusChanged(type, REPORT_ERROR);
+    Require(listener->Failure() == Error::PROVIDER_UNAVAILABLE, "Provider failure ignored");
+    listener->OnStatusChanged(type, REPORT_NOT_SUPPORTED);
+    Require(listener->Failure() == Error::UNSUPPORTED, "Missing provider ignored");
+    listener->OnStatusChanged(type, REPORT_RUNNING);
+    Require(!listener->Failure(), "Recovered provider retained an old error");
+    Require(listener->Release() == 0, "Unexpected listener reference");
+}
+#endif
 
 /**
  * @brief Create a fixture sentence with a computed transport checksum.
@@ -317,6 +339,9 @@ void CheckNmeaFeed() {
  * @return Zero after all checks succeed.
  */
 int main() {
+#if defined(XOS_TEST_WINDOWS_LOCATION) && __has_include(<locationapi.h>)
+    CheckWindowsNotifications();
+#endif
     CheckNmea();
     CheckRequests();
     CheckFeed();

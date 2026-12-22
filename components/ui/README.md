@@ -4,12 +4,15 @@
 
 各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。安装 SDK、使用检查器和执行性能门槛测试见[候选版本验收](commercial-checks.md)。
 
+第一次使用可从 [应用模板、组件扩展和 Studio](developer-tools.md) 开始。
+
 - `backend` 提供窗口、输入和显示等跨平台接口。`backend/platform` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
 - `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/controller/container`。对话框、弹出层、菜单、消息框、文件选择器和颜色选择器位于 `view/x`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
 - `ui` 通过公开构建依赖获取 Yoga 的头文件和静态库。 [css-flexbox](../css-flexbox/README.md)
 - `view/animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`view/attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
 - `builder` 负责 C++ 和 XML 声明式构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
+- [scripter](scripter/README.md) 提供可选的 QuickJS 和 V8 原生绑定。用 C++ 的 `Builder::FromXml` 或 JS 的 `UI.FromXml` 可以在创建窗口前先构建组件树。
 - `intl` 管理启动语言和本地化文本模板。
 
 ## 用 C++ 或 XML 创建同一个界面
@@ -19,7 +22,8 @@
 完成下方构建配置后，可用同一程序切换实现。去掉 `--cpu` 就会使用窗口的默认渲染策略。
 
 ```sh
-xmake build ui_quick_start ui_layout_tests
+xmake build ui_quick_start
+xmake build ui_layout_tests
 xmake run ui_quick_start
 xmake run ui_quick_start --xml --cpu
 xmake run ui_layout_tests
@@ -154,7 +158,7 @@ xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
            hardware-acceleration="auto" presentation="auto" />
 ```
 
-`hardware-acceleration="auto"` 或 `"true"` 优先使用目标系统的硬件解码器，初始化失败时用软件解码。`"false"` 或 `"software"` 强制软件解码。`"required"` 要求硬件解码，不可用时通过 `Status().error_` 返回 `UNSUPPORTED`。缺省值为 `auto`。XML 属性顺序任意。运行中修改此属性时，下一次加载媒体采用新设置。`Status().hardware_device_` 可查看实际使用的解码设备，窗口渲染模式由 `WindowOptions::render_mode_` 单独配置。
+`hardware-acceleration="auto"` 或 `"true"` 默认优先硬解，初始化失败时用软解。当控件已挂到明确选择 `RenderMode::CPU` 的窗口，且使用默认的解码设备和 `presentation="auto"` 时，直接在 CPU 解码和绘制，省去每帧从显存回读的开销。单次离屏截图不会切换解码器。`"false"` 或 `"software"` 强制软件解码。`"required"` 要求硬件解码，不可用时通过 `Status().error_` 返回 `UNSUPPORTED`。XML 属性顺序任意。运行中修改此属性时，下一次加载媒体采用新设置。`Status().hardware_device_` 可查看实际使用的解码设备。
 
 C++ 可以调用 `OpenFile(path)`、`OpenMemory(std::move(bytes))` 或 `OpenUrl("https://example.com/clip.mp4")`。网络入口接受可通过 HTTP(S) 读取的单文件媒体。借用内存可用 `OpenMemory(span)`，由控件复制一次以保证异步读取期间有效。已有不可变共享缓冲区可用 `OpenMemory(sharedBytes)`，音频和视频共用原始存储。 `OpenUrl(url, std::chrono::seconds(5))` 可设置单次网络请求超时。
 
@@ -229,13 +233,31 @@ Windows 的共享 RGBA8 路径处理逐行扫描的偶数尺寸 NV12 和 P010 SD
 
 `VideoView` 始终根据画布协商帧格式。监听 UI 状态无需读取像素。使用 `VideoPlayerOptions::on_event_` 时，回调在工作线程执行，`frame_` 可能仅提供 `surface_`，不能假设 `pixels_` 内有 RGBA 数据。关闭或替换源后会丢弃旧会话的后续事件，已进入的回调可以继续执行。详见 [共享视频帧](../av/README.md#共享视频帧)。
 
-启用后可运行下面的原生播放器示例。它打开本地路径或支持 Range 的 HTTP(S) 地址，并提供进度拖动、暂停、停止、重播和静音。示例默认静音循环播放。
+### VideoView 播放器示例
+
+在已有桌面 UI 构建中启用 `--ui_video=y` 并配置 FFmpeg。裁剪控件时可用 `--ui_views=video_view,slider,button,file_picker`。只部署 D3D12 和 CPU 时可配合 `--ui_d3d12_only=y --ui_windows_d3d=y --ui_vulkan=n`。
+
+不传参数时，播放器静音循环播放随示例安装的 [afterglow.mp4](../../benchmark/ui/samples/video/afterglow.mp4)。可拖入本地视频、用“打开视频”选择文件，或传入支持 Range 的 HTTP(S) 地址。空格切换播放和暂停，M 切换静音，Ctrl+O 打开文件选择器。裁掉 `file_picker` 后仍可拖入视频。窗口标题显示实际渲染模式、解码设备和视频帧的传输路径。
 
 ```sh
+xmake build ui_video_demo
+xmake run ui_video_demo
+xmake run ui_video_demo --cpu
 xmake run ui_video_demo /path/to/clip.mp4
 ```
 
-示例的 `--software` 和 `--hardware` 选择软件或硬件解码，`--cpu` 选择 CPU 窗口，默认请求 GPU 窗口。`--memory` 将本地文件读入内存后移交给控件。`--check` 验证实际解码和渲染后端，并测量远距离定位、反向微调和连续拖动松手后提交画面的延迟，分别统计四种绘制路径。在具有 VideoToolbox 和 Metal 的 Mac 上可运行 `xmake run ui_video_tests --metal` 检查画面颜色及设备切换。Linux 可加 `--x11` 或 `--wayland` 验证指定后端。仅有 CPU 版 Skia SDK 的 macOS 构建可配置 `--ui_macos_metal=n`。
+Windows 示例在编入 D3D12 时默认选择它。也可用 `--dx12`、`--vulkan`、`--angle`（D3D11）或 `--angle-vulkan` 指定后端。对应的 C++ 接口是 `WindowOptions::win32_gpu_`。不设置该字段时，框架按原有顺序尝试可用后端。指定后端失败时窗口可以退到 CPU，`--check` 会报告失败。ANGLE 需要配套的 `libEGL.dll` 和 `libGLESv2.dll`，部分发行版还需同目录的 `vulkan-1.dll`。ANGLE Vulkan 硬解导入还要求 `GL_EXT_memory_object_win32`。
+
+默认请求 GPU 窗口。`--software` 强制软解。`--hardware` 在 GPU 窗口强制硬解和 GPU 内传输，无法共享时报告错误。`--cpu` 默认在 CPU 解码和绘制。只有显式组合 `--cpu --hardware` 才要求 CPU 窗口回读硬解帧。`--memory` 把本地文件读入内存后交给控件。
+
+```sh
+xmake run ui_video_demo --dx12 --hardware
+xmake run ui_video_demo --vulkan --require-shared
+xmake run ui_video_demo --angle --require-shared
+xmake run ui_video_demo --cpu --software --snapshot player.png
+```
+
+`--check` 验证实际解码和渲染后端，并测量远距离定位、反向微调和连续拖动松手后提交画面的延迟，分别统计四种绘制路径。截图使用 CPU 画布，不能和严格 GPU 传输检查一起使用。在具有 VideoToolbox 和 Metal 的 Mac 上可运行 `xmake run ui_video_tests --metal` 检查画面颜色及设备切换。Linux 可加 `--x11` 或 `--wayland` 验证指定后端。仅有 CPU 版 Skia SDK 的 macOS 构建可配置 `--ui_macos_metal=n`。
 
 使用 `xmake run ui_video_demo --require-shared /path/to/clip.mp4` 强制验证硬解和 GPU 窗口。使用常规帧率的动态视频，检查开始播放后的 24 次画面位置更新、8 个拖动位置和恢复播放后的 12 次更新。期间任何一次提交走 `RGBA` 或 `YUV_UPLOAD` 都会导致检查失败。使用 `--require-direct` 还会拒绝 `GPU_COPY`。这个检查统计应用选择的路径，无法测量驱动内部的拷贝。
 
@@ -249,7 +271,7 @@ xmake run ui_video_demo --check --hardware --cpu clip.mp4
 xmake run ui_video_demo --check --hardware clip.mp4
 ```
 
-脚本覆盖四种软硬件组合、全自动模式和强制显存共享。Windows 默认允许 GPU 内复制，其他平台默认要求直接共享。可用 `--require-direct` 或 `--allow-gpu-copy` 显式选择。`--all-sources` 会对文件、内存和本机 HTTP 服务执行同一组测试。Linux 可指定 `--x11` 或 `--wayland`。提供可选的 `--av-tests` 路径后，还会将拖动位置与顺序解码的帧时间戳逐个对比。任一组合超时、使用了不允许的路径或未绘制目标帧，脚本都会以非零状态退出。
+脚本覆盖四种软硬件组合、CPU 与 GPU 窗口的默认解码策略和强制显存共享。Windows 默认允许 GPU 内复制，可用 `--win32 dx12`、`--win32 vulkan`、`--win32 angle` 或 `--win32 angle-vulkan` 指定测试的 GPU 后端。其他平台默认要求直接共享。可用 `--require-direct` 或 `--allow-gpu-copy` 显式选择。`--all-sources` 会对文件、内存和本机 HTTP 服务执行同一组测试。Linux 可指定 `--x11` 或 `--wayland`。提供可选的 `--av-tests` 路径后，还会将拖动位置与顺序解码的帧时间戳逐个对比。任一组合超时、使用了不允许的路径或未绘制目标帧，脚本都会以非零状态退出。
 
 ```sh
 python3 benchmark/ui/tests/video-view-gpu-test.py ./ui_video_demo h264.mp4 hevc10.mp4 --av-tests ./av_tests --all-sources
@@ -273,7 +295,11 @@ Linux 构建检测到目标的 `glib-2.0` 时，会把默认 GLib 主上下文�
 
 Win32 GPU 透明窗口使用 `WS_EX_NOREDIRECTIONBITMAP`，只选择支持预乘 Alpha 的呈现路径。ANGLE 需要提供 DirectComposition EGL 窗口表面，原生 Vulkan 需要驱动支持预乘 Alpha 的交换链，原生 D3D12 直接使用预乘 Alpha 的 DXGI 合成交换链。CPU 模式使用 `WS_EX_LAYERED` 与 `UpdateLayeredWindowIndirect`。GPU 透明窗口按窗口区域命中鼠标。 [DXGI 合成交换链](https://learn.microsoft.com/en-us/windows/desktop/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition) [Win32 高性能透明窗口](https://learn.microsoft.com/en-us/archive/msdn-magazine/2014/june/windows-with-c-high-performance-window-layering-using-the-windows-composition-engine)
 
-普通 D3D12 窗口通过子 HWND 的 DXGI 交换链呈现，Skia 与嵌入的 `NerionView` 共享同一条 GPU 队列。使用 Ganesh Direct3D SDK 和 `--nerion_backends=d3d12 --ui_windows_d3d=y` 构建。`xmake run ui_nerion_tests d3d12-window` 和 `xmake run ui_nerion_tests d3d12-layered` 分别验证普通和透明窗口的帧节奏、后端选择与调整尺寸后的高质量渲染。 [DXGI HWND 交换链](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd)
+普通 D3D12 窗口使用宿主 HWND 的 DirectComposition 底层目标。Skia、DXGI 交换链与嵌入的 `NerionView` 共享同一条 GPU 队列。尺寸改变时按客户区物理像素创建新交换链。不透明窗口任一方向扩大时，先等待覆盖新增区域的画面就绪。旧画面足以覆盖缩小后的窗口时，绘制可以异步提交。旧内容保留到下一次同尺寸提交，或在停止缩放约 120 毫秒后解除。透明窗口只显示当前内容，避免透出上一帧。性能和屏幕边缘检查见[候选版本验收](commercial-checks.md)。
+
+使用 Ganesh Direct3D SDK 和 `--nerion_backends=d3d12 --ui_windows_d3d=y` 构建。`xmake run ui_nerion_tests d3d12-window` 和 `xmake run ui_nerion_tests d3d12-layered` 分别验证普通和透明窗口的帧节奏、后端选择与调整尺寸后的高质量渲染。
+
+Windows 上，CPU 和 DirectComposition 窗口在系统计算新客户区时先按目标尺寸绘制，保留桌面上当前的完整画面。系统应用新位置后，框架核对尺寸和 DPI 再提交。自绘控件应使用绘制回调提供的边界，预绘期间原生 `GetClientRect` 仍可能是旧尺寸。子窗口交换链需要实际客户区尺寸，继续在尺寸生效后绘制。
 
 ## 组件调试台
 
@@ -321,7 +347,9 @@ card->SetOutlineStrokes({
 颜色、渐变、描边、蒙版、滤镜、文本和图像共用组件接口。窄过渡或重合色标在 32 个色标以内优先走共用浮点插值，其他渐变沿用 Skia。着色器绑定在样式上，尺寸变化只调整局部矩阵。图层或描边使用目标颜色时，上层分块缓存会绕过隔离绘制，避免在透明底上做混合。
 
 ```sh
-xmake build ui_update_tests ui_motion_tests ui_tests
+xmake build ui_update_tests
+xmake build ui_motion_tests
+xmake build ui_tests
 xmake run ui_update_tests
 xmake run ui_update_tests --parity
 xmake run ui_motion_tests --native cpu
@@ -392,16 +420,29 @@ auto main = app->OpenWindow({
     .min_height_ = 360,
 });
 
-auto tool = app->OpenWindow({
+WindowOptions palette{
     .title_ = "工具",
     .width_ = 280,
     .height_ = 420,
     .resizable_ = false,
-    .tool_window_ = true,
     .draggable_ = false,
     .owner_ = main,
-});
+};
+palette.SetRole(WindowRole::TOOL);
+auto tool = app->OpenWindow(palette);
+if (tool && tool->GetRole() == WindowRole::TOOL) {
+    static_cast<void>(tool->BringToTop());
+}
 ```
+
+在创建窗口前选择角色。默认的 `WindowRole::NORMAL` 使用系统的普通窗口行为。`WindowRole::TOOL` 用于工具面板。声明式写法为 `Builder::Window("工具").Role(WindowRole::TOOL)`。原来的 `.tool_window_ = true` 仍然可用。模态对话框、Alert 和原生下拉窗口自动获得工具角色。工具角色与置顶、键盘焦点是独立选项。
+
+| 平台 | 工具窗口的处理 |
+| --- | --- |
+| Windows | 创建时使用 `WS_EX_TOOLWINDOW`，不设置 `WS_EX_APPWINDOW`，避免单独显示任务栏按钮和 Alt+Tab 项。 |
+| macOS | 使用 `NSPanel`，从窗口菜单和普通窗口循环中排除，保留应用本身的 Dock 图标。 |
+| X11 | 区分工具、对话框和下拉菜单，向窗口管理器请求跳过任务栏和工作区分页器。 |
+| Wayland | 下拉菜单使用 `xdg_popup`，有父窗口的对话框声明所属关系。独立工具窗没有通用的任务栏隐藏协议时沿用桌面默认行为。 |
 
 `WindowOptions` 支持初始客户区尺寸、无边框、工具窗、移动、调整尺寸、关闭策略和所属窗口。尺寸使用逻辑像素。最大或最小值为零时交给平台决定。初始尺寸会夹在有效的上下限之间。所属窗口关闭时会销毁其工具窗。用 `SetCloseHandler` 可以在有未保存内容时拒绝用户关闭，应用仍可通过 `Close()` 结束窗口。
 
@@ -439,6 +480,11 @@ int main() {
 | `SIDEBAR` | `sidebar` | 侧边栏 |
 | `TRANSIENT` | `transient` | 临时面板 |
 | `TABBED` | `tabbed` | 多标签窗口 |
+| `GLASS` | `glass` | 窗后实时磨砂玻璃，支持时使用原生材质 |
+
+在创建窗口前调用 `.FrostedGlass()`，或设置 `WindowOptions::backdrop_ = WindowBackdrop::GLASS`。XML 根节点可写 `window-backdrop="glass"`。调用 `.FrostedGlass(false)` 可覆盖 XML 请求。运行 `ui_gallery --backdrop glass` 查看标题栏和侧栏，增加 `--cpu` 切换到 CPU。需让目标区域保留透明度。
+
+Windows 优先请求 DWM Desktop Acrylic。兼容路径动态查询 User32 的未公开模糊策略，接受请求时返回 `WIN32_ACCENT`。实际显示受系统版本、合成和透明度设置影响。使用 macOS 26 SDK 编译并在 macOS 26 以上运行时使用 `NSGlassEffectView`，其余使用 `NSVisualEffectView`。Wayland 优先请求 ext-background-effect-v1，其次 KDE blur，X11 检测 KDE 模糊属性。通过 `GetBackdropState().provider_` 查询安装结果，`IsFallback()` 为真时应绘制不透明背景。
 
 未指定时默认关闭。XML 属性只接受未挂载的根节点。`.Glass(...)` 显式覆盖布局声明，包括 `.Glass(UI::WindowBackdrop::NONE)`。也可直接传 `WindowOptions::backdrop_`，非空角色优先于布局。`ElementHost::OpenWindow` 在创建原生窗口前读取该声明。`ElementHost::Attach` 接入已有的原生窗口，保留创建时的材质。修改已挂载节点的材质会返回失败。
 
@@ -471,9 +517,17 @@ Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普�
 
 `--native-win32-window` 也会验证滚轮位置从屏幕坐标转换到逻辑坐标、取消捕获后丢弃对应的抬键，以及自定义拖动区域把原始按下坐标交给系统标题栏。滚轮测试读取当前系统设置。 [Win32 鼠标捕获状态](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-capturechanged)
 
-普通主窗口设置 `WindowOptions::custom_title_bar_ = true` 可以统一启用自定义标题区。macOS 保留有框窗口、AppKit 系统按钮和原生缩放，使用 `GetTitleBarButtonsBounds()` 查询按钮占用的客户区逻辑矩形。Windows、X11 和 Wayland 请求客户端绘制标题栏，应用负责放置标题和按钮，保留原生拖动与边缘缩放。按 `GetAppearance().client_title_bar_required_` 及外观变化通知决定是否显示自绘按钮，Wayland 的最终装饰归属由合成器协商。透明分层窗、工具窗、定位弹出窗或显式隐藏系统按钮时继续使用原有底层选项，与此快捷开关冲突会导致创建失败。默认窗口样式不变。
+普通主窗口设置 `WindowOptions::custom_title_bar_ = true` 可以统一启用自定义标题区。macOS 保留有框窗口、AppKit 系统按钮和原生缩放，使用 `GetTitleBarButtonsBounds()` 查询按钮占用的客户区逻辑矩形。Windows、X11 和 Wayland 请求客户端绘制标题栏，应用负责放置标题和按钮，保留原生拖动与边缘缩放。按 `GetAppearance().client_title_bar_required_` 及外观变化通知决定是否显示自绘按钮，Wayland 的最终装饰归属由合成器协商。Windows 允许分层窗口同时使用自绘标题栏。其他后端的分层窗口、工具窗、定位弹出窗或显式隐藏系统按钮时继续使用原有底层选项，与此快捷开关冲突会导致创建失败。默认窗口样式不变。
+
+在 `WindowOptions` 中用 `closable_`、`minimizable_` 和 `maximizable_` 分别控制用户关闭、最小化和最大化，普通主窗口默认均允许。`resizable_ = false` 同时禁止最大化。只禁止最大化时保留 `resizable_ = true`。绑定 `window-action` 的控件自动遵守窗口权限。关闭限制适用于用户请求，应用仍可调用 `Window::Close()` 结束窗口。
+
+四个桌面后端共用 `Window::AllowsFrameAction` 和 `Window::HasCaptionButtons`。将 `WindowControls::Attach(root)` 绑定到含有空横排容器 `frame-controls` 的布局，在初始显示和窗口状态变化时调用 `Sync(window, dark)`。可选的 `native-inset` 容器为 AppKit 左侧按钮预留空间。不可用的操作置灰，三项都不可用时隐藏整组。工具窗、模态对话框和定位弹窗不显示按钮组，应用可在内容中提供确认和取消按钮。
+
+Win32 同步限制窗口样式、系统命令和标题栏双击。macOS 保留 AppKit 按钮的位置和原生缩放行为。X11 发送 Motif 装饰和操作提示，Wayland 协商客户端装饰。Linux 服务端标题栏的按钮和系统快捷键由窗口管理器或合成器决定。
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。子元素用 `window-drag="false"` 排除拖动区域，用 `window-drag="auto"` 恢复继承。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。Wayland 在同一次配置中应用尺寸、最大化状态和装饰模式。普通的可缩放客户端装饰窗口把边缘按下交给合成器，弹出层、最大化及全屏窗口不触发边缘缩放。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
+
+Windows 的框架自绘窗口使用抗锯齿圆角、顶部渐变高光和外阴影。普通自绘主窗口在 Windows 11 上优先请求 DWM 圆角，较早版本使用带透明通道的 Skia 表面。最大化时去掉圆角和阴影。Windows 下的下拉菜单、工具窗和模态弹窗统一使用透明合成，不显示系统标题栏和三枚窗口按钮。非激活下拉菜单仍由所属窗口处理键盘输入。模态弹窗可在内容中提供确认、取消等操作，并用 `window-drag="true"` 标注可拖动的区域。显式分层窗口保留内容透明度。窗口内浮层复用边缘和阴影绘制，范围受所属窗口裁剪。外部渲染器管理的窗口不参与这套绘制。
 
 macOS 的有框窗口可以设置 `extend_content_into_titlebar_ = true`。内容可延伸到标题区，AppKit 继续绘制标准窗口按钮、圆角和阴影。自定义标题区需要为系统按钮预留空间。
 
@@ -487,7 +541,7 @@ AppKit 无边框窗口关闭系统阴影和描边，包括开启 `resizable_` �
 
 给窗口同时设置 `modal_ = true` 和 `owner_`，可以在它打开时暂停所属窗口及其其他从属窗口的组件输入。嵌套对话框以当前模态窗口为所属窗口。关闭对话框后恢复输入。AppKit 保留所属窗口在系统点击命中中的可见区域，由应用在分发前消费已命中该窗口的输入。Wayland 在合成器提供 `xdg_wm_dialog_v1` 时声明模态关系，客户区输入由框架拦截。
 
-普通窗口可通过 `app.OpenWindow({.title_ = "Settings", .modal_ = true, .owner_ = parent})` 进入模态。用 `IsModal()` 查看自身的模态属性，用 `IsInputBlocked()` 查看当前是否被其他模态窗口阻止交互。模态窗口继续使用应用的事件循环。
+通过 `app.OpenWindow({.title_ = "Settings", .modal_ = true, .owner_ = parent})` 创建模态工具窗口。用 `IsModal()` 查看自身的模态属性，用 `IsInputBlocked()` 查看当前是否被其他模态窗口阻止交互。模态窗口继续使用应用的事件循环。
 
 ```sh
 xmake run ui_demo --borderless
@@ -779,7 +833,43 @@ const auto result = chart.SetData({
 
 元素可用 `box-shadow` 或 C++ 的 `SetBoxShadows()` 设置多层阴影。每层支持水平和垂直偏移、模糊半径、带符号的扩散半径、颜色和 `inset`。尺寸使用逻辑像素，可附加 `px`。颜色支持项目现有的 `#RRGGBB`、`#AARRGGBB` 和 `rgb()`、`rgba()`。逗号分隔阴影层，第一层绘制在同类阴影的最上面。用 `box-shadow="none"` 清空。阴影跟随元素圆角和变换，布局与点击区域仍使用元素本身的几何范围。
 
-使用 `border-width="hairline"` 绘制一个物理像素宽的内边框，颜色仍取 `border-color`。C++ 可调用 `SetPhysicalBorder(1, color)`。宽度由实际绘制变换计算，窗口换 DPI 和瓦片回放时仍使用物理像素。
+使用 `border-width="1px"` 或 `border-width="hairline"` 绘制一个物理像素宽的内边框，颜色仍取 `border-color`。C++ 可调用 `SetPhysicalBorder(1, color)`。宽度由实际绘制变换计算，窗口换 DPI 和瓦片回放时仍使用物理像素。数字 `border-width="1"` 仍按逻辑单位缩放。
+
+普通 `Button` 支持 `svg-icon-src`、内嵌 `svg-icon` 和位图 `icon-src`。使用 `icon-position="leading"` 或 `"trailing"` 选择图标位置，使用 `icon-size` 和 `icon-gap` 控制尺寸和间距。默认保留素材颜色，单色图标可用 `icon-color` 跟随主题，用 `original` 恢复原色。纯图标按钮可省略文字并设置 `accessibility-label`。
+
+设置 `borderless="true"` 或调用 `button.SetBorderless()` 可隐藏常态背景、边框、浮雕和阴影，保留悬停、按下和键盘焦点反馈。调用 `button.SetBorderless(false)` 恢复原来的装饰。内置 `icon` 由 Skia 直接绘制，默认跟随文字颜色，可用 `back`、`forward`、`up`、`down`、`check`、`share`、`more`、`search`、`calendar`、`minimize`、`maximize`、`restore`、`close`，用 `none` 清除。只显示图标或只显示文字时不会预留图文间距。
+
+```xml
+<Button borderless="true" icon="share" text="分享" font-size="13" transition="desktop"
+        icon-size="16" icon-gap="6" padding-horizontal="10" padding-vertical="5"/>
+<Button borderless="true" icon="more" accessibility-label="更多"
+        width="30" height="30" icon-size="16" padding="5"/>
+<Button borderless="true" text="编辑" font-size="13" padding="6"/>
+```
+
+```cpp
+namespace UI = XOS::UI::Builder;
+auto share = UI::Button("分享").Borderless().Icon("share").FontSize(13)
+    .IconSize(16).IconGap(6).PaddingHorizontal(10).PaddingVertical(5);
+auto more = UI::Button().Borderless().Icon("more").IconSize(16)
+    .Padding(5).Width(30).Height(30).Attr("accessibility-label", "更多");
+```
+
+按钮的字号、图标尺寸、图文间距和内边距可独立调整。统一设置 `Padding(0)` 会清除默认的水平和垂直内边距，按钮仍保留默认最小高度 26。需要分轴调整时，先设置 `Padding`，再设置 `PaddingHorizontal` 或 `PaddingVertical`。运行时可通过 `SetAttribute` 更新同名 XML 属性，控件会重新测量。
+
+没有指定文字颜色时，无边框按钮的文字和内置图标随窗口明暗切换。鼠标点击保留逻辑焦点，切换到键盘操作后显示焦点环。使用 `transition="desktop"` 开启状态缓动，系统要求减少动态效果时立即切换。
+
+固定宽高时，图标会缩小到内边距以内的可用空间。若需要完整显示指定尺寸，应为图标和两侧内边距留足空间。
+
+```xml
+<Button text="Search" svg-icon-src="search.svg" icon-color="@color/ink"
+        icon-size="14" icon-gap="6" raised="true" corner-radius="8"
+        border-width="1px" border-color="@color/line"
+        hover-border-color="@color/thumb" pressed-border-color="@color/focus"
+        disabled-border-color="@color/line" />
+```
+
+交互样式支持 `normal-`、`hover-`、`pressed-`、`disabled-` 和 `focus-` 前缀，可搭配 `background`、`border-color`、`opacity` 和 `transform`。配置按下样式后，获捕控件在指针移出时撤销按下反馈，移回时恢复。预览工具可调用 `SetStatePreview` 固定绘制状态，传入 `std::nullopt` 恢复实时交互。实际禁用仍应使用 `SetEnabled(false)`。
 
 ```xml
 <Flex background="#FFFFFF" corner-radius="12"
@@ -905,7 +995,7 @@ AppKit WebView 默认在 WebKit 的 UA 后追加本机 Safari 版本标识，让
 
 macOS 使用系统 `WKWebView`。Windows 配置时传入 `--ui_webview2_sdk=/path/to/extracted-sdk`。构建会在 UI 的默认输出目录放置对应架构的 `WebView2Loader.dll`，`xmake install` 会把它随依赖 UI 的应用安装到默认的 `bin` 目录。自定义安装目录时将 DLL 与应用可执行文件一起放置。目标系统需安装 WebView2 Evergreen Runtime，发行安装器应把它作为前置组件。普通和非 layered 无边框窗口使用原有的 WebView2 子 HWND。 [Microsoft WebView2 部署文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
-Win32 layered 窗口通过 WebView2 Composition Controller 把网页挂入窗口共享的 DirectComposition 视觉树。浏览器支持透明背景、矩形裁剪、元素与祖先透明度、主键和滚轮输入。网页位于 Skia 客户区之上，浏览器纹理由系统合成。透明窗口的 Skia 前景穿插仍待接入。Linux WPE 的 DMA-BUF 导入依赖系统 EGL。本机 Vulkan 和独立 ANGLE 窗口内的 WPE 使用共享内存帧。 [WebView2 Composition Controller](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2compositioncontroller) [DirectComposition 窗口视觉树](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd)
+Win32 layered 窗口通过 WebView2 Composition Controller 把网页挂入窗口共享的 DirectComposition 视觉树。浏览器支持透明背景、矩形裁剪、元素与祖先透明度、主键和滚轮输入。网页位于 Skia 客户区之上，浏览器纹理由系统合成。在 Windows 上运行 `ui_web_demo --layers --url https://www.baidu.com/` 可测试半透明网页与交互面板。用 `SetForegroundElement` 指定在 WebView 后绘制的同级控件容器。原控件处理输入，DirectComposition 在网页上方显示其栅格副本。上传使用独立的 D3D11 设备，Skia 可采用 CPU 或原生 D3D12。普通子 HWND 模式不支持该叠层。Linux WPE 的 DMA-BUF 导入依赖系统 EGL。本机 Vulkan 和独立 ANGLE 窗口内的 WPE 使用共享内存帧。 [WebView2 Composition Controller](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2compositioncontroller) [DirectComposition 窗口视觉树](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd)
 
 Linux 的 X11 和 Wayland 共用 WPE WebView。构建检测目标系统的 `wpe-webkit-2.0` 和 `wpe-platform-2.0`，两者均需 2.54 或更新版本。页面图像参与普通 Skia 场景绘制，随元素裁剪和透明度一起合成。WPE 提供的共享内存缓冲会在归还前复制为不可变图像。支持的 DMA-BUF 格式通过 EGL 导入，由 Ganesh 在 GPU 上生成场景图像。网页接收主键点击、滚动和 DOM 按键事件。X11 通过 XIM 提交文本，Wayland 的 text-input-v3 可传入组合文本并更新候选框位置。输入法查询会隐藏密码内容。当前支持光标处的普通周边删除，组合期间带显式替换范围的编辑仍待补齐。 [WPE Platform 架构](https://wpewebkit.org/about/architecture.html)
 

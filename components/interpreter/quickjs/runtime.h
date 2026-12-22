@@ -378,16 +378,18 @@ public:
 
     /**
      * @brief Install a constructor and prototype methods.
-     * @param name Nonempty unused global name.
+     * @param name Nonempty unused property name.
      * @param nativeType Identity of the C++ type produced by this class.
      * @param constructor Native factory.
      * @param methods Borrowed method descriptors.
+     * @param target Optional namespace in this context, null for global publication.
      */
     void PublishClass(
         std::string_view              name,
         const void*                   nativeType,
         const NativeConstructor&      constructor,
-        std::span<const NativeMethod> methods);
+        std::span<const NativeMethod> methods,
+        const ObjectHandle* target);
 
 private:
 

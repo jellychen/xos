@@ -65,7 +65,7 @@ void* LayeredSurface::GetPixels() const noexcept {
  * @param window Layered window to present to.
  * @return True when the compositor accepted the current frame.
  */
-bool LayeredSurface::Present(HWND window) const noexcept {
+bool LayeredSurface::Present(HWND window, const RECT* damage) const noexcept {
     if (!pixels_ || !window) {
         return false;
     }
@@ -81,7 +81,7 @@ bool LayeredSurface::Present(HWND window) const noexcept {
         0,
         &blend,
         ULW_ALPHA | ULW_EX_NORESIZE,
-        nullptr,
+        damage,
     };
     return UpdateLayeredWindowIndirect(window, &update) != FALSE;
 }

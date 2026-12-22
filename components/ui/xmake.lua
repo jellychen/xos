@@ -15,12 +15,9 @@ if not is_plat("macosx", "windows", "linux") then
     return
 end
 
-local skia_root = get_config("skia_root")
+local skia_root = get_config("skia_root") or ""
 local skia_libdir = get_config("skia_libdir") or ""
 local expat_root = get_config("ui_expat_root") or ""
-if not skia_root or skia_root == "" then
-    raise("Set --skia_root to a Skia SDK with the SVG, Skottie and desktop font modules.")
-end
 
 if is_plat("windows") and expat_root == "" then
     add_requires("expat")
@@ -35,7 +32,8 @@ local container = "controller/container/"
 local x = "x/"
 local views = {
     activity_indicator = {{basic .. "activity-indicator"}},
-    button = {{basic .. "button"}, {"label"}},
+    alert = {{x .. "alert"}, {"button", "dialog", "scroll_view", "svg"}},
+    button = {{basic .. "button", x .. "window-controls"}, {"label"}},
     calendar = {{extension .. "calendar", extension .. "civil-date"}, {"label"}},
     canvas = {{basic .. "canvas"}},
     canvas_board = {{basic .. "canvas-board"}},
@@ -77,7 +75,7 @@ local views = {
     rich_text = {{extension .. "rich-text", extension .. "rich-text-layout"}},
     scroll_bar = {{basic .. "scroll-bar"}},
     scroll_view = {{container .. "scroll-view"}, {"scroll_bar"}},
-    slider = {{basic .. "slider"}},
+    slider = {{basic .. "slider"}, {"progress_bar"}},
     spin_box = {{basic .. "spin-box", basic .. "spin-box-editor", basic .. "decimal-units"},
         {"text_field"}},
     split_pane = {{container .. "split-pane"}},
@@ -97,10 +95,33 @@ local views = {
     web_view = {{extension .. "web", extension .. "web-navigation-delegate"}},
 }
 
+-- A per-build allowlist keeps small apps independent of the full SDK build.
+-- Resolve prerequisites before selecting sources and public feature macros.
+local requested = get_config("ui_views") or ""
+local selected = {}
+-- Xmake exposes raise() in target callbacks, not in the description scope.
+local view_error
+local function select_view(name)
+    if selected[name] or view_error then return end
+    if not views[name] then
+        view_error = "Unknown --ui_views entry: " .. name
+        return
+    end
+    selected[name] = true
+    for _, dependency in ipairs(views[name][2] or {}) do
+        select_view(dependency)
+    end
+end
+if requested ~= "" then
+    local names = requested:split(",")
+    if #names == 0 then view_error = "--ui_views requires at least one view" end
+    for _, name in ipairs(names) do select_view(name:trim()) end
+end
+
 XOS_UI_ENABLED_VIEWS = {}
 local function enables_view(name)
     if XOS_UI_ENABLED_VIEWS[name] == nil then
-        local enabled = XOS_UI_VIEWS[name] == true and
+        local enabled = (requested == "" or selected[name] == true) and XOS_UI_VIEWS[name] == true and
             (name ~= "video_view" or has_config("ui_video")) and
             (name ~= "nerion_view" or XOS_BUILD_UI_NERION == true)
         if enabled then
@@ -161,6 +182,7 @@ rule("xos.ui.sdk")
             INCLUDE_DIR = path.unix(path.relative(target:includedir(), dest)),
             ARCHIVE = path.filename(target:targetfile()),
             ARCHIVES = table.concat(archives, ";"),
+            WEBVIEW2_LOADER = target:data("xos.ui.webview2-loader") and "WebView2Loader.dll" or "",
             LINKS = interface(target, "links"),
             SYSLINKS = syslinks,
             FRAMEWORKS = frameworks,
@@ -168,7 +190,7 @@ rule("xos.ui.sdk")
         }
         local input = path.join(target:scriptdir(), "cmake", "XOSUIConfig.cmake.in")
         os.mkdir(dest)
-        io.writefile(path.join(dest, "XOSUIConfig.cmake"), (io.readfile(input):gsub("@([A-Z_]+)@", fields)))
+        io.writefile(path.join(dest, "XOSUIConfig.cmake"), (io.readfile(input):gsub("@([A-Z0-9_]+)@", fields)))
     end)
     after_uninstall(function (target)
         if target:installdir() then
@@ -179,8 +201,11 @@ rule_end()
 
 target("ui")
     add_rules("xos.ui.sdk")
-    add_installfiles("README.md", "component-api.md", "commercial-checks.md",
+    add_installfiles("README.md", "component-api.md", "commercial-checks.md", "developer-tools.md", "optimization.md",
         {prefixdir = "share/nxr-ui/docs"})
+    add_installfiles("tools/(skia/README.md)", "tools/(skia/windows-d3d12.gn)", "tools/(skia/m159-msvc-14.33.patch)",
+        {prefixdir = "share/nxr-ui/docs/tools"})
+    add_installfiles("tools/pack-skia.py", {prefixdir = "share/nxr-ui/docs/tools"})
     add_files("system-support.cc")
     add_defines("XOS_UI_DESKTOP")
     if has_config("ui_onetbb") then
@@ -190,6 +215,18 @@ target("ui")
     add_includedirs("../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind(XOS_POCKET_SHARED and "shared" or "static")
+    if has_config("ui_dead_strip") and is_mode("release") then
+        if is_plat("windows") then
+            -- Keep the normal Release optimization level. Discard unused COMDAT sections at link time.
+            add_cxflags("/Gy", "/Gw", "/GF", {tools = {"cl", "clang_cl"}})
+            add_ldflags("/OPT:REF", "/INCREMENTAL:NO", {public = true, tools = {"link", "lld_link"}})
+        elseif is_plat("macosx") then
+            add_ldflags("-Wl,-dead_strip", {public = true})
+        elseif is_plat("linux") then
+            add_cxflags("-ffunction-sections", "-fdata-sections")
+            add_ldflags("-Wl,--gc-sections", {public = true})
+        end
+    end
     add_deps("common")
     add_deps("flexbox-layouter", {public = true})
     if enabled.nerion_view then
@@ -202,14 +239,19 @@ target("ui")
         add_defines("XOS_UI_HAS_VIDEO", {public = true})
         add_deps("av", {public = true})
         if not XOS_AV_TARGET.stub and is_plat("windows", "linux") then
-            add_defines("XOS_UI_VIDEO_EGL")
-            add_files("backend/platform/video/gl-video-importer.cc")
+            local use_egl = not (is_plat("windows") and has_config("ui_d3d12_only"))
+            if use_egl then
+                add_defines("XOS_UI_VIDEO_EGL")
+                add_files("backend/platform/video/gl-video-importer.cc")
+            end
             if has_config("ui_vulkan") then
                 add_defines("XOS_UI_VIDEO_VULKAN")
                 add_files("backend/platform/video/vulkan-video-importer.cc")
             end
             if is_plat("windows") then
-                add_files("backend/platform/windows/video/angle-video-importer.cc")
+                if use_egl then
+                    add_files("backend/platform/windows/video/angle-video-importer.cc")
+                end
                 if has_config("ui_windows_d3d") then
                     add_defines("XOS_UI_VIDEO_D3D")
                     add_files("backend/platform/windows/video/d3d-video-importer.cc")
@@ -233,10 +275,29 @@ target("ui")
     local layout = get_config("ui_skia_path") or "auto"
     local ninja = path.join(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"),
                             "obj", "skia.ninja")
-    if layout == "pathdata" or (layout == "auto" and os.isfile(ninja)
-            and io.readfile(ninja):find("-DSK_HIDE_PATH_EDIT_METHODS", 1, true)) then
-        add_defines("SK_HIDE_PATH_EDIT_METHODS", {public = true})
-    end
+    on_load(function (target)
+        if skia_root == "" then
+            raise("Set --skia_root to a Skia SDK with the SVG, Skottie and desktop font modules.")
+        end
+        if target:is_plat("windows") and has_config("ui_d3d12_only") and
+           (not has_config("ui_windows_d3d") or has_config("ui_vulkan")) then
+            raise("--ui_d3d12_only=y requires --ui_windows_d3d=y and --ui_vulkan=n")
+        end
+        if view_error then raise("%s", view_error) end
+        for name, _ in pairs(selected) do
+            if not enabled[name] then
+                raise("--ui_views cannot enable %s with the current component configuration", name)
+            end
+        end
+        local flags = os.isfile(ninja) and io.readfile(ninja) or ""
+        if layout == "pathdata" or (layout == "auto" and flags:find("-DSK_HIDE_PATH_EDIT_METHODS", 1, true)) then
+            target:add("defines", "SK_HIDE_PATH_EDIT_METHODS", {public = true})
+        end
+        -- Ganesh changes its class layout. The SDK and all consumers must agree.
+        if flags:find("-DSK_ENABLE_OPTIMIZE_SIZE", 1, true) then
+            target:add("defines", "SK_ENABLE_OPTIMIZE_SIZE", {public = true})
+        end
+    end)
     add_linkdirs(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"), {public = true})
     local ui_skia_libs = get_config("ui_skia_libs") or ""
     if ui_skia_libs ~= "" then
@@ -338,7 +399,13 @@ target("ui")
     elseif is_plat("windows") then
         add_files("backend/platform/windows/*.cc|win32-web-view.cc")
         add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
-        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00")
+        if has_config("ui_d3d12_only") then
+            add_defines("NXR_UI_D3D12_ONLY")
+            remove_files("backend/platform/windows/angle-renderer.cc", "backend/platform/windows/win32-angle-api.cc")
+        else
+            add_defines("SK_GL")
+        end
         if has_config("ui_windows_d3d") then
             add_defines("SK_GANESH", "SK_DIRECT3D", "NXR_UI_WINDOWS_D3D", {public = true})
             local nerion_backend = (get_config("nerion_backends") or "auto"):trim():lower()
@@ -350,6 +417,7 @@ target("ui")
         end
         if enabled.web_view then
             add_files("backend/platform/windows/win32-web-view.cc")
+            add_syslinks("d3d11", {public = true})
             add_rules("xos.ui.webview2-runtime")
         end
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
@@ -387,5 +455,17 @@ if XOS_BUILD_UI_NERION and is_plat("macosx", "windows", "mingw", "linux") then
             add_files("../nerion/platform/shell/windows/*.cc")
         end
         add_headerfiles("../nerion/(platform/shell/*.h)", {prefixdir = "nerion"})
+    target_end()
+end
+
+if has_config("ui_scripter") then
+    target("ui_scripter")
+        set_kind("static")
+        set_languages("cxx20")
+        set_exceptions("cxx")
+        add_deps("ui", "interpreter", {public = true})
+        add_defines("XOS_UI_SCRIPTER=1", {public = true})
+        add_files("scripter/*.cc")
+        add_headerfiles("(scripter/session.h)", {prefixdir = "components/ui"})
     target_end()
 end

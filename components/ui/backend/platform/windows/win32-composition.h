@@ -10,6 +10,9 @@
 #include <windows.h>
 #include <dcomp.h>
 #include <wrl/client.h>
+#include <d3d11.h>
+
+class SkImage;
 
 namespace XOS::UI::Detail {
 
@@ -25,6 +28,7 @@ public:
      * @return True when the device can commit its root visual.
      */
     [[nodiscard]] bool Start(HWND window);
+    void ClipFrame(int width, int height, float radius) noexcept;
 
     /**
      * @brief Create a viewport visual and its whole-document opacity effect.
@@ -33,8 +37,12 @@ public:
      * @return True when the visual is attached to the window's tree.
      */
     [[nodiscard]] bool Append(
+        Microsoft::WRL::ComPtr<IDCompositionVisual>&      viewport,
         Microsoft::WRL::ComPtr<IDCompositionVisual>&      visual,
         Microsoft::WRL::ComPtr<IDCompositionEffectGroup>& opacity);
+
+    /** @brief Upload a passive raster overlay once, independently of browser opacity. */
+    [[nodiscard]] Microsoft::WRL::ComPtr<IDCompositionVisual> MakeOverlay(const SkImage& image);
 
     /**
      * @brief Detach a browser before disposing of its host window.
@@ -64,6 +72,11 @@ private:
      * @brief Root retaining the currently attached browser visuals.
      */
     Microsoft::WRL::ComPtr<IDCompositionVisual> root_;
+    int clip_width_ = 0, clip_height_ = 0;
+    float clip_radius_ = 0;
+
+    Microsoft::WRL::ComPtr<IDCompositionSurfaceFactory> surfaces_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> upload_;
 };
 
 }

@@ -33,7 +33,7 @@ namespace XOS::IO::Detail {
     default:
         return Result<std::int64_t>::Failure(std::make_error_code(std::errc::invalid_argument));
     }
-    if (offset < -base || offset > std::numeric_limits<std::int64_t>::max() - base) {
+    if (offset < -base || offset > (std::numeric_limits<std::int64_t>::max)() - base) {
         return Result<std::int64_t>::Failure(std::make_error_code(std::errc::invalid_argument));
     }
     return Result<std::int64_t>::Success(base + offset);
@@ -48,7 +48,7 @@ namespace XOS::IO::Detail {
  */
 [[nodiscard]] inline Result<std::size_t>
 ResolveWriteEnd(std::int64_t position, std::size_t size, std::size_t limit) noexcept {
-    const auto maxPosition = static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max());
+    const auto maxPosition = static_cast<std::uintmax_t>((std::numeric_limits<std::int64_t>::max)());
     const auto start       = static_cast<std::uintmax_t>(position);
     const auto maximum     = std::min<std::uintmax_t>(limit, maxPosition);
     if (start > maximum || size > maximum - start) {

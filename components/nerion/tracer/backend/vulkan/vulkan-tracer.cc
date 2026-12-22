@@ -247,9 +247,11 @@ public:
             GetVulkanTraceApi().vk_destroy_command_pool_(device_, pool_, nullptr);
             GetVulkanTraceApi().vk_destroy_device_(device_, nullptr);
         }
+#if !defined(_WIN32)
         if (instance_) {
             GetVulkanTraceApi().vk_destroy_instance_(instance_, nullptr);
         }
+#endif
     }
 
     /**
@@ -498,9 +500,30 @@ private:
         create.enabledExtensionCount   = portable ? 1u : 0u;
         create.ppEnabledExtensionNames = portable ? &kPortability : nullptr;
         create.flags = portable ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0u;
+#if defined(_WIN32)
+        // Repeated loader/ICD initialization can fail during long replay batches.
+        // Only the instance is shared. Device queues and buffers stay job-local.
+        struct Instance {
+            VkInstance handle{};
+            explicit Instance(const VkInstanceCreateInfo& info) {
+                RequireTraceVulkan(
+                    GetVulkanTraceApi().vk_create_instance_(&info, nullptr, &handle),
+                    "vkCreateInstance");
+            }
+            ~Instance() { GetVulkanTraceApi().vk_destroy_instance_(handle, nullptr); }
+        };
+        if (native_) {
+            static const Instance rayQuery{create};
+            instance_ = rayQuery.handle;
+        } else {
+            static const Instance compute{create};
+            instance_ = compute.handle;
+        }
+#else
         RequireTraceVulkan(
             GetVulkanTraceApi().vk_create_instance_(&create, nullptr, &instance_),
             "vkCreateInstance");
+#endif
     }
 
     /**

@@ -185,7 +185,15 @@ public:
      * @return Empty if a completion packet is expected.
      */
     std::error_code Read(std::uintptr_t id) override {
-        auto& state           = *sockets_.at(id);
+        const auto found = sockets_.find(id);
+        if (found == sockets_.end() || found->second->fd_ == INVALID_SOCKET) {
+            return std::make_error_code(std::errc::bad_file_descriptor);
+        }
+        auto& state = *found->second;
+        // The kernel owns the OVERLAPPED and its buffers until Wait retires the packet.
+        if (state.reading_) {
+            return std::make_error_code(std::errc::operation_in_progress);
+        }
         state.read_           = {};
         DWORD           bytes = 0;
         std::error_code error;
@@ -249,7 +257,14 @@ public:
      * @return Empty if a completion packet is expected.
      */
     std::error_code Write(std::uintptr_t id, std::string&& data) override {
-        auto& state   = *sockets_.at(id);
+        const auto found = sockets_.find(id);
+        if (found == sockets_.end() || found->second->fd_ == INVALID_SOCKET) {
+            return std::make_error_code(std::errc::bad_file_descriptor);
+        }
+        auto& state = *found->second;
+        if (state.writing_) {
+            return std::make_error_code(std::errc::operation_in_progress);
+        }
         state.output_ = std::move(data);
         state.sent_   = 0;
         return SubmitWrite(state);

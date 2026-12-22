@@ -29,9 +29,9 @@ struct CompositionSettings {
 
     /**
      * @brief Optional effect called once per rendered frame with its output timestamp.
-     * @details A plain full-canvas cut receives the source before fitting. Layered frames receive
-     * the composite. Return an RGBA image or a null image for black. Called on the rendering
-     * thread.
+     * @details A plain full-canvas cut receives the source before fitting. Layered or faded frames
+     * receive the composite. Return an RGBA image or a null image for black. Called on the
+     * rendering thread.
      */
     std::function<VideoFramePtr(MediaTime, VideoFramePtr)> process_video_;
 

@@ -38,11 +38,11 @@ void CheckModelPath(const std::filesystem::path& path) {
     if (error == std::errc::no_such_file_or_directory ||
         (!error && !std::filesystem::exists(status))) {
         throw Detail::OperationError(
-            ErrorCode::FILE_NOT_FOUND, "Model file not found: " + path.string());
+            ErrorCode::FILE_NOT_FOUND, "Model file not found: " + Detail::Utf8Path(path));
     }
     if (error || std::filesystem::is_directory(status)) {
         const auto reason = error ? error.message() : "expected a file, found a directory";
-        throw Detail::OperationError(ErrorCode::IO_ERROR, path.string() + ": " + reason);
+        throw Detail::OperationError(ErrorCode::IO_ERROR, Detail::Utf8Path(path) + ": " + reason);
     }
 }
 
@@ -62,7 +62,7 @@ Model LoadModel(const std::filesystem::path& path) {
     if (!source) {
         CheckModelPath(path);
         throw Detail::OperationError(
-            ErrorCode::IO_ERROR, "Cannot open model file: " + path.string());
+            ErrorCode::IO_ERROR, "Cannot open model file: " + Detail::Utf8Path(path));
     }
 
     // Detect an empty file and read failures separately from malformed protobuf data.
@@ -71,11 +71,11 @@ Model LoadModel(const std::filesystem::path& path) {
         source.peek() != std::ifstream::traits_type::eof() && model.ParseFromIstream(&source);
     if (source.bad()) {
         throw Detail::OperationError(
-            ErrorCode::IO_ERROR, "Cannot read model file: " + path.string());
+            ErrorCode::IO_ERROR, "Cannot read model file: " + Detail::Utf8Path(path));
     }
     if (!parsed) {
         throw Detail::OperationError(
-            ErrorCode::INVALID_MODEL, "Invalid ONNX model file: " + path.string());
+            ErrorCode::INVALID_MODEL, "Invalid ONNX model file: " + Detail::Utf8Path(path));
     }
     return model;
 }
@@ -173,12 +173,12 @@ void SaveModel(const Model& model, const std::filesystem::path& path) {
     std::ofstream destination(path, std::ios::binary | std::ios::trunc);
     if (!destination || !model.SerializeToOstream(&destination)) {
         throw Detail::OperationError(
-            ErrorCode::IO_ERROR, "Cannot write the ONNX model: " + path.string());
+            ErrorCode::IO_ERROR, "Cannot write the ONNX model: " + Detail::Utf8Path(path));
     }
     destination.close();
     if (!destination) {
         throw Detail::OperationError(
-            ErrorCode::IO_ERROR, "Cannot finish writing the ONNX model: " + path.string());
+            ErrorCode::IO_ERROR, "Cannot finish writing the ONNX model: " + Detail::Utf8Path(path));
     }
 }
 
@@ -205,9 +205,8 @@ void CheckModelFile(const std::filesystem::path& path, bool fullCheck, bool chec
     CheckModelPath(path);
 
     // The upstream checker converts UTF-8 to native wide paths on Windows.
-    const auto utf8 = path.u8string();
     ONNX_NAMESPACE::checker::check_model(
-        std::string(utf8.begin(), utf8.end()), fullCheck, false, checkCustomDomains);
+        Detail::Utf8Path(path), fullCheck, false, checkCustomDomains);
 }
 
 /**

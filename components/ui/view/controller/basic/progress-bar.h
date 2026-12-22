@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_PROGRESS_BAR_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_PROGRESS_BAR_H
 
+#include "backend/accessibility-node.h"
 #include "view/base/element.h"
 
 namespace XOS::UI {
@@ -42,6 +43,13 @@ public:
     [[nodiscard]] float GetValue() const noexcept;
 
 protected:
+    AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibilityRole::PROGRESS_BAR;
+    }
+    void DescribeAccessibility(AccessibilityNode& node) const override {
+        node.value_ = static_cast<double>(GetValue());
+    }
+
 
     /**
      * @brief Publish a committed normalized value to DOM or control-specific listeners.
@@ -68,7 +76,12 @@ protected:
      */
     [[nodiscard]] SkColor GetProgressColor() const noexcept;
 
+    /** Opt-in raised surface for compact desktop controls. */
+    [[nodiscard]] bool HasRelief() const noexcept { return relief_; }
+
 private:
+    bool relief_ = false;
+
 
     /**
      * @brief Displayed progress fraction from zero to one.

@@ -233,6 +233,7 @@ target("os")
         "backend/detail/identity.cc", "backend/detail/metadata.cc", "backend/detail/process.cc",
         "backend/detail/system.cc")
     if backend == "windows" then
+        add_cxxflags("/utf-8", {tools = "cl"})
         add_defines("NXR_OS_HAS_WINDOWS_CRT")
         add_files("backend/windows/descriptor.cc")
     else

@@ -147,6 +147,39 @@ auto fraction = job.Progress();
 auto result = job.Poll();  // Empty while the export is still running.
 ```
 
+### 淡入淡出与原声音量
+
+用 `ClipFade` 的 `in_` 和 `out_` 分别设置淡入、淡出时长。画面、视频原声和独立音轨可以分开控制。下面的两段视频重叠 500 毫秒。第一段画面保持可见，第二段在上层淡入，两段原声同时交叉淡化。
+
+```cpp
+using namespace XOS::AV;
+using namespace std::chrono_literals;
+
+Composition edit;
+edit.AddVideo({
+        .path_ = "intro.mp4",
+        .duration_ = 3s,
+        .audio_fade_ = {.out_ = 500ms},
+    })
+    .AddVideo({
+        .path_ = "scene.mov",
+        .duration_ = 4s,
+        .at_ = 2500ms,
+        .fade_ = {.in_ = 500ms},
+        .audio_gain_ = 0.8f,
+        .audio_fade_ = {.in_ = 500ms},
+    })
+    .AddAudio({
+        .path_ = "music.wav",
+        .gain_ = 0.25f,
+        .fade_ = {.in_ = 1s, .out_ = 1s},
+    });
+```
+
+- `VideoClip::fade_` 按输出帧起点线性调整 `opacity_`，下层没有画面时淡到黑色。设置画面淡化后，`process_video_` 收到已合成的画布。
+- `VideoClip::audio_gain_` 和 `AudioClip::gain_` 的范围为 `[0, 4]`，默认值为 1，设为 0 可静音。`audio_fade_` 和 `AudioClip::fade_` 在混音前逐个立体声样本帧线性调整增益。原声从实际与视频重叠的部分开始计算，独立音轨的淡出终点受视频时间轴末尾限制。
+- 时长默认为零，表示关闭对应的淡化。两端时长都必须非负，合计不能超过裁剪后该层的有效时长。参数无效时，预览和导出返回 `INVALID_ARGUMENT`。淡化不会自动改变片段位置或时间轴长度。
+
 ## 时间轴预览
 
 `OpenPreview()` 解析当前编辑并返回可拖动的快照。`OpenPreviewAsync()` 可把素材探测放到后台。同一次编辑的预览与导出使用相同的画布、剪切点、叠层、透明度、混音和处理回调。预览只在需要素材帧时打开解码器，重复素材的元数据在准备快照时复用。
@@ -254,4 +287,4 @@ if (opened) {
 
 `MediaSource::Url(url, 3s)` 为每次 Range 请求设置截止时间。临时断连、超时和部分 HTTP 服务错误会有限重试，`Common::StopToken` 可取消加载或播放读取。服务端返回的 Range 偏移、长度和资源验证信息会在使用前检查。
 
-本模块当前覆盖本地文件播放、时间轴取帧、多层画面、音频混音、无损合轨和 MP4 导出。视频流媒体、字幕、转场曲线、专业色彩管理、完整 HDR 和浏览器后端仍有待覆盖。原生跨平台使用时需要为每个目标提供相应 SDK 并验证其设备能力。 [Mediabunny 快速入门](https://mediabunny.dev/guide/quick-start)
+本模块当前覆盖本地文件播放、时间轴取帧、多层画面、音频混音、线性淡入淡出、无损合轨和 MP4 导出。视频流媒体、字幕、自定义转场曲线、专业色彩管理、完整 HDR 和浏览器后端仍有待覆盖。原生跨平台使用时需要为每个目标提供相应 SDK 并验证其设备能力。 [Mediabunny 快速入门](https://mediabunny.dev/guide/quick-start)

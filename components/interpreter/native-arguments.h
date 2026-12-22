@@ -18,7 +18,15 @@
 #include <variant>
 #include <vector>
 
-namespace XOS::Interpreter::Detail {
+namespace XOS::Interpreter {
+
+/**
+ * @brief Send JavaScript undefined as a binding, call argument or native callback result.
+ * @details Data snapshots still represent both undefined and null with a null Value.
+ */
+struct Undefined final {};
+
+namespace Detail {
 
 class ObjectHandle;
 class Runtime;
@@ -32,7 +40,8 @@ using NativeValue = std::variant<
     std::span<const std::byte>,
     NativeObject,
     std::string_view,
-    ArrayBuffer>;
+    ArrayBuffer,
+    Undefined>;
 
 /**
  * @brief Borrows one engine callback's arguments and their native data scratch space.
@@ -47,6 +56,20 @@ public:
     [[nodiscard]] std::size_t Size() const noexcept {
         return count_;
     }
+
+    /**
+     * @brief Test for null or undefined without copying an object or invoking getters.
+     * @param index Argument position, already validated against Size.
+     * @return True for either nullish value.
+     */
+    [[nodiscard]] bool IsNullish(std::size_t index) const noexcept;
+
+    /**
+     * @brief Inspect a primitive string without invoking user conversion hooks.
+     * @param index Zero-based position in the active call.
+     * @return False for missing or non-string arguments.
+     */
+    [[nodiscard]] bool IsString(std::size_t index) const noexcept;
 
     /**
      * @brief Read a JavaScript Number with an exact signed 32-bit integer representation.
@@ -165,6 +188,7 @@ private:
     mutable std::variant<std::monostate, InlineValues, std::vector<Value>> scratch_;
 };
 
-}  // namespace XOS::Interpreter::Detail
+}  // namespace Detail
+}  // namespace XOS::Interpreter
 
 #endif  // COMPONENTS_INTERPRETER_NATIVE_ARGUMENTS_H

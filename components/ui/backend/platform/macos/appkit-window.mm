@@ -799,7 +799,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     cursor_tracking_ = [[NSTrackingArea alloc]
         initWithRect:NSZeroRect
              options:NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate |
-                     NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+                     (owner_ && !owner_->IsFocusable() ? NSTrackingActiveAlways : NSTrackingActiveInActiveApp) | NSTrackingInVisibleRect
                owner:self
             userInfo:nil];
     [self addTrackingArea:cursor_tracking_];
@@ -888,6 +888,10 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 - (BOOL)windowShouldClose:(NSWindow*)sender {
     static_cast<void>(owner_->RequestClose());
     return NO;
+}
+
+- (BOOL)windowShouldZoom:(NSWindow*)sender toFrame:(NSRect)frame {
+    return sender.zoomed || (owner_ && owner_->AllowsFrameAction(XOS::UI::WindowFrameAction::MAXIMIZE));
 }
 
 /**
@@ -997,6 +1001,10 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     owner_->OnGeometryChanged();
 }
 
+- (void)windowDidMiniaturize:(NSNotification*)notification {
+    if (owner_) owner_->ReleaseTileCaches();
+}
+
 /**
  * @brief Redraw when a previously minimized window returns.
  * @param notification Native restore notification.
@@ -1076,6 +1084,18 @@ WindowBackdrop InstallBackdrop(NSWindow* window, NSView* foreground, WindowBackd
         window.contentView = foreground;
         return WindowBackdrop::NONE;
     }
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+    if (@available(macOS 26.0, *)) {
+        if (backdrop == WindowBackdrop::GLASS) {
+            NSGlassEffectView* glass = [[NSGlassEffectView alloc] initWithFrame:foreground.frame];
+            foreground.frame = glass.bounds;
+            foreground.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            glass.contentView = foreground;
+            window.contentView = glass;
+            return backdrop;
+        }
+    }
+#endif
     auto* effect = [[NSVisualEffectView alloc] initWithFrame:foreground.frame];
     effect.material = NSVisualEffectMaterialUnderWindowBackground;
     if (backdrop == WindowBackdrop::SIDEBAR) {
@@ -1115,24 +1135,37 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (options.resizable_) {
         style |= NSWindowStyleMaskResizable;
     }
-    if (!borderless && !options.tool_window_) {
+    if (!borderless && AllowsFrameAction(WindowFrameAction::MINIMIZE)) {
         style |= NSWindowStyleMaskMiniaturizable;
     }
-    if (options.popup_placement_) {
+    if (!IsFocusable()) {
         style |= NSWindowStyleMaskNonactivatingPanel;
     }
     const auto rect = NSMakeRect(0, 0, options.width_, options.height_);
-    if (options.tool_window_) {
-        if (!borderless) {
+    const bool tool = GetRole() == WindowRole::TOOL;
+    if (tool || !IsFocusable()) {
+        if (!borderless && tool && !options.modal_) {
             style |= NSWindowStyleMaskUtilityWindow;
         }
         auto* panel             = [[NXRToolPanel alloc] initWithContentRect:rect
                                                       styleMask:style
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
-        panel.floatingPanel     = YES;
-        panel.hidesOnDeactivate = YES;
-        window_                 = panel;
+
+        /*
+         * A modal panel stays attached to its owner without floating over
+         * independent documents or disappearing on application deactivation.
+         */
+        panel.floatingPanel     = tool && !options.modal_;
+        panel.hidesOnDeactivate = tool && !options.modal_ &&
+                                  (IsFocusable() || options.popup_placement_.has_value());
+        if (tool) {
+            panel.excludedFromWindowsMenu = YES;
+            panel.collectionBehavior =
+                (panel.collectionBehavior & ~NSWindowCollectionBehaviorParticipatesInCycle) |
+                NSWindowCollectionBehaviorIgnoresCycle;
+        }
+        window_ = panel;
     } else if (borderless) {
         window_ = [[NXRBorderlessWindow alloc] initWithContentRect:rect
                                                          styleMask:style
@@ -1151,17 +1184,22 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (extendContent) {
         window_.titlebarAppearsTransparent = YES;
         window_.titleVisibility = NSWindowTitleHidden;
-        if (options.modal_ && !options.resizable_ && options.hide_titlebar_buttons_) {
-            [window_ standardWindowButton:NSWindowCloseButton].hidden = YES;
-            [window_ standardWindowButton:NSWindowMiniaturizeButton].hidden = YES;
-            [window_ standardWindowButton:NSWindowZoomButton].hidden = YES;
-        }
+    }
+    if (!borderless) {
+        const auto configure = [&](NSWindowButton type, WindowFrameAction action) {
+            NSButton* button = [window_ standardWindowButton:type];
+            if (!AllowsFrameAction(action)) button.enabled = NO;
+            if (!HasCaptionButtons()) button.hidden = YES;
+        };
+        configure(NSWindowCloseButton, WindowFrameAction::CLOSE);
+        configure(NSWindowMiniaturizeButton, WindowFrameAction::MINIMIZE);
+        configure(NSWindowZoomButton, WindowFrameAction::MAXIMIZE);
     }
     // Keep an ordered drawable for Metal and AppKit without showing an empty backing.
     window_.alphaValue = options.render_mode_ == RenderMode::EXTERNAL ? 1 : 0;
     if (borderless) {
         // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
-        window_.hasShadow = options.popup_placement_.has_value() ||
+        window_.hasShadow = tool ||
                             options.backdrop_ != WindowBackdrop::NONE;
     }
     if (options.layered_ || options.popup_placement_ || options.backdrop_ != WindowBackdrop::NONE) {
@@ -1216,7 +1254,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     }
     content_view_               = view;
-    SetNativeBackdrop(InstallBackdrop(window_, view, options.backdrop_), WindowBackdropProvider::APPKIT);
+    const auto backdrop = InstallBackdrop(window_, view, options.backdrop_);
+    const bool liquid = backdrop == WindowBackdrop::GLASS &&
+                        [window_.contentView isKindOfClass:NSClassFromString(@"NSGlassEffectView")];
+    SetNativeBackdrop(backdrop, liquid ? WindowBackdropProvider::APPKIT_LIQUID_GLASS
+                                       : WindowBackdropProvider::APPKIT);
     [NSNotificationCenter.defaultCenter addObserver:view
                                            selector:@selector(systemColorsChanged:)
                                                name:NSSystemColorsDidChangeNotification
@@ -1252,7 +1294,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     } else {
         [window_ center];
     }
-    if (options.popup_placement_) {
+    if (options.anchor_ && !PlaceNative(*options.anchor_)) {
+        DestroyNative();
+        return;
+    }
+    if (!IsFocusable()) {
         [window_ orderFront:nil];
     } else if (options.show_in_background_) {
         [window_ orderBack:nil];
@@ -1443,6 +1489,10 @@ void AppKitWindow::UpdateNativeInputBlocked(bool blocked) {
     CancelTextComposition();
 }
 
+bool AppKitWindow::IsWindowMaximized() const noexcept {
+    return window_ && window_.zoomed;
+}
+
 SkRect AppKitWindow::GetTitleBarButtonsBounds() const noexcept {
     if (!window_ || !content_view_ || (window_.styleMask & NSWindowStyleMaskFullScreen)) {
         return SkRect::MakeEmpty();
@@ -1471,6 +1521,10 @@ bool AppKitWindow::BeginNativeMove() {
     NSEvent* event = NSApp.currentEvent;
     if (event.type != NSEventTypeLeftMouseDown || event.window != window_) {
         return false;
+    }
+    if (event.clickCount == 2) {
+        static_cast<void>(PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE));
+        return true;
     }
     [window_ performWindowDragWithEvent:event];
     return true;
@@ -1661,7 +1715,8 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
         WindowAppearance resolved{
             .dark_               = dark,
             .increased_contrast_ = contrast,
-            .reduced_motion_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion};
+            .reduced_motion_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
+            .reduced_transparency_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency};
         if (@available(macOS 11.0, *)) {
             const auto color = [](NSColor* native) -> std::optional<SkColor> {
                 NSColor* srgb = [native colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -1915,6 +1970,21 @@ bool AppKitWindow::SetClientSize(int width, int height) {
         [window_ setContentSize:NSMakeSize(width, height)];
     }
     return true;
+}
+
+bool AppKitWindow::PlaceNative(WindowAnchor anchor) {
+    if (!window_ || window_.miniaturized || (window_.styleMask & NSWindowStyleMaskFullScreen)) return false;
+    NSScreen* screen = window_.screen ?: NSScreen.mainScreen;
+    if (!screen) return false;
+    const auto work = screen.visibleFrame;
+    const auto old = window_.frame;
+    const auto rect = Detail::AnchorFrame(anchor, SkIRect::MakeWH(NSWidth(work), NSHeight(work)),
+                                           NSWidth(old), NSHeight(old));
+    if (rect.isEmpty()) return false;
+    const auto frame = NSMakeRect(NSMinX(work) + rect.left(), NSMaxY(work) - rect.bottom(),
+                                  rect.width(), rect.height());
+    [window_ setFrame:frame display:window_.visible];
+    return NSContainsRect(work, window_.frame);
 }
 
 /**
@@ -2324,7 +2394,7 @@ bool AppKitWindow::SetNativeAlwaysOnTop(bool enabled) {
     if ([window_ isKindOfClass:NSPanel.class]) {
         auto* panel             = static_cast<NSPanel*>(window_);
         panel.floatingPanel     = enabled;
-        panel.hidesOnDeactivate = !enabled;
+        panel.hidesOnDeactivate = !enabled && !IsModal();
     }
     window_.level = enabled ? NSFloatingWindowLevel : NSNormalWindowLevel;
     return true;

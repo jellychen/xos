@@ -1375,8 +1375,19 @@ void Compositor::Visit(
     }
     const auto* skia        = dynamic_cast<const SkiaView*>(&view);
     const auto* scene       = dynamic_cast<const SceneView*>(&view);
-    const bool  paints      = update_ && (scene || dynamic_cast<const CanvasView*>(&view) ||
-                                    (skia && skia->GetPainter()));
+    bool paintSkia = update_ && skia && skia->GetPainter();
+    std::optional<ViewImage::SkiaPaint> skiaPaint;
+    if (paintSkia && skia->CacheEnabled()) {
+        skiaPaint = ViewImage::SkiaPaint{skia->revision_,
+                                        bounds.x_ * pixel_ratio_ - region.x_,
+                                        bounds.y_ * pixel_ratio_ - region.y_,
+                                        bounds.width_, bounds.height_};
+        const auto* image = Find(view, false);
+        paintSkia = !image || !image->target_.image_ || image->target_.size_ != region.Size() ||
+                    image->target_.hdr_ != frame_.Hdr() || image->pixel_ratio_ != pixel_ratio_ ||
+                    image->skia_paint_ != skiaPaint;
+    }
+    const bool paints = paintSkia || (update_ && (scene || dynamic_cast<const CanvasView*>(&view)));
     const bool  screenScene = screenRoot && scene && !local && view.Filters().empty();
     float       rasterRatio = scene ? pixel_ratio_ * scene->ResolutionScale() : pixel_ratio_;
     std::optional<unsigned>        source;
@@ -1544,6 +1555,7 @@ void Compositor::Visit(
                 sampleDepth,
                 linearColor);
             if (skia) {
+                pending_.back().second.skia_paint_ = skiaPaint;
                 frame_.skia_.push_back(
                     {*source,
                      &skia->GetPainter(),

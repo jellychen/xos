@@ -7,6 +7,7 @@
 #define NXR_UI_BACKEND_FRAME_SUBMISSION_H
 
 #include "display-tick.h"
+#include "include/core/SkRect.h"
 #include "render-mode.h"
 #include "window-metrics.h"
 
@@ -69,6 +70,9 @@ struct FrameSubmission {
      * @brief Local time of the latest native size or scale change included in the frame.
      */
     std::optional<std::chrono::steady_clock::time_point> geometry_changed_;
+
+    /** Actual paint clip in physical pixels. GPU backbuffers may require full redraw. */
+    SkIRect paint_bounds_ = SkIRect::MakeEmpty();
 };
 
 }

@@ -33,6 +33,9 @@ XOS::SystemSupport GetTraceSupport(TraceBackend backend) noexcept {
 #endif
 #if defined(NXR_TRACER_HAS_DIRECTX)
     case TraceBackend::DIRECTX_COMPUTE:
+#if defined(NXR_HAS_D3D12)
+    case TraceBackend::D3D12_COMPUTE:
+#endif
 #endif
 #if defined(NXR_TRACER_HAS_WEBGPU) && defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     case TraceBackend::WEBGPU_COMPUTE:

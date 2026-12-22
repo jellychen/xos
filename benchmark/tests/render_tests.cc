@@ -4025,9 +4025,11 @@ XOS::Nerion::Image TestSceneMsaa(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Check mesh and point alpha-to-coverage against depth-tested background samples.
  * @param renderer Native device rendering the same four rows as the WebGL reference.
+ * @param output Optional diagnostic sheet retained even when edge coverage differs.
  * @return Hard clip, smoothed clip, textured cutout and PBR cutout at four samples.
  */
-XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestAlphaToCoverage(
+    XOS::Nerion::Isolated& renderer, const std::filesystem::path& output = {}) {
     using namespace XOS::Nerion;
     constexpr PixelSize kSize{96, 64};
     constexpr float     kCutoff = 0.474f;
@@ -4087,6 +4089,7 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
                   {kSize.width_, 4 * kSize.height_},
                   {}
     };
+    std::array<unsigned, 4> mixedPixels{};
     for (std::size_t row = 0; row < materials.size(); ++row) {
         foreground->material_ = materials[row];
         const auto image      = renderer.RenderToImage(view, kSize);
@@ -4110,8 +4113,18 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
             }
             mixed += red > 1 && blue > 1;
         }
-        Expect(row == 0 ? mixed == 0 : mixed > 12, "Expected fractional depth samples at the edge");
+        mixedPixels[row] = mixed;
         sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    }
+    if (!output.empty()) {
+        WritePpm(sheet, output);
+    }
+    for (std::size_t row = 0; row < mixedPixels.size(); ++row) {
+        const auto mixed = mixedPixels[row];
+        if (row == 0 ? mixed != 0 : mixed <= 12) {
+            throw std::runtime_error("Unexpected fractional depth coverage in row " +
+                                     std::to_string(row) + ", mixed pixels " + std::to_string(mixed));
+        }
     }
     // Blended coverage stays premultiplied when the view will later be composed over UI.
     scene.Remove(*background);
@@ -4248,6 +4261,7 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer, bool normalOut
                   {kSize.width_, kSize.height_ * static_cast<unsigned>(materials.size())},
                   {}
     };
+    std::array<unsigned, 4> mixedPixels{};
     for (std::size_t row = 0; row < materials.size(); ++row) {
         foreground->material_ = materials[row];
         Expect(!foreground->material_.Transparent(), "Hashed mesh entered the transparent queue");
@@ -4409,6 +4423,7 @@ XOS::Nerion::Image TestBasicMaps(XOS::Nerion::Isolated& renderer) {
     renderer.SetPostEffects({});
 
     Image sheet{{kSize.width_, kSize.height_ * static_cast<unsigned>(materials.size())}, {}};
+    std::array<unsigned, 4> mixedPixels{};
     for (std::size_t row = 0; row < materials.size(); ++row) {
         foreground->material_ = materials[row];
         const auto image      = renderer.RenderToImage(view, kSize);
@@ -15186,6 +15201,8 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             // Current command-line option.
             const std::string_view argument = argv[i];
+            // Split the option chain to stay below MSVC's nested block limit.
+            bool handled = true;
             if (argument == "--backend=d3d12") {
                 options.backend_ = XOS::Nerion::Backend::D3D12;
             } else if (argument == "--backend=metal") {
@@ -15352,7 +15369,14 @@ int main(int argc, char** argv) {
                 Expect(
                     !officialSoldierAsset.empty(),
                     "Official Soldier requires a path to Soldier.glb");
-            } else if (argument == "--three-reference") {
+            } else {
+                handled = false;
+            }
+            if (handled) {
+                continue;
+            }
+            handled = true;
+            if (argument == "--three-reference") {
                 referenceColorSpace = XOS::Nerion::TextureColorSpace::LINEAR;
             } else if (argument == "--three-reference-srgb") {
                 referenceColorSpace = XOS::Nerion::TextureColorSpace::SRGB;
@@ -15512,7 +15536,14 @@ int main(int argc, char** argv) {
                 const auto selected = std::ranges::find(choices, choice);
                 Expect(selected != choices.end(), "Unknown animation blend capture label");
                 animationBlendCapture = static_cast<unsigned>(selected - choices.begin());
-            } else if (argument == "--instancing-glb") {
+            } else {
+                handled = false;
+            }
+            if (handled) {
+                continue;
+            }
+            handled = true;
+            if (argument == "--instancing-glb") {
                 instancingGlb = true;
             } else if (argument == "--mesh-instancing-bench") {
                 meshInstanceBench = true;
@@ -15717,7 +15748,13 @@ int main(int argc, char** argv) {
                 saoCapture = true;
             } else if (argument == "--batch-guide") {
                 batchGuideCapture = true;
-            } else if (argument == "--scene-helpers") {
+            } else {
+                handled = false;
+            }
+            if (handled) {
+                continue;
+            }
+            if (argument == "--scene-helpers") {
                 sceneHelpersCapture = true;
             } else if (argument == "--gtao") {
                 gtaoCapture = true;
@@ -16502,10 +16539,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (alphaToCoverage) {
-            const auto captured = TestAlphaToCoverage(renderer);
-            if (!output.empty()) {
-                WritePpm(captured, output);
-            }
+            static_cast<void>(TestAlphaToCoverage(renderer, output));
             return 0;
         }
         if (pointCapture) {

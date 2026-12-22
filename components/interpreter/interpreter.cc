@@ -427,13 +427,19 @@ void Interpreter::ExposeObjectImpl(
  * @param nativeType Identity of the C++ type produced by this class.
  * @param constructor Native factory borrowed during registration.
  * @param methods Method descriptors borrowed during registration.
+ * @param destination Optional namespace in this context, null for global publication.
  */
 void Interpreter::ExposeClassImpl(
     std::string_view                      name,
     const void*                           nativeType,
     const Detail::NativeConstructor&      constructor,
-    std::span<const Detail::NativeMethod> methods) {
-    runtime_->PublishClass(name, nativeType, constructor, methods);
+    std::span<const Detail::NativeMethod> methods,
+    const Object* destination) {
+    if (destination && destination->GetRuntime() != runtime_) {
+        throw std::invalid_argument("Class destination belongs to another interpreter");
+    }
+    runtime_->PublishClass(name, nativeType, constructor, methods,
+                           destination ? destination->handle_.get() : nullptr);
 }
 
 /**

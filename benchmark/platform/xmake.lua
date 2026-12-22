@@ -1,3 +1,7 @@
+if is_plat("windows") then
+    add_cxxflags("/utf-8", {tools = "cl"})
+end
+
 option("nxr_platform_linux_x11_tests")
     set_default(false)
     set_showmenu(true)

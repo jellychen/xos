@@ -8,7 +8,6 @@
 #include "timeline-time.h"
 
 #include <algorithm>
-#include <cmath>
 #include <map>
 #include <numeric>
 #include <utility>
@@ -52,13 +51,37 @@ MediaTime ClipLength(
 }
 
 /**
+ * @brief Check each edge against the available time without adding untrusted durations.
+ * @param fade Requested fade lengths.
+ * @param length Duration after trimming and timeline clipping.
+ */
+void ValidateFade(ClipFade fade, MediaTime length) {
+    if (fade.in_ < MediaTime::zero() || fade.out_ < MediaTime::zero() || fade.in_ > length ||
+        fade.out_ > length - fade.in_) {
+        throw Error{Error::Code::INVALID_ARGUMENT, "Fades must fit within the trimmed clip"};
+    }
+}
+
+/**
+ * @brief Apply the same volume limits to embedded and independent audio.
+ * @param gain Linear amplitude multiplier.
+ */
+void ValidateGain(float gain) {
+    if (!(gain >= 0 && gain <= 4)) {
+        throw Error{Error::Code::INVALID_ARGUMENT, "Audio gain must be in [0, 4]"};
+    }
+}
+
+/**
  * @brief Detect the ordinary full-canvas clip used by the original effect callback.
  * @param clip Prepared video clip.
  * @return True when there is no layer placement or opacity transformation.
  */
 bool IsFullLayer(const VideoClip& clip) noexcept {
     const auto& p = clip.placement_;
-    return clip.opacity_ == 1 && p.x_ == 0 && p.y_ == 0 && p.width_ == 1 && p.height_ == 1;
+    return clip.opacity_ == 1 && clip.fade_.in_ == MediaTime::zero() &&
+           clip.fade_.out_ == MediaTime::zero() && p.x_ == 0 && p.y_ == 0 && p.width_ == 1 &&
+           p.height_ == 1;
 }
 
 }  // namespace
@@ -84,6 +107,7 @@ Timeline::Timeline(
     std::map<std::filesystem::path, VideoInfo> sources;  // Probe repeated inputs only once.
     for (const auto& clip : video) {
         VideoCompositor::Validate(clip.placement_, clip.opacity_);
+        ValidateGain(clip.audio_gain_);
         if (clip.path_.empty()) {
             throw Error{Error::Code::INVALID_ARGUMENT, "Video clip requires a source path"};
         }
@@ -100,6 +124,8 @@ Timeline::Timeline(
         const auto  length = ClipLength(clip.start_, clip.duration_, info.duration_);
         const auto  begin  = clip.at_.value_or(duration_);
         const auto  end    = AddTime(begin, length);
+        ValidateFade(clip.fade_, length);
+        ValidateFade(clip.audio_fade_, length);
         if (video_.empty()) {
             const bool rotate = info.rotation_ % 180 != 0;
             width_            = width_ != 0 ? width_ : (rotate ? info.height_ : info.width_) & ~1;
@@ -244,9 +270,19 @@ VideoFramePtr Timeline::RenderFrame(std::int64_t index, Common::StopToken stop) 
         canvas = VideoCompositor::Canvas(width_, height_, at, duration);
         for (const auto indexInEdit : visible_) {
             CheckStop(settings_.control_.stop_);
-            const auto& clip = video_[indexInEdit].clip_;
+            const auto& layer = video_[indexInEdit];
+            const auto& clip  = layer.clip_;
+            const auto  fade  = FadeFactor(
+                (at - layer.begin_).count(),
+                (layer.end_ - at).count(),
+                clip.fade_.in_.count(),
+                clip.fade_.out_.count());
+            const auto opacity = clip.opacity_ * fade;
+            if (opacity == 0) {
+                continue;
+            }
             if (const auto picture = ReadLayer(indexInEdit, at, stop)) {
-                compositor_.Paint(*canvas, *picture, clip.placement_, clip.opacity_, stop);
+                compositor_.Paint(*canvas, *picture, clip.placement_, opacity, stop);
             }
         }
         effectInput = canvas;
@@ -324,7 +360,7 @@ VideoFramePtr Timeline::ReadLayer(std::size_t clip, MediaTime at, Common::StopTo
  * @param info Source audio timing and selected stream, if present.
  */
 void Timeline::AddEmbeddedAudio(const TimelineVideo& layer, const VideoInfo& info) {
-    if (!layer.clip_.include_audio_ || !info.audio_track_) {
+    if (!layer.clip_.include_audio_ || !info.audio_track_ || layer.clip_.audio_gain_ == 0) {
         return;
     }
     const auto sourceEnd  = layer.clip_.start_ + (layer.end_ - layer.begin_);
@@ -338,7 +374,15 @@ void Timeline::AddEmbeddedAudio(const TimelineVideo& layer, const VideoInfo& inf
                                  : sourceEnd - soundStart;
     if (length > MediaTime::zero()) {
         const auto at = layer.begin_ + (soundStart - layer.clip_.start_);
-        audio_.emplace_back(layer.clip_.path_, *info.audio_track_, at, at + length, streamStart, 1);
+        ValidateFade(layer.clip_.audio_fade_, length);
+        audio_.emplace_back(
+            layer.clip_.path_,
+            *info.audio_track_,
+            at,
+            at + length,
+            streamStart,
+            layer.clip_.audio_gain_,
+            layer.clip_.audio_fade_);
     }
 }
 
@@ -347,9 +391,9 @@ void Timeline::AddEmbeddedAudio(const TimelineVideo& layer, const VideoInfo& inf
  * @param clip Audio path, source trim, output position and gain.
  */
 void Timeline::AddAudio(const AudioClip& clip) {
-    if (!std::isfinite(clip.gain_) || clip.gain_ < 0 || clip.gain_ > 4 ||
-        clip.at_ < MediaTime::zero() || clip.at_ >= duration_ || clip.path_.empty()) {
-        throw Error{Error::Code::INVALID_ARGUMENT, "Audio path, placement or gain is invalid"};
+    ValidateGain(clip.gain_);
+    if (clip.at_ < MediaTime::zero() || clip.at_ >= duration_ || clip.path_.empty()) {
+        throw Error{Error::Code::INVALID_ARGUMENT, "Audio path or placement is invalid"};
     }
     const auto       path = std::filesystem::absolute(clip.path_);
     const MediaInput input(path, settings_.control_.stop_);
@@ -362,15 +406,12 @@ void Timeline::AddAudio(const AudioClip& clip) {
         input.Format()->duration > input.Start(*stream).count()) {
         available = MediaTime(av_sat_sub64(input.Format()->duration, input.Start(*stream).count()));
     }
-    const auto length = ClipLength(clip.start_, clip.duration_, available);
+    const auto length =
+        std::min(ClipLength(clip.start_, clip.duration_, available), duration_ - clip.at_);
+    ValidateFade(clip.fade_, length);
     if (clip.gain_ != 0) {
         audio_.emplace_back(
-            path,
-            stream->index,
-            clip.at_,
-            clip.at_ + std::min(length, duration_ - clip.at_),
-            clip.start_,
-            clip.gain_);
+            path, stream->index, clip.at_, clip.at_ + length, clip.start_, clip.gain_, clip.fade_);
     }
 }
 

@@ -7,6 +7,7 @@
 #define NXR_UI_VIEW_CONTROLLER_BASIC_BUTTON_H
 
 #include "label.h"
+#include "renderer/control-glyph.h"
 
 #include <optional>
 
@@ -19,6 +20,8 @@ namespace XOS::UI {
  */
 class Button : public Label {
 public:
+    void SetBorderless(bool enabled = true) { SetContentOnly(enabled); }
+    [[nodiscard]] bool IsBorderless() const noexcept { return IsContentOnly(); }
 
     /**
      * @brief Create a button with a desktop default style.
@@ -162,12 +165,22 @@ protected:
      */
     [[nodiscard]] bool IsArmed() const noexcept;
 
+    [[nodiscard]] std::optional<SkColor> ResolveTransitionFill(ElementStates state) const noexcept override;
+
+    /** Opt-in raised surface for compact desktop controls. */
+    [[nodiscard]] bool HasRelief() const noexcept { return relief_; }
+
 private:
+    bool relief_ = false;
+    bool explicit_focus_color_ = false;
+    Detail::ControlGlyph glyph_ = Detail::ControlGlyph::None;
 
     /**
      * @brief Owned Skia icon view hosted in the button's content rectangle.
      */
     std::unique_ptr<Element> icon_;
+    // Leave multicolour assets untouched unless the caller requests a tint.
+    std::optional<SkColor> icon_color_;
 
     /**
      * @brief Square icon edge length in logical pixels.

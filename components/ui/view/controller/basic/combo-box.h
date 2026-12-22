@@ -124,6 +124,12 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
 
 protected:
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibilityRole::COMBO_BOX;
+    }
+    void DescribeAccessibility(AccessibilityNode& node) const override;
+    bool SetAccessibleExpanded(bool expanded) override;
+
 
     /**
      * @brief Toggle the popup after a routed click.
@@ -250,7 +256,7 @@ private:
     /**
      * @brief Row hover fill while the pointer is over an option.
      */
-    SkColor popup_hover_ = 0xFFEFEFF2;
+    SkColor popup_hover_ = 0xFFC0DCFF;
 
     /**
      * @brief Checkmark tint for the committed choice.

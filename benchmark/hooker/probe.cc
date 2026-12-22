@@ -3,6 +3,10 @@
  * @brief Verifies native startup and offers a manual input smoke test.
  */
 
+#if defined(_WIN32)
+// Exercise the public header with the Windows SDK's min/max macros in scope.
+#include <windows.h>
+#endif
 #include <components/hooker/hooker.h>
 
 #include <chrono>

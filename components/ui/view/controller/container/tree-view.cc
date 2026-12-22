@@ -328,6 +328,7 @@ TreeView::~TreeView() {
  * @return True for a recognized valid property.
  */
 bool TreeView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "accessibility-label") return list_->SetAttribute(name, value);
     if (reading_model_) {
         return false;
     }

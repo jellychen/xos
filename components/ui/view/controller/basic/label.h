@@ -140,6 +140,9 @@ public:
     bool OpenLink();
 
 protected:
+    /** Initial ink before XML, theme or caller overrides. */
+    void SetDefaultTextColor(SkColor color) noexcept { text_color_ = color; }
+    [[nodiscard]] SkColor GetTextColor() const noexcept;
 
     /**
      * @brief Identify this control to a native accessibility client.
@@ -309,6 +312,7 @@ private:
      * @brief Configured line alignment, or the drawing component's default.
      */
     Alignment alignment_ = Alignment::AUTOMATIC;
+    bool explicit_ink_ = false;
 
     /**
      * @brief Width used for the retained layout of the most recent paragraph.

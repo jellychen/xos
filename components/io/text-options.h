@@ -24,6 +24,14 @@ enum class Encoding {
     LATIN1,    ///< ISO-8859-1.
 };
 
+// Keep the original names available without changing the caller's Windows SDK macros.
+#ifdef _WIN32
+#pragma push_macro("STRICT")
+#pragma push_macro("IGNORE")
+#undef STRICT
+#undef IGNORE
+#endif
+
 /**
  * @brief Response to bytes or code points the selected codec cannot represent.
  */
@@ -32,7 +40,14 @@ enum class ErrorPolicy {
     REPLACE,           ///< Use U+FFFD on read and a question mark on write.
     IGNORE,            ///< Consume illegal input without producing output.
     SURROGATE_ESCAPE,  ///< Round-trip invalid bytes 0x80 to 0xFF in UTF-8 and ASCII.
+    STRICT_ERRORS = STRICT,
+    IGNORE_ERRORS = IGNORE,
 };
+
+#ifdef _WIN32
+#pragma pop_macro("IGNORE")
+#pragma pop_macro("STRICT")
+#endif
 
 /**
  * @brief Newline recognition and translation policy.
@@ -67,7 +82,7 @@ struct TextOptions {
     /**
      * @brief Error policy used for malformed text or unrepresentable characters.
      */
-    ErrorPolicy errors_ = ErrorPolicy::STRICT;
+    ErrorPolicy errors_ = ErrorPolicy::STRICT_ERRORS;
 
     /**
      * @brief Line recognition and output translation.

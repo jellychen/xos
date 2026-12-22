@@ -19,6 +19,7 @@ namespace XOS::AV::Detail {
  * @param end Output end.
  * @param source Audio stream offset.
  * @param gain Linear clip gain.
+ * @param fade Validated fades relative to the audible range.
  */
 TimelineAudio::TimelineAudio(
     const std::filesystem::path& path,
@@ -26,13 +27,17 @@ TimelineAudio::TimelineAudio(
     MediaTime                    begin,
     MediaTime                    end,
     MediaTime                    source,
-    float                        gain)
+    float                        gain,
+    ClipFade                     fade)
     : path_(path),
       index_(index),
       begin_(Samples(begin)),
       end_(Samples(end)),
       start_(Samples(source)),
-      gain_(gain) {
+      gain_(gain),
+      // Round absolute boundaries so adjacent fades meet on the same sample.
+      fade_in_(Samples(begin + fade.in_) - begin_),
+      fade_out_(end_ - Samples(end - fade.out_)) {
 }
 
 /**
@@ -81,9 +86,19 @@ void TimelineAudio::Mix(
     const auto frames = decoded.GetValue();
     position_         = offset + static_cast<std::int64_t>(frames);
     const auto out    = static_cast<std::size_t>(begin - first) * kAudioChannelCount;
-    for (std::size_t sample = 0; sample < frames * kAudioChannelCount; ++sample) {
-        const auto value = scratch[sample] * gain_;
-        mix[out + sample] += value;
+    if (begin >= begin_ + fade_in_ && end <= end_ - fade_out_) {
+        for (std::size_t sample = 0; sample < frames * kAudioChannelCount; ++sample) {
+            mix[out + sample] += scratch[sample] * gain_;
+        }
+    } else {
+        for (std::size_t frame = 0; frame < frames; ++frame) {
+            const auto at   = begin + static_cast<std::int64_t>(frame);
+            const auto gain = gain_ * FadeFactor(at - begin_, end_ - at, fade_in_, fade_out_);
+            const auto base = frame * kAudioChannelCount;
+            for (std::size_t channel = 0; channel < kAudioChannelCount; ++channel) {
+                mix[out + base + channel] += scratch[base + channel] * gain;
+            }
+        }
     }
     if (frames < requested) {
         eof_ = position_;

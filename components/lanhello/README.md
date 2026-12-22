@@ -51,7 +51,7 @@ if (scan.IsReady()) {
 
 `GetResult()` 只读取一次，未就绪时会等待。销毁任务会请求取消并立即释放句柄。取消后仍可从回调或任务读取已发现的设备。
 
-同一进程内的所有发布和扫描共用一个 I/O 线程和一组非阻塞组播套接字。I/O 线程通过 POSIX poll 或 Windows WSAPoll 等待网络事件和截止时间。每次扫描独立计时并收集结果。首次提交需要 I/O 的回调时，模块会再启动一个共享的完成线程，顺序执行应用回调。回调可以同步扫描、创建或销毁发布实例。零超时、无效参数和 `unsupported` 直接产生就绪任务，无需分配异步状态。回调的立即结果和提交失败可能在调用返回前交付。将 UI 更新转交给 UI 线程。
+同一进程内的所有发布和扫描共用一个 I/O 线程和一组非阻塞组播套接字。在 POSIX 平台，I/O 线程使用 poll 等待网络事件和截止时间。在 Windows 上，WaitForMultipleObjects 同时等待 Winsock 读事件和自动重置事件，提交任务、取消和退出时的线程唤醒无需发送 UDP 回环包。每次扫描独立计时并收集结果。首次提交需要 I/O 的回调时，模块会再启动一个共享的完成线程，顺序执行应用回调。回调可以同步扫描、创建或销毁发布实例。零超时、无效参数和 `unsupported` 直接产生就绪任务，无需分配异步状态。回调的立即结果和提交失败可能在调用返回前交付。将 UI 更新转交给 UI 线程。
 
 每个设备提供四个字段。
 
@@ -96,10 +96,20 @@ if (scan.IsReady()) {
 xmake lua benchmark/lanhello/platform-tests.lua
 ```
 
-运行当前平台的单元测试。macOS 和 Linux 还可运行 `lanhello_runtime_tests/runtime`，在测试进程内模拟网卡接口缺失与权限错误。
+在仓库根目录可单独构建、测试和安装 LanHello。Windows PowerShell 示例使用 MSVC 和 C++20。
+
+```powershell
+xmake f -P components/lanhello -m release
+xmake test -P components/lanhello
+xmake install -P components/lanhello -o build/lanhello-sdk lanhello
+```
+
+手动使用安装目录时，将 `include` 加入头文件搜索路径，使用 `/utf-8`，并链接 `lanhello.lib`、`ws2_32.lib`、`iphlpapi.lib` 和 `bcrypt.lib`。
+
+以下命令在临时构建目录运行当前平台的测试。Windows 原生后端的运行时测试离线验证线程唤醒和网络错误映射。macOS 和 Linux 还可运行 `lanhello_runtime_tests/runtime`，在测试进程内模拟网卡接口缺失与权限错误。
 
 ```sh
-python3 benchmark/run-clean.py --lanhello_only=y -m release -- xmake test lanhello_tests/lanhello
+python3 benchmark/run-clean.py --lanhello_only=y -m release -- xmake test
 ```
 
 本机需要可用的组播网卡才能运行集成检查。它验证两个广告实例互相发现、排除自身、同步超时、异步取消、任务释放和停止发布。

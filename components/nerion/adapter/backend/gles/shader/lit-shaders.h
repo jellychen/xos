@@ -43,21 +43,19 @@ namespace XOS::Nerion::Detail {
  * @param instanceTexture Whether to use a texture-backed instance stream.
  */
 inline std::string GlesLitVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
-    return "#version 300 es\n" + GlesDeformationSource() +
+    // Keep inputs in location order for ANGLE's D3D11 vertex layout with gl_VertexID.
+    return R"glsl(#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in vec3 normal;
+layout(location=3) in vec4 tangent;
+)glsl" + GlesDeformationSource() +
         GlesMeshInstances(instanceCapacity, instanceTexture) +
         "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + "\n" +
         "#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
         "#define NXR_RASTER_TYPES_ONLY\n" + kGlesFogShading + kGlesSceneRasterShading +
         kGlesLitLightingType + kGlesBasicCubeShading + kGlesTextureUv + R"glsl(
 layout(std140) uniform SceneLighting { Lighting lighting; };
-layout(location=0) in vec3 position;
-layout(location=1) in vec2 uv;
-layout(location=2) in vec3 normal;
-layout(location=3) in vec4 tangent;
-layout(location=6) in vec2 uv1;
-layout(location=7) in vec2 uv2;
-layout(location=8) in vec2 uv3;
-layout(location=9) in vec4 vertexColor;
 uniform mat4 transform;
 uniform mat4 model;
 uniform mat4 normalMatrix;

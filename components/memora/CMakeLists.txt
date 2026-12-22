@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(memora LANGUAGES CXX)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 option(MEMORA_SINGLE_THREAD "Disable background GC and multi-thread access" OFF)
+option(MEMORA_EXPLICIT_INDEX "Force explicit slot indices instead of platform defaults" OFF)
 option(MEMORA_BUILD_TESTS "Build the standalone verification program" OFF)
 if(NOT MEMORA_SINGLE_THREAD)
     find_package(Threads QUIET)
@@ -12,11 +15,28 @@ endif()
 add_library(memora STATIC parallel-marker.cc mark-team.cc heap.cc marker.cc native-scope.cc thread.cc)
 add_library(XOS::Memora ALIAS memora)
 target_compile_features(memora PUBLIC cxx_std_20)
-target_include_directories(memora PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set_target_properties(memora PROPERTIES EXPORT_NAME Memora)
+target_include_directories(memora PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_definitions(memora PUBLIC MEMORA_SINGLE_THREAD=$<BOOL:${MEMORA_SINGLE_THREAD}>)
+if(MEMORA_EXPLICIT_INDEX)
+    target_compile_definitions(memora PUBLIC MEMORA_EXPLICIT_INDEX=1)
+endif()
 if(NOT MEMORA_SINGLE_THREAD)
     target_link_libraries(memora PUBLIC Threads::Threads)
 endif()
+
+set(memora_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/XOSMemora")
+configure_package_config_file(cmake/XOSMemoraConfig.cmake.in XOSMemoraConfig.cmake
+    INSTALL_DESTINATION "${memora_package_dir}")
+install(TARGETS memora EXPORT XOSMemoraTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(FILES batch.h box.h cell.h field.h handle.h heap.h layout.h local.h mark-team.h
+    marker.h memora.h native-scope.h parallel-marker.h platform.h root.h root-range.h
+    root-run.h span.h statistics.h task.h thread.h
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/components/memora")
+install(EXPORT XOSMemoraTargets NAMESPACE XOS:: DESTINATION "${memora_package_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/XOSMemoraConfig.cmake" DESTINATION "${memora_package_dir}")
 if(MEMORA_BUILD_TESTS)
     enable_testing()
     add_executable(memora_tests ../../benchmark/memora/heap-tests.cc)

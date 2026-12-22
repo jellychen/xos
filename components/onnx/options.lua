@@ -16,6 +16,12 @@ option("onnx_inference")
     set_description("Include the ONNX Runtime inference API")
 option_end()
 
+option("onnx_model_root")
+    set_default("")
+    set_showmenu(true)
+    set_description("Windows static ONNX 1.18 ML and Protobuf SDK prefix")
+option_end()
+
 option("onnx_runtime_root")
     set_default("")
     set_showmenu(true)

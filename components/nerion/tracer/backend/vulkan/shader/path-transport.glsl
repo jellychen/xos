@@ -177,8 +177,9 @@ vec3 PathBarycentric(TraceHit hit) {
 int PathTexel(int index, int size, uint wrap) {
     if (wrap == 0u) return clamp(index, 0, size - 1);
     int period = wrap == 1u ? size : 2 * size;
-    int tap = index % period;
-    if (tap < 0) tap += period;
+    // GLSL leaves signed remainder with a negative operand undefined.
+    // Coordinates are reduced before filtering, so the lowest tap is -1.
+    int tap = index < 0 ? period - 1 : index % period;
     return tap < size ? tap : period - 1 - tap;
 }
 

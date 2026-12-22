@@ -47,9 +47,9 @@ public:
     void Request(IDXGIOutput* output, WPARAM token);
 
     /**
-     * @brief Read the blank timestamp for this output generation before UI message latency.
+     * @brief Consume a successful wait once, from either a synchronous resize or the posted message.
      */
-    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> GetDeliveryTime(WPARAM token);
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TakeDeliveryTime(WPARAM token);
 
 private:
 
@@ -87,7 +87,7 @@ private:
      * @brief Last delivered monitor generation and worker-side monotonic sample.
      */
     WPARAM delivered_token_ = 0;
-    std::chrono::steady_clock::time_point delivered_at_{};
+    std::optional<std::chrono::steady_clock::time_point> delivered_at_;
 
     /**
      * @brief True once the owner requests shutdown.

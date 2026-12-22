@@ -119,7 +119,15 @@ Result<std::vector<Service>> Discover(std::uint32_t domain, const std::string& d
     std::error_code                     error;
     std::filesystem::directory_iterator current(root.GetValue(), error);
     for (; !error && current != std::filesystem::directory_iterator{}; current.increment(error)) {
-        const auto leaf = current->path().filename().string();
+        const auto filename = current->path().filename();
+#if defined(XOS_SME_WINDOWS)
+        // Service leaves are ASCII. Ignore unrelated names outside the active code page.
+        if (std::any_of(filename.native().begin(), filename.native().end(),
+                        [](wchar_t ch) { return ch > 127; })) {
+            continue;
+        }
+#endif
+        const auto leaf = filename.string();
         Service    service{};
         if (!Decode(leaf, prefix, service)) {
             continue;

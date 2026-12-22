@@ -22,7 +22,7 @@
 
 namespace XOS::Interpreter::Inspector {
 
-class Transport;
+class WebSocket;
 
 /**
  * @brief Runs protocol commands and all QuickJS handle operations on the interpreter thread.
@@ -40,7 +40,7 @@ public:
      */
     Session(
         const std::shared_ptr<Detail::Runtime>& runtime,
-        Transport&                              transport,
+        WebSocket&                              transport,
         const ServerOptions&                    options);
 
     /**
@@ -206,7 +206,7 @@ private:
     /**
      * @brief Borrowed server queues and engine hooks bound to this session.
      */
-    Transport&    transport_;
+    WebSocket&    transport_;
     PetDebugHooks hooks_{};
 
     /**

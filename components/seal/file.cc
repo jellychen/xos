@@ -13,7 +13,12 @@
 #include <stdexcept>
 #include <string_view>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -96,6 +101,47 @@ void Write(const Path& path, Crypto::ByteView bytes) {
  */
 constexpr std::size_t kKeyLimit = 16384;
 
+#ifdef _WIN32
+// Reserve both names before writing either key. Roll back by handle so a failed
+// attempt cannot delete a different file subsequently created at the same path.
+class KeyOutput {
+public:
+    explicit KeyOutput(const Path& path)
+        : handle_(CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr)) {
+        if (handle_ == INVALID_HANDLE_VALUE) {
+            throw std::runtime_error("cannot create new key file");
+        }
+    }
+
+    KeyOutput(const KeyOutput&) = delete;
+    KeyOutput& operator=(const KeyOutput&) = delete;
+
+    ~KeyOutput() {
+        if (!committed_) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(handle_, FileDispositionInfo, &disposition, sizeof(disposition));
+        }
+        CloseHandle(handle_);
+    }
+
+    void Store(Crypto::ByteView bytes) {
+        DWORD written = 0;
+        if (bytes.empty() || bytes.size() > kKeyLimit ||
+            !WriteFile(handle_, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
+            written != bytes.size() || !FlushFileBuffers(handle_)) {
+            throw std::runtime_error("cannot write complete key file");
+        }
+    }
+
+    void Commit() noexcept { committed_ = true; }
+
+private:
+    HANDLE handle_;
+    bool committed_ = false;
+};
+#endif
+
 }
 
 namespace Detail {
@@ -141,7 +187,8 @@ void GenerateKeyPair(const Path& privateKey, const Path& publicKey) {
     /*
      * Avoid creating a partial pair for obvious path conflicts.
      */
-    if (privateKey == publicKey || std::filesystem::exists(publicKey)) {
+    if (privateKey == publicKey || std::filesystem::exists(privateKey) ||
+        std::filesystem::exists(publicKey)) {
         throw std::invalid_argument("choose two unused key paths");
     }
 
@@ -151,8 +198,17 @@ void GenerateKeyPair(const Path& privateKey, const Path& publicKey) {
     const auto pair   = GenerateKeyPair();
     const auto secret = pair.private_key_.Export("pem", "pkcs8");
     const auto pem    = pair.public_key_.Export("pem", "spki");
+#ifdef _WIN32
+    KeyOutput privateOutput(privateKey);
+    KeyOutput publicOutput(publicKey);
+    privateOutput.Store(secret);
+    publicOutput.Store(pem);
+    privateOutput.Commit();
+    publicOutput.Commit();
+#else
     Write(privateKey, secret);
     Write(publicKey, pem);
+#endif
 }
 
 /**

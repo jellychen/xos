@@ -87,7 +87,12 @@ void CheckTcpLoopback(AddressFamily family, bool requireLoopback) {
 
     Require(listen(listener->Get(), 4) == 0, "Unable to listen on the test socket");
     const auto connected = CheckTcpAsync(std::string(host), options.port_).get();
-    Require(connected.status_ == Status::REACHED, "Expected a successful TCP handshake");
+    if (connected.status_ != Status::REACHED) {
+        std::cerr << "TCP handshake failed on " << host << " (status "
+                  << static_cast<int>(connected.status_) << ", native " << connected.native_error_
+                  << ")\n";
+        std::exit(1);
+    }
     Require(connected.destination_ == host, "Unexpected TCP destination");
     Require(
         connected.hops_.size() == 1 && connected.hops_[0].GetStatistics().received_ == 1,
@@ -99,7 +104,13 @@ void CheckTcpLoopback(AddressFamily family, bool requireLoopback) {
 
     // Close the listener before testing the same port on stacks that wait for bound sockets.
     listener.reset();
+#if defined(_WIN32)
+    // Windows may retry a refused SYN past the default one-second diagnostic deadline.
+    options.timeout_ = 5s;
+    const auto refused = Run(host, options);
+#else
     const auto refused = CheckTcp(host, options.port_);
+#endif
     if (refused.status_ != Status::REFUSED) {
         std::cerr << "Expected " << host << " to refuse a connection to the closed port (status "
                   << static_cast<int>(refused.status_) << ", native " << refused.native_error_

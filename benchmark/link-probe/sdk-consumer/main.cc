@@ -3,6 +3,11 @@
  * @brief Exercises the installed SDK without depending on external network access.
  */
 
+#if defined(_WIN32)
+// A Windows application may already have included the platform headers.
+#include <windows.h>
+#endif
+
 #include <link-probe/link-probe.h>
 #include <link-probe/system-support.h>
 
@@ -37,7 +42,7 @@ bool IsUnsupported(XOS::LinkProbe::ProbeFuture pending) {
 int main() {
     using namespace XOS::LinkProbe;
 
-    // An empty destination is validated even without a native socket backend.
+    // Invalid requests must be rejected before cancellation or backend selection.
     if (Ping("").status_ != Status::INVALID_ARGUMENT ||
         (IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED) != IsSupported()) {
         return 1;
@@ -46,6 +51,15 @@ int main() {
     // Cancellation is observable without starting any DNS or socket request.
     StopSource stop;
     stop.request_stop();
+    const auto token = stop.get_token();
+    if (Run(std::string_view{"a\0b", 3}, {}, token).status_ != Status::INVALID_ARGUMENT ||
+        Run("localhost", {.count_ = 256}, token).status_ != Status::INVALID_ARGUMENT ||
+        Run("localhost", {.timeout_ = std::chrono::milliseconds{0}}, token).status_ !=
+            Status::INVALID_ARGUMENT ||
+        CheckTcpAsync("localhost", 65536, token).get().status_ != Status::INVALID_ARGUMENT ||
+        CheckTcp("localhost", 65535, token).status_ != Status::CANCELLED) {
+        return 5;
+    }
     auto pending = TraceAsync("127.0.0.1", stop.get_token());
     if (pending.wait_for(std::chrono::milliseconds::zero()) != FutureStatus::ready ||
         pending.get().status_ != Status::CANCELLED) {

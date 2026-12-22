@@ -30,14 +30,17 @@ def main():
     parser.add_argument("--skia-root", type=Path)
     parser.add_argument("--skia-libdir", type=Path)
     parser.add_argument("--abseil-root", type=Path)
+    parser.add_argument("--abseil-source", type=Path, help="Matching source tree if the Abseil SDK omits LICENSE")
     parser.add_argument("--expat-root", type=Path, help="Matching Expat source tree with COPYING")
+    parser.add_argument("--expat-prefix", type=Path, help="Installed Expat prefix for the CMake consumer")
     args = parser.parse_args()
     dest = args.prefix.resolve()
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         parser.error("Choose an empty staging directory to avoid mixing SDK versions")
     if args.verify and not args.skia_root:
         parser.error("--verify requires --skia-root")
-    run("xmake", "build", "ui", "ui_quick_start", "ui_update_tests")
+    for target in ("ui", "ui_quick_start", "ui_update_tests"):
+        run("xmake", "build", target)
     run("xmake", "run", "ui_update_tests")
     dest.mkdir(parents=True, exist_ok=True)
     for package in ("common", "flexbox-layouter", "ui"):
@@ -61,7 +64,7 @@ def main():
     )} if args.compare_with else None
     for name, root, candidates in (
         ("skia", args.skia_root, ("LICENSE",)),
-        ("abseil", args.abseil_root, ("LICENSE", "NOTICE", "share/absl/LICENSE")),
+        ("abseil", args.abseil_source or args.abseil_root, ("LICENSE", "NOTICE", "share/absl/LICENSE")),
         ("expat", args.expat_root, ("COPYING", "expat/COPYING")),
     ):
         if not root:
@@ -85,7 +88,8 @@ def main():
                 for name in ("skia", "abseil", "expat")}
     manifest = {"sdk_format": 1, "external_notices_present": external, "system": platform.system(), "machine": platform.machine(),
                 "release_status": "candidate", "headers": headers, "changes": drift,
-                "libraries": fingerprints(dest / "lib"), "notices": notices, "review_required": review}
+                "libraries": fingerprints(dest / "lib"), "runtime": fingerprints(dest / "bin"),
+                "notices": notices, "review_required": review}
     removed_api = False
     if args.verify:
         from tempfile import TemporaryDirectory
@@ -93,6 +97,8 @@ def main():
             prefixes = [dest.as_posix()]
             if args.abseil_root:
                 prefixes.append(args.abseil_root.resolve().as_posix())
+            if args.expat_prefix:
+                prefixes.append(args.expat_prefix.resolve().as_posix())
             flags = ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_PREFIX_PATH=" + ";".join(prefixes),
                      "-DXOS_SKIA_ROOT=" + args.skia_root.resolve().as_posix()]
             if args.skia_libdir:

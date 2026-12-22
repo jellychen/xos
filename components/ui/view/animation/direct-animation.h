@@ -7,6 +7,7 @@
 #define NXR_UI_VIEW_ANIMATION_DIRECT_ANIMATION_H
 
 #include "animation-tween.h"
+#include <functional>
 
 namespace XOS::UI::Detail {
 
@@ -29,7 +30,8 @@ public:
         const AnimationValues&  values,
         const AnimationOptions& options,
         const DirectAnimation*  previous,
-        std::optional<double>   rotation = {});
+        std::optional<double>   rotation = {},
+        std::function<void(Element&, double)> update = {});
 
     /**
      * @brief Apply the current pose and save its playhead position.
@@ -45,7 +47,7 @@ private:
      * @param position Linear fraction of the traversal.
      * @return Resolved animated properties.
      */
-    [[nodiscard]] AnimationPose Sample(double position) const noexcept;
+    [[nodiscard]] AnimationPose Sample(double position, double* eased = nullptr) const noexcept;
 
     /**
      * @brief Retains the original endpoint or keyframe interpolation.
@@ -71,6 +73,7 @@ private:
      * @brief Last applied linear playhead, or the starting pose with inherited motion.
      */
     std::optional<double> position_;
+    std::function<void(Element&, double)> update_;
 };
 
 }

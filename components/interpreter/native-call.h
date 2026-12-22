@@ -8,6 +8,7 @@
 
 #include "native-arguments.h"
 
+#include <array>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -31,6 +32,7 @@ namespace Detail {
 template <class T>
 concept PropertyValue =
     std::same_as<std::remove_cvref_t<T>, Object> ||
+    std::same_as<std::remove_cvref_t<T>, Undefined> ||
     std::same_as<std::remove_cvref_t<T>, ArrayBuffer> || StructuredValue<std::remove_cvref_t<T>> ||
     std::constructible_from<Value, const std::remove_reference_t<T>&>;
 
@@ -57,9 +59,16 @@ concept NativeCallable = requires(F&& function) { std::function(std::forward<F>(
                          std::is_copy_constructible_v<std::decay_t<F>>;
 
 /**
+ * @brief Deduce the concrete call signature without constructing a function wrapper.
+ */
+template <NativeCallable F>
+using NativeSignature = decltype(std::function(std::declval<F>()));
+
+/**
  * @brief Native callback result before it is converted in the entered JavaScript isolate.
  */
-using NativeResult = std::variant<Value, std::shared_ptr<ObjectHandle>, NativeObject, ArrayBuffer>;
+using NativeResult =
+    std::variant<Value, std::shared_ptr<ObjectHandle>, NativeObject, ArrayBuffer, Undefined>;
 
 /**
  * @brief Invokes an exposed function with arguments borrowed for the call.
@@ -112,7 +121,21 @@ auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
      */
     constexpr bool hasCustomConverter =
         requires(const Value& value) { ValueConverter<Argument>::FromValue(value); };
-    if constexpr (std::same_as<Argument, Object>) {
+    if constexpr (OptionalValue<Argument>) {
+        // Missing trailing arguments have no engine slot or scratch storage.
+        if (index >= arguments.Size()) {
+            return Argument{};
+        }
+        if constexpr (hasCustomConverter) {
+            return FromValue<Argument>(arguments.BorrowValue(index));
+        } else {
+            if (arguments.IsNullish(index)) {
+                return Argument{};
+            }
+            return Argument(
+                std::in_place, ReadArgument<typename Argument::value_type>(arguments, index));
+        }
+    } else if constexpr (std::same_as<Argument, Object>) {
         return Argument(arguments.ReadHandle(index));
     } else if constexpr (std::same_as<Argument, ArrayBuffer>) {
         return arguments.ReadBuffer(index);
@@ -176,6 +199,70 @@ auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
     }
 }
 
+}  // namespace Detail
+
+/**
+ * @brief Borrow heterogeneous arguments during a synchronous native callback.
+ * @details Declare a single const Arguments& parameter. Never retain the reader or its views.
+ */
+class Arguments final {
+public:
+
+    /**
+     * @brief Wrap the current engine call without materializing its arguments.
+     * @param source Borrowed adapter valid until the callback returns.
+     */
+    explicit Arguments(const Detail::NativeArguments& source) : source_(source) {
+    }
+
+    /**
+     * @brief Prevent a borrowed reader from escaping by value.
+     * @param other Reader belonging to the active invocation.
+     */
+    Arguments(const Arguments& other) = delete;
+
+    /**
+     * @brief Count supplied arguments.
+     * @return Actual argument count, including explicit undefined values.
+     */
+    [[nodiscard]] std::size_t Size() const noexcept {
+        return source_.Size();
+    }
+
+    /**
+     * @brief Check whether the supplied value is a primitive string.
+     * @param index Zero-based argument position.
+     * @return False for missing or non-string values.
+     */
+    [[nodiscard]] bool IsString(std::size_t index) const noexcept {
+        return source_.IsString(index);
+    }
+
+    /**
+     * @brief Read an argument using the same conversions as a typed callback.
+     * @tparam T Parameter type, including Object and shared native instances.
+     * @param index Zero-based argument position.
+     * @return Converted value or an empty optional for an omitted optional parameter.
+     * @throws std::exception If a required argument is absent or conversion fails.
+     */
+    template <class T>
+    [[nodiscard]] auto Get(std::size_t index) const {
+        if (index >= Size() && !Detail::OptionalValue<std::remove_cvref_t<T>>) {
+            throw std::out_of_range("missing native argument");
+        }
+        return Detail::ReadArgument<T>(source_, index);
+    }
+
+private:
+
+    /**
+     * @brief Call-local storage owned by the engine.
+     */
+    const Detail::NativeArguments& source_;
+};
+
+namespace Detail {
+
 /**
  * @brief Package C++ data or a retained JavaScript object for crossing the call boundary.
  * @tparam Transfer Argument or result representation.
@@ -186,7 +273,9 @@ template <class Transfer = NativeValue, class T>
 Transfer MakeNativeValue(T&& value) {
     if constexpr (std::same_as<std::remove_cvref_t<T>, Object>) {
         return std::forward<T>(value).handle_;
-    } else if constexpr (std::same_as<std::remove_cvref_t<T>, ArrayBuffer>) {
+    } else if constexpr (
+        std::same_as<std::remove_cvref_t<T>, ArrayBuffer> ||
+        std::same_as<std::remove_cvref_t<T>, Undefined>) {
         return std::forward<T>(value);
     } else if constexpr (NativePointer<T>) {
         return OwnNativeObject(std::forward<T>(value));
@@ -240,6 +329,22 @@ R ReadScriptResult(Read read, Retain retain, Unwrap unwrap, Pin pin) {
 }
 
 /**
+ * @brief Count positional arguments through the last required parameter.
+ * @tparam Args Native parameter types in declaration order.
+ * @return Minimum arity when only trailing optionals may be omitted.
+ */
+template <class... Args>
+consteval std::size_t RequiredArguments() {
+    constexpr std::array<bool, sizeof...(Args)> optional{
+        OptionalValue<std::remove_cvref_t<Args>>...};
+    auto count = optional.size();
+    while (count && optional[count - 1]) {
+        --count;
+    }
+    return count;
+}
+
+/**
  * @brief Invoke a callable with arguments in their declared C++ types.
  * @tparam Args Native parameter types in order.
  * @param function Callable borrowed for the invocation.
@@ -251,12 +356,14 @@ template <class... Args, class F, std::size_t... Indices>
 decltype(auto)
 Invoke(F&& function, const NativeArguments& arguments, std::index_sequence<Indices...> indices) {
     static_cast<void>(indices);
-    if constexpr (
+    if constexpr (sizeof...(Args) == 1 && (std::same_as<Args, const Arguments&> && ...)) {
+        return std::invoke(std::forward<F>(function), Arguments(arguments));
+    } else if constexpr (
         sizeof...(Args) == 1 &&
         (std::same_as<std::remove_cvref_t<Args>, std::span<const Value>> && ...)) {
         return std::invoke(std::forward<F>(function), arguments.ReadValues());
     } else {
-        if (arguments.Size() != sizeof...(Args)) {
+        if (arguments.Size() < RequiredArguments<Args...>() || arguments.Size() > sizeof...(Args)) {
             throw std::invalid_argument("wrong number of arguments for native binding");
         }
 
@@ -346,8 +453,7 @@ NativeFunction AdaptFunction(
  */
 template <NativeCallable F>
 NativeFunction AdaptFunction(F&& function) {
-    using Signature = decltype(std::function(std::forward<F>(function)));
-    return AdaptFunction(std::forward<F>(function), std::type_identity<Signature>{});
+    return AdaptFunction(std::forward<F>(function), std::type_identity<NativeSignature<F>>{});
 }
 
 }  // namespace Detail

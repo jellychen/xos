@@ -39,7 +39,8 @@ def serve_clip(path: Path, enabled: bool):
                 media.seek(first)
                 try:
                     self.wfile.write(media.read(end - first + 1))
-                except (ConnectionResetError, BrokenPipeError):
+                # A new seek may cancel this range while Windows is still sending it.
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                     pass
 
         def log_message(self, _format: str, *_args: object) -> None:
@@ -70,11 +71,16 @@ def main() -> int:
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--x11", action="store_true")
     display.add_argument("--wayland", action="store_true")
+    display.add_argument("--win32", choices=("dx12", "angle", "vulkan", "angle-vulkan"),
+                         help="Pin the Win32 GPU renderer for the GPU cases only")
     args = parser.parse_args()
+    if args.win32 and sys.platform != "win32":
+        parser.error("--win32 requires a Windows host")
     backend = ["--x11"] if args.x11 else ["--wayland"] if args.wayland else []
     allow_copy = args.allow_gpu_copy or (sys.platform == "win32" and not args.require_direct)
     strict = "--require-shared" if allow_copy else "--require-direct"
     cases = [
+        ["--check", "--cpu"],
         ["--check", "--software", "--cpu"],
         ["--check", "--software"],
         ["--check", "--hardware", "--cpu"],
@@ -82,6 +88,10 @@ def main() -> int:
         ["--check"],
         [strict],
     ]
+    if args.win32:
+        for case in cases:
+            if "--cpu" not in case:
+                case.append("--" + args.win32)
     failures = []
     player = args.player.resolve(strict=True)
     for clip in args.clips:

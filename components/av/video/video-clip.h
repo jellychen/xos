@@ -6,7 +6,7 @@
 #ifndef XOS_AV_VIDEO_CLIP_H
 #define XOS_AV_VIDEO_CLIP_H
 
-#include "video-info.h"
+#include "clip-fade.h"
 #include "video-placement.h"
 
 #include <filesystem>
@@ -25,6 +25,9 @@ struct VideoClip {
     int                      layer_{};     ///< Higher layers draw above lower layers.
     VideoPlacement           placement_;   ///< Fit the source inside this canvas rectangle.
     float                    opacity_{1};  ///< Picture layer opacity in [0, 1].
+    ClipFade                 fade_{};      ///< Picture fades relative to the trimmed video.
+    float                    audio_gain_{1};  ///< Embedded audio gain in [0, 4].
+    ClipFade                 audio_fade_{};   ///< Fades over the embedded audio overlap.
 };
 
 }  // namespace XOS::AV

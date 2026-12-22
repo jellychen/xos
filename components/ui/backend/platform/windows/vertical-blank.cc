@@ -6,6 +6,11 @@
 #include "vertical-blank.h"
 
 #include <objbase.h>
+#if defined(_MSC_VER) && __has_include(<d3dkmthk.h>)
+#include <winternl.h>
+#include <d3dkmthk.h>
+#define NXR_UI_WDDM_VBLANK 1
+#endif
 
 #include <utility>
 
@@ -55,9 +60,10 @@ void VerticalBlank::Request(IDXGIOutput* output, WPARAM token) {
 /**
  * @brief A delayed message from a former monitor must never time the new window output.
  */
-std::optional<std::chrono::steady_clock::time_point> VerticalBlank::GetDeliveryTime(WPARAM token) {
+std::optional<std::chrono::steady_clock::time_point> VerticalBlank::TakeDeliveryTime(WPARAM token) {
     const std::scoped_lock lock(mutex_);
-    return token == delivered_token_ ? std::optional(delivered_at_) : std::nullopt;
+    if (token != delivered_token_) return {};
+    return std::exchange(delivered_at_, std::nullopt);
 }
 
 /**
@@ -65,6 +71,24 @@ std::optional<std::chrono::steady_clock::time_point> VerticalBlank::GetDeliveryT
  */
 void VerticalBlank::Run() noexcept {
     const bool apartment = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+#if defined(NXR_UI_WDDM_VBLANK)
+    /*
+     * Wait directly on the monitor source when available. Keep the adapter
+     * on this worker and reopen it only on output replacement.
+     */
+    IDXGIOutput* current = nullptr;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME source{};
+    const auto release = [&]() noexcept {
+        if (source.hAdapter) {
+            const D3DKMT_CLOSEADAPTER close{source.hAdapter};
+            static_cast<void>(D3DKMTCloseAdapter(&close));
+            source = {};
+        }
+        if (current) {
+            std::exchange(current, nullptr)->Release();
+        }
+    };
+#endif
     for (;;) {
         IDXGIOutput* output = nullptr;
         WPARAM       token  = 0;
@@ -77,16 +101,42 @@ void VerticalBlank::Run() noexcept {
             output = std::exchange(pending_, nullptr);
             token  = token_;
         }
-        const auto result = output->WaitForVBlank();
+        bool waited = false;
+#if defined(NXR_UI_WDDM_VBLANK)
+        if (output != current) {
+            release();
+            current = output;
+            current->AddRef();
+            DXGI_OUTPUT_DESC description{};
+            if (SUCCEEDED(output->GetDesc(&description))) {
+                wcscpy_s(source.DeviceName, description.DeviceName);
+                if (D3DKMTOpenAdapterFromGdiDisplayName(&source) != 0) {
+                    source = {};
+                }
+            }
+        }
+        if (source.hAdapter) {
+            const D3DKMT_WAITFORVERTICALBLANKEVENT wait{source.hAdapter, 0, source.VidPnSourceId};
+            waited = D3DKMTWaitForVerticalBlankEvent(&wait) == 0;
+            if (!waited) {
+                release();
+            }
+        }
+#endif
+        const auto result = waited ? S_OK : output->WaitForVBlank();
         const auto delivered = std::chrono::steady_clock::now();
         {
             const std::scoped_lock lock(mutex_);
             delivered_token_ = token;
-            delivered_at_ = delivered;
+            delivered_at_ = SUCCEEDED(result) ? std::optional(delivered) : std::nullopt;
         }
-        output->Release();
+        // Do not wait for a driver-side reference release before notifying the UI.
         PostMessageW(window_, kVerticalBlankResult, token, SUCCEEDED(result) ? 1 : 0);
+        output->Release();
     }
+#if defined(NXR_UI_WDDM_VBLANK)
+    release();
+#endif
     if (apartment) {
         CoUninitialize();
     }

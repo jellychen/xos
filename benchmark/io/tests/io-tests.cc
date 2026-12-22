@@ -3,9 +3,16 @@
  * @brief Runs native I/O tests as independent xmake cases.
  */
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+#include <windows.h>
+#include <components/io/position.h>
+#endif
 #include "test-support.h"
 
 #include <cstdio>
+
+static_assert(XOS::IO::TextOptions{}.errors_ == XOS::IO::ErrorPolicy::STRICT_ERRORS);
+static_assert(XOS::IO::ErrorPolicy::IGNORE_ERRORS != XOS::IO::ErrorPolicy::STRICT_ERRORS);
 
 namespace {
 

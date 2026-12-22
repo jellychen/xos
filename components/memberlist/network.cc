@@ -416,7 +416,7 @@ void Engine::HandleStream(
     WireMessage response{};
     if (message.type_ == MessageType::PUSH_PULL) {
         if (!ValidateMerge(message)) {
-            response.type_ = MessageType::ERROR;
+            response.type_ = MessageType::REMOTE_ERR;
             response.from_ = "incompatible memberlist state";
         } else {
             // Send the snapshot as it existed before merging the request.

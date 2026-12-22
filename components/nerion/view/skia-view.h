@@ -9,6 +9,7 @@
 #include "skia-painter.h"
 #include "view.h"
 
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 
@@ -58,12 +59,34 @@ public:
         return painter_;
     }
 
+    /**
+     * @brief Reuse this layer between automatic updates until its content or raster grid changes.
+     * @details Disabled by default for animated painters. Explicit Isolated::Draw always paints.
+     */
+    void SetCacheEnabled(bool enabled) noexcept {
+        if (cache_enabled_ != enabled) {
+            cache_enabled_ = enabled;
+            Invalidate();
+        }
+    }
+
+    [[nodiscard]] bool CacheEnabled() const noexcept { return cache_enabled_; }
+
+    /**
+     * @brief Request a fresh paint on each renderer's next update.
+     * @details Call on the submission thread. An embedded UI host must also schedule its redraw.
+     */
+    void Invalidate() noexcept { ++revision_; }
+
 private:
+    friend class Detail::Compositor;
 
     /**
      * @brief Drawing commands or state captured by the application callback.
      */
     Painter painter_;
+    std::uint64_t revision_{};
+    bool cache_enabled_{};
 };
 
 }  // namespace XOS::Nerion

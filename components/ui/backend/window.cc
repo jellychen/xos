@@ -7,6 +7,7 @@
 
 #include "application.h"
 #include "pointer-event.h"
+#include "resize-frame.h"
 #include "text-input-event.h"
 #include "unicode.h"
 #include "window-client.h"
@@ -32,12 +33,20 @@ namespace XOS::UI {
 Window::Window(const WindowOptions& options, bool transparentPopup)
     : render_mode_(options.render_mode_),
       modal_(options.modal_),
+      role_(options.GetRole()),
       owner_(options.owner_),
       vsync_(options.vsync_),
       draggable_(options.draggable_),
       closable_(options.closable_),
+      minimizable_(options.minimizable_ && role_ == WindowRole::NORMAL),
+      maximizable_(options.maximizable_ && options.resizable_ && role_ == WindowRole::NORMAL),
+      caption_buttons_(!options.hide_titlebar_buttons_ && role_ == WindowRole::NORMAL &&
+                       (closable_ || minimizable_ || maximizable_)),
       transparent_(options.layered_ || transparentPopup),
       requested_backdrop_(options.backdrop_) {
+    anchored_popup_ = options.popup_placement_.has_value();
+    focusable_ = options.focusable_ && !anchored_popup_;
+    keyboard_focused_ = focusable_;
     client_title_bar_required_ = options.custom_title_bar_ && options.borderless_;
     appearance_.client_title_bar_required_ = client_title_bar_required_;
 }
@@ -379,6 +388,12 @@ bool Window::PerformAccessibilityAction(
     return false;
 }
 
+bool Window::SetAccessibilityRangeValue(Element& element, double value) {
+    if (IsClosed() || IsInputBlocked()) return false;
+    if (const auto client = client_.lock()) return client->SetAccessibilityRangeValue(element, value);
+    return false;
+}
+
 /**
  * @brief Forward a settled logical focus change to its native accessibility adapter.
  */
@@ -442,10 +457,26 @@ const Cursor& Window::GetCursor() const noexcept {
  * @return True when accepted by the window or its native backend.
  */
 bool Window::PerformFrameAction(WindowFrameAction action) {
-    if (IsClosed() || IsInputBlocked()) {
+    if (IsClosed() || IsInputBlocked() || !AllowsFrameAction(action)) {
         return false;
     }
-    return action == WindowFrameAction::CLOSE ? RequestClose() : PerformNativeFrameAction(action);
+    if (action == WindowFrameAction::CLOSE) return RequestClose();
+    if (action != WindowFrameAction::HIDE) return PerformNativeFrameAction(action);
+    const auto keep = weak_from_this().lock();
+    if (!PerformNativeFrameAction(action)) return false;
+    ReleaseTileCaches();
+    return true;
+}
+
+bool Window::AllowsFrameAction(WindowFrameAction action) const noexcept {
+    switch (action) {
+    case WindowFrameAction::ACTIVATE: return focusable_;
+    case WindowFrameAction::CLOSE: return closable_;
+    case WindowFrameAction::MINIMIZE: return minimizable_;
+    case WindowFrameAction::TOGGLE_MAXIMIZE:
+    case WindowFrameAction::MAXIMIZE: return maximizable_;
+    default: return true;
+    }
 }
 
 /**
@@ -521,7 +552,12 @@ void Window::SetNativeCursor(const Cursor& cursor) {
  * @brief Clear the native pointer's last in-window position from the client.
  */
 void Window::DispatchPointerLeave() {
-    if (!IsClosed()) {
+    const auto keep = weak_from_this().lock();
+    if (!IsClosed() && std::exchange(pointer_inside_, false)) {
+        const auto last = last_pointer_;
+        NotifyPointerHandler(PointerPhase::LEAVE, last);
+    }
+    if (!IsClosed() && !pointer_inside_) {
         if (auto client = client_.lock()) {
             client->OnPointerLeave();
         }
@@ -551,7 +587,7 @@ void Window::UpdateTextInput() {
  * @return True when handled by the window client.
  */
 bool Window::DispatchTextInput(const TextInputEvent& event) {
-    if (IsInputBlocked()) {
+    if (!focusable_ || IsInputBlocked()) {
         return true;
     }
     if (!IsClosed()) {
@@ -683,10 +719,15 @@ bool Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
     return false;
 }
 
+void Window::ReleaseTileCaches() noexcept {
+    if (const auto client = client_.lock()) client->OnReleaseTileCaches();
+}
+
 /**
  * @brief Coalesce an invalidation into the next eligible draw.
  */
 void Window::RequestFrame() noexcept {
+    pending_region_.reset();
     dirty_             = true;
     vsync_unavailable_ = false;
 
@@ -697,6 +738,16 @@ void Window::RequestFrame() noexcept {
     if (!rendering_ && !(waiting_for_vsync_ && render_mode_ == RenderMode::EXTERNAL)) {
         ScheduleWork();
     }
+}
+
+void Window::RequestFrameRegion(SkRect damage) noexcept {
+    if (!damage.isFinite() || damage.isEmpty() || (dirty_ && !pending_region_)) {
+        RequestFrame();
+        return;
+    }
+    if (pending_region_) damage.join(*pending_region_);
+    RequestFrame();
+    pending_region_ = damage;
 }
 
 /**
@@ -719,6 +770,7 @@ void Window::RequestFrameAt(Clock::time_point due) noexcept {
 void Window::PromoteFrameDeadline(Clock::time_point now) noexcept {
     if (scheduled_frame_ && *scheduled_frame_ <= now) {
         scheduled_frame_.reset();
+        pending_region_.reset();
         dirty_ = true;
     }
 }
@@ -751,8 +803,9 @@ void Window::ScheduleNativePaint() {
 /**
  * @brief Dispatch a ready frame or a native geometry update.
  * @param exposed True when the platform needs pixels for an exposure.
+ * @param resizeFrame Optional handoff for a native client size change.
  */
-void Window::PaintNativeFrame(bool exposed) {
+void Window::PaintNativeFrame(bool exposed, Detail::ResizeFrame* resizeFrame) {
     if (render_mode_ == RenderMode::EXTERNAL) {
         /*
          * A native expose may request pixels; only the display clock grants submission.
@@ -767,17 +820,18 @@ void Window::PaintNativeFrame(bool exposed) {
         return;
     }
     native_paint_pending_ = false;
-    PaintFrame(exposed);
+    PaintFrame(exposed, resizeFrame);
 }
 
 /**
  * @brief Render within native dispatch and defer exceptions to the application pump.
  * @param exposed True when the platform requests repaint of an exposed area.
+ * @param resizeFrame Optional handoff for a native client size change.
  */
-void Window::PaintFromNativeCallback(bool exposed) noexcept {
+void Window::PaintFromNativeCallback(bool exposed, Detail::ResizeFrame* resizeFrame) noexcept {
     const auto retained = weak_from_this().lock();
     try {
-        PaintNativeFrame(exposed);
+        PaintNativeFrame(exposed, resizeFrame);
     } catch (...) {
         render_error_ = std::current_exception();
         ScheduleWork();
@@ -789,8 +843,10 @@ void Window::PaintFromNativeCallback(bool exposed) noexcept {
  * @param focused True for the native keyboard recipient.
  */
 void Window::SetNativeKeyboardFocus(bool focused) noexcept {
+    focused = focused && focusable_;
     if (keyboard_focused_ != focused) {
         keyboard_focused_ = focused;
+        if (glass_.inactive_tint_) RequestFrame();
         if (const auto client = client_.lock()) {
             client->OnWindowKeyboardActivityChanged();
             if (client->NeedsPaintOnKeyboardFocusChange()) {
@@ -856,6 +912,20 @@ bool Window::BeginMove() {
         return false;
     }
     move_press_ = false;
+#if defined(__linux__)
+    // X11 and Wayland supply individual presses, unlike WM_LBUTTONDBLCLK
+    // and AppKit's native clickCount. Only count unhandled drag-region hits.
+    const auto now = Clock::now();
+    const auto point = SkPoint::Make(last_pointer_.x_, last_pointer_.y_);
+    if (last_drag_press_ != Clock::time_point{} &&
+        now - last_drag_press_ <= std::chrono::milliseconds(400) &&
+        SkPoint::Distance(point, last_drag_point_) <= 5) {
+        last_drag_press_ = {};
+        return PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE);
+    }
+    last_drag_point_ = point;
+    last_drag_press_ = now;
+#endif
     return BeginNativeMove();
 }
 
@@ -1101,11 +1171,46 @@ bool Window::IsClosed() const noexcept {
     return closed_;
 }
 
+void Window::SetPointerHandler(PointerHandler handler) {
+    pointer_handler_ = handler ? std::make_shared<PointerHandler>(std::move(handler)) : nullptr;
+}
+
+/**
+ * @brief Forward a pointer phase to the current window observer.
+ * @param phase Entry, leave or input notification.
+ * @param event Borrowed pointer sample in client coordinates.
+ */
+void Window::NotifyPointerHandler(PointerPhase phase, const PointerEvent& event) {
+    if (auto handler = pointer_handler_) {
+        (*handler)(phase, event);
+    }
+}
+
 /**
  * @brief Deliver input through a temporary strong client reference.
  * @param event Input in window coordinates.
  */
 void Window::DispatchPointer(PointerEvent event) {
+    const auto keep = weak_from_this().lock();
+    if (IsClosed() || (event.type_ != PointerEvent::Type::CANCEL && IsInputBlocked())) return;
+    if (event.UpdatesPointerPosition()) {
+        const auto metrics = GetNativeMetrics();
+        const bool inside = metrics.IsDrawable() && event.x_ >= 0 && event.y_ >= 0 &&
+            event.x_ < metrics.GetLogicalWidth() && event.y_ < metrics.GetLogicalHeight();
+        if (inside) {
+            last_pointer_ = event;
+            if (!std::exchange(pointer_inside_, true)) {
+                NotifyPointerHandler(PointerPhase::ENTER, event);
+            }
+        } else if (pointer_inside_ && (event.type_ == PointerEvent::Type::MOVE ||
+                                      event.type_ == PointerEvent::Type::UP)) {
+            // A captured release can be the first packet beyond the client edge.
+            DispatchPointerLeave();
+        }
+    }
+    if (!IsClosed()) {
+        NotifyPointerHandler(PointerPhase::INPUT, event);
+    }
     if (!IsClosed() && (event.type_ == PointerEvent::Type::CANCEL || !IsInputBlocked())) {
         if (auto client = client_.lock()) {
             const bool previous =
@@ -1222,6 +1327,20 @@ std::optional<Window::Clock::time_point> Window::GetFrameDeadline() const noexce
                                                     : scheduled_frame_;
 }
 
+void Window::ArmPendingVSync() {
+    if (waiting_for_vsync_ || vsync_ready_ || !HasNativeVSync() || IsClosed()) return;
+    waiting_for_vsync_ = true;
+    if (frame_submission_callback_) {
+        observed_tick_.emplace().requested_ = Clock::now();
+    }
+    if (!ArmVSync()) {
+        // A new surface may need an initial unpaced buffer before the compositor can tick.
+        waiting_for_vsync_ = false;
+        vsync_unavailable_ = !dirty_ && !geometry_dirty_;
+        observed_tick_.reset();
+    }
+}
+
 /**
  * @brief Prepare a frame and ask the platform to invoke painting.
  */
@@ -1271,16 +1390,7 @@ void Window::RenderPending() {
     // starve an explicit animation tick. Never replace an already armed request.
     if (!waiting_for_vsync_ && !vsync_ready_ && HasNativeVSync() &&
         ((!geometry_dirty_ && vsync_) || HasPendingDisplayCallbacks())) {
-        waiting_for_vsync_ = true;
-        if (frame_submission_callback_) {
-            observed_tick_.emplace().requested_ = Clock::now();
-        }
-        if (!ArmVSync()) {
-            // A new surface may need an initial unpaced buffer before the compositor can tick.
-            waiting_for_vsync_ = false;
-            vsync_unavailable_ = !dirty_ && !geometry_dirty_;
-            observed_tick_.reset();
-        }
+        ArmPendingVSync();
         if (!geometry_dirty_ && (waiting_for_vsync_ || (!dirty_ && !vsync_ready_))) {
             return;
         }
@@ -1325,8 +1435,9 @@ void Window::DispatchVSyncCallbacks() {
 /**
  * @brief Dispatch tick callbacks and submit drawing when the window requests a frame.
  * @param exposed True when the system requires painting an exposed region.
+ * @param resizeFrame Optional handoff for a native client size change.
  */
-void Window::PaintFrame(bool exposed) {
+void Window::PaintFrame(bool exposed, Detail::ResizeFrame* resizeFrame) {
     rendering_ = true;
     bool publishAccessibility = false;
     const XOS::Common::ScopeExit finishRendering([this, &publishAccessibility]() noexcept {
@@ -1336,6 +1447,31 @@ void Window::PaintFrame(bool exposed) {
             OnAccessibilityTreeChanged();
         }
     });
+
+    /*
+     * Complete a prepainted resize without a second client draw or clock tick.
+     * A later native size or DPI change supersedes the entire prepared image.
+     */
+    if (resizeFrame && resizeFrame->surface_) {
+        auto prepared = std::exchange(*resizeFrame, {});
+        if (prepared.metrics_.MatchesFrame(GetFrameMetrics())) {
+            const XOS::Common::ScopeExit finish([&]() noexcept {
+                prepared.surface_.reset();
+                FinishFrameSurface();
+            });
+            geometry_dirty_ = false;
+            SubmitFrame(
+                *prepared.surface_,
+                prepared.metrics_,
+                prepared.timing_ ? &*prepared.timing_ : nullptr,
+                publishAccessibility);
+            return;
+        }
+        prepared.surface_.reset();
+        FinishFrameSurface();
+        resizeFrame = nullptr;
+    }
+
     // Clear consumed state before dispatch so receivers can schedule the next frame.
     const bool displayPaced = std::exchange(vsync_ready_, false);
     if (displayPaced) {
@@ -1366,6 +1502,9 @@ void Window::PaintFrame(bool exposed) {
     }
     // Geometry notifications from the tick are part of this snapshot. A later change while
     // acquiring or drawing the surface must still prevent submission of the old geometry.
+    const bool resize = geometry_dirty_;
+    const auto region = std::exchange(pending_region_, std::nullopt);
+    const auto retained = std::exchange(retained_metrics_, std::nullopt);
     geometry_dirty_            = false;
     const auto geometryChanged = geometry_changed_at_;
     const auto metrics         = GetFrameMetrics();
@@ -1375,7 +1514,11 @@ void Window::PaintFrame(bool exposed) {
 
     const auto drawStarted =
         frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
-    const XOS::Common::ScopeExit finishSurface([this]() noexcept { FinishFrameSurface(); });
+    const XOS::Common::ScopeExit finishSurface([this, resizeFrame]() noexcept {
+        if (!resizeFrame || !resizeFrame->surface_) {
+            FinishFrameSurface();
+        }
+    });
     const auto                   surface = AcquireFrameSurface(metrics);
     // Native acquisition can dispatch a geometry change or close before returning its surface.
     if (!surface || geometry_dirty_ || IsClosed()) {
@@ -1396,7 +1539,39 @@ void Window::PaintFrame(bool exposed) {
 
     // Backends consume the same top-down pixels. The view tree works in logical pixels.
     auto& canvas = *surface->getCanvas();
-    canvas.clear(IsPerPixelTransparent() ? SK_ColorTRANSPARENT : SK_ColorWHITE);
+    const auto full = SkIRect::MakeWH(metrics.pixel_width_, metrics.pixel_height_);
+    paint_bounds_ = full;
+    // Never reuse an exchanged GPU buffer, a newly allocated raster, or a
+    // partially presented frame. A native expose can invalidate arbitrary pixels.
+    const bool reusable = surface == surface_ && !surface->recordingContext() && !surface->recorder();
+    if (region && retained && reusable && retained->MatchesFrame(metrics) && !resize &&
+        !exposed && !tickPaint && !callbacksDelivered && !dirty_ && !scheduled_frame_) {
+        auto local = *region;
+        if (!local.intersect(SkRect::MakeWH(metrics.GetLogicalWidth(), metrics.GetLogicalHeight()))) {
+            local = SkRect::MakeWH(metrics.GetLogicalWidth(), metrics.GetLogicalHeight());
+        }
+        auto clip = SkRect::MakeLTRB(local.left() * metrics.GetPixelScaleX(),
+                                    local.top() * metrics.GetPixelScaleY(),
+                                    local.right() * metrics.GetPixelScaleX(),
+                                    local.bottom() * metrics.GetPixelScaleY()).roundOut();
+        clip.outset(1, 1);
+        if (clip.intersect(full)) paint_bounds_ = clip;
+    }
+    const bool clipped = paint_bounds_ != full;
+    SkAutoCanvasRestore restoreClip(&canvas, clipped);
+    if (clipped) {
+        canvas.clipIRect(paint_bounds_);
+    }
+    SkColor base = IsPerPixelTransparent() ? SK_ColorTRANSPARENT : SK_ColorWHITE;
+    if (requested_backdrop_ == WindowBackdrop::GLASS) {
+        const auto state = GetBackdropState();
+        const auto tint = !keyboard_focused_ && glass_.inactive_tint_ ? glass_.inactive_tint_ : glass_.tint_;
+        const auto solid = appearance_.window_background_.value_or(appearance_.dark_ ? 0xff202024 : 0xfffafafa);
+        base = state.suppressed_ || state.IsFallback()
+                   ? SkColorSetA(appearance_.increased_contrast_ ? solid : tint.value_or(solid), 255)
+                   : tint.value_or(SK_ColorTRANSPARENT);
+    }
+    canvas.clear(base);
     {
         SkAutoCanvasRestore restore(&canvas, true);
         // An explicit logical viewport must fill the full buffer even after pixel rounding.
@@ -1412,37 +1587,73 @@ void Window::PaintFrame(bool exposed) {
             RequestGeometryFrame();
             return;
         }
-        const bool accessibilityDue = std::exchange(accessibility_update_pending_, false);
-        const auto drawFinished     = drawStarted ? std::optional(Clock::now()) : std::nullopt;
-        if (PresentFrameSurface(*surface) && !IsClosed()) {
-            // A driver can also dispatch a new configure from inside present. Do not certify
-            // the older frame as current or consume the newer accessibility/geometry request.
-            if (!geometry_dirty_ && !metrics.MatchesFrame(GetFrameMetrics())) RequestGeometryFrame();
-            if (!geometry_dirty_) {
-                geometry_changed_at_.reset();
-                publishAccessibility = accessibilityDue;
+
+        /*
+         * Record timing only for subscribed observers. A prepared frame is not
+         * a submission and must not publish accessibility or retained pixels.
+         */
+        std::optional<FrameSubmission> timing;
+        if (drawStarted) {
+            const auto backend = surface->recordingContext() || surface->recorder()
+                                     ? RenderMode::GPU
+                                     : RenderMode::CPU;
+            timing             = FrameSubmission{
+                metrics,
+                *drawStarted,
+                Clock::now(),
+                {},
+                displayPaced,
+                backend,
+                surfaceReady,
+                {},
+                displayTick,
+                geometryChanged,
+                paint_bounds_};
+        }
+        if (resizeFrame) {
+            resizeFrame->surface_ = surface;
+            resizeFrame->timing_  = std::move(timing);
+            return;
+        }
+        SubmitFrame(*surface, metrics, timing ? &*timing : nullptr, publishAccessibility);
+    }
+}
+
+/**
+ * @brief Publish only frames accepted at the current native geometry.
+ * @param surface Borrowed completed drawable.
+ * @param metrics Client geometry used by the renderer.
+ * @param timing Optional timings from the original draw.
+ * @param publishAccessibility Set when observers may read the matching tree.
+ */
+void Window::SubmitFrame(
+    SkSurface&           surface,
+    const WindowMetrics& metrics,
+    FrameSubmission*     timing,
+    bool&                publishAccessibility) {
+    /*
+     * A driver may dispatch a new configure during submission. Keep newer
+     * geometry and accessibility requests pending for the replacement frame.
+     */
+    const bool accessibilityDue = std::exchange(accessibility_update_pending_, false);
+    if (PresentFrameSurface(surface) && !IsClosed()) {
+        if (!geometry_dirty_ && !metrics.MatchesFrame(GetFrameMetrics())) {
+            RequestGeometryFrame();
+        }
+        if (!geometry_dirty_) {
+            if (&surface == surface_.get() && !surface.recordingContext() && !surface.recorder()) {
+                retained_metrics_ = metrics;
             }
-            if (const auto callback = frame_submission_callback_;
-                !geometry_dirty_ && callback && drawFinished) {
-                const auto backend = surface->recordingContext() || surface->recorder()
-                                         ? RenderMode::GPU
-                                         : RenderMode::CPU;
-                (*callback)(
-                    {metrics,
-                     *drawStarted,
-                     *drawFinished,
-                     Clock::now(),
-                     displayPaced,
-                     backend,
-                     surfaceReady,
-                     {},
-                     displayTick,
-                     geometryChanged});
+            geometry_changed_at_.reset();
+            publishAccessibility = accessibilityDue;
+            if (const auto callback = frame_submission_callback_; callback && timing) {
+                timing->submitted_ = Clock::now();
+                (*callback)(*timing);
             }
         }
-        if (accessibilityDue && !publishAccessibility) {
-            accessibility_update_pending_ = true;
-        }
+    }
+    if (accessibilityDue && !publishAccessibility) {
+        accessibility_update_pending_ = true;
     }
 }
 
@@ -1470,6 +1681,7 @@ void Window::FinishRendering() noexcept {
 sk_sp<SkSurface> Window::AcquireFrameSurface(WindowMetrics metrics) {
     if (!surface_ || surface_->width() != metrics.pixel_width_ ||
         surface_->height() != metrics.pixel_height_) {
+        retained_metrics_.reset();
         surface_ = CreateSurface(metrics.pixel_width_, metrics.pixel_height_);
     }
     return surface_;
@@ -1499,7 +1711,10 @@ void Window::SetNativeBackdrop(WindowBackdrop backdrop, WindowBackdropProvider p
     const bool alpha = IsPerPixelTransparent();
     backdrop_ = backdrop;
     backdrop_provider_ = backdrop == WindowBackdrop::NONE ? WindowBackdropProvider::NONE : provider;
-    if (alpha != IsPerPixelTransparent()) surface_.reset();
+    if (alpha != IsPerPixelTransparent()) {
+        retained_metrics_.reset();
+        surface_.reset();
+    }
 }
 
 /**
@@ -1566,6 +1781,8 @@ void Window::Release() noexcept {
     frame_submission_callback_.reset();
     appearance_callback_.reset();
     window_message_handler_.reset();
+    pointer_handler_.reset();
+    pointer_inside_ = false;
     close_handler_.reset();
     client_.reset();
     close_completion_ = {};

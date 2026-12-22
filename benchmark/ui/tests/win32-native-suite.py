@@ -43,11 +43,10 @@ def main() -> int:
     if sys.platform != "win32":
         parser.error("the suite requires a Windows desktop session")
 
-    if not run("Build Windows UI suite", [
-        "build", "ui_tests", "ui_motion_tests", "ui_chat_demo", "ui_layout_tests",
-        "ui_update_tests", "ui_stability_tests",
-    ]):
-        return 1
+    for target in ("ui_tests", "ui_motion_tests", "ui_chat_demo", "ui_layout_tests",
+                   "ui_update_tests", "ui_stability_tests"):
+        if not run(f"Build {target}", ["build", target]):
+            return 1
 
     checks = [
         ("Shared UI checks", ["run", "ui_tests"]),

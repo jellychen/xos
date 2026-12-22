@@ -362,6 +362,8 @@ inline void InstallFilePickerTheme(Theme& theme, WindowAppearance appearance) {
     theme.SetStyle(
         "PickerColumn",
         {
+            {         "icon-size",           "13"},
+            {          "icon-gap",            "4"},
             {         "font-size",           "11"},
             {        "text-color", "@color/muted"},
             {       "font-weight",          "600"},

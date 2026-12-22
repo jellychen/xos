@@ -640,6 +640,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
             filmCoverage = filmParameters.x*SubstrateSample(input,1).r;
             float thickness = lerp(filmParameters.z,filmParameters.w,SubstrateSample(input,2).g);
 
+)hlsl" R"hlsl(
             /*
              * A film of zero thickness contributes no interference. Use per-channel
              * reflected energy for both metal and dielectric substrate responses.
@@ -843,6 +844,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
 #endif
     }
 
+)hlsl" R"hlsl(
 #ifdef NXR_RECT_AREA
     if (standard) {
         /*

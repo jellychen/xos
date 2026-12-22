@@ -97,6 +97,13 @@ TraceResult ConvertTrace(LinkProbe::Result&& trace) {
         .native_error_ = trace.native_error_};
     result.hops_.reserve(trace.hops_.size());
     for (auto& hop : trace.hops_) {
+        // An interrupted backend may leave a hop without a completed sample.
+        if (hop.samples_.empty()) {
+            if (result.status_ == TraceStatus::REACHED || result.status_ == TraceStatus::MAX_HOPS) {
+                result.status_ = TraceStatus::SYSTEM_ERROR;
+            }
+            break;
+        }
         auto& sample = hop.samples_.front();
         result.hops_.push_back(
             {.hop_limit_       = hop.hop_limit_,

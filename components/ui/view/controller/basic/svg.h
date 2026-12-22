@@ -47,6 +47,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibleImageRole();
+    }
+
     /**
      * @brief Parse and install an SVG document.
      * @param xml Complete SVG text.
@@ -76,6 +80,7 @@ private:
      * @param directory Root for relative assets or empty for embedded assets.
      * @return True when the SVG was accepted.
      */
+    bool LoadIcon(std::string_view source, bool bundled);
     bool Load(SkStream& stream, std::string_view directory);
 
     /**

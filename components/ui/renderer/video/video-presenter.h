@@ -24,9 +24,12 @@ public:
     /** @brief Replace the source picture and retire cached views only for a different frame. */
     bool SetFrame(AV::VideoFramePtr frame, bool refreshed = false);
 
-    /** @brief Set before submitting the first decoder job for this source. */
-    void SetPolicy(VideoPresentationPolicy policy) noexcept {
+    /** @brief Avoid exporting a GPU texture before the first paint of a raster window. */
+    void SetPolicy(VideoPresentationPolicy policy, bool raster = false) noexcept {
         policy_ = policy;
+        if (raster && AllowsCpu()) {
+            output_ = AV::FrameOutput::RGBA;
+        }
     }
 
     /** @brief Whether CPU pixel access and texture uploads are permitted. */

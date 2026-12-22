@@ -58,6 +58,9 @@ struct IsolatedOptions {
      * @brief Optional host-owned graphics stream for GPU texture rendering.
      */
     HostGraphics host_;
+
+    /** Require this ANGLE platform. Automatic preserves the platform fallback order. */
+    AngleBackend angle_backend_{AngleBackend::AUTOMATIC};
 };
 
 }  // namespace XOS::Nerion

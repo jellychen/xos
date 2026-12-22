@@ -76,7 +76,8 @@ private:
     /**
      * @brief Borrowed parent device.
      */
-    VkDevice device_;
+    const VulkanContext& context_;
+    VkDeviceSize         reserved_{};
 
     /**
      * @brief Bound coherent host memory.

@@ -1,6 +1,6 @@
 # Chrome DevTools 调试
 
-`inspector` 是独立的可选静态库。开启后可以在 Chrome DevTools 中设置断点、查看变量和调用栈、单步进入、单步跳过和继续执行。应用使用 `add_deps("inspector")` 接入。普通 `interpreter` 构建不包含 Inspector 和 CivetWeb。
+`inspector` 是独立的可选静态库。开启后可以在 Chrome DevTools 中设置断点、查看变量和调用栈、单步进入、单步跳过和继续执行。应用使用 `add_deps("inspector")` 接入。普通 `interpreter` 构建不包含调试服务。
 
 跨平台代码可用 `<components/interpreter/inspector/system-support.h>` 中的 `XOS::Interpreter::Inspector::IsCurrentSystemSupported()` 查询当前构建。缺少后端时，可选目标提供查询接口并返回 `XOS::SystemSupport::UNSUPPORTED`。`XOS_INTERPRETER_HAS_INSPECTOR` 可用来条件编译 `Server` 的接入代码。
 
@@ -44,7 +44,7 @@ QuickJS 仅实现单步调试所需的 CDP 子集，未实现 CPU 分析、堆�
 
 ## 构建
 
-构建内置 QuickJS 调试示例可使用以下命令。
+使用内置 QuickJS 时，在项目根目录执行以下命令即可构建调试示例，无需下载引擎或 WebSocket 库。
 
 ```sh
 xmake f --interpreter_only=y --interpreter_engine=quickjs --interpreter_inspector=y -m release
@@ -62,6 +62,8 @@ xmake run interpreter_inspector_demo
 
 示例会注入常量 `START`、对象 `settings` 以及 C++ 函数 `host.add()` 和 `host.report()`。Chrome 连上后会在 `inspect-demo.js` 的第一条可执行语句暂停。单步进入 `plusOne()` 时可以在作用域中看到 `value = 40`。继续执行后，宿主会打印 `host.report(42)`。
 
+要延长手动调试时间，运行 `xmake run interpreter_inspector_demo --interactive`。示例会打印自动分配的本机端口，在 Chrome 的 **Configure** 中添加该端口。每次暂停最多等待 30 分钟。可以在第 6 行设断点，按 F11 进入 `plusOne()`，在 Console 求值 `value + settings.step` 得到 `41`，再按 F8 到第 6 行查看 `total` 的值 `42`。
+
 V8 SDK 必须包含 Inspector 功能和匹配的 `v8-inspector.h`。如果使用 Homebrew Node 的 V8 库，可以用下列命令取得对应的头文件，再追加所示配置参数：
 
 ```sh
@@ -73,6 +75,14 @@ xmake f --interpreter_only=y --interpreter_engine=v8 --interpreter_inspector=y -
     --interpreter_inspector_headers="$PWD/build/interpreter-inspector-headers"
 ```
 
-Linux 和 Windows 可以使用 xmake 的 V8 SDK，也可以通过 `--interpreter_v8_root` 指定本机 SDK。Windows 使用默认 V8 静态包时传入 `--runtimes=MT`。WebSocket 依赖默认使用 xmake 的 CivetWeb 包。本机已有启用 WebSocket 的 CivetWeb 时，可用 `--interpreter_civetweb_root` 指定安装目录。
+Linux 和 Windows 可以使用 xmake 的 V8 SDK，也可以通过 `--interpreter_v8_root` 指定本机 SDK。Windows 使用默认 V8 静态包时传入 `--runtimes=MT`。
 
 运行 `xmake test interpreter_inspector_demo/devtools` 验证目标发现、源码与断点位置、单步进入、跳过、跳出、局部变量、监视表达式、对象组释放、恢复、断开连接、暂停超时和共享运行时中的目标切换。两个后端使用同一个 Python 3 调试客户端，测试只连接本机回环地址。
+
+## 本机 WebSocket 服务
+
+两个后端共用 [websocket.h](websocket.h) 和 [websocket.cc](websocket.cc) 中的调试服务。Windows 使用 Winsock，Linux 和 macOS 使用 POSIX 套接字。xmake 自动编译项目内的 Common 编码工具，关闭 Inspector 或构建回退版本时跳过网络实现。
+
+调试服务通过 `/json`、`/json/list` 和 `/json/version` 提供目标信息。Chrome 使用目标中的 `webSocketDebuggerUrl` 连接。调试过程中仍可查询目标列表。断开连接会清空本次会话的收发队列，新会话获得独立的连接编号。
+
+服务只处理 DevTools 使用的 UTF-8 文本消息，支持分片和心跳。单条消息最多 8 MiB，每个方向的待处理队列最多存放 1,024 条消息或 8 MiB 数据。超限时断开当前连接。该服务仅用于本机调试，不提供静态文件、TLS 或二进制消息。

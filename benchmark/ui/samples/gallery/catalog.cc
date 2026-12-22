@@ -14,7 +14,8 @@ namespace {
 constexpr GallerySpecimen kCatalog[]{
     {"Box Shadow", "Appearance materials glass window elevation inset blur", R"xml(
       <Flex id="sample" width="100%" gap="22" padding="22" max-width="640"
-            background="#D8E0E5" corner-radius="14">
+            background="#D8E0E5" corner-radius="14" hover-background="#E4EDF4"
+            pressed-background="#C5CFD6" disabled-opacity="0.55">
         <Label text="Box shadow" font-size="23" font-weight="650" text-color="#1B2830" />
         <Flex flex-direction="row" gap="22" flex-wrap="wrap" padding="10" padding-bottom="30">
           <Flex width="172" height="144" background="#F7FAFB" corner-radius="12"
@@ -40,48 +41,70 @@ constexpr GallerySpecimen kCatalog[]{
         </Flex>
       </Flex>)xml"},
     {         "Controls",              "Overview buttons forms switches sliders", R"xml(
-      <Flex gap="14" max-width="570">
-        <Flex style="Inset">
-          <Flex padding-horizontal="14" padding-vertical="11">
-            <Label text="Workspace settings" font-size="15" font-weight="650" />
-          </Flex>
-          <Divider />
-          <Flex style="FormRow">
-            <Label text="Workspace name" font-weight="560" />
-            <TextField text="Field notes" width="196" max-width="57%"
-                       accessibility-label="Workspace name" on-text-changed="log" />
-          </Flex>
-          <Divider />
-          <Flex style="FormRow">
-            <Label text="Renderer" font-weight="560" />
-            <ComboBox width="196" max-width="57%" items="Automatic|CPU|GPU" selected-index="0"
-                      accessibility-label="Renderer" on-selection-changed="log" />
-          </Flex>
-          <Divider />
-          <Flex style="FormRow">
-            <Label text="Live preview" font-weight="560" />
-            <Switch width="40" height="24" accessibility-label="Live preview"
-                    checked="true" on-checked-changed="log" />
-          </Flex>
-          <Divider />
-          <Flex style="FormRow">
-            <Label text="Preview scale" font-weight="560" />
-            <Slider width="196" height="24" max-width="57%" value="0.61"
-                    accessibility-label="Preview scale" on-value-changed="log" />
-          </Flex>
-          <Divider />
-          <Flex style="FormRow" background="@color/shell">
-            <CheckBox text="Include settings in export" on-checked-changed="log" />
-            <Flex flex-direction="row" gap="6">
-              <Button style="DesktopQuiet" text="Cancel" on-click="log" />
-              <Button id="sample" style="DesktopPrimary" text="Save changes" on-click="log" />
+      <Flex style="Inset" max-width="680">
+          <Flex flex-direction="row" padding="20" gap="12" align-items="center">
+            <SvgView width="40" height="40" src="workspace.svg" />
+            <Flex gap="3" flex-grow="1" min-width="0">
+              <Label text="Workspace settings" font-size="16" font-weight="650" />
+              <Label id="workspace-status" text="Rendering and live preview" style="Caption" />
             </Flex>
           </Flex>
-        </Flex>
+          <Divider margin-horizontal="20" />
+          <Flex style="FormRow">
+            <Label text="Workspace name" font-size="13" font-weight="500" />
+            <TextField id="workspace-name" text="Field notes" width="200" height="32" max-width="57%"
+                       accessibility-label="Workspace name" on-text-changed="workspace-edit" />
+          </Flex>
+          <Divider margin-horizontal="20" />
+          <Flex style="FormRow">
+            <Label text="Renderer" font-size="13" font-weight="500" />
+            <ComboBox id="workspace-renderer" width="200" height="32" max-width="57%" items="Automatic|CPU|GPU" selected-index="0"
+                      accessibility-label="Renderer" on-selection-changed="workspace-edit" />
+          </Flex>
+          <Divider margin-horizontal="20" />
+          <Flex style="FormRow">
+            <Label text="Live preview" font-size="13" font-weight="500" />
+            <Switch id="workspace-live" width="40" height="24" accessibility-label="Live preview"
+                    checked="true" on-checked-changed="workspace-edit" />
+          </Flex>
+          <Divider margin-horizontal="20" />
+          <Flex style="FormRow">
+            <Label text="Preview scale" font-size="13" font-weight="500" />
+            <Flex width="200" max-width="57%" flex-direction="row" align-items="center" gap="10">
+              <Slider id="workspace-scale" flex-grow="1" min-width="0" height="26" value="0.5"
+                    accessibility-label="Preview scale" on-value-changed="workspace-edit" />
+              <Flex width="48" height="24" background="@color/shell" corner-radius="7" align-items="center" justify-content="center">
+                <Label id="scale-value" text="100%" font-size="12" font-weight="600" text-color="@color/accent" />
+              </Flex>
+            </Flex>
+          </Flex>
+          <Flex flex-direction="row" margin-horizontal="20" margin-bottom="16" padding-horizontal="14"
+                height="54" gap="12" corner-radius="10" background="@color/shell" align-items="center">
+            <Label id="workspace-preview" text="Field notes" font-weight="600" font-size="16" flex-grow="1" min-width="0" flex-shrink="1" />
+            <Label id="workspace-detail" text="Automatic" style="Caption" />
+          </Flex>
+          <Divider />
+          <Flex style="FormRow" min-height="66" background="@color/shell" flex-wrap="wrap" align-content="center" padding-vertical="10">
+            <CheckBox id="workspace-export" text="Include in export" on-checked-changed="workspace-edit" />
+            <Flex flex-direction="row" gap="9" padding="4">
+              <Button id="workspace-cancel" height="31" width="78" text="Cancel" on-click="workspace-cancel" />
+              <Button id="sample" height="31" width="112" style="DesktopPrimary" text="Save changes" on-click="workspace-save" />
+            </Flex>
+          </Flex>
       </Flex>)xml"},
-    {           "Button",                                   "Inputs ImageButton", R"xml(
-      <Flex style="Inset" gap="14" padding="16" max-width="620">
-        <Label style="Heading" text="Button variants" />
+    {"Control states", "Design interaction hover pressed disabled icons", R"xml(
+      <Flex id="sample" style="Inset" flex-direction="row" padding="16" gap="14" />
+    )xml"},
+    {           "Button",                 "Inputs ImageButton Borderless icons toolbar", R"xml(
+      <Flex style="Inset" gap="10" padding="16" max-width="620">
+        <Flex flex-direction="row" align-items="center" gap="5">
+          <Label style="Heading" text="Buttons" flex-grow="1"/>
+          <Button icon="back" accessibility-label="Back" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
+          <Button icon="forward" accessibility-label="Forward" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
+          <Button icon="search" accessibility-label="Search" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
+          <Button icon="share" text="Share" borderless="true" height="30" padding-horizontal="9" font-size="13" icon-size="16" icon-gap="6" on-click="log"/>
+          <Button icon="more" accessibility-label="More" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
+        </Flex>
         <Flex flex-direction="row" flex-wrap="wrap" gap="8">
           <Button id="sample" style="DesktopPrimary" text="Run action" on-click="log" />
           <Button text="Secondary" on-click="log" />
@@ -89,8 +112,24 @@ constexpr GallerySpecimen kCatalog[]{
           <Button text="Disabled" enabled="false" />
         </Flex>
         <Divider />
-        <ImageButton text="Search" icon-size="12" align-self="start"
-                     svg-icon-src="search.svg" on-click="log" />
+        <Label style="Caption" text="Leading, trailing and icon only" />
+        <Flex flex-direction="row" flex-wrap="wrap" gap="10">
+          <Button text="Search" height="30" svg-icon-src="search.svg" icon-color="@color/ink" on-click="log" />
+          <Button text="Find" height="30" icon-position="trailing" svg-icon-src="search.svg" icon-color="@color/ink" on-click="log" />
+          <Button accessibility-label="Search" width="30" height="30" padding-horizontal="4"
+                  svg-icon-src="search.svg" icon-color="@color/ink" on-click="log" />
+          <ImageButton text="Search" height="30" enabled="false" svg-icon-src="search.svg" icon-color="@color/ink" />
+        </Flex>
+        <Divider/>
+        <Label style="Heading" text="Borderless"/>
+        <Flex id="borderless-states" flex-direction="row" gap="8" />
+        <Divider/>
+        <Flex flex-direction="row" align-items="center" gap="8" flex-wrap="wrap">
+          <Button borderless="true" icon="share" text="Share" font-size="11" icon-size="13" icon-gap="4" padding-horizontal="6" padding-vertical="3" on-click="log"/>
+          <Button borderless="true" icon="share" text="Share" font-size="13" icon-size="16" icon-gap="6" padding-horizontal="10" padding-vertical="5" on-click="log"/>
+          <Button borderless="true" icon="share" text="Share" font-size="15" icon-size="19" icon-gap="8" padding-horizontal="14" padding-vertical="7" on-click="log"/>
+          <Button borderless="true" text="Edit" font-size="13" text-color="@color/accent" on-click="log"/>
+        </Flex>
       </Flex>)xml"},
     {        "TextField", "Inputs EditText single multiline number password IME", R"xml(
       <Flex gap="8" width="100%" max-width="348">
@@ -100,7 +139,7 @@ constexpr GallerySpecimen kCatalog[]{
                    max-length="48" on-text-changed="log" />
         <TextField input-type="password" placeholder="Password"
                    max-length="48" on-text-changed="redact" />
-        <TextField text="Unavailable setting" enabled="false" />
+        <TextField accessibility-label="Unavailable setting" text="Unavailable setting" enabled="false" />
         <TextField height="88" multiline="true" placeholder="Multiline text"
                    max-length="160" on-text-changed="log" />
       </Flex>)xml"},
@@ -121,7 +160,7 @@ constexpr GallerySpecimen kCatalog[]{
         <Run text=" · Drag to select and copy." italic="true" />
       </RichText>)xml"},
     {       "RichEditor",            "Text rich editor selection formatting IME", R"xml(
-      <RichEditor id="sample" width="100%" height="194" vertical-scrollbar="true"
+      <RichEditor id="sample" accessibility-label="Formatted notes" width="100%" height="194" vertical-scrollbar="true"
                   delta='{"ops":[{"insert":"Field notes","attributes":{"bold":true}},{"insert":"\n","attributes":{"header":2}},{"insert":"Select or edit this text. "},{"insert":"The editor supports formatted runs.","attributes":{"italic":true}},{"insert":"\n"}]}' />
       )xml"},
     {     "MarkdownView",        "Text CommonMark GFM document reading", R"xml(
@@ -130,15 +169,15 @@ constexpr GallerySpecimen kCatalog[]{
                       on-link-activated="log" />
       </ScrollView>)xml"},
     {   "MarkdownEditor",        "Text Markdown source editor", R"xml(
-      <MarkdownEditor id="sample" width="100%" height="360"
+      <MarkdownEditor id="sample" accessibility-label="Markdown source" width="100%" height="360"
                       src="markdown-example.md" on-markdown-edited="log" />)xml"},
     {          "Console",                           "Text terminal input output", R"xml(
-      <Console id="sample" width="100%" height="190" prompt="› " placeholder="Enter a command" />)xml"},
+      <Console id="sample" accessibility-label="Console output" width="100%" height="190" prompt="› " placeholder="Enter a command" />)xml"},
     {   "sublime-editor",         "Text source code editing line numbers syntax", R"xml(
-      <sublime-editor id="sample" width="100%" height="210" line-numbers="true" language="cpp"
+      <sublime-editor id="sample" accessibility-label="Source code" width="100%" height="210" line-numbers="true" language="cpp"
                       text="int main() {&#10;    return 0;&#10;}&#10;" />)xml"},
     {         "ComboBox",                               "Inputs select dropdown", R"xml(
-      <ComboBox id="sample" width="172" selected-index="1"
+      <ComboBox id="sample" accessibility-label="Renderer" width="172" selected-index="1"
                 items="Automatic (use the system's recommended renderer)|CPU|GPU" popup-max-height="160"
                 on-selection-changed="log" />)xml"},
     {         "CheckBox",                                               "Inputs", R"xml(
@@ -161,13 +200,13 @@ constexpr GallerySpecimen kCatalog[]{
         <Switch text="Sync across devices" enabled="false" />
       </Flex>)xml"},
     {           "Slider",                                       "Inputs SeekBar", R"xml(
-      <Slider id="sample" width="280" height="23" value="0.45"
+      <Slider id="sample" accessibility-label="Adjustment" width="280" height="23" value="0.45"
               progress-color="@color/accent" track-color="@color/line" on-value-changed="log" />)xml"},
     {          "SpinBox",                                       "Inputs integer", R"xml(
-      <SpinBox id="sample" width="152" range="-20 120" value="24" step="2"
+      <SpinBox id="sample" accessibility-label="Integer value" width="152" range="-20 120" value="24" step="2"
                on-value-changed="log" />)xml"},
     {    "DoubleSpinBox",                                       "Inputs decimal", R"xml(
-      <DoubleSpinBox id="sample" width="152" range="-2 12" value="1.25" step="0.25"
+      <DoubleSpinBox id="sample" accessibility-label="Decimal value" width="152" range="-2 12" value="1.25" step="0.25"
                      on-value-changed="log" />)xml"},
     {       "DatePicker",                                          "Dates input", R"xml(
       <DatePicker id="sample" width="208" date="2028-02-29"
@@ -244,7 +283,7 @@ constexpr GallerySpecimen kCatalog[]{
       <Charts id="sample" width="100%" height="316" style="Inset" title="Customer journey"
               on-item-activated="log" />)xml"},
     {         "ListView",                    "Layout RecyclerView virtual 50000", R"xml(
-      <ListView id="sample" style="Inset" height="315"
+      <ListView id="sample" accessibility-label="Records" style="Inset" height="315"
                 scrollbar-thumb-color="@color/scroll-thumb" />)xml"},
     {         "TreeView",                 "Layout outline files folders virtual", R"xml(
       <Flex width="300" gap="8">
@@ -253,7 +292,7 @@ constexpr GallerySpecimen kCatalog[]{
                      on-key-command="tree-search-key" />
           <Button text="Find next" width="86" on-click="tree-search" />
         </Flex>
-        <TreeView id="sample" style="Inset" height="294" width="300" drag-enabled="true" multi-select="true"
+        <TreeView id="sample" accessibility-label="Project files" style="Inset" height="294" width="300" drag-enabled="true" multi-select="true"
                   on-selection-changed="log" on-selection-set-changed="log" on-node-moved="log"
                   on-node-found="log" on-search-miss="log" />
       </Flex>)xml"},
@@ -267,8 +306,8 @@ constexpr GallerySpecimen kCatalog[]{
         </Flex>
       </ScrollView>)xml"},
     {        "ScrollBar",                                        "Layout scroll", R"xml(
-      <ScrollBar id="sample" width="16" height="250" content-size="800" viewport-size="250"
-                 offset="125" thumb-color="@color/accent" track-color="@color/line"
+      <ScrollBar id="sample" accessibility-label="Document position" width="16" height="250" content-size="800" viewport-size="250"
+                 offset="125" thumb-color="@color/scroll-thumb" track-color="@color/line"
                  on-scroll-changed="log" />)xml"},
     {          "TabView",                                       "Layout TabPage", R"xml(
       <TabView id="sample" style="Inset" height="164" selected-index="0" on-selection-changed="log">
@@ -307,7 +346,8 @@ constexpr GallerySpecimen kCatalog[]{
       </ElementGroup>)xml"},
     {          "Element",                                     "Layout View base", R"xml(
       <Element id="sample" width="186" height="94" background="@color/highlight"
-               border-width="1" border-color="@color/accent" corner-radius="10"
+               border-width="1px" border-color="@color/accent" hover-background="@color/hover"
+               pressed-background="@color/pressed" disabled-opacity="0.45" corner-radius="10"
                on-pointer-down="log" />)xml"},
     {"ColorPickerWindow",                           "Overlays color picker well", R"xml(
       <Button id="sample" style="DesktopPrimary" text="Choose color" width="146"
@@ -322,7 +362,7 @@ constexpr GallerySpecimen kCatalog[]{
         <Button id="sample" text="Edit image details" width="160" height="26" on-click="popup"
                 normal-background="@color/field" hover-background="@color/hover"
                 transition="100ms ease-out" />
-        <ImageView width="100%" height="148" object-fit="cover" corner-radius="10" clip-to-outline="true"
+        <ImageView accessibility-label="A path along a rocky coast" width="100%" height="148" object-fit="cover" corner-radius="10" clip-to-outline="true"
                    src="../chat/assets/coast.jpg" />
       </Flex>)xml"},
     {           "Dialog",                                      "Overlays window", R"xml(
@@ -346,9 +386,9 @@ constexpr GallerySpecimen kCatalog[]{
       </Flex>)xml"},
     {      "ProgressBar",                                     "Display progress", R"xml(
       <Flex gap="12">
-        <ProgressBar id="sample" width="260" height="12" value="0.62"
+        <ProgressBar id="sample" accessibility-label="Progress" width="260" height="12" value="0.62"
                      progress-color="@color/accent" track-color="@color/line" />
-        <Slider width="260" height="28" value="0.62" progress-color="@color/accent"
+        <Slider accessibility-label="Set progress" width="260" height="28" value="0.62" progress-color="@color/accent"
                 track-color="@color/line" on-value-changed="progress" />
       </Flex>)xml"},
     {"ActivityIndicator",                            "Display spinner animation", R"xml(
@@ -357,18 +397,18 @@ constexpr GallerySpecimen kCatalog[]{
         <Button text="Toggle running" width="150" on-click="toggle-indicator" />
       </Flex>)xml"},
     {        "ImageView",                                 "Display bitmap image", R"xml(
-      <ImageView id="sample" width="100%" height="264" corner-radius="10" clip-to-outline="true"
+      <ImageView id="sample" accessibility-label="A path along a rocky coast" style="Media" width="100%" height="264" corner-radius="10" clip-to-outline="true"
                  src="../chat/assets/coast.jpg" />)xml"},
     {          "GifView",                                  "Play animated GIF", R"xml(
-      <GifView id="sample" width="168" height="168" src="../assets/gif-demo.gif"
+      <GifView id="sample" accessibility-label="Animated GIF example" style="Media" width="168" height="168" src="../assets/gif-demo.gif"
                loop="true" autoplay="true" object-fit="contain" />)xml"},
     {          "SvgView",                                  "Display vector icon", R"xml(
-      <SvgView id="sample" width="128" height="128" src="../assets/mark.svg" />)xml"},
+      <SvgView id="sample" accessibility-label="White four-square grid on blue" style="Media" width="128" height="128" src="../assets/mark.svg" />)xml"},
     {       "LottieView",                            "Display Skottie animation", R"xml(
-      <LottieView id="sample" width="220" height="156" src="../assets/pulse.json"
+      <LottieView id="sample" accessibility-label="Pulsing blue square" style="Media" width="220" height="156" src="../assets/pulse.json"
                   autoplay="true" loop="true" />)xml"},
     {       "CanvasView",                                  "Display custom Skia", R"xml(
-      <CanvasView id="sample" width="304" height="184" on-pointer-down="log" />)xml"},
+      <CanvasView id="sample" accessibility-label="Bar chart, 25, 57, 43, 79, 63, 91 percent" style="Media" width="304" height="184" on-pointer-down="log" />)xml"},
     {      "CanvasBoard",                               "Draw on demand", R"xml(
       <Flex gap="8">
         <Flex flex-direction="row" gap="6">

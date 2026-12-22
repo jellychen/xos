@@ -844,6 +844,14 @@ private:
          * A reserved length denotes raw linear binary16 data. EXR matcaps
          * are sampled directly in the disk projection, without mesh UVs.
          */
+        // The writer budgets transfer bytes separately from decoded containers.
+        // A raw fallback can follow the last allowed WebP without expanding it.
+        const std::size_t transfer = encoded == UINT32_MAX ? width * height * 8u
+                                     : encoded ? encoded : width * height * 4u;
+        if (transfer > remaining_texture_bytes_) {
+            throw std::runtime_error("Material transfer budget exceeded");
+        }
+        remaining_texture_bytes_ -= transfer;
         if (encoded == UINT32_MAX) {
             if (space != TextureColorSpace::LINEAR || width * height > 8388608 ||
                 width * height > (bytes_.size() - cursor_) / 8) {
@@ -877,10 +885,9 @@ private:
             }
             return texture;
         }
-        if (width * height > (bytes_.size() - cursor_) / 4 || width * height > remaining_pixels_) {
+        if (width * height > (bytes_.size() - cursor_) / 4) {
             throw std::runtime_error("Invalid raw RGBA8 texture length");
         }
-        remaining_pixels_ -= width * height;
         Image image;
         image.size_ = {int(width), int(height)};
         image.pixels_.resize(width * height * 4);
@@ -1357,6 +1364,7 @@ private:
      * @brief Decoded base texels available for compressed material maps in this packet.
      */
     std::size_t remaining_pixels_{96 * 1024 * 1024};
+    std::size_t remaining_texture_bytes_{96 * 1024 * 1024};
 
     /**
      * @brief Bound allocations across the full scene, including instances split over groups.
@@ -1427,6 +1435,8 @@ int Replay(int argc, char** argv) {
             trace.backend_ = TraceBackend::VULKAN_COMPUTE;
         } else if (argument == "--trace-backend=directx-compute") {
             trace.backend_ = TraceBackend::DIRECTX_COMPUTE;
+        } else if (argument == "--trace-backend=d3d12-compute") {
+            trace.backend_ = TraceBackend::D3D12_COMPUTE;
         } else if (argument == "--trace-backend=cuda") {
             trace.backend_ = TraceBackend::CUDA;
 #endif
@@ -1506,6 +1516,14 @@ int Replay(int argc, char** argv) {
         } catch (const std::exception& error) {
             std::cout << "FAIL " << id << ' ' << error.what() << std::endl;
             passed = false;
+            // A removed device poisons every subsequent submission. The batch runner
+            // resumes unfinished scenes in a fresh process after this failed frame.
+            const std::string_view message{error.what()};
+            if (message.find("0x887a000") != std::string_view::npos ||
+                message.find("VkResult -4)") != std::string_view::npos ||
+                message.find("GL error 1287)") != std::string_view::npos) {
+                return 1;
+            }
         }
     }
     return passed ? 0 : 1;

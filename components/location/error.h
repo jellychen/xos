@@ -12,6 +12,12 @@
 
 namespace XOS::Location {
 
+// WinSvc.h declares SERVICE_DISABLED as a macro. Preserve the caller's definition.
+#if defined(_WIN32)
+#pragma push_macro("SERVICE_DISABLED")
+#undef SERVICE_DISABLED
+#endif
+
 /**
  * @brief Identifies why a location request could not produce a fix.
  */
@@ -36,6 +42,8 @@ enum class Error {
      * @brief Location services or the selected provider are turned off.
      */
     SERVICE_DISABLED,
+    /** @brief Equivalent spelling usable after including Windows headers. */
+    LOCATION_SERVICE_DISABLED = SERVICE_DISABLED,
     /**
      * @brief The configured provider or its service is unavailable.
      */
@@ -61,6 +69,10 @@ enum class Error {
      */
     PLATFORM_ERROR,
 };
+
+#if defined(_WIN32)
+#pragma pop_macro("SERVICE_DISABLED")
+#endif
 
 /**
  * @brief Describe a failure in English.

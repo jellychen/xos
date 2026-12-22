@@ -178,7 +178,13 @@ void Element::SetEnabled(bool enabled) {
  * @return True for an enabled branch.
  */
 bool Element::IsEnabled() const noexcept {
-    return effective_enabled_;
+    if (!effective_enabled_) return false;
+    if (frame_action_) {
+        const auto* root = this;
+        while (root->parent_) root = root->parent_;
+        if (root->host_) return root->host_->window_->AllowsFrameAction(*frame_action_);
+    }
+    return true;
 }
 
 /**
@@ -188,7 +194,7 @@ bool Element::IsEnabled() const noexcept {
 void Element::RefreshEnabled(bool parentEnabled) noexcept {
     const bool enabled = enabled_ && parentEnabled;
     if (effective_enabled_ != enabled) {
-        const auto previous = GetState();
+        const auto previous = GetStates();
         effective_enabled_  = enabled;
         ++paint_revision_;
         UpdateStateTransition(previous);
@@ -219,16 +225,62 @@ bool Element::CanReceiveFocus() const noexcept {
 
 /**
  * @brief Resolve the element's current visual state.
- * @return Disabled, focus, hover or normal, in precedence order.
+ * @return Disabled takes priority. A configured press temporarily overrides focus.
  */
 ElementState Element::GetState() const noexcept {
     if (!IsEnabled()) {
         return ElementState::DISABLED;
     }
+    if (state_preview_) return *state_preview_;
+    if (pointer_pressed_ && (has_pressed_style_ || content_only_)) return ElementState::PRESSED;
     if (interaction_focused_) {
         return ElementState::FOCUS;
     }
     return hovered_ ? ElementState::HOVER : ElementState::NORMAL;
+}
+
+ElementStates Element::GetStates() const noexcept {
+    auto states = visual_states_;
+    if (!IsEnabled()) {
+        states.Set(ElementState::DISABLED, true);
+    } else if (state_preview_) {
+        states.Set(*state_preview_, true);
+    } else {
+        states.Set(ElementState::HOVER, hovered_);
+        states.Set(ElementState::FOCUS, interaction_focused_);
+        states.Set(ElementState::PRESSED, pointer_pressed_ && (has_pressed_style_ || content_only_));
+        states.Set(ElementState::NORMAL, !hovered_ && !interaction_focused_ &&
+                                         !(pointer_pressed_ && (has_pressed_style_ || content_only_)));
+    }
+    return states;
+}
+
+bool Element::SetVisualState(ElementState state, bool enabled) noexcept {
+    if (state < ElementState::SELECTED || state > ElementState::ERROR_STATE) return false;
+    if (visual_states_.Has(state) == enabled) return true;
+    const auto previous = GetStates();
+    visual_states_.Set(state, enabled);
+    if (state_styles_) UpdateStateTransition(previous);
+    else InvalidateAppearance();
+    return true;
+}
+
+void Element::SetStatePreview(std::optional<ElementState> state) noexcept {
+    if (state == state_preview_ || (state && (*state < ElementState::NORMAL || *state > ElementState::PRESSED))) return;
+    const auto previous = GetStates();
+    state_preview_ = state;
+    if (state_styles_) {
+        UpdateStateTransition(previous);
+    } else if (previous != GetStates()) {
+        InvalidateAppearance();
+    }
+}
+
+void Element::SetPointerPressed(bool pressed) noexcept {
+    if (pointer_pressed_ == pressed) return;
+    const auto previous = GetStates();
+    pointer_pressed_ = pressed;
+    if (has_pressed_style_ || content_only_) UpdateStateTransition(previous);
 }
 
 /**
@@ -237,7 +289,7 @@ ElementState Element::GetState() const noexcept {
  */
 void Element::SetHovered(bool hovered) noexcept {
     if (hovered_ != hovered) {
-        const auto previous = GetState();
+        const auto previous = GetStates();
         hovered_            = hovered;
         UpdateStateTransition(previous);
         if (!hovered) {
@@ -246,14 +298,22 @@ void Element::SetHovered(bool hovered) noexcept {
     }
 }
 
+void Element::SetPointerFocus(bool pointer) noexcept {
+    if (pointer_focus_ == pointer) return;
+    pointer_focus_ = pointer;
+    if (content_only_ && interaction_focused_) InvalidateAppearance();
+}
+
 /**
  * @brief Retarget the interaction style before dispatching focus or blur.
  * @param focused Whether the element owns the logical focus.
  */
 void Element::SetInteractionFocused(bool focused) noexcept {
     if (interaction_focused_ != focused) {
-        const auto previous  = GetState();
+        const auto previous  = GetStates();
         interaction_focused_ = focused;
+        // Keep the previous input source while the focus artwork fades out.
+        // SetFocus supplies a fresh source before each new focus session.
         UpdateStateTransition(previous);
     }
 }
@@ -276,9 +336,13 @@ std::optional<SkColor> Element::GetPaintStateColor(
     if (!state_styles_) {
         return {};
     }
-    const auto state = GetState();
-    if (state == ElementState::FOCUS && !HasActiveWindow()) {
-        return GetStateValue(field, ElementState::NORMAL);
+    auto state = GetStates();
+    // An inactive window only suppresses actual focus colors. Bypassing the
+    // transition sample for unrelated properties makes a press flash instantly.
+    if (state.Has(ElementState::FOCUS) && !HasActiveWindow() &&
+        (*state_styles_)[static_cast<std::size_t>(ElementState::FOCUS)].*field) {
+        state.Set(ElementState::FOCUS, false);
+        return GetStateValue(field, state);
     }
     if (const auto* sample = GetStateTransitionSample(); sample && sample->*field) {
         return sample->*field;
@@ -314,7 +378,7 @@ float Element::GetEffectiveOpacity() const noexcept {
  */
 bool Element::SetStateStyle(ElementState state, const ElementStateStyle& style) {
     const auto index = static_cast<std::size_t>(state);
-    if (index > static_cast<std::size_t>(ElementState::DISABLED) ||
+    if (index > static_cast<std::size_t>(ElementState::ERROR_STATE) ||
         (style.opacity_ && !(*style.opacity_ >= 0 && *style.opacity_ <= 1)) ||
         (style.transform_ &&
          (!style.transform_->isFinite() || style.transform_->hasPerspective()))) {
@@ -322,10 +386,13 @@ bool Element::SetStateStyle(ElementState state, const ElementStateStyle& style) 
     }
     const auto previous = GetTransform();
     if (!state_styles_) {
-        state_styles_ = std::make_unique<std::array<ElementStateStyle, 4>>();
+        state_styles_ = std::make_unique<StateStyles>();
     }
     StopStateTransition();
-    (*state_styles_)[index] = style;
+    state_styles_->Set(index, style);
+    if (state == ElementState::PRESSED) {
+        has_pressed_style_ = style.opacity_ || style.background_ || style.border_color_ || style.transform_;
+    }
     InvalidateStateStyle(previous);
     return true;
 }
@@ -351,6 +418,7 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
         if (value == kNone) {
             return SetStateTransition({});
         }
+        if (value == "desktop") return SetDesktopTransition();
         if (value == kSpringText) {
             return SetStateTransition();
         }
@@ -361,11 +429,24 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
                                                 : TrimTiming(value.substr(separator)));
         return duration && easing && SetStateTransition(*duration, *easing);
     }
+    if (name.starts_with("state-")) {
+        constexpr std::pair<std::string_view, ElementState> flags[]{
+            {"state-selected", ElementState::SELECTED}, {"state-checked", ElementState::CHECKED},
+            {"state-readonly", ElementState::READ_ONLY}, {"state-loading", ElementState::LOADING},
+            {"state-error", ElementState::ERROR_STATE}};
+        for (const auto& [key, state] : flags) {
+            if (key == name) {
+                const auto enabled = Detail::ParseBoolean(value);
+                return enabled && SetVisualState(state, *enabled);
+            }
+        }
+    }
     const auto dash = name.find('-');
     if (dash == std::string_view::npos) {
         return {};
     }
-    constexpr std::array<std::string_view, 4> names{kNormal, kHover, kFocus, kDisabled};
+    constexpr std::array<std::string_view, 10> names{kNormal, kHover, kFocus, kDisabled, "pressed",
+        "selected", "checked", "readonly", "loading", "error"};
     for (std::size_t index = 0; index < names.size(); ++index) {
         if (name.substr(0, dash) != names[index]) {
             continue;

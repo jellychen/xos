@@ -323,6 +323,11 @@ public:
     bool PerformAccessibilityRowAction(
         Element& list, AccessibilityRowId row, AccessibilityAction action) override;
 
+    /** Logical keyboard target, including while the native window is inactive. */
+    [[nodiscard]] std::shared_ptr<Element> GetFocusedElement() const noexcept {
+        return focused_.lock();
+    }
+
     /**
      * @brief Find the live control with native keyboard focus.
      * @return Shared element, or empty for inaccessible or missing focus.
@@ -338,6 +343,7 @@ public:
      */
     bool PerformAccessibilityAction(
         Element& element, AccessibilityAction action, std::u16string_view text) override;
+    bool SetAccessibilityRangeValue(Element& element, double value) override;
 
 private:
 
@@ -413,6 +419,7 @@ private:
      * @brief Remove native browsers before the native parent disappears.
      */
     void OnWindowClosing() noexcept override;
+    void OnReleaseTileCaches() noexcept override;
 
     /**
      * @brief Attach a detached popup root in this window.
@@ -623,9 +630,10 @@ private:
     /**
      * @brief Change the keyboard recipient and update native IME.
      * @param view Visible hosted component or null to clear focus.
+     * @param pointer True when a pointer press selected the view.
      * @return True when focus can change.
      */
-    bool SetFocus(std::shared_ptr<Element> view);
+    bool SetFocus(std::shared_ptr<Element> view, bool pointer = false);
 
     /**
      * @brief Route a clipboard command through the native window for the focused editor.

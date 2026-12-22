@@ -16,6 +16,39 @@ namespace {
 
 using namespace XOS::Clipboard;
 
+/** Check the legacy boundary, odd and even lengths, and distinct final bytes. */
+bool TestLongMimeNames() {
+    Data input;
+    const std::string prefix = std::string(127, 'a') + "/";
+    for (std::size_t length = 246; length <= 255; ++length) {
+        const auto name = prefix + std::string(length - prefix.size(), 'b');
+        if (input.SetOwned(name, {static_cast<std::byte>(length)})) {
+            return false;
+        }
+    }
+    if (input.SetOwned(prefix + std::string(126, 'b') + "c", {std::byte{1}})) {
+        return false;
+    }
+    auto formats = Detail::PrepareWindowsFormats(input);
+    if (!formats) {
+        return false;
+    }
+    Data output;
+    for (const auto& [format, memory] : formats.GetValue()) {
+        const auto mime = Detail::WindowsMime(format);
+        if (mime.size() == 246) {
+            const auto legacy = L"XOS MIME " + std::wstring(mime.begin(), mime.end());
+            if (RegisterClipboardFormatW(legacy.c_str()) != format) {
+                return false;
+            }
+        }
+        if (Detail::ReadWindowsFormat(format, memory.get(), mime, output)) {
+            return false;
+        }
+    }
+    return input.GetRepresentations() == output.GetRepresentations();
+}
+
 /**
  * @brief Verify native formats and an OLE text payload from the same portable item.
  * @return True when the Windows equivalents retain their original representations.
@@ -77,5 +110,5 @@ int main() {
         return 1;
     }
     const XOS::Common::ScopeExit cleanup([]() noexcept { OleUninitialize(); });
-    return TestNativeFormats() ? 0 : 1;
+    return TestNativeFormats() && TestLongMimeNames() ? 0 : 1;
 }

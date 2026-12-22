@@ -39,6 +39,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibleImageRole();
+    }
+
     /**
      * @brief Fit the image to the whole viewport and crop centered overflow.
      * @param cover True to cover, false to contain the whole image.

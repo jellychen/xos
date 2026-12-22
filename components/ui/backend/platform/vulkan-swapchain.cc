@@ -23,6 +23,13 @@
 #include "include/gpu/vk/VulkanBackendContext.h"
 #include "include/gpu/vk/VulkanExtensions.h"
 
+#if __has_include("include/core/SkMilestone.h")
+#include "include/core/SkMilestone.h"
+#endif
+#if defined(SK_MILESTONE) && SK_MILESTONE >= 159
+#include "vulkan-memory-allocator.h"
+#endif
+
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -300,6 +307,12 @@ struct VulkanSwapchain::State {
             return device ? get_device_proc_addr_(device, name)
                           : get_instance_proc_(instance, name);
         };
+#if defined(SK_MILESTONE) && SK_MILESTONE >= 159
+        native.fMemoryAllocator = VulkanMemoryAllocator::Make(native);
+        if (!native.fMemoryAllocator) {
+            return false;
+        }
+#endif
         skgpu::VulkanExtensions extensions;
         extensions.init(
             native.fGetProc,

@@ -31,7 +31,7 @@ enum class MessageType : std::uint8_t {
     ENCRYPTED  = 10,   ///< AES-GCM stream wrapper.
     NACK       = 11,   ///< Indirect probe timed out at its helper.
     CHECKSUM   = 12,   ///< CRC32-protected datagram.
-    ERROR      = 13,   ///< Remote stream rejected an exchange.
+    REMOTE_ERR = 13,   ///< Remote stream rejected an exchange.
     LABEL      = 244,  ///< Optional cluster label prefix.
 };
 

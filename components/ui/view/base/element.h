@@ -45,6 +45,7 @@ class SkRRect;
 
 namespace XOS::UI {
 
+class ViewFactory;
 class ElementGroup;
 class ElementHost;
 class Popup;
@@ -249,6 +250,12 @@ public:
      */
     [[nodiscard]] std::string_view GetId() const noexcept;
 
+    [[nodiscard]] bool AcceptsLayoutChildren() const noexcept { return accepts_layout_children_; }
+    /** Detach this element from its parent. An externally retained element remains usable. */
+    bool Remove();
+    /** Set the text property on a supporting component, without replacing child views. */
+    bool SetTextContent(std::string_view text) { return SetAttribute("text", text); }
+
     /**
      * @brief Borrow the immediate parent in the current element tree.
      * @return Parent or null for root and detached views. Requery after tree mutations.
@@ -393,6 +400,12 @@ public:
      * @return Disabled, focus, hover or normal in that order of precedence.
      */
     [[nodiscard]] ElementState GetState() const noexcept;
+    [[nodiscard]] ElementStates GetStates() const noexcept;
+    // Additional presentation flags do not change input or accessibility policy.
+    bool SetVisualState(ElementState state, bool enabled) noexcept;
+
+    /** Preview a style without dispatching input, moving focus or changing selection. */
+    void SetStatePreview(std::optional<ElementState> state) noexcept;
 
     /**
      * @brief Replace the paint overrides for one interaction state.
@@ -407,6 +420,7 @@ public:
      * @return True after storing the preset.
      */
     bool SetStateTransition();
+    bool SetDesktopTransition();
 
     /**
      * @brief Ease interaction style changes on the window's native frame clock.
@@ -613,6 +627,9 @@ public:
      */
     void SetTileCaching(bool enabled);
 
+    /** Release idle tile backings in this subtree, returning nominal pixel bytes released. */
+    std::size_t ReleaseTileCaches() noexcept;
+
     /**
      * @brief Paint an outside shadow within the parent's content clip.
      * @param offset Finite horizontal and vertical displacement in logical pixels.
@@ -774,6 +791,20 @@ protected:
      * @return The current state background, or no value to use the control's default.
      */
     [[nodiscard]] std::optional<SkColor> GetStateBackground() const noexcept;
+
+    // Preserve theme decoration when a control temporarily paints only its content.
+    void SetContentOnly(bool enabled) {
+        if (content_only_ == enabled) return;
+        content_only_ = enabled;
+        InvalidateAppearance();
+    }
+    [[nodiscard]] bool IsContentOnly() const noexcept { return content_only_; }
+
+    [[nodiscard]] bool HasPointerFocus() const noexcept { return pointer_focus_ && !state_preview_; }
+
+    // Continuous contribution of an interaction state to custom control artwork.
+    [[nodiscard]] float GetStateWeight(ElementState state) const noexcept;
+    [[nodiscard]] virtual std::optional<SkColor> ResolveTransitionFill(ElementStates state) const noexcept;
 
     /**
      * @brief Create a Yoga-backed view as a leaf or container.
@@ -1073,6 +1104,21 @@ protected:
      */
     virtual void DescribeAccessibility(AccessibilityNode& node) const;
 
+    /** Apply a validated normalized value through the regular control event path. */
+    virtual bool SetAccessibleRangeValue(double) { return false; }
+
+    /** Open or dismiss a choice list through its ordinary popup lifecycle. */
+    virtual bool SetAccessibleExpanded(bool) { return false; }
+
+    [[nodiscard]] bool HasAccessibilityLabel() const noexcept {
+        return accessibility_label_ != nullptr;
+    }
+
+    /** Media with no explicit description remains decorative. */
+    [[nodiscard]] AccessibilityRole AccessibleImageRole() const noexcept {
+        return accessibility_label_ ? AccessibilityRole::IMAGE : AccessibilityRole::NONE;
+    }
+
     /**
      * @brief Read a public editable UTF-16 span without describing the entire control.
      * @param first First UTF-16 code unit to read.
@@ -1213,6 +1259,7 @@ protected:
 private:
 
     friend class ElementGroup;
+    friend class ViewFactory;
 
     /**
      * @brief Opt-in flag for receiving file paths from the native window.
@@ -1270,10 +1317,20 @@ private:
     template <typename Value>
     [[nodiscard]] const std::optional<Value>& GetStateValue(
         std::optional<Value> ElementStateStyle::* field,
-        ElementState                              state) const noexcept {
+        ElementStates                             states) const noexcept {
         if (state_styles_) {
-            const auto& current = (*state_styles_)[static_cast<std::size_t>(state)].*field;
-            return current ? current : state_styles_->front().*field;
+            // Resolve each property independently. A focused outline can coexist
+            // with a hover fill, while validation keeps its error outline.
+            constexpr ElementState order[]{ElementState::DISABLED, ElementState::ERROR_STATE,
+                ElementState::LOADING, ElementState::PRESSED, ElementState::FOCUS,
+                ElementState::HOVER, ElementState::CHECKED, ElementState::SELECTED,
+                ElementState::READ_ONLY};
+            for (auto state : order) {
+                if (!states.Has(state)) continue;
+                const auto& value = (*state_styles_)[static_cast<std::size_t>(state)].*field;
+                if (value) return value;
+            }
+            return state_styles_->basic_.front().*field;
         }
         static constexpr std::optional<Value> absent;
         return absent;
@@ -1295,7 +1352,7 @@ private:
         if (const auto* sample = GetStateTransitionSample(); sample && sample->*field) {
             return sample->*field;
         }
-        return GetStateValue(field, GetState());
+        return GetStateValue(field, GetStates());
     }
 
     /**
@@ -1316,7 +1373,7 @@ private:
      * @brief Reconcile style changes when an input state flag changes.
      * @param previous Interaction state before updating the flag.
      */
-    void UpdateStateTransition(ElementState previous) noexcept;
+    void UpdateStateTransition(ElementStates previous) noexcept;
 
     /**
      * @brief Stop interpolating and release the associated frame source.
@@ -1341,12 +1398,14 @@ private:
      * @param hovered True when this element lies on the pointer path.
      */
     void SetHovered(bool hovered) noexcept;
+    void SetPointerPressed(bool pressed) noexcept;
 
     /**
      * @brief Update logical focus styling before running focus callbacks.
      * @param focused True for the active focus target.
      */
     void SetInteractionFocused(bool focused) noexcept;
+    void SetPointerFocus(bool pointer) noexcept;
 
     /**
      * @brief Read the raw matrix used when no interaction style overrides it.
@@ -1360,7 +1419,7 @@ private:
      * @param state Interaction state whose steady value is used outside an animation.
      * @return Borrowed effective matrix before the configured origin is applied.
      */
-    [[nodiscard]] const SkMatrix& GetVisualTransform(ElementState state) const noexcept;
+    [[nodiscard]] const SkMatrix& GetVisualTransform(ElementStates state) const noexcept;
 
     /**
      * @brief Redraw state changes and invalidate spatial hit testing if the transform changed.
@@ -1754,7 +1813,8 @@ private:
      * @param added True to add sources and false to remove them.
      */
     void ChangeFrameSources(std::size_t count, bool added) noexcept;
-    void StopAnimationTree() noexcept;
+    // Hiding a page or closing its host also retires its retained surfaces.
+    void StopAnimationTree(bool releaseTiles = false) noexcept;
     void RetireAnimations() noexcept;
     void NotifyAnimation(const std::shared_ptr<Detail::AnimationTrack>& track, AnimationState state) noexcept;
     void AnnounceAnimation(AnimationId id) noexcept;
@@ -1794,7 +1854,7 @@ private:
         const AnimationValues& values,
         const AnimationOptions& options,
         std::function<void(Element&)> complete,
-        std::optional<double> rotation = {});
+        std::optional<double> rotation = {}, AnimationStep update = {});
 
     /**
      * @brief Queue the first useful paint for a started or resumed track.
@@ -1905,7 +1965,30 @@ private:
     /**
      * @brief State-specific paint overrides, allocated only when configured.
      */
-    std::unique_ptr<std::array<ElementStateStyle, 4>> state_styles_;
+    struct StateStyles {
+        static constexpr auto kBasic = static_cast<std::size_t>(ElementState::SELECTED);
+        static constexpr auto kTotal = static_cast<std::size_t>(ElementState::ERROR_STATE) + 1;
+        std::array<ElementStateStyle, kBasic> basic_;
+        // Only allocate semantic overrides actually used by this element.
+        std::array<std::unique_ptr<ElementStateStyle>, kTotal - kBasic> extra_;
+
+        const ElementStateStyle& operator[](std::size_t index) const noexcept {
+            if (index < kBasic) return basic_[index];
+            static const ElementStateStyle empty{};
+            const auto& slot = extra_[index - kBasic];
+            return slot ? *slot : empty;
+        }
+        void Set(std::size_t index, const ElementStateStyle& style) {
+            if (index < kBasic) {
+                basic_[index] = style;
+                return;
+            }
+            auto& slot = extra_[index - kBasic];
+            if (slot) *slot = style;
+            else slot = std::make_unique<ElementStateStyle>(style);
+        }
+    };
+    std::unique_ptr<StateStyles> state_styles_;
 
     /**
      * @brief Optional timing and paint samples for animated state changes.
@@ -1916,6 +1999,7 @@ private:
      * @brief Whether input is allowed by this element's own configuration.
      */
     bool enabled_ = true;
+    bool accepts_layout_children_ = true;
 
     /**
      * @brief Effective input state cached from this element and its ancestors.
@@ -1930,12 +2014,17 @@ private:
     /**
      * @brief Whether the pointer is over this element or a descendant.
      */
+    ElementStates visual_states_;
     bool hovered_ = false;
+    bool pointer_pressed_ = false;
+    bool has_pressed_style_ = false;
+    std::optional<ElementState> state_preview_;
 
     /**
      * @brief Whether the host has granted interaction focus to this element.
      */
     bool interaction_focused_ = false;
+    bool pointer_focus_ = false;
 
     /**
      * @brief Stacking order local to the immediate parent and independent of Yoga.
@@ -2002,6 +2091,7 @@ private:
      * @brief True to use the rounded surface shape for descendant clipping and hit testing.
      */
     bool clip_to_outline_ = false;
+    bool content_only_ = false;
 
     /**
      * @brief Nearest explicit drag policy wins. Unset elements inherit from the parent.

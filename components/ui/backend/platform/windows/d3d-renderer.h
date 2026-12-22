@@ -44,10 +44,32 @@ public:
     [[nodiscard]] bool IsValid() const noexcept override;
 
     /**
-     * @brief Identify the child whose exposures can trigger another UI paint.
-     * @return Borrowed HWND for opaque windows, or null for host-window composition.
+     * @brief Inspect resize composition state on the UI thread.
+     * @return True until the outgoing visual is detached.
      */
-    [[nodiscard]] HWND GetNativeDrawable() const noexcept override;
+    [[nodiscard]] bool HasResizeBacking() const noexcept override;
+
+    /**
+     * @brief Inspect presentation storage on the window thread.
+     * @return True when the renderer owns releasable swap-chain buffers.
+     */
+    [[nodiscard]] bool HasPresentationBuffers() const noexcept override;
+
+    /**
+     * @brief Detach presentation textures while keeping the D3D device and context alive.
+     */
+    void ReleaseMinimizedBuffers() noexcept override;
+
+    /**
+     * @brief Query local GPU memory for this process on the active adapter.
+     * @return DXGI usage in bytes, or no value when unavailable.
+     */
+    [[nodiscard]] std::optional<std::uint64_t> GetLocalVideoMemoryBytes() const noexcept override;
+
+    /**
+     * @brief Detach the previous swap chain after the last resize settles.
+     */
+    void OnResizeTimer() noexcept override;
 
     /**
      * @brief Wrap the current swap-chain buffer for direct Skia drawing.
@@ -55,6 +77,12 @@ public:
      * @return Frame surface, or null on a native error.
      */
     [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics) override;
+
+    /**
+     * @brief Finish drawing an unattached replacement before the HWND expands.
+     * @param surface Complete client image borrowed from this renderer.
+     */
+    void PrepareResize(SkSurface& surface) noexcept override;
 
     /**
      * @brief Submit Skia work and present its texture on the same GPU queue.

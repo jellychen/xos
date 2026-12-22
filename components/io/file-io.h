@@ -153,6 +153,9 @@ private:
      * @brief Whether the underlying descriptor permits seek operations.
      */
     bool seekable_;
+
+    // A supplied descriptor may lack the native append flag.
+    bool seek_before_write_;
 };
 
 }  // namespace XOS::IO

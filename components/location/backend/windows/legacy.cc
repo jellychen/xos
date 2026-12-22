@@ -76,7 +76,10 @@ Error MapLegacyError(HRESULT result) noexcept {
         result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) {
         return Error::UNSUPPORTED;
     }
-    return result == E_ACCESSDENIED ? Error::PERMISSION_DENIED : Error::PROVIDER_UNAVAILABLE;
+    if (result == E_ACCESSDENIED || result == HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY)) {
+        return Error::PERMISSION_DENIED;
+    }
+    return Error::PROVIDER_UNAVAILABLE;
 }
 
 /**
@@ -118,7 +121,7 @@ LocationStatus InspectReport(ILocation& location) {
         }
     } else if (MapLegacyError(result) == Error::UNSUPPORTED) {
         status.support_ = SystemSupport::UNSUPPORTED;
-    } else if (result == E_ACCESSDENIED) {
+    } else if (MapLegacyError(result) == Error::PERMISSION_DENIED) {
         status.permission_ = LocationPermissionStatus::DENIED;
     }
     return status;
@@ -222,9 +225,16 @@ PositionResult GetLegacyWindowsPosition(
 
     const auto earliest = EarliestFix(options, deadline);
     while (!stop.IsCancelled() && Remaining(deadline).count() > 0) {
+        if (const auto failure = listener->Failure()) {
+            return PositionResult::Failure(*failure);
+        }
         ILocationReport*              raw    = nullptr;
         const HRESULT                 result = location->GetReport(reportType, &raw);
         const ComPtr<ILocationReport> report(raw, &Release);
+        // A COM status callback may have run during GetReport.
+        if (const auto failure = listener->Failure()) {
+            return PositionResult::Failure(*failure);
+        }
         if (SUCCEEDED(result) && report) {
             const auto fix = ConvertReport(*report);
             if (!fix || IsUsable(fix.GetValue(), earliest)) {

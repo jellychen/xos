@@ -4,6 +4,7 @@
  */
 
 #include "backend/platform/desktop-backend.h"
+#include "backend/window-options.h"
 
 #include "win32-window.h"
 
@@ -104,7 +105,26 @@ public:
      * @return Shared window, or null if creation fails.
      */
     std::shared_ptr<Window> OpenWindow(const WindowOptions& options) override {
-        auto window = std::make_shared<Win32Window>(options);
+        auto resolved = options;
+        const bool auxiliary = options.render_mode_ != RenderMode::EXTERNAL &&
+                               options.GetRole() == WindowRole::TOOL;
+        if (auxiliary) {
+            // Use the same alpha surface on every supported Windows version.
+            // Do not request a client caption or take focus from a dropdown's owner.
+            resolved.borderless_ = true;
+            resolved.custom_title_bar_ = false;
+        } else if (options.custom_title_bar_ && options.render_mode_ != RenderMode::EXTERNAL &&
+                   !options.layered_) {
+            // The redirection surface is chosen at HWND creation. Older DWM
+            // versions may accept an attribute without drawing rounded corners.
+            using GetVersionFn = LONG (WINAPI*)(OSVERSIONINFOW*);
+            const auto query = reinterpret_cast<GetVersionFn>(
+                GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+            OSVERSIONINFOW version{};
+            version.dwOSVersionInfoSize = sizeof(version);
+            resolved.layered_ = !query || query(&version) != 0 || version.dwBuildNumber < 22000;
+        }
+        auto window = std::make_shared<Win32Window>(resolved, auxiliary, resolved.layered_ && !options.layered_);
         return window->IsValid() ? window : nullptr;
     }
 

@@ -235,10 +235,17 @@ std::optional<double> Stream::Wait(UINT64 value) {
     auto done = CompletedFence();
     if (done < value) {
         Check(fence_->SetEventOnCompletion(value, event_), "arm fence event");
-        if (WaitForSingleObject(event_, INFINITE) != WAIT_OBJECT_0) {
-            throw std::runtime_error("D3D12 fence wait failed");
-        }
-        done = CompletedFence();
+        // A borrowed queue can legitimately stall behind a host fence. Poll for
+        // removal without imposing a deadline or registering duplicate events.
+        do {
+            const auto status = WaitForSingleObject(event_, 500);
+            if (status == WAIT_TIMEOUT) {
+                Check(device_->GetDeviceRemovedReason(), "device removed during fence wait");
+            } else if (status != WAIT_OBJECT_0) {
+                throw std::runtime_error("D3D12 fence wait failed");
+            }
+            done = CompletedFence();
+        } while (done < value);
     }
     return RetireCompleted(done, value);
 }

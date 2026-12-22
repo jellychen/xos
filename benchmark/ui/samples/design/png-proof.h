@@ -26,6 +26,7 @@ namespace Sample {
  * @param difference PNG destination for the heat map when comparing.
  * @param tolerance Maximum allowed difference per 8-bit premultiplied sRGB or alpha channel.
  * @param host Optional in-memory host for drawing open overlays.
+ * @param changesOnly Skip matching outputs and diagnostics in batch comparisons.
  * @return Zero on success, one on I/O or raster error, or two for a valid difference.
  */
 [[nodiscard]] int WriteProof(
@@ -37,7 +38,8 @@ namespace Sample {
     const std::filesystem::path& reference,
     const std::filesystem::path& difference,
     int                          tolerance,
-    ElementHost*                 host = nullptr);
+    ElementHost*                 host = nullptr,
+    bool                         changesOnly = false);
 
 }
 }

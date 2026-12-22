@@ -4,6 +4,7 @@
  */
 
 #include "slider.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 #include "backend/text-input-event.h"
@@ -79,12 +80,40 @@ void Slider::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     paint.setAntiAlias(true);
     const auto fraction  = GetWritingDirection() == YGDirectionRTL ? 1 - GetValue() : GetValue();
     const auto x         = track.left() + track.width() * fraction;
-    const auto halfWidth = radius * (dragging_ ? .77f : .65f);
+    const auto halfWidth = HasRelief() ? radius : radius * (dragging_ ? .77f : .65f);
     const auto thumb =
         SkRect::MakeXYWH(x - halfWidth, bounds.centerY() - radius, halfWidth * 2, radius * 2);
-    if (HasActiveKeyboardFocus()) {
-        paint.setColor(SkColorSetA(focus_color_, 60));
+    const float weight = GetStateWeight(ElementState::FOCUS);
+    const float focus = weight > 0 && IsEnabled() && HasActiveWindow() ? weight : 0.f;
+    if (focus > 0 && !HasRelief()) {
+        paint.setColor(SkColorSetA(focus_color_, static_cast<unsigned>(60 * focus)));
         canvas.drawRoundRect(thumb.makeOutset(2, 2), radius, radius, paint);
+    }
+    if (HasRelief() && !IsEnabled()) {
+        // The theme fades the entire group. Keep the knob opaque over the rail.
+        paint.setColor(thumb_color_);
+        canvas.drawCircle(x, bounds.centerY(), radius, paint);
+        paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeWidth(0);
+        paint.setColor(0x59142035);
+        canvas.drawCircle(x, bounds.centerY(), radius, paint);
+        return;
+    }
+    if (HasRelief() && IsEnabled()) {
+        const float pressed = GetStateWeight(ElementState::PRESSED);
+        const float hover = GetStateWeight(ElementState::HOVER);
+        const float emphasis = std::max(hover * .55f, pressed);
+        const float halo = std::max(emphasis * 45, 48.f * focus);
+        const float outer = std::min({bounds.height() / 2, radius + 3, x - bounds.left(), bounds.right() - x});
+        if (halo > 0) {
+            paint.setColor(SkColorSetA(focus_color_, static_cast<unsigned>(halo)));
+            canvas.drawCircle(x, bounds.centerY(), outer, paint);
+        }
+        // Grow inside the halo while keeping the thumb center and drag range fixed.
+        const float room = std::min({x - bounds.left(), bounds.right() - x, outer});
+        const float size = std::min(room, radius + emphasis);
+        Detail::ControlThumb(canvas, {x, bounds.centerY()}, size, thumb_color_, pressed);
+        return;
     }
     paint.setColor(0x45000000);
     canvas.drawRoundRect(thumb.makeOffset(0, .6f), radius, radius, paint);
@@ -125,7 +154,8 @@ CursorKind Slider::GetDefaultCursorKindAt(SkPoint position, bool captured) const
  */
 bool Slider::OnPointer(const PointerEvent& event) {
     using Type = PointerEvent::Type;
-    if (event.type_ == Type::SCROLL || event.type_ == Type::CONTEXT_MENU) {
+    if ((!IsEnabled() && event.type_ != Type::CANCEL) ||
+        event.type_ == Type::SCROLL || event.type_ == Type::CONTEXT_MENU) {
         return false;
     }
     const auto bounds    = GetBounds();
@@ -133,6 +163,7 @@ bool Slider::OnPointer(const PointerEvent& event) {
     const auto available = bounds.width() - 2 * radius;
     const bool rtl       = GetWritingDirection() == YGDirectionRTL;
     if (event.type_ == Type::DOWN) {
+        drag_start_          = GetValue();
         dragging_            = true;
         const auto x         = radius + available * (rtl ? 1 - GetValue() : GetValue());
         const auto distance  = event.x_ - x;
@@ -181,6 +212,15 @@ bool Slider::OnTextInput(const TextInputEvent& event) {
     const float step = event.extend_ ? .1f : .01f;
     const bool  rtl  = GetWritingDirection() == YGDirectionRTL;
     switch (event.command_) {
+    case TextCommand::ESCAPE:
+        if (!dragging_) return false;
+        dragging_ = false;
+        Invalidate();
+        SetValue(drag_start_);
+        if (HasEventSubscriber(kDragEndedEvent)) {
+            static_cast<void>(EmitEvent(kDragEndedEvent, GetValue()));
+        }
+        return true;
     case TextCommand::LEFT:  SetValue(GetValue() + (rtl ? step : -step)); break;
     case TextCommand::RIGHT: SetValue(GetValue() + (rtl ? -step : step)); break;
     case TextCommand::DOWN:  SetValue(GetValue() - step); break;

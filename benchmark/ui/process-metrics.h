@@ -38,6 +38,9 @@ struct ResidentMemory {
      * @brief Byte count charged to the process by the macOS memory ledger, if available.
      */
     std::optional<std::uint64_t> footprint_{};
+
+    /** Private committed bytes on Windows, including pages outside the working set. */
+    std::optional<std::uint64_t> private_commit_{};
 };
 
 /**
@@ -47,11 +50,12 @@ struct ResidentMemory {
 inline ResidentMemory ReadResidentMemory() noexcept {
     ResidentMemory result;
 #if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS memory{};
+    PROCESS_MEMORY_COUNTERS_EX memory{};
     memory.cb = sizeof(memory);
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) {
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
         result.current_ = memory.WorkingSetSize;
         result.peak_    = memory.PeakWorkingSetSize;
+        result.private_commit_ = memory.PrivateUsage;
     }
 #elif defined(__APPLE__)
     task_vm_info_data_t    memory{};

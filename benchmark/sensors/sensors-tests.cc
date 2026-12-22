@@ -389,6 +389,23 @@ void TestPlatform() {
     XOS_EXPECT(!invalidResult && invalidResult.GetError().code_ == ErrorCode::INVALID_ARGUMENT);
 
     const auto support = IsCurrentSystemSupported();
+#if defined(_WIN32)
+    if (support == XOS::SystemSupport::SUPPORTED) {
+        const auto devices = ListSensors();
+        if (devices) {
+            std::printf("WinRT sensor endpoints: %zu\n", devices.GetValue().size());
+            for (const auto& device : devices.GetValue()) {
+                XOS_EXPECT(!device.id_.empty());
+            }
+        } else {
+            const auto error = devices.GetError();
+            std::printf("WinRT discovery returned %lld\n", static_cast<long long>(error.native_code_));
+            XOS_EXPECT(error.code_ != ErrorCode::UNSUPPORTED_PLATFORM);
+        }
+    } else {
+        std::puts("Using portable sensor backend");
+    }
+#endif
 #if defined(XOS_SENSORS_EXPECT_UNSUPPORTED) || defined(__wasi__)
     XOS_EXPECT(support == XOS::SystemSupport::UNSUPPORTED);
 #endif

@@ -76,6 +76,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibleImageRole();
+    }
+
     /**
      * @brief Load a regular local GIF file.
      * @param path Native filesystem path.

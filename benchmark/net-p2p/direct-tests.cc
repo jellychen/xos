@@ -335,6 +335,11 @@ void TestSynchronous() {
     connection->Abort(20);
     connection->Abort();
     CheckCanceled([&] { static_cast<void>(stream->Write(message, written)); });
+    Check(written == 0, "Canceled write retained the previous byte count");
+    std::array<std::byte, 1> buffer{};
+    std::size_t count = 1;
+    CheckCanceled([&] { static_cast<void>(stream->Read(buffer, count)); });
+    Check(count == 0, "Canceled read retained the previous byte count");
 }
 
 /**

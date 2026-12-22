@@ -21,7 +21,7 @@ class Interpreter;
 namespace Inspector {
 
 class Session;
-class Transport;
+class WebSocket;
 
 /**
  * @brief Runs an optional loopback inspector endpoint for one interpreter.
@@ -93,7 +93,7 @@ private:
     /**
      * @brief HTTP discovery and WebSocket transport on the loopback interface.
      */
-    std::unique_ptr<Transport> transport_;
+    std::unique_ptr<WebSocket> transport_;
 
     /**
      * @brief Debugger session destroyed before its transport.

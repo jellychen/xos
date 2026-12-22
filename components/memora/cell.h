@@ -17,6 +17,15 @@
 #endif
 #endif
 
+// Consumers and the collector must agree on the prefix of every managed slot.
+#if defined(_MSC_VER)
+#if MEMORA_EXPLICIT_INDEX
+#pragma detect_mismatch("MEMORA_EXPLICIT_INDEX", "1")
+#else
+#pragma detect_mismatch("MEMORA_EXPLICIT_INDEX", "0")
+#endif
+#endif
+
 namespace XOS::Memora::Detail {
 
 struct Span;

@@ -5,30 +5,43 @@
   <Resource name="color/line" value="#D4D7DF" />
   <Style name="Heading">
     <Item name="text-color" value="@color/ink" />
-    <Item name="font-size" value="13" />
+    <Item name="font-size" value="14" />
     <Item name="font-weight" value="620" />
   </Style>
   <Style name="Caption">
     <Item name="text-color" value="@color/muted" />
-    <Item name="font-size" value="11" />
+    <Item name="font-size" value="12" />
   </Style>
   <Style name="FormRow">
-    <Item name="min-height" value="46" />
-    <Item name="padding-horizontal" value="14" />
+    <Item name="min-height" value="58" />
+    <Item name="padding-horizontal" value="20" />
     <Item name="flex-direction" value="row" />
     <Item name="align-items" value="center" />
     <Item name="justify-content" value="space-between" />
     <Item name="gap" value="10" />
   </Style>
+  <Style name="Media">
+    <Item name="hover-opacity" value="0.94" />
+    <Item name="pressed-opacity" value="0.79" />
+    <Item name="disabled-opacity" value="0.44" />
+  </Style>
   <Style name="Body">
+    <Item name="hover-background" value="@color/hover" />
+    <Item name="pressed-background" value="@color/highlight" />
+    <Item name="disabled-opacity" value="0.5" />
     <Item name="text-color" value="@color/ink" />
     <Item name="font-size" value="12" />
   </Style>
   <Style name="Inset">
+    <Item name="transition" value="180ms ease-out" />
     <Item name="background" value="@color/panel" />
-    <Item name="border-width" value="1" />
+    <Item name="box-shadow" value="0 2px 6px -1px rgba(0,0,0,.055), inset 0 1px 0 rgba(255,255,255,.06)" />
+    <Item name="border-width" value="1px" />
     <Item name="border-color" value="@color/line" />
-    <Item name="corner-radius" value="9" />
+    <Item name="hover-border-color" value="@color/panel-hover-edge" />
+    <Item name="pressed-border-color" value="@color/focus-edge" />
+    <Item name="disabled-opacity" value="0.68" />
+    <Item name="corner-radius" value="16" />
     <Item name="clip-to-outline" value="true" />
   </Style>
 </Theme>

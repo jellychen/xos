@@ -22,6 +22,7 @@ inline constexpr std::array kTraceBackends{
     TraceBackend::METAL_COMPUTE,
     TraceBackend::VULKAN_COMPUTE,
     TraceBackend::CUDA,
+    TraceBackend::D3D12_COMPUTE,
     TraceBackend::DIRECTX_COMPUTE,
     TraceBackend::WEBGPU_COMPUTE,
     TraceBackend::CPU};

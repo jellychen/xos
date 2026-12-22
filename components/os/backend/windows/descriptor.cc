@@ -155,10 +155,12 @@ Result<void> FSync(int fd) {
  * @return Success or a CRT error.
  */
 Result<void> FTruncate(int fd, std::int64_t size) {
+    if (size < 0) {
+        return Result<void>::Failure(std::make_error_code(std::errc::invalid_argument));
+    }
 #if defined(__MINGW32__) && !defined(_UCRT)
-    if (size < 0 || size > LONG_MAX) {
-        return Result<void>::Failure(std::make_error_code(
-            size < 0 ? std::errc::invalid_argument : std::errc::value_too_large));
+    if (size > LONG_MAX) {
+        return Result<void>::Failure(std::make_error_code(std::errc::value_too_large));
     }
     return Detail::CheckStatus(::_chsize(fd, static_cast<long>(size)));
 #else

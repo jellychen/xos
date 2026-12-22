@@ -3,12 +3,7 @@ if os.projectdir() == os.scriptdir() then
 end
 
 local build = XOS_INTERPRETER_TARGET
-local http_sdk = build.civetweb
 local inspector_headers = build.inspector_headers
-
-if build.inspector and not http_sdk then
-    add_requires("civetweb v1.15", {system = false})
-end
 
 target("inspector")
     add_files("system-support.cc")
@@ -25,7 +20,9 @@ target("inspector")
     set_exceptions("cxx")
     add_headerfiles("(server.h)", "(server-options.h)",
                     {prefixdir = "components/interpreter/inspector"})
-    add_files("server.cc", "transport.cc")
+    add_files("server.cc", "websocket.cc", "websocket-endpoint.cc", "websocket-peer.cc",
+              "websocket-request.cc")
+    add_files("../../../common/strings/base64.cc", "../../../common/strings/utf8.cc")
     if build.quickjs then
         add_files("quickjs-session.cc")
     else
@@ -35,21 +32,12 @@ target("inspector")
     if inspector_headers then
         add_sysincludedirs(inspector_headers)
     end
-    if http_sdk then
-        add_sysincludedirs(path.join(http_sdk, "include"))
-        add_linkdirs(path.join(http_sdk, "lib"), {public = true})
-        add_links("civetweb", {public = true})
-        if is_plat("windows") then
-            add_syslinks("ws2_32", {public = true})
-        elseif is_plat("linux") then
-            add_syslinks("pthread", "dl", {public = true})
-        end
-    else
-        add_packages("civetweb", {public = true})
-    end
 
     if is_plat("windows") then
-        add_cxxflags("/Zc:__cplusplus")
+        add_syslinks("ws2_32", {public = true})
+        add_cxxflags("/Zc:__cplusplus", "/utf-8", {tools = {"cl", "clang_cl"}})
+    elseif is_plat("linux") then
+        add_syslinks("pthread", {public = true})
     end
 
     on_config(function (target)

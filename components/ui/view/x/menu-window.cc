@@ -45,7 +45,7 @@ constexpr char kFlexGrowAttribute[]            = "flex-grow";
 constexpr char kMinWidthAttribute[]            = "min-width";
 constexpr char kPaddingAttribute[]             = "padding";
 constexpr char kMinHeightAttribute[]           = "min-height";
-constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kScrollbarAttribute[] = "scrollbar";
 constexpr char kMarginVerticalAttribute[]      = "margin-vertical";
 constexpr char kMarginHorizontalAttribute[]    = "margin-horizontal";
 
@@ -54,7 +54,7 @@ constexpr char kMarginHorizontalAttribute[]    = "margin-horizontal";
  */
 constexpr char kRow[]         = "row";
 constexpr char kCenter[]      = "center";
-constexpr char kTransparent[] = "transparent";
+constexpr char kHidden[] = "false";
 
 /**
  * @brief Default values and palette entries.
@@ -145,7 +145,9 @@ public:
         SetAttribute(kAccessibilityLabelAttribute, item_.text_);
         SetEnabled(item_.enabled_);
         SetStateStyle(ElementState::NORMAL, {.background_ = SK_ColorTRANSPARENT});
-        SetStateStyle(ElementState::HOVER, {.background_ = branch_->style_.hover_});
+        // Drive the artwork weights without filling the full hit rectangle.
+        SetStateStyle(ElementState::HOVER, {.background_ = SK_ColorTRANSPARENT});
+        SetStateStyle(ElementState::PRESSED, {.background_ = SK_ColorTRANSPARENT});
         if (branch_->style_.animate_) {
             SetStateTransition(std::chrono::milliseconds(75), Easing::EaseOut());
         }
@@ -193,12 +195,11 @@ protected:
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
         const bool rtl         = GetWritingDirection() == YGDirectionRTL;
         const bool ownsSubmenu = !item_.children_.empty() && Popup::IsOpen(*this);
-        if (pressed_ || (ownsSubmenu && GetState() != ElementState::HOVER)) {
-            SkPaint paint;
-            paint.setAntiAlias(true);
-            paint.setColor(
-                pressed_ ? SkColorSetA(branch_->style_.accent_, 46) : branch_->style_.hover_);
-            canvas.drawRoundRect(bounds.makeInset(1, 1), 6, 6, paint);
+        if (item_.enabled_) {
+            Detail::DrawMenuHighlight(canvas, bounds, branch_->style_.hover_,
+                pressed_ || ownsSubmenu ? 1.f : GetStateWeight(ElementState::HOVER));
+            Detail::DrawMenuHighlight(canvas, bounds, SkColorSetA(branch_->style_.accent_, 44),
+                                      GetStateWeight(ElementState::PRESSED));
         }
         if (item_.checked_) {
             const auto x = rtl ? bounds.right() - 15 : bounds.left() + 15;
@@ -417,7 +418,7 @@ bool OpenBranch(
     panel->SetClipToOutline(true);
     rows->SetAttribute(kMinHeightAttribute, kDefaultFlexShrink);
     rows->SetAttribute(kFlexGrowAttribute, kDefaultFlexGrow);
-    rows->SetAttribute(kScrollbarTrackColorAttribute, kTransparent);
+    rows->SetAttribute(kScrollbarAttribute, kHidden);
     float height = kPanelPadding * 2;
     for (const auto& item : *branch->items_) {
         if (!item.text_.empty()) {

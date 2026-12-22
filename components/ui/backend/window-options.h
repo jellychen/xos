@@ -10,6 +10,9 @@
 #include "render-mode.h"
 #include "tool-popup-placement.h"
 #include "window-backdrop.h"
+#include "window-anchor.h"
+#include "window-role.h"
+#include "win32-gpu-backend.h"
 
 #include <memory>
 #include <optional>
@@ -61,7 +64,8 @@ struct WindowOptions {
     bool layered_ = false;
 
     /**
-     * @brief Request a native floating utility window rather than regular desktop chrome.
+     * @brief Storage shared by SetRole and existing designated initializers.
+     * @details Modal dialogs and anchored popups always resolve to the tool role.
      */
     bool tool_window_ = false;
 
@@ -80,6 +84,12 @@ struct WindowOptions {
      * @brief Whether user-initiated close requests are accepted by default.
      */
     bool closable_ = true;
+
+    /** Allow minimizing independently of closing and resizing. */
+    bool minimizable_ = true;
+
+    /** Maximizing also requires a resizable window. */
+    bool maximizable_ = true;
 
     /**
      * @brief Minimum logical client width, or zero for the platform default.
@@ -157,12 +167,42 @@ struct WindowOptions {
     /** @brief Extend the native Mac title bar or supply a client frame on Windows and Linux. */
     bool custom_title_bar_ = false;
 
+    /** Initial position of the outer frame, excluding taskbars and docks. */
+    std::optional<WindowAnchor> anchor_;
+    /** False for mouse-operated palettes that must leave keyboard focus with the editor. */
+    bool focusable_ = true;
+
+    /**
+     * @brief Restrict a Win32 GPU window to one API. Empty tries all compiled candidates.
+     * @details An unavailable selection falls back to CPU. Other platforms ignore this field.
+     */
+    std::optional<Win32GpuBackend> win32_gpu_;
+
+    /**
+     * @brief Choose the desktop role before opening a native window.
+     * @param role Normal application window or auxiliary tool window.
+     * @return These options for chained configuration.
+     */
+    WindowOptions& SetRole(WindowRole role) noexcept {
+        tool_window_ = role == WindowRole::TOOL;
+        return *this;
+    }
+
+    /**
+     * @brief Resolve the native shell role independently of input activation.
+     * @return Tool for dialogs, anchored popups and explicit utility windows.
+     */
+    [[nodiscard]] WindowRole GetRole() const noexcept {
+        return tool_window_ || modal_ || popup_placement_ ? WindowRole::TOOL : WindowRole::NORMAL;
+    }
+
     /** @brief Resolve on a copy after backend selection. Unsupported combinations fail atomically. */
     [[nodiscard]] bool ResolveTitleBar(BackendKind backend) noexcept {
         if (!custom_title_bar_) {
             return true;
         }
-        if (popup_placement_ || layered_ || tool_window_ || hide_titlebar_buttons_) {
+        if (popup_placement_ || (layered_ && backend != BackendKind::WINDOWS) ||
+            tool_window_ || hide_titlebar_buttons_) {
             return false;
         }
         switch (backend) {

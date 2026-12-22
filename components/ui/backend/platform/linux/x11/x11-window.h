@@ -116,6 +116,7 @@ public:
      * @brief Return the exclusive drawable and the window's present display assignment.
      */
     NativeDrawable GetExternalDrawable() const noexcept override;
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override { return maximized_; }
 
     /**
      * @brief Set the logical size of a renderer-owned window.
@@ -126,6 +127,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    bool PlaceNative(WindowAnchor anchor) override;
 
 private:
 
@@ -490,6 +492,7 @@ private:
      * @brief Root-space physical x coordinate of the current primary-button press.
      */
     int press_x_ = 0;
+    std::optional<WindowAnchor> initial_anchor_;
 
     /**
      * @brief Root-space physical y coordinate of the current primary-button press.
@@ -525,6 +528,7 @@ private:
      * @brief True while the window is mapped to an X11 drawable.
      */
     bool mapped_ = false;
+    bool maximized_ = false;
 
     /**
      * @brief Whether a map or configure event requires resolving the current output.

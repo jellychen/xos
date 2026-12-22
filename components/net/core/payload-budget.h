@@ -24,6 +24,11 @@ public:
     explicit constexpr PayloadBudget(std::size_t limit) noexcept : limit_(limit) {
     }
 
+    /** @brief Snapshot of currently reserved bytes for diagnostics. */
+    [[nodiscard]] std::size_t Used() const noexcept {
+        return used_.load(std::memory_order_relaxed);
+    }
+
     /**
      * @brief Reserve bytes before retaining new payload.
      * @param bytes Bytes about to be retained.

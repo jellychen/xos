@@ -48,9 +48,14 @@ inline std::string ModifiedText(std::optional<FS::file_time_type> time, bool chi
     if (!time) {
         return {};
     }
+#if defined(_MSVC_STL_VERSION)
+    // MSVC's file clock converts through UTC instead of exposing to_sys.
+    const auto systemTime = std::chrono::clock_cast<std::chrono::system_clock>(*time);
+#else
+    const auto systemTime = FS::file_time_type::clock::to_sys(*time);
+#endif
     const auto stamp = std::chrono::system_clock::to_time_t(
-        std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-            FS::file_time_type::clock::to_sys(*time)));
+        std::chrono::time_point_cast<std::chrono::system_clock::duration>(systemTime));
     std::tm local{};
 #if defined(_WIN32)
     if (localtime_s(&local, &stamp) != 0) {

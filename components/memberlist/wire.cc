@@ -445,7 +445,7 @@ Bytes Encode(const WireMessage& message, bool stream) {
         }
         output.insert(output.end(), message.bytes_.begin(), message.bytes_.end());
         break;
-    case MessageType::ERROR:
+    case MessageType::REMOTE_ERR:
         output.push_back(0x81);
         Text(output, "Error", message.from_);
         break;
@@ -509,7 +509,7 @@ Decode(std::span<const std::uint8_t> input, bool stream, ParseError& status, uns
         break;
     case MessageType::PING:
     case MessageType::ACK:
-    case MessageType::ERROR: ReadControl(parser, message); break;
+    case MessageType::REMOTE_ERR: ReadControl(parser, message); break;
     case MessageType::NACK:
     case MessageType::INDIRECT:
     case MessageType::SUSPECT:

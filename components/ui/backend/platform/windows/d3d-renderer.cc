@@ -24,6 +24,7 @@
 #include <utility>
 
 #include <dcomp.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 namespace XOS::UI::Detail {
@@ -39,7 +40,12 @@ constexpr auto kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 /**
  * @brief Number of drawable frames held by DXGI.
  */
-constexpr UINT kBufferCount = 2;
+constexpr UINT kBufferCount = 3;
+
+/**
+ * @brief Allow several composition intervals after the last opaque replacement.
+ */
+constexpr UINT kResizeGraceMs = 120;
 
 }
 
@@ -62,7 +68,10 @@ struct D3dRenderer::State {
      */
     sk_sp<GrDirectContext> context_;
 #if defined(XOS_UI_VIDEO_D3D)
-    std::unique_ptr<D3dVideoImporter> video_;  ///< Shares only this context's D3D12 device.
+    /**
+     * @brief Importer bound to this context's D3D12 device.
+     */
+    std::unique_ptr<D3dVideoImporter> video_;
 #endif
 
 #if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
@@ -73,9 +82,9 @@ struct D3dRenderer::State {
 #endif
 
     /**
-     * @brief Owned child HWND for opaque presentation, or null for DirectComposition.
+     * @brief True for premultiplied content that must never expose an opaque backing.
      */
-    HWND drawable_{};
+    bool layered_ = false;
 
     /**
      * @brief Visual-only compositor device for the client background.
@@ -93,9 +102,34 @@ struct D3dRenderer::State {
     ComPtr<IDCompositionVisual> visual_;
 
     /**
-     * @brief Flip-model swap chain attached to the child or the composition visual.
+     * @brief Flip-model swap chain for the next presentation.
      */
     ComPtr<IDXGISwapChain3> swap_chain_;
+
+    /**
+     * @brief Last committed chain, including across abandoned resize acquisitions.
+     */
+    ComPtr<IDXGISwapChain3> attached_chain_;
+
+    /**
+     * @brief Opaque content above the temporary backing held by the root visual.
+     */
+    ComPtr<IDCompositionVisual> foreground_;
+
+    /**
+     * @brief Borrowed host for UI-thread timer delivery until the renderer is destroyed.
+     */
+    HWND window_ = nullptr;
+
+    /**
+     * @brief True while the root visual still covers a swap chain transition.
+     */
+    bool has_backing_ = false;
+
+    /**
+     * @brief Earliest valid timer delivery in system uptime milliseconds, or zero if disarmed.
+     */
+    ULONGLONG retire_after_ = 0;
 
     /**
      * @brief Ganesh wrappers indexed by the native flip buffer for the current extent.
@@ -108,9 +142,19 @@ struct D3dRenderer::State {
     sk_sp<SkSurface> frame_;
 
     /**
+     * @brief True if the detached buffer is complete and needs only presentation.
+     */
+    bool prepared_ = false;
+
+    /**
      * @brief Current swap-chain dimensions in physical pixels.
      */
     SkISize size_ = SkISize::MakeEmpty();
+
+    /**
+     * @brief Last committed extent, independent of any superseded acquisitions.
+     */
+    SkISize attached_size_ = SkISize::MakeEmpty();
 
     /**
      * @brief Whether failed initialization or presentation has retired this renderer.
@@ -128,8 +172,11 @@ struct D3dRenderer::State {
                 __uuidof(IDXGIFactory2), reinterpret_cast<void**>(factory_.GetAddressOf())))) {
             return false;
         }
-        // The default output order puts the primary hardware adapter first. Skip WARP so the
-        // requested GPU mode can be distinguished from CPU fallback.
+
+        /*
+         * The default output order puts the primary hardware adapter first. Skip WARP so the
+         * requested GPU mode can be distinguished from CPU fallback.
+         */
         for (UINT index = 0; !backend_.fDevice; ++index) {
             gr_cp<IDXGIAdapter1> adapter;
             if (FAILED(factory_->EnumAdapters1(index, &adapter))) {
@@ -165,14 +212,13 @@ struct D3dRenderer::State {
             *context_,
             Nerion::IsolatedOptions{.host_ = Nerion::HostGraphics::D3D12(backend_.fQueue.get())});
 #endif
+
         /*
-         * An opaque window uses a dedicated child so its flip chain stays independent
-         * of GDI fallback and native controls. Alpha presentation uses the host visual.
+         * Bind to the lower host visual, below HWND controls and the WebView
+         * overlay. A separate child would resize before its new chain is ready.
          */
-        if (!layered) {
-            drawable_ = CreateGpuDrawable(window, false);
-            return drawable_ != nullptr;
-        }
+        window_  = window;
+        layered_ = layered;
         return SUCCEEDED(DCompositionCreateDevice2(
                    nullptr,
                    __uuidof(IDCompositionDevice),
@@ -180,11 +226,13 @@ struct D3dRenderer::State {
                SUCCEEDED(
                    composition_->CreateTargetForHwnd(window, FALSE, target_.GetAddressOf())) &&
                SUCCEEDED(composition_->CreateVisual(visual_.GetAddressOf())) &&
-               SUCCEEDED(target_->SetRoot(visual_.Get()));
+               SUCCEEDED(target_->SetRoot(visual_.Get())) &&
+               (layered_ || (SUCCEEDED(composition_->CreateVisual(foreground_.GetAddressOf())) &&
+                             SUCCEEDED(visual_->AddVisual(foreground_.Get(), TRUE, nullptr))));
     }
 
     /**
-     * @brief Allocate or resize the flip-model swap chain and its child when present.
+     * @brief Allocate or resize the flip-model swap chain for the host visual.
      * @param metrics New physical client dimensions and window scale.
      * @return True when DXGI supplied a compatible set of buffers.
      */
@@ -195,70 +243,93 @@ struct D3dRenderer::State {
         }
 
         /*
-         * Size the native child before requesting new DXGI buffers so both use the same extent.
+         * Keep the current visual alive until the first present at the new size.
+         * Resizing the attached chain would force a synchronous GPU drain.
          */
-        if (drawable_ && !SizeGpuDrawable(drawable_, metrics)) {
+        DXGI_SWAP_CHAIN_DESC1 description{};
+        description.Width            = size.width();
+        description.Height           = size.height();
+        description.Format           = kFormat;
+        description.SampleDesc.Count = 1;
+        description.BufferUsage      = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+
+        /*
+         * Allow an opaque animation to submit while the compositor still owns
+         * the preceding buffer. Keep transparent windows on two buffers.
+         */
+        description.BufferCount = layered_ ? 2 : kBufferCount;
+
+        /*
+         * Composition chains require this flag. The visual has no scale transform,
+         * so every buffer pixel stays at its native size during a window resize.
+         */
+        description.Scaling    = DXGI_SCALING_STRETCH;
+        description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        description.AlphaMode  = layered_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+
+        ComPtr<IDXGISwapChain1> chain;
+        ComPtr<IDXGISwapChain3> next;
+        if (FAILED(factory_->CreateSwapChainForComposition(
+                backend_.fQueue.get(), &description, nullptr, chain.GetAddressOf())) ||
+            FAILED(chain.As(&next))) {
             return false;
         }
-        if (swap_chain_) {
-            /*
-             * End the old extent before DXGI checks references. Ganesh can still hold
-             * the previous buffers through queued draws after its wrappers are dropped.
-             */
-            buffers_ = {};
-            context_->flushAndSubmit(GrSyncCpu::kYes);
-            if (FAILED(swap_chain_->ResizeBuffers(
-                    kBufferCount, size.width(), size.height(), kFormat, 0))) {
-                return false;
-            }
-        } else {
-            DXGI_SWAP_CHAIN_DESC1 description{};
-            description.Width            = size.width();
-            description.Height           = size.height();
-            description.Format           = kFormat;
-            description.SampleDesc.Count = 1;
-            description.BufferUsage      = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-            description.BufferCount      = kBufferCount;
-            // Only composition chains require stretch. Keep HWND pixels at native size.
-            description.Scaling = drawable_ ? DXGI_SCALING_NONE : DXGI_SCALING_STRETCH;
-            description.SwapEffect = drawable_ ? DXGI_SWAP_EFFECT_FLIP_DISCARD
-                                               : DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-            description.AlphaMode = drawable_ ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED;
-
-            /*
-             * DirectComposition requires sequential flip and attaches the color through a
-             * visual. The ordinary chain belongs to the child HWND and redraws it every frame.
-             */
-            ComPtr<IDXGISwapChain1> chain;
-            const auto created = drawable_
-                                     ? factory_->CreateSwapChainForHwnd(
-                                           backend_.fQueue.get(), drawable_, &description,
-                                           nullptr, nullptr, chain.GetAddressOf())
-                                     : factory_->CreateSwapChainForComposition(
-                                           backend_.fQueue.get(), &description, nullptr,
-                                           chain.GetAddressOf());
-            ComPtr<IDXGISwapChain3> next;
-            if (FAILED(created) || FAILED(chain.As(&next))) {
-                return false;
-            }
-            if (visual_ && (FAILED(visual_->SetContent(next.Get())) ||
-                            FAILED(composition_->Commit()))) {
-                return false;
-            }
-            swap_chain_ = std::move(next);
-        }
-        size_ = size;
+        buffers_    = {};
+        swap_chain_ = std::move(next);
+        size_       = size;
         return true;
+    }
+
+    /**
+     * @brief Disarm the host timer before releasing this renderer or its outgoing visual.
+     */
+    void CancelRetirement() noexcept {
+        if (std::exchange(retire_after_, 0)) {
+            KillTimer(window_, kResizeBackingTimer);
+        }
+    }
+
+    /**
+     * @brief Clear the background visual without invalidating or resubmitting the client.
+     */
+    void RetireBacking() noexcept {
+        CancelRetirement();
+
+        /*
+         * Keep the flag set on failure so the next present retries detachment.
+         */
+        if (has_backing_ && SUCCEEDED(visual_->SetContent(nullptr)) &&
+            SUCCEEDED(composition_->Commit())) {
+            has_backing_ = false;
+        }
+    }
+
+    /**
+     * @brief Record a committed replacement and schedule cleanup even on a static desktop.
+     */
+    void TrackReplacement() noexcept {
+        has_backing_ = !layered_ && attached_chain_.Get() != nullptr;
+        if (has_backing_) {
+            /*
+             * SetTimer resets the previous countdown. A WM_TIMER already in the queue
+             * must not detach the new backing before the latest deadline.
+             */
+            retire_after_ = GetTickCount64() + kResizeGraceMs;
+            if (!SetTimer(window_, kResizeBackingTimer, kResizeGraceMs, nullptr)) {
+                RetireBacking();
+            }
+        }
     }
 
     /**
      * @brief Return the Skia buffer to D3D12's presentation state and submit queued commands.
      * @param surface Current wrapped back buffer.
+     * @param sync Wait for completion if the attached visual cannot cover newly exposed pixels.
      * @return True if Skia submitted the work to the command queue.
      */
-    bool Submit(SkSurface& surface) {
+    bool Submit(SkSurface& surface, GrSyncCpu sync = GrSyncCpu::kNo) {
         context_->flush(&surface, SkSurfaces::BackendSurfaceAccess::kPresent, {});
-        return context_->submit();
+        return context_->submit(sync);
     }
 };
 
@@ -275,6 +346,7 @@ D3dRenderer::D3dRenderer(HWND window, bool layered) : state_(std::make_unique<St
  * @brief Retire GPU work while the native device and target remain valid.
  */
 D3dRenderer::~D3dRenderer() {
+    state_->CancelRetirement();
     Finish();
 #if defined(XOS_UI_VIDEO_D3D)
     state_->video_.reset();
@@ -287,13 +359,8 @@ D3dRenderer::~D3dRenderer() {
         state_->context_->releaseResourcesAndAbandonContext();
     }
 
-    /*
-     * Drop the flip chain before destroying its child so DXGI can retire its HWND binding.
-     */
+    state_->attached_chain_.Reset();
     state_->swap_chain_.Reset();
-    if (state_->drawable_ && IsWindow(state_->drawable_)) {
-        DestroyWindow(state_->drawable_);
-    }
 }
 
 /**
@@ -305,11 +372,81 @@ bool D3dRenderer::IsValid() const noexcept {
 }
 
 /**
- * @brief Identify which child belongs to this presentation transport.
- * @return Borrowed opaque drawable, or null for a host visual.
+ * @brief Inspect the outgoing composition visual on the host thread.
+ * @return True while the root visual retains old content.
  */
-HWND D3dRenderer::GetNativeDrawable() const noexcept {
-    return state_->drawable_;
+bool D3dRenderer::HasResizeBacking() const noexcept {
+    return state_->has_backing_;
+}
+
+/**
+ * @brief Check for a current or previously published chain.
+ * @return True while the renderer retains presentation textures.
+ */
+bool D3dRenderer::HasPresentationBuffers() const noexcept {
+    return state_->swap_chain_ || state_->attached_chain_;
+}
+
+/**
+ * @brief Retire both visual layers after a sustained minimize without losing the GPU context.
+ */
+void D3dRenderer::ReleaseMinimizedBuffers() noexcept {
+    auto& state = *state_;
+    if (state.frame_ || !HasPresentationBuffers() || !IsValid()) {
+        return;
+    }
+
+    /*
+     * Drain the last submission before releasing the wrapped back buffers. Keep the
+     * existing chain on failure and let the next acquire handle device loss.
+     */
+    if (!state.context_->submit(GrSyncCpu::kYes) || !IsIconic(state.window_)) {
+        return;
+    }
+    state.CancelRetirement();
+    if (FAILED(state.visual_->SetContent(nullptr)) ||
+        (state.foreground_ && FAILED(state.foreground_->SetContent(nullptr))) ||
+        FAILED(state.composition_->Commit())) {
+        /*
+         * A pending detach can still be applied by a later commit. Force the
+         * next present to republish the foreground even at the same extent.
+         */
+        state.attached_chain_.Reset();
+        return;
+    }
+    state.has_backing_ = false;
+    state.buffers_     = {};
+    state.attached_chain_.Reset();
+    state.swap_chain_.Reset();
+    state.size_ = SkISize::MakeEmpty();
+}
+
+/**
+ * @brief Sample the same adapter used by the Skia command queue.
+ * @return Process usage on the local segment of node zero, or no value on failure.
+ */
+std::optional<std::uint64_t> D3dRenderer::GetLocalVideoMemoryBytes() const noexcept {
+    /*
+     * Do not query DXGI during normal drawing. The active adapter can differ
+     * from the first enumerated adapter on a multi-GPU system.
+     */
+    ComPtr<IDXGIAdapter3>        adapter;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (!state_->backend_.fAdapter ||
+        FAILED(state_->backend_.fAdapter->QueryInterface(IID_PPV_ARGS(adapter.GetAddressOf()))) ||
+        FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+        return std::nullopt;
+    }
+    return info.CurrentUsage;
+}
+
+/**
+ * @brief Ignore stale deliveries after a newer resize or same-size present.
+ */
+void D3dRenderer::OnResizeTimer() noexcept {
+    if (state_->retire_after_ && GetTickCount64() >= state_->retire_after_) {
+        state_->RetireBacking();
+    }
 }
 
 /**
@@ -321,7 +458,7 @@ sk_sp<SkSurface> D3dRenderer::Acquire(WindowMetrics metrics) {
     auto&      state = *state_;
     const auto size  = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
     /*
-     * A minimized window can temporarily have no drawable. Keep its device and buffers.
+     * A minimized host has no drawable. Reallocate only when real dimensions return.
      */
     if (size.isEmpty()) {
         return {};
@@ -362,6 +499,25 @@ sk_sp<SkSurface> D3dRenderer::Acquire(WindowMetrics metrics) {
 }
 
 /**
+ * @brief Complete the existing resize fence while the outgoing visual still fits.
+ * @param surface Acquired buffer for the proposed client rectangle.
+ */
+void D3dRenderer::PrepareResize(SkSurface& surface) noexcept {
+    /*
+     * A regular animation or a premultiplied overlay must not pay for a
+     * synchronous fence. Detached opaque growth already needs this wait.
+     */
+    auto& state = *state_;
+    if (state.frame_.get() == &surface && !state.layered_ && !state.prepared_ &&
+        state.swap_chain_.Get() != state.attached_chain_.Get() &&
+        (state.size_.width() > state.attached_size_.width() ||
+         state.size_.height() > state.attached_size_.height())) {
+        state.valid_    = state.Submit(surface, GrSyncCpu::kYes);
+        state.prepared_ = true;
+    }
+}
+
+/**
  * @brief Submit the rendered buffer before DXGI advances the composition swap chain.
  * @param surface Current Skia frame.
  * @return True when the shared queue accepted the present operation.
@@ -371,22 +527,52 @@ bool D3dRenderer::Present(SkSurface& surface) {
     if (state.frame_.get() != &surface) {
         return false;
     }
-    const bool submitted = state.Submit(surface);
-    state.frame_.reset();
-    if (submitted && state.drawable_) {
-        RECT bounds{};
-        if (!GetClientRect(state.drawable_, &bounds) || bounds.right != surface.width() ||
-            bounds.bottom != surface.height()) return false;
-    }
-    // The window's native display clock already paces frames.
-    state.valid_ = submitted && SUCCEEDED(state.swap_chain_->Present(0, 0));
 
     /*
-     * A successful opaque present covers any pending exposures on the child.
+     * The previous opaque visual can cover a shrinking client until the flip
+     * completes. Wait for newly exposed pixels on either axis before committing
+     * a larger visual, especially on maximize. Never use an abandoned extent.
      */
-    if (state.valid_ && state.drawable_) {
-        ValidateRect(state.drawable_, nullptr);
+    const bool attach = state.attached_chain_.Get() != state.swap_chain_.Get();
+
+    /*
+     * Neither a new window nor a restore after trimming has a previous visual
+     * to cover outstanding GPU work. Only startup needs a composition fence.
+     */
+    const bool startup = state.attached_size_.isEmpty();
+    const bool exposed =
+        !state.attached_chain_ || (attach && !state.layered_ &&
+                                   (state.size_.width() > state.attached_size_.width() ||
+                                    state.size_.height() > state.attached_size_.height()));
+    const bool submitted = std::exchange(state.prepared_, false)
+                               ? state.valid_
+                               : state.Submit(surface, exposed ? GrSyncCpu::kYes : GrSyncCpu::kNo);
+    state.frame_.reset();
+    state.valid_ = submitted && SUCCEEDED(state.swap_chain_->Present(0, 0));
+    if (state.valid_ && attach) {
+        /*
+         * A child visual composites above its parent's content. Publish the
+         * opaque replacement and its previous backing in the same transaction.
+         * Never place stale content under a translucent frame.
+         */
+        const auto next = state.layered_ ? state.visual_.Get() : state.foreground_.Get();
+        state.valid_ =
+            (state.layered_ || SUCCEEDED(state.visual_->SetContent(state.attached_chain_.Get()))) &&
+            SUCCEEDED(next->SetContent(state.swap_chain_.Get())) &&
+            SUCCEEDED(state.composition_->Commit()) &&
+            (!startup || SUCCEEDED(state.composition_->WaitForCommitCompletion()));
+        if (state.valid_) {
+            state.TrackReplacement();
+            state.attached_chain_ = state.swap_chain_;
+            state.attached_size_  = state.size_;
+        }
+    } else if (state.valid_ && state.has_backing_) {
+        /*
+         * Active animation already supplied another frame. Skip the idle grace period.
+         */
+        state.RetireBacking();
     }
+
     return state.valid_;
 }
 
@@ -396,7 +582,9 @@ bool D3dRenderer::Present(SkSurface& surface) {
 void D3dRenderer::Finish() noexcept {
     auto& state = *state_;
     if (state.frame_) {
-        state.valid_ = state.Submit(*state.frame_);
+        if (!std::exchange(state.prepared_, false)) {
+            state.valid_ = state.Submit(*state.frame_);
+        }
         state.frame_.reset();
     }
 }

@@ -11,17 +11,6 @@ local function has_v8_library(sdk)
     return os.isfile(base .. ".a") or os.isfile(base .. (is_plat("macosx") and ".dylib" or ".so"))
 end
 
--- Both engines use the same optional WebSocket transport.
-local function resolve_transport(build)
-    local civetweb = get_config("interpreter_civetweb_root") or ""
-    if build.inspector and civetweb ~= "" then
-        build.inspector = os.isfile(path.join(civetweb, "include/civetweb.h")) and
-            os.isdir(path.join(civetweb, "lib"))
-        build.civetweb = build.inspector and civetweb or nil
-    end
-    return build
-end
-
 -- Resolve the engine and Inspector before declaring any SDK dependencies.
 function xos_interpreter_target(system, has_val)
     local build = {system = system, native = false, inspector = false}
@@ -43,7 +32,7 @@ function xos_interpreter_target(system, has_val)
             build.inspector = true
         end
         build.quickjs = build.native
-        return resolve_transport(build)
+        return build
     end
     if not is_plat("windows", "macosx", "linux") then
         return build
@@ -85,5 +74,5 @@ function xos_interpreter_target(system, has_val)
             (include ~= nil and os.isfile(path.join(include, "v8-inspector.h")))
     end
 
-    return resolve_transport(build)
+    return build
 end

@@ -256,8 +256,20 @@ target("nerion")
                 local sources = {}
                 for _, stage in ipairs(stages) do
                     local source = io.readfile(path.join(root, backend, "shader", stage[1]))
-                    table.insert(sources, 'inline constexpr char ' .. stage[2] ..
-                        '[] = R"nxr_shader(\n' .. source .. ')nxr_shader";\n')
+                    local declaration = 'inline constexpr char ' .. stage[2] .. '[] = '
+                    if target:is_plat("windows") and #source >= 15000 then
+                        -- MSVC limits both individual and concatenated literals. Keep a
+                        -- single null-terminated array without runtime concatenation.
+                        local bytes = { "10," }
+                        for i = 1, #source do
+                            local byte = source:byte(i)
+                            bytes[#bytes + 1] = tostring(byte < 128 and byte or byte - 256) ..
+                                (i % 32 == 0 and ",\n" or ",")
+                        end
+                        table.insert(sources, declaration .. "{" .. table.concat(bytes) .. "0};\n")
+                    else
+                        table.insert(sources, declaration .. 'R"nxr_shader(\n' .. source .. ')nxr_shader";\n')
+                    end
                 end
                 local content = "#pragma once\n\nnamespace XOS::Nerion::Detail {\n" ..
                     table.concat(sources, "\n") .. "}  // namespace XOS::Nerion::Detail\n"
@@ -280,6 +292,40 @@ target("nerion")
                 {"trace-compute.hlsl", "kDirectXTraceSource"},
                 {"path-trace.hlsl", "kDirectXPathSource"}
             })
+            if target:is_plat("windows") and table.contains(available, "NXR_HAS_D3D12") then
+                -- Prefer offline DXIL. Keep the SM5 fallback for SDKs without dxc.
+                import("lib.detect.find_tool")
+                -- A Vulkan SDK dxc on PATH may emit unsigned DXIL. Prefer a paired
+                -- Windows SDK compiler and validator when building on Windows.
+                local compiler = os.getenv("NXR_DXC")
+                if not compiler and os.host() == "windows" then
+                    local kits = path.join(os.getenv("ProgramFiles(x86)") or "C:/Program Files (x86)",
+                        "Windows Kits", "10", "bin", "*", os.arch(), "dxc.exe")
+                    local candidates = os.files(kits)
+                    table.sort(candidates)
+                    for _, candidate in ipairs(candidates) do
+                        if os.isfile(path.join(path.directory(candidate), "dxil.dll")) then
+                            compiler = candidate
+                        end
+                    end
+                end
+                local dxc = compiler and {program = compiler} or find_tool("dxc")
+                local input = path.join(root, "windows", "shader", "path-trace.hlsl")
+                local dir = path.join(target:autogendir(), "tracer", "windows", "shader")
+                local header = path.join(dir, "path-dxil.h")
+                if dxc then
+                    if not os.isfile(header) or os.mtime(input) > os.mtime(header) or
+                        not os.isfile(header .. ".compiler") or io.readfile(header .. ".compiler") ~= dxc.program or
+                        os.filesize(header) < 100 then
+                        os.vrunv(dxc.program, {"-T", "cs_6_0", "-E", "main", "-Gis", "-no-warnings",
+                            "-Fh", header .. ".tmp", "-Vn", "kTraceDxil", input})
+                        os.mv(header .. ".tmp", header)
+                        io.writefile(header .. ".compiler", dxc.program)
+                    end
+                elseif not os.isfile(header) or os.filesize(header) > 100 then
+                    io.writefile(header, "#define NXR_TRACE_USE_DXBC 1\\n")
+                end
+            end
             package_shaders("NXR_TRACER_HAS_WEBGPU", "webassembly", {
                 {"trace-compute.wgsl", "kWebGpuTraceShader"},
                 {"path-trace.wgsl", "kWebGpuPathShader"}
@@ -543,6 +589,9 @@ target("nerion")
         end
         add_defines("NXR_HAS_GLES", {public = true})
         add_files("adapter/backend/gles/*.cc")
+        if windows_target then
+            add_defines("NOMINMAX")
+        end
         if is_plat("macosx") then
             add_files("adapter/backend/gles/macos/cgl-window-layer.mm")
             add_defines("NXR_HAS_CGL_WINDOW_LAYER")
@@ -550,6 +599,10 @@ target("nerion")
         end
         if has_skia then
             add_defines("SK_GL")
+            if windows_target then
+                -- Ganesh's Windows GL interface imports wglGetProcAddress even for EGL hosts.
+                add_syslinks("opengl32", {public = true})
+            end
         else
             remove_files("adapter/backend/gles/skia-context.cc")
         end
@@ -641,7 +694,9 @@ target("nerion")
             add_files("platform/apple/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_METAL_EXT")
         elseif windows_target then
-            add_files("platform/windows/vulkan-surface.cc", "platform/windows/vulkan-loader.cc")
+            add_files("platform/windows/vulkan-surface.cc", "platform/windows/vulkan-loader.cc",
+                      "platform/windows/vulkan-composition.cc")
+            add_syslinks("d3d11", "dxgi", "dcomp", "user32", {public = true})
             add_defines("NOMINMAX")
         elseif ohos_target then
             add_files("platform/ohos/vulkan-surface.cc")

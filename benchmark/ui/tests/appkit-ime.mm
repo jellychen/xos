@@ -952,6 +952,23 @@ bool CheckAppKitModalInput(Application& app, bool blocked) {
         if (!owner || owner.ignoresMouseEvents) {
             return false;
         }
+        /*
+         * Owner-modal panels accept keyboard input but stay out of the Window
+         * menu and the normal document cycling order.
+         */
+        if (blocked) {
+            bool found = false;
+            for (NSWindow* child in owner.childWindows) {
+                if ([child.title isEqualToString:@"NXR UI modal check"]) {
+                    found = [child isKindOfClass:NSPanel.class] && child.canBecomeKeyWindow &&
+                            !child.canBecomeMainWindow && child.excludedFromWindowsMenu &&
+                            (child.collectionBehavior & NSWindowCollectionBehaviorIgnoresCycle);
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
         auto* button = [NSButton checkboxWithTitle:@"Modal input probe" target:nil action:NULL];
         // The modal and the tool are centered. Leave the probe in the owner's exposed edge.
         button.frame = NSMakeRect(12, view.isFlipped ? NSHeight(view.bounds) - 40 : 18, 84, 22);

@@ -9,6 +9,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+// rpcndr.h defines "small" as a legacy IDL type macro.
+#ifdef small
+#undef small
+#endif
 #ifdef GetObject
 #define XOS_VAL_TEST_WINDOWS_GET_OBJECT
 #endif

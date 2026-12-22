@@ -1278,7 +1278,12 @@ bool ChatDemo::CheckNativePerformance(
             ReportSamples(output, "Resize request to submit", resizeLatency, period);
         checkP95("resize request to submit", resizeP95, 2 * period);
         ReportSamples(output, "Resize surface acquisition", resizeAcquire, period);
-        ReportSamples(output, "Resize drawing", resizeDraw, period);
+        const auto drawP95 = ReportSamples(output, "Resize drawing", resizeDraw, period);
+        for (const int hz : {60, 120, 144}) {
+            const double budget = 1000.0 / hz;
+            output << "Resize draw p95 at " << hz << " Hz: " << drawP95 << " / " << budget
+                   << " ms " << (drawP95 <= budget ? "fits" : "over") << '\n';
+        }
         ReportSamples(output, "Resize backend submission", resizeSubmit, period);
         if (observedResizeConfigs) {
             ReportSamples(

@@ -1,6 +1,7 @@
 """Read the Clang public declarations in the installed SDK, excluding implementation namespaces."""
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -80,13 +81,39 @@ def write_index(catalog, share):
     return counts
 
 
+def compiler_arguments(job):
+    """Preserve compiler paths and quoted definitions in a CMake compile database."""
+    if job.get("arguments"):
+        return job["arguments"]
+    command = job["command"]
+    if os.name != "nt":
+        return shlex.split(command)
+
+    # POSIX escaping removes the directory separators in unquoted MSVC paths.
+    import ctypes
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    release = ctypes.windll.kernel32.LocalFree
+    release.argtypes = [ctypes.c_void_p]
+    release.restype = ctypes.c_void_p
+    count = ctypes.c_int()
+    values = split(command.lstrip(), ctypes.byref(count))
+    if not values:
+        raise ctypes.WinError()
+    try:
+        return values[:count.value]
+    finally:
+        release(values)
+
+
 def check_declarations(build, share, previous=None):
     database = Path(build) / "compile_commands.json"
     if not database.is_file():
         return None
     job = next(job for job in json.loads(database.read_text(encoding="utf-8"))
                if job["file"].endswith("all-headers.cc"))
-    args = job.get("arguments") or shlex.split(job["command"])
+    args = compiler_arguments(job)
     if Path(args[0]).name.lower() in ("cl.exe", "cl", "clang-cl.exe", "clang-cl"):
         return None
     if "clang" not in subprocess.check_output([args[0], "--version"], text=True).lower():

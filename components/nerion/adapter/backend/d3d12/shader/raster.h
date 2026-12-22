@@ -175,6 +175,7 @@ Varying ScreenVertex(uint index : SV_VertexID) {
     return result;
 }
 
+)hlsl" R"hlsl(
 float4 CompositeFragment(Varying input) : SV_Target {
     float4 color;
     float2 offset = tint.zw;

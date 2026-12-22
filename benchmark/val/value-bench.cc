@@ -225,7 +225,7 @@ bool RunArrayHandoff() {
         std::vector<std::vector<Value>> sources(rounds, sample);
         return MeasureBuild(label, rounds, [&](std::size_t round) {
             const Value array = receive(sources[round]);
-            const auto  text  = array[size - 1]->GetString();
+            const auto  text  = array[sample.size() - 1]->GetString();
             return text == "shared owned text" ? static_cast<std::int64_t>(array.GetArray().size())
                                                : 0;
         });
@@ -262,7 +262,7 @@ bool RunObjectHandoff() {
         std::vector<std::vector<Member>> prepared(rounds, sample);
         return MeasureBuild(label, rounds, [&](std::size_t round) {
             const auto object = receive(prepared[round]);
-            const auto text   = object[keys[round % size]]->GetString();
+            const auto text   = object[keys[round % keys.size()]]->GetString();
             return text == "shared owned text"
                        ? static_cast<std::int64_t>(object.GetMembers().size())
                        : 0;

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -59,6 +60,7 @@ void CheckInitialization(const Fs::path& root, const Fs::path& directory) {
      */
     Reject<std::invalid_argument>([] { KV::Set("", true); });
     Reject<std::invalid_argument>([] { KV::Set("null", nullptr); });
+    Reject<std::invalid_argument>([] { (void)KV::Get("null", nullptr); });
     Reject<std::invalid_argument>([] { (void)KV::Get(""); });
     Reject<std::invalid_argument>([] { KV::Remove(""); });
     Reject<std::invalid_argument>([] { KV::Initialize({}); });
@@ -230,6 +232,32 @@ void CheckConcurrent(const Fs::path& directory) {
     Check(passed, "Concurrent update failed");
 }
 
+#if defined(_WIN32)
+// Both processes open a fresh directory and keep their mappings during the exchange.
+void CheckPeer(bool writer) {
+    using namespace std::chrono_literals;
+    const auto wait = [](const auto& ready) {
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (!ready()) {
+            Check(std::chrono::steady_clock::now() < deadline, "Cross-process update timed out");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    const std::string payload(512 * 1024, 'p');
+    if (writer) {
+        wait([] { return KV::Get("peer-ready", false); });
+        KV::Set("peer-data", payload);
+        wait([] { return KV::Get("peer-read", false); });
+        Check(KV::Remove("peer-data"), "Cross-process removal failed");
+    } else {
+        KV::Set("peer-ready", true);
+        wait([&] { return KV::Get("peer-data") == payload; });
+        KV::Set("peer-read", true);
+        wait([] { return !KV::Get("peer-data"); });
+    }
+}
+#endif
+
 /**
  * @brief Check the automatic path before allowing a write to the isolated test profile.
  * @param root Temporary home supplied by the test runner.
@@ -259,7 +287,11 @@ void CheckAutomatic(const Fs::path& root) {
  * @param argv Phase name and temporary root supplied by the runner.
  * @return Zero on success or one with a diagnostic on failure.
  */
+#if defined(_MSC_VER)
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     try {
         Check(argc == 3, "Expected phase and temporary profile");
         Check(KV::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED, "Missing backend");
@@ -269,7 +301,7 @@ int main(int argc, char** argv) {
          */
         const Fs::path         root(argv[2]);
         const auto             directory = root / u8"\u8bbe\u7f6e" / "mmkv";
-        const std::string_view phase(argv[1]);
+        const auto phase = Fs::path(argv[1]).string();
         if (phase == "write") {
             CheckInitialization(root, directory);
             CheckTypes(true);
@@ -285,6 +317,11 @@ int main(int argc, char** argv) {
             CheckConcurrent(root / "threads");
         } else if (phase == "automatic") {
             CheckAutomatic(root);
+#if defined(_WIN32)
+        } else if (phase == "writer" || phase == "reader") {
+            KV::Initialize(directory / "shared profile");
+            CheckPeer(phase == "writer");
+#endif
         } else {
             throw std::runtime_error("Unknown test phase");
         }

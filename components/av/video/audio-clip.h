@@ -6,7 +6,7 @@
 #ifndef XOS_AV_VIDEO_AUDIO_CLIP_H
 #define XOS_AV_VIDEO_AUDIO_CLIP_H
 
-#include "video-info.h"
+#include "clip-fade.h"
 
 #include <filesystem>
 
@@ -21,6 +21,7 @@ struct AudioClip {
     MediaTime                start_{};   ///< Offset relative to the source audio track.
     std::optional<MediaTime> duration_;  ///< Length, or the remainder of the track.
     float                    gain_{1};   ///< Linear gain in [0, 4].
+    ClipFade                 fade_{};    ///< Fades after trimming to the video timeline.
 };
 
 }  // namespace XOS::AV

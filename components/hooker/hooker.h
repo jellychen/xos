@@ -71,7 +71,7 @@ public:
      *          errors end the stream. Concurrent readers compete for the same queue.
      */
     [[nodiscard]] Common::Result<std::optional<Event>, Error> Next(
-        std::chrono::milliseconds timeout = std::chrono::milliseconds::max());
+        std::chrono::milliseconds timeout = (std::chrono::milliseconds::max)());
 
     /**
      * @brief Deliver input on the calling thread until the handler returns false or Stop() is

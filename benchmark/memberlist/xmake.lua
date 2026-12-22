@@ -3,6 +3,7 @@ local wasi = is_plat("wasi") or (is_plat("cross", "wasm") and
      table.contains(table.wrap(get_config("toolchain")), "wasi")))
 
 target("memberlist_tests")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_kind("binary")
     set_default(false)
     set_exceptions(wasi and "no-cxx" or "cxx")
@@ -12,6 +13,7 @@ target("memberlist_tests")
 target_end()
 
 target("memberlist_interop_peer")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_kind("binary")
     set_default(false)
     set_exceptions(wasi and "no-cxx" or "cxx")
@@ -20,6 +22,7 @@ target("memberlist_interop_peer")
 target_end()
 
 target("memberlist_latency")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_kind("binary")
     set_default(false)
     set_exceptions(wasi and "no-cxx" or "cxx")

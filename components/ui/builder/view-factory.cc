@@ -258,6 +258,14 @@ bool ViewFactory::RegisterDefinition(std::string name, ViewDefinition definition
             return false;
         }
     }
+    // Keep factory-managed child lists private during live document edits too.
+    if (!definition.accepts_children_) {
+        definition.create_ = [make = std::move(definition.create_)] {
+            auto view = make();
+            if (view) view->accepts_layout_children_ = false;
+            return view;
+        };
+    }
     definitions_.insert_or_assign(
         std::move(name), std::make_shared<ViewDefinition>(std::move(definition)));
     return true;

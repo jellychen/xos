@@ -1,4 +1,7 @@
 if is_plat("macosx", "windows", "mingw", "linux", "bsd") then
+    if is_plat("windows") then
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
     target("os_tests")
         set_kind("binary")
         set_languages("cxx20")

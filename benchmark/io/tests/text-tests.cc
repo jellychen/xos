@@ -111,6 +111,8 @@ void CheckSignatures() {
          "A\x00"
          "B",
          6} },
+        {Encoding::UTF16, {"\xff\xfe\x41\x00\x42\x00", 6}},
+        {Encoding::UTF32, {"\x00\x00\xfe\xff\x00\x00\x00\x41\x00\x00\x00\x42", 12}},
         {   Encoding::UTF32,
          {"\xff\xfe\x00\x00"
          "A\x00\x00\x00"
@@ -123,6 +125,14 @@ void CheckSignatures() {
         Require(
             !blocked && WouldBlock(blocked.GetError()), "retain partial signature on would-block");
         Require(Take(reader.Read()) == U"AB", "consume the signature and use its byte order");
+
+        TextIOWrapper seekable(
+            std::make_unique<BytesIO>(AsBytes(signedBytes)), {.encoding_ = encoding});
+        Require(Take(seekable.Read(1)) == U"A", "read first signed character");
+        const auto saved = Take(seekable.Tell());
+        Require(Take(seekable.Seek(0)) == 0 && Take(seekable.Seek(saved)) == saved &&
+                    Take(seekable.Read()) == U"B",
+                "restore byte order after rewind without rereading the signature");
 
         auto          bytes = std::make_unique<BytesIO>();
         auto*         raw   = bytes.get();

@@ -12,6 +12,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -47,13 +48,18 @@ public:
         using Output = std::invoke_result_t<F&>;
         // Keep the callable out of the future's shared state so a completed future cannot
         // extend the lifetime of the session or its active connection.
-        auto task = std::make_shared<std::pair<std::promise<Output>, std::decay_t<F>>>(
+        using Operation = std::optional<std::decay_t<F>>;
+        auto task = std::make_shared<std::pair<std::promise<Output>, Operation>>(
             std::promise<Output>{}, std::forward<F>(operation));
         auto       future = task->first.get_future();
         const auto error  = Enqueue([task] {
             try {
-                task->first.set_value(std::invoke(task->second));
+                auto result = std::invoke(*task->second);
+                // Release the captured session before waking a caller that may destroy its client.
+                task->second.reset();
+                task->first.set_value(std::move(result));
             } catch (...) {
+                task->second.reset();
                 task->first.set_exception(std::current_exception());
             }
         });

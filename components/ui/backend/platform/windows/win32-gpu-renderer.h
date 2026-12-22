@@ -7,12 +7,15 @@
 #define NXR_UI_BACKEND_PLATFORM_WINDOWS_GPU_RENDERER_H
 
 #include "backend/window-metrics.h"
+#include "backend/win32-gpu-backend.h"
 
 #include "include/core/SkSurface.h"
 
 #include <windows.h>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace XOS::UI::Detail {
 
@@ -22,15 +25,14 @@ namespace XOS::UI::Detail {
 inline constexpr UINT kWin32GpuDrawableExposed = WM_APP + 0x4f;
 
 /**
- * @brief Hardware candidates in the order used for each Win32 window.
+ * @brief Host-local timer reserved for retiring a temporary resize visual.
  */
-enum class Win32GpuBackend {
-    ANGLE_VULKAN,
-    ANGLE_D3D,
-    VULKAN,
-    D3D,
-    END
-};
+inline constexpr UINT_PTR kResizeBackingTimer = 0x584f5352;
+
+/**
+ * @brief Host-local timer for dropping presentation buffers after a sustained minimize.
+ */
+inline constexpr UINT_PTR kMinimizedBufferTimer = 0x584f534d;
 
 /**
  * @brief Renders Skia into a native GPU drawable without staging through CPU pixels.
@@ -58,11 +60,55 @@ public:
     }
 
     /**
+     * @brief Inspect resize composition state on the UI thread.
+     * @return True until the outgoing visual is detached.
+     */
+    [[nodiscard]] virtual bool HasResizeBacking() const noexcept {
+        return false;
+    }
+
+    /**
+     * @brief Inspect presentation storage on the window thread.
+     * @return True when the renderer owns releasable swap-chain buffers.
+     */
+    [[nodiscard]] virtual bool HasPresentationBuffers() const noexcept {
+        return false;
+    }
+
+    /**
+     * @brief Release idle swap-chain buffers outside a paint on a minimized host.
+     */
+    virtual void ReleaseMinimizedBuffers() noexcept {
+    }
+
+    /**
+     * @brief Query local GPU memory for this process on the active adapter.
+     * @return DXGI usage in bytes, or no value when unavailable.
+     */
+    [[nodiscard]] virtual std::optional<std::uint64_t> GetLocalVideoMemoryBytes() const noexcept {
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Drop obsolete compositor content when a resize ends without another paint.
+     */
+    virtual void OnResizeTimer() noexcept {
+    }
+
+    /**
      * @brief Bind or acquire a frame with the current client size.
      * @param metrics Physical size and scale of the client.
      * @return GPU surface borrowed until the paint finishes, or empty if unavailable.
      */
     [[nodiscard]] virtual sk_sp<SkSurface> Acquire(WindowMetrics metrics) = 0;
+
+    /**
+     * @brief Finish pending GPU work on a detached resize target if supported.
+     * @param surface Borrowed surface that will receive no more drawing.
+     */
+    virtual void PrepareResize(SkSurface& surface) noexcept {
+        static_cast<void>(surface);
+    }
 
     /**
      * @brief Submit the native buffer to the compositor or window system.
@@ -98,10 +144,11 @@ public:
  * @param window Borrowed live Win32 host.
  * @param layered Whether the drawable must preserve per-pixel alpha.
  * @param next Next candidate to try, advanced past any attempted candidates.
+ * @param allowFallback Whether to try other hardware APIs on failure.
  * @return Owned direct renderer, or empty when all candidates failed.
  */
 [[nodiscard]] std::unique_ptr<Win32GpuRenderer>
-CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next);
+CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next, bool allowFallback = true);
 
 }
 

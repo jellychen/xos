@@ -42,7 +42,7 @@ struct MenuStyle {
     /**
      * @brief Fill applied to the hovered row.
      */
-    SkColor hover_ = SkColorSetRGB(224, 233, 246);
+    SkColor hover_ = SkColorSetRGB(192, 220, 255);
 
     /**
      * @brief Text and submenu indicators of actionable entries.

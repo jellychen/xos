@@ -4,7 +4,7 @@
  */
 
 #include "quickjs-session.h"
-#include "transport.h"
+#include "websocket.h"
 
 #include <algorithm>
 #include <charconv>
@@ -214,7 +214,7 @@ struct CommandScope final {
  */
 Session::Session(
     const std::shared_ptr<Detail::Runtime>& runtime,
-    Transport&                              transport,
+    WebSocket&                              transport,
     const ServerOptions&                    options)
     : runtime_(runtime), context_(runtime->context_), transport_(transport), options_(options) {
     if (options.pause_timeout_.count() <= 0 || options.break_on_start_timeout_.count() < 0) {
@@ -667,8 +667,8 @@ std::string Session::Properties(const Value& params) {
         const auto&   group = entry->second.group_;
         const auto    flag  = [&](int bit) { return (descriptor.flags & bit) ? "true" : "false"; };
         auto          property = R"({"name":)" + Quote(String(context_, name.Get())) +
-                        R"(,"isOwn":true,"configurable":)" + flag(JS_PROP_CONFIGURABLE) +
-                        R"(,"enumerable":)" + flag(JS_PROP_ENUMERABLE);
+                                 R"(,"isOwn":true,"configurable":)" + flag(JS_PROP_CONFIGURABLE) +
+                                 R"(,"enumerable":)" + flag(JS_PROP_ENUMERABLE);
         if (descriptor.flags & JS_PROP_GETSET) {
             property += R"(,"get":)" + Describe(getter.Get(), group) + R"(,"set":)" +
                         Describe(setter.Get(), group);

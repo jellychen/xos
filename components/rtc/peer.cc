@@ -29,6 +29,12 @@ namespace XOS::Rtc::Detail {
  * @return Success or a diagnostic from the failing initialization stage.
  */
 Result<void> Peer::Start() {
+#if defined(WEBRTC_WIN)
+    if (const int error = winsock_.error()) {
+        return Result<void>::Failure(
+            {ErrorCode::BACKEND, "Starting Winsock failed with error " + std::to_string(error)});
+    }
+#endif
     /*
      * Keep process-wide TLS initialized while independent sessions can still create transports.
      */

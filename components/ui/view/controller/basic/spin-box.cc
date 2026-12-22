@@ -139,6 +139,7 @@ SpinBox::~SpinBox() {
  * @return True when the property is valid for this stepper.
  */
 bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "accessibility-label") return editor_->SetAttribute(name, value);
     if (name == kDecimalsAttribute) {
         if (value.empty()) {
             return false;

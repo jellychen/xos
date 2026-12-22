@@ -309,7 +309,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     constexpr unsigned kVolumeSlot            = kOutputCopySlot + 1;
     constexpr unsigned kVolumeEntry           = kOutputCopyEntry + 1;
     static_assert(kVolumeSlot + 1 < std::tuple_size_v<decltype(shaders_)>);
-    constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
+    static constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
     const auto         shader = [&](unsigned cacheSlot) -> D3D12_SHADER_BYTECODE {
         const bool substrate = cacheSlot >= kSubstrateShaderBase && cacheSlot < kColorEffectShader;
         const bool receiver = cacheSlot >= kShadowReceiverBase && cacheSlot < kSubstrateShaderBase;

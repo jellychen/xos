@@ -9,7 +9,7 @@ target("av")
     add_files("system-support.cc")
     add_includedirs("../..", {public = true})
     add_headerfiles("(av.h)", "(error.h)", "(system-support.h)", {prefixdir = "components/av"})
-    add_headerfiles("video/(system-support.h)", "video/(video-clip.h)",
+    add_headerfiles("video/(system-support.h)", "video/(video-clip.h)", "video/(clip-fade.h)",
         "video/(video-decode-options.h)", "video/(video-frame.h)", "video/(video-surface.h)", "video/(video-info.h)",
         "video/(video-player.h)", "video/(video-reader.h)",
         "video/(composition*.h)", "video/(media-source.h)", "video/(export-job.h)", "video/(av-capabilities.h)", "video/(video-placement.h)", "video/(audio-clip.h)", "video/(mux-options.h)",

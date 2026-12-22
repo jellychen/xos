@@ -9,6 +9,7 @@
 #include "view/attr/attributes.h"
 #include "intl/localization-manager.h"
 #include "renderer/text/text-layout.h"
+#include "renderer/control-glyph.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -38,8 +39,6 @@ constexpr char kFontStyleAttribute[]     = "font-style";
  * @brief Text, formats and tokens used by this implementation.
  */
 constexpr char kCenter[]            = "center";
-constexpr char kPreviousChevron[]   = "‹";
-constexpr char kNextChevron[]       = "›";
 constexpr char kTextColor[]         = "text-color";
 constexpr char kMutedColor[]        = "muted-color";
 constexpr char kAccentColor[]       = "accent-color";
@@ -180,8 +179,6 @@ void CalendarView::MakeCells() {
     previous_   = MakeCalendarCell(*header);
     heading_    = MakeCalendarCell(*header, 5);
     next_       = MakeCalendarCell(*header);
-    previous_->SetText(kPreviousChevron);
-    next_->SetText(kNextChevron);
     heading_->SetAttribute(kFontWeightAttribute, kDefaultFontWeight);
     ElementGroup::InsertChild(GetChildren().size(), std::move(header));
     auto weekdays = MakeCalendarRow(.8f);
@@ -412,15 +409,12 @@ std::shared_ptr<Element> CalendarView::RemoveChild(const Element&) {
 }
 
 /**
- * @brief Keep month navigation arrows consistent with the header's Yoga order.
+ * @brief Create the passive header and grid once, before measuring the rows.
  */
 void CalendarView::OnLayout() {
     if (!previous_) {
         MakeCells();
     }
-    const bool rtl = GetWritingDirection() == YGDirectionRTL;
-    previous_->SetText(rtl ? kNextChevron : kPreviousChevron);
-    next_->SetText(rtl ? kPreviousChevron : kNextChevron);
 }
 
 /**
@@ -503,10 +497,13 @@ CursorKind CalendarView::GetDefaultCursorKindAt(SkPoint position, bool captured)
  */
 bool CalendarView::OnPointer(const PointerEvent& event) {
     if (!IsEnabled() || event.type_ == PointerEvent::Type::CANCEL) {
-        return std::exchange(pressed_, {}).has_value();
+        const bool captured = std::exchange(pressed_, {}).has_value();
+        OnPointerLeave();
+        return captured;
     }
+    const auto hit = FindAction(SkPoint::Make(event.x_, event.y_));
+    if (std::exchange(hover_action_, hit) != hit) Invalidate();
     if (event.type_ == PointerEvent::Type::MOVE && range_start_ && !range_end_) {
-        const auto hit = FindAction(SkPoint::Make(event.x_, event.y_));
         const auto candidate =
             hit && *hit >= 0 ? std::optional(Date(first_cell_ + days(*hit))) : std::nullopt;
         if (std::exchange(hovered_date_, candidate) != candidate) {
@@ -514,12 +511,14 @@ bool CalendarView::OnPointer(const PointerEvent& event) {
         }
     }
     if (event.type_ == PointerEvent::Type::DOWN) {
-        pressed_ = FindAction(SkPoint::Make(event.x_, event.y_));
+        pressed_ = hit;
+        if (pressed_) Invalidate();
         return pressed_.has_value();
     }
     if (event.type_ == PointerEvent::Type::UP) {
         if (const auto pressed = std::exchange(pressed_, {})) {
-            if (pressed == FindAction(SkPoint::Make(event.x_, event.y_))) {
+            Invalidate();
+            if (pressed == hit) {
                 if (*pressed < 0) {
                     BrowseMonth(*pressed == kPrevious ? -1 : 1);
                 } else {
@@ -530,6 +529,12 @@ bool CalendarView::OnPointer(const PointerEvent& event) {
         }
     }
     return pressed_.has_value();
+}
+
+void CalendarView::OnPointerLeave() noexcept {
+    const bool changed = std::exchange(hover_action_, {}).has_value();
+    if (std::exchange(hovered_date_, {}).has_value()) RefreshDayAppearance();
+    else if (changed) Invalidate();
 }
 
 /**
@@ -693,10 +698,7 @@ void CalendarView::RefreshCells() {
     })
                           .value_or(Detail::FormatCivilDate(month / 1).substr(0, 7)));
     heading_->SetTextColor(text_color_);
-    previous_->SetTextColor(
-        IsEnabled() && month > minimum_.year() / minimum_.month() ? text_color_ : muted_color_);
-    next_->SetTextColor(
-        IsEnabled() && month < maximum_.year() / maximum_.month() ? text_color_ : muted_color_);
+    hover_action_.reset();
     for (std::size_t index = 0; index < weekdays_.size(); ++index) {
         const auto& [key, fallback] = kWeekdayText[(first_weekday_ + index) % weekdays_.size()];
         weekdays_[index]->SetText(language.Format(key).value_or(std::string(fallback)));
@@ -743,6 +745,26 @@ void CalendarView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     };
     SkPaint paint;
     paint.setAntiAlias(true);
+    // Draw arrows on the same centres used by Yoga hit testing. Font fallback
+    // would otherwise change their size and baseline across locales.
+    const auto header = rows.front()->GetBounds();
+    const auto month = GetDisplayedMonth();
+    const auto arrow = [&](const Label& label, int action, bool available) {
+        const auto rect = label.GetBounds().makeOffset(header.left(), header.top());
+        const SkPoint center{rect.centerX(), rect.centerY()};
+        const float radius = std::min({12.f, rect.width() * .5f, rect.height() * .5f});
+        if (radius < 5) return;
+        const bool enabled = IsEnabled() && available;
+        const bool over = enabled && hover_action_ == action;
+        if (over) {
+            paint.setColor(SkColorSetA(accent_color_, pressed_ == action ? 52 : 28));
+            canvas.drawCircle(center, radius, paint);
+        }
+        const auto color = !enabled ? SkColorSetA(muted_color_, 130) : over ? accent_color_ : text_color_;
+        Detail::DrawControlChevron(canvas, center, color, (action == kPrevious) != rtl ? 90.f : -90.f);
+    };
+    arrow(*previous_, kPrevious, month > minimum_.year() / minimum_.month());
+    arrow(*next_, kNext, month < maximum_.year() / maximum_.month());
     if (range && range->first != range->second) {
         const auto start = sys_days(range->first);
         const auto end   = sys_days(range->second);
@@ -781,7 +803,8 @@ void CalendarView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             (date == selected_ || (range && (date == range->first || date == range->second)));
         const bool active = showFocus && date == active_;
         const bool today  = selectable && date == today_;
-        if (!selected && !active && !today) {
+        const bool hover = selectable && hover_action_ == static_cast<int>(index);
+        if (!selected && !active && !today && !hover) {
             continue;
         }
         const auto rect   = cell(index);
@@ -790,6 +813,10 @@ void CalendarView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             continue;
         }
         const SkPoint center{rect.centerX(), rect.centerY()};
+        if (hover && !selected) {
+            paint.setColor(SkColorSetA(accent_color_, pressed_ == hover_action_ ? 52 : 28));
+            canvas.drawCircle(center, radius, paint);
+        }
         if (selected) {
             paint.setStyle(SkPaint::kFill_Style);
             paint.setColor(accent_color_);

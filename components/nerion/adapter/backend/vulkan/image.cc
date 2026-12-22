@@ -61,7 +61,7 @@ VulkanImage::VulkanImage(
         CheckVulkan(vkBindImageMemory(device_, image_, memory_, 0), "Binding Vulkan image memory");
         if (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
-            const auto                  aspect = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+            const VkImageAspectFlags    aspect = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                                      ? VK_IMAGE_ASPECT_DEPTH_BIT
                                                      : VK_IMAGE_ASPECT_COLOR_BIT;
             const VkImageViewCreateInfo attachment{

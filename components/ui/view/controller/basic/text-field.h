@@ -17,7 +17,7 @@
 
 namespace skia::textlayout {
 class ParagraphBuilder;
-class ParagraphStyle;
+struct ParagraphStyle;
 class TextStyle;
 }
 
@@ -135,6 +135,10 @@ public:
      * @param caret Moving endpoint in UTF-16 code units.
      */
     void SetSelection(std::size_t anchor, std::size_t caret);
+
+    [[nodiscard]] InputType GetInputType() const noexcept { return input_type_; }
+    [[nodiscard]] std::size_t GetSelectionAnchor() const noexcept { return edit_.anchor_; }
+    [[nodiscard]] std::size_t GetSelectionCaret() const noexcept { return edit_.caret_; }
 
     /**
      * @brief Observe committed edits.

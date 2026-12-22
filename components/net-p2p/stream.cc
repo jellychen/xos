@@ -64,8 +64,8 @@ std::uint64_t Stream::Id() const noexcept {
  * @throws std::runtime_error If the stream cannot be read.
  */
 Progress Stream::Read(std::span<std::byte> output, std::size_t& received) {
-    Detail::CheckSession(*state_->session_);
     received = 0;
+    Detail::CheckSession(*state_->session_);
     if (output.empty()) {
         throw std::invalid_argument("QUIC read buffer cannot be empty");
     }
@@ -86,8 +86,8 @@ Progress Stream::Read(std::span<std::byte> output, std::size_t& received) {
  * @throws std::runtime_error If the stream cannot be written.
  */
 Progress Stream::Write(std::span<const std::byte> data, std::size_t& written) {
-    Detail::CheckSession(*state_->session_);
     written = 0;
+    Detail::CheckSession(*state_->session_);
     if (data.empty()) {
         return Progress::READY;
     }

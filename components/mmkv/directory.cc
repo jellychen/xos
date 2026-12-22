@@ -34,10 +34,11 @@ std::filesystem::path DefaultDirectory() {
      * The shell owns the allocation protocol for redirected user profiles.
      */
     PWSTR path = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path))) {
+    const auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> base(path, CoTaskMemFree);
+    if (FAILED(result) || !base || !*base) {
         return {};
     }
-    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> base(path, CoTaskMemFree);
 
     /*
      * Use the Unicode executable stem, with room for extended Windows paths.

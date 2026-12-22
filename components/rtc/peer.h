@@ -12,6 +12,9 @@
 
 #include <api/peer_connection_interface.h>
 #include <rtc_base/thread.h>
+#if defined(WEBRTC_WIN)
+#include <rtc_base/win32_socket_init.h>
+#endif
 
 #include <atomic>
 #include <condition_variable>
@@ -187,6 +190,10 @@ private:
      * @brief Immutable settings and callback ownership.
      */
     Options options_;
+#if defined(WEBRTC_WIN)
+    // Initialize before the socket server and keep Winsock alive until all workers stop.
+    NativeRtc::WinsockInitializer winsock_;
+#endif
     /**
      * @brief Network I/O, media processing and signaling workers, respectively.
      */

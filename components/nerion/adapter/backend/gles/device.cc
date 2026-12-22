@@ -273,7 +273,7 @@ public:
     /**
      * @brief Create the context, its idle pbuffer, and the default shader pipelines.
      */
-    void Initialize(const Surface* initialSurface);
+    void Initialize(const Surface* initialSurface, AngleBackend requestedBackend);
 
     /**
      * @brief Yield logical state ownership while keeping the same physical context and objects.
@@ -831,7 +831,7 @@ private:
     /**
      * @brief Upload the plane block when consecutive draws use different materials.
      */
-    void BindClipping(const RasterMaterial& clipping);
+    void BindClipping(const RasterMaterial& clipping, glm::vec4 sourceScale = {});
 
     /**
      * @brief Find or link the forward program for this material and framebuffer.
@@ -1504,8 +1504,11 @@ private:
 /**
  * @brief Build the window/pbuffer configuration and leave the idle drawable current.
  */
-void GlesDevice::Initialize(const Surface* initialSurface) {
+void GlesDevice::Initialize(const Surface* initialSurface, AngleBackend requestedBackend) {
 #if defined(NXR_GLES_EAGL)
+    if (requestedBackend != AngleBackend::AUTOMATIC) {
+        throw std::invalid_argument("Native EAGL does not support ANGLE selection");
+    }
     eagl_.Open(borrowed_);
     initialized_ = true;
     InitializeGl();
@@ -1556,6 +1559,9 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
         }
     };
     if (!HasExtensionToken(extensions, "EGL_ANGLE_platform_angle")) {
+        if (requestedBackend != AngleBackend::AUTOMATIC) {
+            throw std::runtime_error("The EGL provider does not expose ANGLE platform selection");
+        }
         const auto platform = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
             api_.egl_get_proc_address_("eglGetPlatformDisplayEXT"));
         EGLDisplay display = EGL_NO_DISPLAY;
@@ -1610,6 +1616,9 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
     // ANGLE backends vary by platform. Test actual context and shader creation before committing to
     // one candidate.
     for (const auto& candidate : angleDisplays) {
+        if (requestedBackend != AngleBackend::AUTOMATIC && requestedBackend != candidate.backend_) {
+            continue;
+        }
         if (!HasExtensionToken(extensions, candidate.extension_)) {
             continue;
         }
@@ -1815,7 +1824,11 @@ void GlesDevice::InitializeGl() {
         (HasExtensionToken(extensions, "GL_EXT_color_buffer_half_float") ||
          HasExtensionToken(extensions, "GL_EXT_color_buffer_float"));
     static_cast<void>(MeshProgram(false));
+#if !defined(_WIN32)
     static_cast<void>(LitProgram());
+#endif
+    // Windows ANGLE specializes lit programs at their first draw. Compiling the large generic
+    // fallback here stalls every context, even for a Canvas-only or unlit renderer.
     canvas_program_             = Program(glesCanvasVertex, glesCanvasFragment);
     const auto fullscreenVertex = Shader(GL_VERTEX_SHADER, glesCompositeVertex);
     try {
@@ -2443,6 +2456,30 @@ GLuint GlesDevice::Program(const char* vertex, const char* fragment) {
  * @return The OpenGL object name associated with the resource.
  */
 GLuint GlesDevice::Program(GLuint vertexShader, const char* fragment) {
+#if defined(_WIN32)
+    // ANGLE rejects a constant color and constant alpha in the same RGB equation.
+    // Apply the source multiplier after fog/output conversion, before fixed blending.
+    const std::string_view text{fragment};
+    constexpr std::string_view block = "NxrRasterMaterial rasterMaterial;";
+    std::string adjusted;
+    if (const auto pos = text.find(block); pos != text.npos &&
+        text.find("out vec4 outputColor;") != text.npos) {
+        adjusted = text;
+        adjusted.insert(pos + block.size(), " vec4 nxrBlendScale;");
+        constexpr std::string_view entry = "void main()";
+        adjusted.replace(adjusted.rfind(entry), entry.size(), "void NxrDrawSource()");
+        adjusted.append(R"glsl(
+void main() {
+    NxrDrawSource();
+    if (nxrBlendScale.w != 0.0) {
+        vec3 rgb = nxrBlendScale.w > 0.0 ? clamp(outputColor.rgb, 0.0, 1.0) : outputColor.rgb;
+        outputColor.rgb = rgb * nxrBlendScale.rgb;
+    }
+}
+)glsl");
+        fragment = adjusted.c_str();
+    }
+#endif
     const auto fragmentShader = Shader(GL_FRAGMENT_SHADER, fragment);
     // Program name receiving both compiled stages.
     const auto name = api_.gl_create_program_();
@@ -3658,6 +3695,9 @@ void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 
             gaussian_program_,
             api_.gl_get_uniform_block_index_(gaussian_program_, "SceneRasterBlock"),
             0);
+#if defined(_WIN32)
+        ConfigureClipping(gaussian_program_);
+#endif
         gaussian_controls_ = api_.gl_get_uniform_location_(gaussian_program_, "controls");
         api_.gl_gen_vertex_arrays_(1, &gaussian_vao_);
         api_.gl_bind_vertex_array_(gaussian_vao_);
@@ -4211,9 +4251,20 @@ void GlesDevice::ConfigureClipping(GLuint program) {
         kClippingBinding);
 }
 
-void GlesDevice::BindClipping(const RasterMaterial& clipping) {
+void GlesDevice::BindClipping(const RasterMaterial& clipping, glm::vec4 sourceScale) {
     api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, clipping_buffer_);
+#if defined(_WIN32)
+    struct Block {
+        RasterMaterial material;
+        glm::vec4      sourceScale;
+    };
+    const Block block{clipping, sourceScale};
+    static_assert(offsetof(Block, sourceScale) == sizeof(RasterMaterial));
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(block), &block, GL_STREAM_DRAW);
+#else
+    static_cast<void>(sourceScale);
     api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(clipping), &clipping, GL_STREAM_DRAW);
+#endif
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kClippingBinding, clipping_buffer_);
 }
 
@@ -4784,6 +4835,7 @@ void GlesDevice::DrawScene(
         end = pass.screen_lighting_->opaque_end_;
     }
     std::optional<unsigned> boundClipping;
+    glm::vec4 boundScale{};
     for (std::size_t index = first; index < end; ++index) {
         if (pass.transmission_start_ == index) {
             if (UsesUniformBackdrop(pass, frame.targets_[pass.target_].hdr_)) {
@@ -4819,10 +4871,7 @@ void GlesDevice::DrawScene(
         if (captureBackface && !item.CapturesTransmissionBackface()) {
             continue;
         }
-        if (boundClipping != item.raster_material_) {
-            BindClipping(frame.RasterState(item.raster_material_));
-            boundClipping = item.raster_material_;
-        }
+        glm::vec4 sourceScale{};
         setDepth(item.Material().depth_test_, item.DepthWrite(), item.DepthComparison());
         setColorWrite(item.Material().color_write_);
         if (item.AlphaToCoverage() != alphaCoverage) {
@@ -4849,7 +4898,25 @@ void GlesDevice::DrawScene(
                     GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA};
                 constexpr std::array<GLenum, kMaterialBlendEquations> kEquations{
                     GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX};
-                const auto state = MaterialBlendFactors(mode, &item.Material().custom_blend_);
+                auto state = MaterialBlendFactors(mode, &item.Material().custom_blend_);
+#if defined(_WIN32)
+                if (custom) {
+                    using enum MaterialBlendFactor;
+                    const auto color = [](auto f) { return f == CONSTANT_COLOR || f == ONE_MINUS_CONSTANT_COLOR; };
+                    const auto alpha = [](auto f) { return f == CONSTANT_ALPHA || f == ONE_MINUS_CONSTANT_ALPHA; };
+                    const auto src = state.source_rgb_;
+                    const auto dst = state.destination_rgb_;
+                    if ((color(src) && alpha(dst)) || (alpha(src) && color(dst))) {
+                        const auto c = MaterialBlendConstant(item.Material().custom_blend_.constant_);
+                        auto factor = color(src) ? glm::vec3{c[0], c[1], c[2]} : glm::vec3{c[3]};
+                        if (src == ONE_MINUS_CONSTANT_COLOR || src == ONE_MINUS_CONSTANT_ALPHA) {
+                            factor = glm::vec3{1.0f} - factor;
+                        }
+                        sourceScale = {factor, target.hdr_ ? -1.0f : 1.0f};
+                        state.source_rgb_ = ONE;
+                    }
+                }
+#endif
                 const auto key   = state.Key();
                 const std::array equations{kEquations[unsigned(state.rgb_equation_)],
                                            kEquations[unsigned(state.alpha_equation_)]};
@@ -4874,6 +4941,11 @@ void GlesDevice::DrawScene(
                 api_.gl_blend_color_(constant[0], constant[1], constant[2], constant[3]);
                 blendConstant = constant;
             }
+        }
+        if (boundClipping != item.raster_material_ || boundScale != sourceScale) {
+            BindClipping(frame.RasterState(item.raster_material_), sourceScale);
+            boundClipping = item.raster_material_;
+            boundScale = sourceScale;
         }
         if (!item.geometry_->GaussianInstances().empty()) {
             setCull(GL_NONE);
@@ -6412,7 +6484,7 @@ Image GlesDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
 std::unique_ptr<Device> MakeGlesDevice(const IsolatedOptions& options, const Surface* surface) {
     // Device holder that also cleans up a partially initialized context.
     auto device = std::make_unique<GlesDevice>(options);
-    device->Initialize(surface);
+    device->Initialize(surface, options.angle_backend_);
     return device;
 }
 

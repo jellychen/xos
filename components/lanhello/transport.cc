@@ -37,7 +37,6 @@ constexpr std::size_t kPacketLimit  = 9000;
 constexpr unsigned    kReceiveBatch = 8;
 
 #ifdef XOS_LANHELLO_WINSOCK
-using PollDescriptor = WSAPOLLFD;
 using AddressLength  = int;
 
 /**
@@ -305,6 +304,32 @@ std::error_code Transport::Receive(
     std::chrono::milliseconds                                                wait,
     const std::function<void(std::string_view, unsigned, std::string_view)>& receive,
     const IoWakeup*                                                          wake) {
+#ifdef XOS_LANHELLO_WINSOCK
+    // The first handle is the auto-reset notification for submissions and shutdown.
+    // Socket events are manual-reset and must be cleared by WSAEnumNetworkEvents.
+    std::array<HANDLE, 3> handles{};
+    DWORD count = 0;
+    if (wake) {
+        handles[count++] = wake->Handle();
+    }
+    for (const auto& socket : sockets) {
+        handles[count++] = socket.readable_.get();
+    }
+    const auto timeout = wait.count() < 0 ? INFINITE
+        : static_cast<DWORD>(std::min<std::int64_t>(wait.count(), INFINITE - 1));
+    if (!count) {
+        Sleep(timeout);
+        return {};
+    }
+    const auto ready = WaitForMultipleObjects(count, handles.data(), FALSE, timeout);
+    if (ready == WAIT_FAILED) {
+        throw std::system_error(
+            static_cast<int>(GetLastError()), std::system_category(), "LanHello: socket wait");
+    }
+    if (ready == WAIT_TIMEOUT) {
+        return {};
+    }
+#else
     std::array<PollDescriptor, 3> descriptors{};
     for (std::size_t i = 0; i < sockets.size(); ++i) {
         descriptors[i].fd     = sockets[i].handle_;
@@ -316,20 +341,11 @@ std::error_code Transport::Receive(
         descriptors[descriptorCount].events = POLLIN;
         ++descriptorCount;
     }
-#ifdef XOS_LANHELLO_WINSOCK
-    const auto ready = WSAPoll(
-        descriptors.data(), static_cast<ULONG>(descriptorCount), static_cast<int>(wait.count()));
-#else
     const auto ready = poll(
         descriptors.data(), static_cast<nfds_t>(descriptorCount), static_cast<int>(wait.count()));
-#endif
     if (ready < 0) {
         const auto error = SocketError();
-#ifdef XOS_LANHELLO_WINSOCK
-        if (error.value() == WSAEINTR) {
-#else
         if (error.value() == EINTR) {
-#endif
             return {};
         }
         throw std::system_error(error, "LanHello: poll");
@@ -345,10 +361,24 @@ std::error_code Transport::Receive(
         }
     }
 
+#endif
     // A fault on one descriptor must not prevent delivery from the other family in this pass.
     std::error_code error;
     for (std::size_t i = 0; i < sockets.size(); ++i) {
-        if (const auto failure = sockets[i].ReadReady(descriptors[i].revents, receive)) {
+#ifdef XOS_LANHELLO_WINSOCK
+        WSANETWORKEVENTS events{};
+        std::error_code failure;
+        if (WSAEnumNetworkEvents(sockets[i].handle_, sockets[i].readable_.get(), &events)) {
+            failure = SocketError();
+        } else if (events.lNetworkEvents & FD_READ) {
+            const auto code = events.iErrorCode[FD_READ_BIT];
+            failure = code && code != WSAECONNRESET ? NetworkError(code)
+                                                    : sockets[i].ReadReady(POLLIN, receive);
+        }
+#else
+        const auto failure = sockets[i].ReadReady(descriptors[i].revents, receive);
+#endif
+        if (failure) {
             RecordNetworkFailure(error, failure);
             Close(std::exchange(sockets[i].handle_, kInvalidSocket));
         }
@@ -447,6 +477,7 @@ std::error_code Transport::ReadReady(
 Transport::Transport(Transport&& other) noexcept
     : handle_(std::exchange(other.handle_, kInvalidSocket)),
 #ifdef XOS_LANHELLO_WINSOCK
+      readable_(std::move(other.readable_)),
       receive_message_(other.receive_message_),
 #else
       packet_info_(other.packet_info_),
@@ -463,6 +494,7 @@ Transport& Transport::operator=(Transport&& other) noexcept {
     if (this != &other) {
         Close(std::exchange(handle_, std::exchange(other.handle_, kInvalidSocket)));
 #ifdef XOS_LANHELLO_WINSOCK
+        readable_ = std::move(other.readable_);
         receive_message_ = other.receive_message_;
 #else
         packet_info_ = other.packet_info_;
@@ -534,6 +566,14 @@ Transport::Transport(int family) {
         throw std::system_error(error, "LanHello: configure mDNS socket");
     }
 
+#ifdef XOS_LANHELLO_WINSOCK
+    readable_.reset(WSACreateEvent());
+    if (!readable_ || WSAEventSelect(handle_, readable_.get(), FD_READ) == SOCKET_ERROR) {
+        const auto error = SocketError();
+        Close(handle_);
+        throw std::system_error(error, "LanHello: register socket event");
+    }
+#endif
     if (family == AF_INET6) {
 #ifdef XOS_LANHELLO_WINSOCK
         if (SetOption(handle_, IPPROTO_IPV6, IPV6_PKTINFO, DWORD{1})) {

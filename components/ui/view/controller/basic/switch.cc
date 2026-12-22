@@ -4,6 +4,7 @@
  */
 
 #include "switch.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 
@@ -107,7 +108,7 @@ void Switch::Activate() {
     thumb_position_   = from;
     animation_target_ = IsChecked();
     const auto duration =
-        std::chrono::milliseconds(std::lround(std::lerp(75.f, 145.f, std::abs(to - from))));
+        std::chrono::milliseconds(std::lround(std::lerp(75.f, 220.f, std::abs(to - from))));
     toggle_animation_ = Animate(
         duration,
         Easing::EaseOut(),
@@ -151,18 +152,26 @@ void Switch::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
             std::lerp(off.fR, on.fR, position),
             std::lerp(off.fG, on.fG, position),
             std::lerp(off.fB, on.fB, position),
-            IsArmed() ? 180.f / 255.f : std::lerp(off.fA, on.fA, position),
+            IsArmed() && !HasRelief() ? 180.f / 255.f : std::lerp(off.fA, on.fA, position),
         });
     } else {
         const auto color = position == 0 ? offColor : GetButtonColor();
         paint.setColor(
-            IsEnabled() ? (IsArmed() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115));
+            IsEnabled() ? (IsArmed() && !HasRelief() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115));
     }
     const float radius = bounds.height() / 2;
     canvas.drawRoundRect(bounds, radius, radius, paint);
     const auto  fraction = GetWritingDirection() == YGDirectionRTL ? 1 - position : position;
     const auto  x        = std::lerp(bounds.left() + radius, bounds.right() - radius, fraction);
-    const float thumb    = radius - (IsArmed() ? 1.5f : 2.f);
+    if (HasRelief() && IsEnabled()) {
+        const float press = GetStateWeight(ElementState::PRESSED);
+        Detail::ControlRelief(canvas, SkRRect::MakeRectXY(bounds, radius, radius),
+                              press, GetStateWeight(ElementState::HOVER));
+        // Press feedback changes the lighting without distorting the moving circle.
+        Detail::ControlThumb(canvas, {x, bounds.centerY()}, radius - 1.5f, SK_ColorWHITE, press);
+        return;
+    }
+    const float thumb = radius - 2.f;
     paint.setColor(0x42000000);
     canvas.drawCircle(x, bounds.centerY() + .55f, thumb + .5f, paint);
     paint.setColor(IsEnabled() ? SK_ColorWHITE : 0xDDF1F2F5);

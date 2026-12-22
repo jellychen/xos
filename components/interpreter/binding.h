@@ -34,6 +34,15 @@ public:
     }
 
     /**
+     * @brief Define an own property whose JavaScript value is undefined.
+     * @param name Property name copied into the binding.
+     * @param value Explicit undefined marker.
+     */
+    Binding(std::string_view name, Undefined value)
+        : name_(name), item_(std::in_place_type<Detail::NativeValue>, value) {
+    }
+
+    /**
      * @brief Prepare a property referencing an existing JavaScript object in the same interpreter.
      * @param name Property name copied into the binding.
      * @param object Object whose identity the property will retain.

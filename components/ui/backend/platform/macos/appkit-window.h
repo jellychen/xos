@@ -46,6 +46,7 @@ public:
      * @return True when creation succeeded.
      */
     [[nodiscard]] bool IsValid() const noexcept;
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override;
 
     /**
      * @brief Borrow the AppKit owner for system sheets on the main thread.
@@ -169,6 +170,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    bool PlaceNative(WindowAnchor anchor) override;
 
 private:
 

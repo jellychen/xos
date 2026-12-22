@@ -25,6 +25,7 @@ class ViewEvent;
 class ViewFactory;
 class ThemeBindings;
 class ThemeSession;
+using LayoutComponents = std::map<std::string, LayoutNode, std::less<>>;
 
 /**
  * @brief Controls theme, custom components, local assets and event bindings during loading.
@@ -75,6 +76,13 @@ struct LayoutOptions {
 
     /** Optional named actions borrowed during construction. Installed handlers are owned by views. */
     const LayoutActions* actions_ = nullptr;
+
+    /** Optional development observer. Called during construction, before commit.
+     * Borrowed node and element are valid for this call only. Discard on build failure. */
+    std::function<void(const LayoutNode&, Element&)> inspect_;
+
+    /** Optional local templates. Expanded only during BuildLayout. */
+    const LayoutComponents* components_ = nullptr;
 };
 
 /**

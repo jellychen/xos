@@ -11,7 +11,7 @@
 #else
 #include "session.h"
 #endif
-#include "transport.h"
+#include "websocket.h"
 
 namespace XOS::Interpreter::Inspector {
 
@@ -31,7 +31,7 @@ Server::Server(Interpreter& interpreter, std::uint16_t port, std::chrono::millis
  * @param options Endpoint and pause settings copied during startup.
  */
 Server::Server(Interpreter& interpreter, const ServerOptions& options)
-    : transport_(std::make_unique<Transport>(options.port_)),
+    : transport_(std::make_unique<WebSocket>(options.port_)),
       session_(
           std::make_unique<Session>(
               Detail::Runtime::ShareFrom(interpreter),

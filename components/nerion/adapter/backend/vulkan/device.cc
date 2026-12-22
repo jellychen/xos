@@ -10,6 +10,9 @@
 #include "buffer.h"
 #include "composite-pipeline.h"
 #include "context.h"
+#if defined(_WIN32)
+#include "../../../platform/windows/vulkan-composition.h"
+#endif
 #include "frame-slot.h"
 #include "image.h"
 #include "scene-pipeline.h"
@@ -141,8 +144,8 @@ void TransitionDepth(VkCommandBuffer commands, VkImage image, bool sample) {
     constexpr auto readOnly   = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     const VkImageMemoryBarrier barrier{
         .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask       = sample ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
-                                      : VK_ACCESS_SHADER_READ_BIT,
+        .srcAccessMask       = sample ? VkAccessFlags{VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT}
+                                      : VkAccessFlags{VK_ACCESS_SHADER_READ_BIT},
         .dstAccessMask       = sample ? VkAccessFlags{VK_ACCESS_SHADER_READ_BIT}
                                       : VkAccessFlags{VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                                                       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
@@ -536,7 +539,7 @@ private:
      * @param slot Per-frame resource slot used for command recording.
      * @param signal Completion dependency or semaphore to signal after submission.
      */
-    void Submit(VulkanFrameSlot& slot, VkSemaphore signal = VK_NULL_HANDLE);
+    void Submit(VulkanFrameSlot& slot, VkSemaphore signal = VK_NULL_HANDLE, const void* sync = nullptr);
 
     /**
      * @brief Reclaim completed eviction batches and retire least recently used surplus handles.
@@ -609,6 +612,9 @@ private:
      * @brief Current native presentation surface. The public renderer holds its host owner.
      */
     VkSurfaceKHR surface_{VK_NULL_HANDLE};
+#if defined(_WIN32)
+    std::unique_ptr<VulkanComposition> composition_;
+#endif
 
     /**
      * @brief Require an alpha-capable swapchain for transparent native windows.
@@ -882,6 +888,9 @@ VulkanDevice::~VulkanDevice() {
  * @param surface Native presentation surface supplied by the host.
  */
 void VulkanDevice::Attach(const Surface& surface) {
+#if defined(_WIN32)
+    std::unique_ptr<VulkanComposition> composition;
+#endif
     const auto replacement = context_.CreateSurface(surface);
     try {
         SetupCommands(replacement);
@@ -899,8 +908,14 @@ void VulkanDevice::Attach(const Surface& surface) {
                 allowed |= VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
             }
             if (!(caps.supportedCompositeAlpha & allowed)) {
-                throw std::runtime_error(
-                    "The Vulkan surface cannot present per-pixel window alpha");
+#if defined(_WIN32)
+                if (surface.Kind() == SurfaceKind::WIN32_WINDOW && context_.win32_composition_) {
+                    composition = std::make_unique<VulkanComposition>(context_, surface.NativeHandle());
+                } else
+#endif
+                {
+                    throw std::runtime_error("The Vulkan surface cannot present per-pixel window alpha");
+                }
             }
         }
         Detach();
@@ -908,6 +923,9 @@ void VulkanDevice::Attach(const Surface& surface) {
         vkDestroySurfaceKHR(context_.instance_, replacement, nullptr);
         throw;
     }
+#if defined(_WIN32)
+    composition_ = std::move(composition);
+#endif
     compositor_alpha_      = surface.RequiresCompositorAlpha();
     allow_inherited_alpha_ = surface.Kind() != SurfaceKind::WIN32_WINDOW;
     surface_         = replacement;
@@ -922,6 +940,9 @@ void VulkanDevice::Detach() {
         CheckVulkan(
             vkDeviceWaitIdle(context_.device_), "Completing Vulkan presentation before detaching");
         DestroySwapchain();
+#if defined(_WIN32)
+        composition_.reset();
+#endif
         vkDestroySurfaceKHR(context_.instance_, surface_, nullptr);
         surface_ = VK_NULL_HANDLE;
     }
@@ -2338,19 +2359,19 @@ bool VulkanDevice::CanBegin(VulkanFrameSlot& slot, bool wait) const {
         CheckVulkan(
             vkWaitForFences(context_.device_, 1, &slot.complete_, VK_TRUE, UINT64_MAX),
             "Waiting for Vulkan frame");
-        slot.pending_ = false;
-        slot.host_texture_owner_.reset();
-        slot.retired_forward_pipelines_.clear();
-        return true;
+    } else {
+        const auto status = vkGetFenceStatus(context_.device_, slot.complete_);
+        if (status == VK_NOT_READY) {
+            return false;
+        }
+        CheckVulkan(status, "Checking Vulkan frame fence");
     }
-    const auto status = vkGetFenceStatus(context_.device_, slot.complete_);
-    if (status == VK_NOT_READY) {
-        return false;
-    }
-    CheckVulkan(status, "Checking Vulkan frame fence");
     slot.pending_ = false;
-    slot.host_texture_owner_.reset();
+    if (slot.textures_) {
+        slot.textures_->RetireUploads();
+    }
     slot.retired_forward_pipelines_.clear();
+    slot.host_texture_owner_.reset();
     return true;
 }
 
@@ -2380,12 +2401,13 @@ void VulkanDevice::Begin(const VulkanFrameSlot& slot) const {
  * @param slot Per-frame resource slot used for command recording.
  * @param signal Completion dependency or semaphore to signal after submission.
  */
-void VulkanDevice::Submit(VulkanFrameSlot& slot, VkSemaphore signal) {
+void VulkanDevice::Submit(VulkanFrameSlot& slot, VkSemaphore signal, const void* sync) {
     CheckVulkan(vkEndCommandBuffer(slot.commands_), "Ending Vulkan frame");
     CheckVulkan(
         vkResetFences(context_.device_, 1, &slot.complete_), "Resetting Vulkan frame fence");
     const VkSubmitInfo submission{
         .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .pNext                = sync,
         .waitSemaphoreCount   = signal ? 1u : 0u,
         .pWaitSemaphores      = &slot.acquired_,
         .pWaitDstStageMask    = &swapImageStage,
@@ -2485,6 +2507,19 @@ VkResult VulkanDevice::RecreateSwapchain() {
     if (!surface_ || requested_.width_ <= 0 || requested_.height_ <= 0) {
         return VK_NOT_READY;
     }
+#if defined(_WIN32)
+    if (composition_) {
+        for (auto& slot : window_slots_) {
+            if (!CanBegin(slot, false)) {
+                return VK_NOT_READY;
+            }
+        }
+        composition_->Resize(requested_);
+        presented_ = requested_;
+        swapchain_dirty_ = false;
+        return VK_SUCCESS;
+    }
+#endif
     VkSurfaceCapabilitiesKHR caps{};
     auto result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_, surface_, &caps);
     if (result != VK_SUCCESS) {
@@ -2628,6 +2663,11 @@ VkResult VulkanDevice::RecreateSwapchain() {
  * @return Whether the frame was rendered or could not be submitted.
  */
 PresentResult VulkanDevice::Present(const Frame& frame) {
+#if defined(_WIN32)
+    if (composition_ && !composition_->Alive()) {
+        return {FrameStatus::SURFACE_LOST};
+    }
+#endif
     const auto* clear = ClearOnly(frame);
     if (swapchain_dirty_) {
         const auto result = RecreateSwapchain();
@@ -2661,8 +2701,11 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
     DrawSkiaLayers(frame, slot);
 #endif
     uint32_t   index    = 0;
-    const auto acquired = vkAcquireNextImageKHR(
-        context_.device_, swapchain_, 0, slot.acquired_, VK_NULL_HANDLE, &index);
+    const auto acquired =
+#if defined(_WIN32)
+        composition_ ? VK_SUCCESS :
+#endif
+        vkAcquireNextImageKHR(context_.device_, swapchain_, 0, slot.acquired_, VK_NULL_HANDLE, &index);
     if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR && !frame.skia_.empty()) {
         // Fence the queued Skia writes even when presentation fails to acquire its target.
         Begin(slot);
@@ -2682,18 +2725,21 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
 
     Begin(slot);
     BeginGpuTiming(slot);
-    const auto image = swap_images_[index];
     if (draws) {
         EncodeScene(frame, slot, true);
     }
-    // Even with discarded contents, the first layout transition writes the swapchain image.
-    // Chain it to the acquire wait while allowing the earlier offscreen raster work to run.
-    ColorLayout(
-        slot.commands_,
-        image,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        swapImageStage);
+    VkImage image{};
+#if defined(_WIN32)
+    if (composition_) {
+        image = composition_->BeginCopy(slot.commands_);
+    } else
+#endif
+    {
+        image = swap_images_[index];
+        // Chain the first layout transition to the swapchain acquire wait.
+        ColorLayout(slot.commands_, image, VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, swapImageStage);
+    }
     if (draws) {
         const auto source = slot.targets_[frame.output_target_]->color_.image_;
         const VkOffset3D  end{presented_.width_, presented_.height_, 1};
@@ -2716,17 +2762,30 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
     } else {
         ClearTarget(slot.commands_, image, clear->color_);
     }
-    ColorLayout(
-        slot.commands_,
-        image,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    EndGpuTiming(slot);
-    Submit(slot, display_ready_[index]);
+#if defined(_WIN32)
+    if (composition_) {
+        composition_->EndCopy(slot.commands_);
+        EndGpuTiming(slot);
+        Submit(slot, VK_NULL_HANDLE, composition_->Submission());
+    } else
+#endif
+    {
+        ColorLayout(slot.commands_, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        EndGpuTiming(slot);
+        Submit(slot, display_ready_[index]);
+    }
     if (draws && slot.textures_) {
         texture_cache_->CommitUploads(*slot.textures_);
     }
     next_ = (next_ + 1) % window_slots_.size();
+#if defined(_WIN32)
+    if (composition_) {
+        composition_->Present();
+        PublishGpuTiming(slot, true);
+        return {FrameStatus::RENDERED};
+    }
+#endif
     const VkPresentInfoKHR show{
         .sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .waitSemaphoreCount = 1,

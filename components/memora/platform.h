@@ -16,6 +16,15 @@
 #endif
 #endif
 
+// Heap and Thread have different layouts in the two modes.
+#if defined(_MSC_VER)
+#if MEMORA_SINGLE_THREAD
+#pragma detect_mismatch("MEMORA_SINGLE_THREAD", "1")
+#else
+#pragma detect_mismatch("MEMORA_SINGLE_THREAD", "0")
+#endif
+#endif
+
 #if MEMORA_SINGLE_THREAD
 namespace XOS::Memora::Detail {
 

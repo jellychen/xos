@@ -128,11 +128,11 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
             canvas.saveLayerAlphaf(&layer, opacity);
         }
     }
-    if (decoration_ && decoration_->has_outer_shadows_) {
+    if (!content_only_ && decoration_ && decoration_->has_outer_shadows_) {
         PaintShadow(canvas, local);
     }
     // Restore the content clip before painting centered and outside strokes.
-    const bool strokes = decoration_ && !decoration_->strokes_.empty();
+    const bool strokes = !content_only_ && decoration_ && !decoration_->strokes_.empty();
     {
         SkAutoCanvasRestore contentClip(&canvas, strokes);
         if (!tile_cache_ || subtree_has_backdrop_ || !PaintTiles(canvas, local)) {
@@ -153,6 +153,11 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
     const bool rounded = clip_to_outline_ && HasRoundedOutline();
     canvas.clipRect(local);
     if (canvas.isClipEmpty()) {
+        return;
+    }
+    if (content_only_ && !children_) {
+        if (rounded) canvas.clipRRect(GetPaintOutline(local), true);
+        OnDraw(canvas, local);
         return;
     }
     auto border   = GetPaintBorder();

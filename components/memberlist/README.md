@@ -114,6 +114,16 @@ bool CanStartCluster() noexcept {
 
 ## 构建与验证
 
+在仓库根目录用 PowerShell 单独构建、测试和安装 Windows 版本。原生测试需要允许本机 IPv4 和 IPv6 回环通信。直接使用安装后的 MSVC 静态库时，请同时链接 `ws2_32.lib` 和 `bcrypt.lib`。
+
+```powershell
+xmake f -P components/memberlist -m release --memberlist_portable=n
+xmake test -P components/memberlist
+xmake install -P components/memberlist -o build/memberlist-sdk memberlist
+```
+
+可用 `--memberlist_portable=y` 显式选择宿主传输，在没有套接字权限的环境测试虚拟节点和消息处理。此时内置 UDP/TCP 返回 `UNSUPPORTED`。切回原生后端时使用 `--memberlist_portable=n`。
+
 在仓库根目录构建和执行回归。测试使用本机 IPv4、IPv6 回环和注入传输。
 
 ```sh

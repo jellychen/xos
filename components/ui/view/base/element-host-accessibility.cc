@@ -112,6 +112,13 @@ std::optional<AccessibilityNode> ElementHost::GetAccessibilityNode(const Element
     return QueryAccessibilityNode(element, AccessibilityQuery::FULL);
 }
 
+bool ElementHost::SetAccessibilityRangeValue(Element& element, double value) {
+    if (!(value >= 0 && value <= 1)) return false;
+    const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
+    return node && node->enabled_ && IsEditableRange(node->role_) &&
+           element.SetAccessibleRangeValue(value);
+}
+
 /**
  * @brief Describe live semantics after validating visibility and ownership.
  * @param element Candidate element borrowed for the query.
@@ -136,9 +143,11 @@ std::optional<AccessibilityNode> ElementHost::QueryAccessibilityNode(
     AccessibilityNode node;
     node.role_   = role;
     node.bounds_ = bounds;
-    node.enabled_ =
-        element.IsEnabled() && (role == AccessibilityRole::LABEL ||
-                                role == AccessibilityRole::LIST || element.CanReceiveFocus());
+    // Caption buttons remain invokable even though they deliberately skip Tab.
+    node.enabled_ = element.IsEnabled();
+    node.focusable_ = window_->IsFocusable() && element.CanReceiveFocus() &&
+                      role != AccessibilityRole::LABEL && role != AccessibilityRole::LIST &&
+                      role != AccessibilityRole::PROGRESS_BAR && role != AccessibilityRole::IMAGE;
     node.focused_ = HasActiveKeyboardFocus(element);
     node.query_   = query;
     element.DescribeAccessibility(node);
@@ -304,12 +313,20 @@ bool ElementHost::PerformAccessibilityAction(
     AccessibilityAction action,
     std::u16string_view text) {
     const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
-    if (!node || !node->enabled_ || node->role_ == AccessibilityRole::LABEL) {
+    if (!node || !node->enabled_ || node->role_ == AccessibilityRole::LABEL ||
+        node->role_ == AccessibilityRole::PROGRESS_BAR) {
         return false;
     }
     switch (action) {
-    case AccessibilityAction::FOCUS: return element.RequestFocus();
+    case AccessibilityAction::FOCUS: return node->focusable_ && element.RequestFocus();
+    case AccessibilityAction::EXPAND:
+    case AccessibilityAction::COLLAPSE:
+        return node->role_ == AccessibilityRole::COMBO_BOX &&
+               element.SetAccessibleExpanded(action == AccessibilityAction::EXPAND);
     case AccessibilityAction::PRESS:
+        if (node->role_ == AccessibilityRole::COMBO_BOX) {
+            return element.SetAccessibleExpanded(!node->expanded_);
+        }
         if (node->role_ == AccessibilityRole::BUTTON ||
             node->role_ == AccessibilityRole::LINK ||
             node->role_ == AccessibilityRole::CHECK_BOX ||
@@ -320,7 +337,7 @@ bool ElementHost::PerformAccessibilityAction(
     case AccessibilityAction::SET_TEXT: {
         if ((node->role_ != AccessibilityRole::TEXT_FIELD &&
              node->role_ != AccessibilityRole::TEXT_AREA) ||
-            !element.RequestFocus() || focused_.lock().get() != &element) {
+            !node->focusable_ || !element.RequestFocus() || focused_.lock().get() != &element) {
             return false;
         }
         const auto state = element.QueryTextInputState(TextInputQuery::SUMMARY);

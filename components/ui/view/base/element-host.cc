@@ -4,6 +4,8 @@
  */
 
 #include "element-host.h"
+#include "include/core/SkCanvas.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
 
 #if defined(XOS_UI_RICH_CLIPBOARD)
 #include "clipboard/clipboard.h"
@@ -15,6 +17,7 @@
 #include "element-children.h"
 #include "element-group.h"
 #include "backend/application.h"
+#include "backend/key-event.h"
 #include "backend/window-options.h"
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "view/controller/ext/web.h"
@@ -272,13 +275,18 @@ void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
 }
 #endif
 
+void ElementHost::OnReleaseTileCaches() noexcept {
+    if (const auto root = root_) root->ReleaseTileCaches();
+    if (popup_ && !popup_->native_host_) popup_->content_->ReleaseTileCaches();
+}
+
 /**
  * @brief Retire scroll motion and native browser children before the native parent is destroyed.
  */
 void ElementHost::OnWindowClosing() noexcept {
     CancelScroll();
-    if (root_) root_->StopAnimationTree();
-    if (popup_ && !popup_->native_host_) popup_->content_->StopAnimationTree();
+    if (root_) root_->StopAnimationTree(true);
+    if (popup_ && !popup_->native_host_) popup_->content_->StopAnimationTree(true);
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     for (const auto& entry : std::exchange(web_views_, {})) {
         if (const auto view = entry.lock()) {
@@ -379,6 +387,7 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         checkpoint                = Window::Clock::now();
         timing.emplace().started_ = checkpoint;
     }
+    const Detail::DrawObserverScope observe(timing ? &*timing : nullptr);
     const auto record = [&](Window::Clock::duration ElementDrawTiming::* stage) {
         if (timing) {
             const auto now = Window::Clock::now();
@@ -418,7 +427,7 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         }
         const auto tick  = window_->GetFrameDisplayTime();
         const bool paced = window_->HasVSync();
-        timestamp        = frame_clock_.Sample(tick, Window::Clock::now(), paced);
+        timestamp        = frame_clock_.Sample(tick, Window::Clock::now(), paced, metrics.refresh_hz_);
         animate          = root->AdvanceFrame(timestamp, paced, tick.has_value());
         record(&ElementDrawTiming::frame_update_);
         if (root != root_) {
@@ -459,6 +468,12 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
     if (timing && draw_timing_) {
         record(&ElementDrawTiming::finish_);
         timing->ended_ = checkpoint;
+        if (auto* context = GrAsDirectContext(canvas.recordingContext())) {
+            int count = 0;
+            std::size_t bytes = 0;
+            context->getResourceCacheUsage(&count, &bytes);
+            timing->gpu_cache_bytes_ = bytes;
+        }
         draw_timing_ = *timing;
     }
 }
@@ -528,7 +543,7 @@ void ElementHost::OnPointer(PointerEvent event) {
     if (native && event.scroll_x_ == 0 && event.scroll_y_ == 0) {
         return;
     }
-    if (event.type_ != PointerEvent::Type::CANCEL && !momentum) {
+    if (event.UpdatesPointerPosition()) {
         pointer_position_ = SkPoint::Make(event.x_, event.y_);
     }
     if (event.type_ == PointerEvent::Type::UP && std::exchange(discard_pointer_release_, false)) {
@@ -588,7 +603,7 @@ void ElementHost::OnPointer(PointerEvent event) {
             UpdatePointerCursor();
             return;
         }
-        UpdatePointerCursor(target);
+        if (event.UpdatesPointerPosition()) UpdatePointerCursor(target);
         if (path.empty()) {
             return;
         }
@@ -626,6 +641,7 @@ void ElementHost::OnPointer(PointerEvent event) {
         return;
     }
     if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
+        if (capture) capture->SetPointerPressed(false);
         captured_.reset();
     }
     if (event.type_ != PointerEvent::Type::CANCEL && !canAct()) {
@@ -654,7 +670,7 @@ void ElementHost::OnPointer(PointerEvent event) {
             }
         }
         if (focus || !inputPopup || path.front() != inputPopup->content_) {
-            SetFocus(std::move(focus));
+            SetFocus(std::move(focus), true);
         }
         if (!canAct()) {
             return;
@@ -678,6 +694,9 @@ void ElementHost::OnPointer(PointerEvent event) {
             auto local = event;
             local.x_   = point.x();
             local.y_   = point.y();
+            if (useCapture && event.type_ == PointerEvent::Type::MOVE) {
+                view->SetPointerPressed(view->ContainsLocalPoint(point));
+            }
             const bool handled = view->DispatchPointer(local);
             if (handled) {
                 if (scroll && !momentum) {
@@ -694,6 +713,7 @@ void ElementHost::OnPointer(PointerEvent event) {
                 if (event.type_ == PointerEvent::Type::DOWN) {
                     if (canAct() && GetTransformToWindow(*view)) {
                         captured_ = view;
+                        view->SetPointerPressed(true);
                         UpdatePointerCursor();
                     } else if (captured_.lock() != view) {
                         view->DispatchPointer({PointerEvent::Type::CANCEL});
@@ -947,6 +967,7 @@ void ElementHost::RetirePointerInput(const Element* subtree) {
     }
     if (auto capture = captured_.lock(); affected(capture.get())) {
         captured_.reset();
+        capture->SetPointerPressed(false);
         discard_pointer_release_ = true;
         capture->DispatchPointer({PointerEvent::Type::CANCEL});
     }
@@ -1063,6 +1084,7 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
     if (view && (!view->CanReceiveFocus() || !GetTransformToWindow(*view))) {
         view.reset();
     }
+    if (view && command && !tab) view->SetPointerFocus(false);
     // Listeners may start a different keyboard session, even on the same element.
     const auto session = focus_session_;
     const auto target  = view ? view : root_;
@@ -1113,6 +1135,7 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
  */
 bool ElementHost::OnKeyInput(const KeyEvent& event) {
     const auto view = focused_.lock();
+    if (view && event.pressed_) view->SetPointerFocus(false);
     if (view && view->CanReceiveFocus() && GetTransformToWindow(*view) && view->OnKeyInput(event)) {
         return true;
     }
@@ -1296,12 +1319,13 @@ TextInputState ElementHost::QueryTextInputState(TextInputQuery query) const {
  * @param view New keyboard recipient or null.
  * @return True when the new recipient is valid.
  */
-bool ElementHost::SetFocus(std::shared_ptr<Element> view) {
+bool ElementHost::SetFocus(std::shared_ptr<Element> view, bool pointer) {
     if (view && (!view->CanReceiveFocus() || !GetTransformToWindow(*view))) {
         return false;
     }
     auto previous = focused_.lock();
     if (previous == view) {
+        if (view) view->SetPointerFocus(pointer);
         return true;
     }
     focused_           = view;
@@ -1314,6 +1338,7 @@ bool ElementHost::SetFocus(std::shared_ptr<Element> view) {
     }
     // A blur callback can supersede this transition, including by choosing the same view.
     if (view && focus_session_ == session && view->IsEnabled() && GetTransformToWindow(*view)) {
+        view->SetPointerFocus(pointer);
         view->SetInteractionFocused(true);
         view->OnFocusChanged(true);
         if (focus_session_ == session && GetTransformToWindow(*view)) {

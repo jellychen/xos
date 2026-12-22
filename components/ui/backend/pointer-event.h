@@ -214,6 +214,14 @@ struct PointerEvent {
      * @brief The desktop selection modifier was held, Command on macOS and Control elsewhere.
      */
     bool toggle_selection_ = false;
+
+    /** A queued gesture can outlive the pointer crossing that started it. */
+    [[nodiscard]] bool UpdatesPointerPosition() const noexcept {
+        if (type_ != Type::SCROLL) return type_ != Type::CANCEL;
+        return scroll_source_ != ScrollSource::MOMENTUM &&
+               scroll_source_ != ScrollSource::FINGER_END &&
+               scroll_phase_ != ScrollPhase::ENDED && scroll_phase_ != ScrollPhase::CANCELLED;
+    }
 };
 
 }

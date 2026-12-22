@@ -7,6 +7,8 @@
 #include "../../system-support.h"
 
 #include <chrono>
+#include <memory>
+#include <mutex>
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -17,6 +19,14 @@
 namespace XOS::Animation {
 
 namespace {
+
+// Cancellation may retire the message window before the worker returns from vblank.
+struct FrameWait {
+    std::mutex mutex;
+    HWND sink = nullptr;
+    HMONITOR monitor = nullptr;
+};
+
 /**
  * @brief Read native output geometry, mode and effective scale.
  * @param monitor Borrowed monitor handle.
@@ -76,7 +86,6 @@ BOOL CALLBACK Collect(HMONITOR monitor, HDC context, LPRECT bounds, LPARAM data)
 LRESULT CALLBACK Receive(HWND sink, UINT message, WPARAM high, LPARAM low) {
     if (message == WM_APP || message == WM_APP + 1) {
         const auto ticket = static_cast<Detail::RequestId>(GetWindowLongPtrW(sink, GWLP_USERDATA));
-        RemovePropW(sink, L"XOSMonitor");
         DestroyWindow(sink);
         if (message != WM_APP) {
             Detail::Fail(ticket);
@@ -90,7 +99,7 @@ LRESULT CALLBACK Receive(HWND sink, UINT message, WPARAM high, LPARAM low) {
 
 /**
  * @brief Block a pool worker until compositor presentation.
- * @param data Private message window owned by the UI thread.
+ * @param data Owned reference to the outstanding frame wait.
  * @return Worker completion code.
  */
 DWORD WINAPI WaitForFrame(void* data) {
@@ -99,8 +108,15 @@ DWORD WINAPI WaitForFrame(void* data) {
      * Use the output containing this window. The compositor is the fallback for
      * virtual displays and devices without a DXGI output.
      */
-    const auto monitor =
-        reinterpret_cast<HMONITOR>(GetPropW(static_cast<HWND>(data), L"XOSMonitor"));
+    std::unique_ptr<std::shared_ptr<FrameWait>> owner(static_cast<std::shared_ptr<FrameWait>*>(data));
+    auto& wait = **owner;
+    {
+        const std::lock_guard lock(wait.mutex);
+        if (!wait.sink) {
+            return 0;
+        }
+    }
+    const auto monitor = wait.monitor;
     /*
      * Pool workers can serve successive requests. Keep one output per worker and
      * discard it on adapter changes, monitor switches or failed waits.
@@ -148,12 +164,16 @@ DWORD WINAPI WaitForFrame(void* data) {
      * A saturated message queue can reject a post. SendNotifyMessage is asynchronous
      * across threads and still executes the window procedure on the owning thread.
      */
+    const std::lock_guard lock(wait.mutex);
+    if (!wait.sink) {
+        return 0;
+    }
     if (!PostMessageW(
-            static_cast<HWND>(data),
+            wait.sink,
             ready ? WM_APP : WM_APP + 1,
             time >> 32,
             static_cast<std::uint32_t>(time))) {
-        SendNotifyMessageW(static_cast<HWND>(data), WM_APP + 1, 0, 0);
+        SendNotifyMessageW(wait.sink, WM_APP + 1, 0, 0);
     }
     return 0;
 }
@@ -261,23 +281,36 @@ namespace Detail {
     /*
      * A message-only window marshals the compositor notification back to the UI loop.
      */
+    auto wait = std::make_shared<FrameWait>();
+    auto worker = std::make_unique<std::shared_ptr<FrameWait>>(wait);
+    SetCancellation(ticket, [wait] {
+        HWND sink;
+        {
+            const std::lock_guard lock(wait->mutex);
+            sink = wait->sink;
+            wait->sink = nullptr;
+        }
+        if (sink) {
+            DestroyWindow(sink);
+        }
+    });
     auto sink =
         CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     if (!sink) {
         return DisplayStatus::FAILED;
     }
-    SetPropW(
-        sink,
-        L"XOSMonitor",
-        window ? MonitorFromWindow(static_cast<HWND>(window), MONITOR_DEFAULTTONEAREST)
-               : MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY));
+    wait->sink = sink;
+    wait->monitor = window ? MonitorFromWindow(static_cast<HWND>(window), MONITOR_DEFAULTTONEAREST)
+                           : MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY);
+    SetLastError(ERROR_SUCCESS);
     SetWindowLongPtrW(sink, GWLP_USERDATA, static_cast<LONG_PTR>(ticket));
-    if (!SetWindowLongPtrW(sink, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Receive)) ||
-        !QueueUserWorkItem(WaitForFrame, sink, WT_EXECUTEDEFAULT)) {
-        RemovePropW(sink, L"XOSMonitor");
+    if (GetLastError() != ERROR_SUCCESS ||
+        !SetWindowLongPtrW(sink, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Receive)) ||
+        !QueueUserWorkItem(WaitForFrame, worker.get(), WT_EXECUTEDEFAULT)) {
         DestroyWindow(sink);
         return DisplayStatus::FAILED;
     }
+    worker.release();
     return DisplayStatus::OK;
 }
 

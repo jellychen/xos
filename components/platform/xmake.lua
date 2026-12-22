@@ -241,7 +241,31 @@ target("platform")
     end
 
     if is_plat("windows", "mingw") then
-        add_files("backend/impls/windows/*.cc")
+        add_files("backend/impls/windows/*.cc|radio-observation.cc|status.cc")
+        add_cxxflags("/utf-8", {tools = "cl"})
+        on_config(function (target)
+            local flags = {}
+            if target:has_tool("cxx", "cl") then
+                -- Older SDK projections require /await for <experimental/coroutine>.
+                local probe = [[
+                    #include <winrt/Windows.Devices.Radios.h>
+                    #include <winrt/Windows.Foundation.Collections.h>
+                    int main() { return 0; }
+                ]]
+                local function supports_radios(options)
+                    return target:check_cxxsnippets(probe, {
+                        configs = {languages = "cxx20", cxxflags = options, syslinks = {"windowsapp", "ole32"}}
+                    })
+                end
+                if not supports_radios(flags) and supports_radios({"/await"}) then
+                    flags = {"/await"}
+                end
+            end
+            for _, file in ipairs({"radio-observation.cc", "status.cc"}) do
+                target:add("files", path.join(target:scriptdir(), "backend/impls/windows", file),
+                    {cxxflags = flags})
+            end
+        end)
         add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT", "NXR_PLATFORM_HAS_SYSTEM_TRAY", "NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
         add_syslinks("advapi32", "dxva2", "iphlpapi", "ole32", "oleaut32", "powrprof", "psapi", "setupapi", "shell32", "user32", "uuid", "wbemuuid", "wlanapi", "ws2_32", {public = true})
         if is_plat("windows") then

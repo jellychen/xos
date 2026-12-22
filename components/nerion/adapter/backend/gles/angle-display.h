@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_GLES_ANGLE_DISPLAY_H
 
 #include "extension-token.h"
+#include "gles-binding.h"
 
 #include <EGL/egl.h>
 
@@ -28,6 +29,7 @@ struct AngleDisplay {
      * @brief Name included in driver-selection diagnostics.
      */
     const char* name_;
+    AngleBackend backend_;
 
     /**
      * @brief Client extension required for this target.
@@ -82,19 +84,19 @@ struct AngleDisplay {
  */
 inline constexpr AngleDisplay angleDisplays[]{
 #if defined(_WIN32)
-    {"D3D11", "EGL_ANGLE_platform_angle_d3d", 0x3208},
-    {"D3D11on12", "EGL_ANGLE_platform_angle_d3d11on12", 0x3208, EGL_DONT_CARE, EGL_DONT_CARE, true},
-    {"D3D11 FL 11.0", "EGL_ANGLE_platform_angle_d3d", 0x3208, 11, 0},
-    {"D3D11 FL 10.1", "EGL_ANGLE_platform_angle_d3d", 0x3208, 10, 1},
-    {"D3D11 FL 10.0", "EGL_ANGLE_platform_angle_d3d", 0x3208, 10, 0},
-    {"D3D9", "EGL_ANGLE_platform_angle_d3d", 0x3207},
+    {"D3D11", AngleBackend::D3D11, "EGL_ANGLE_platform_angle_d3d", 0x3208},
+    {"D3D11on12", AngleBackend::D3D11_ON_12, "EGL_ANGLE_platform_angle_d3d11on12", 0x3208, EGL_DONT_CARE, EGL_DONT_CARE, true},
+    {"D3D11 FL 11.0", AngleBackend::D3D11, "EGL_ANGLE_platform_angle_d3d", 0x3208, 11, 0},
+    {"D3D11 FL 10.1", AngleBackend::D3D11, "EGL_ANGLE_platform_angle_d3d", 0x3208, 10, 1},
+    {"D3D11 FL 10.0", AngleBackend::D3D11, "EGL_ANGLE_platform_angle_d3d", 0x3208, 10, 0},
+    // D3D9 cannot create the ES 3 context required by Nerion.
 #endif
-    {"Vulkan", "EGL_ANGLE_platform_angle_vulkan", 0x3450},
+    {"Vulkan", AngleBackend::VULKAN, "EGL_ANGLE_platform_angle_vulkan", 0x3450},
 #if defined(__APPLE__)
-    {"Metal", "EGL_ANGLE_platform_angle_metal", 0x3489},
+    {"Metal", AngleBackend::METAL, "EGL_ANGLE_platform_angle_metal", 0x3489},
 #endif
-    {"Desktop OpenGL", "EGL_ANGLE_platform_angle_opengl", 0x320D},
-    {"OpenGL ES", "EGL_ANGLE_platform_angle_opengl", 0x320E},
+    {"Desktop OpenGL", AngleBackend::OPENGL, "EGL_ANGLE_platform_angle_opengl", 0x320D},
+    {"OpenGL ES", AngleBackend::OPENGL_ES, "EGL_ANGLE_platform_angle_opengl", 0x320E},
 };
 
 }  // namespace XOS::Nerion::Detail

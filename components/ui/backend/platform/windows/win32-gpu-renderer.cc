@@ -102,18 +102,22 @@ bool SizeGpuDrawable(HWND drawable, WindowMetrics metrics) {
  * @param window Borrowed live Win32 host.
  * @param layered Whether the drawable needs compositor alpha.
  * @param next Fallback cursor retained per window.
+ * @param allowFallback Whether to advance beyond the selected API.
  * @return The first working renderer, or empty when there are no more candidates.
  */
 std::unique_ptr<Win32GpuRenderer>
-CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next) {
-    while (next != Win32GpuBackend::END) {
+CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next, bool allowFallback) {
+    while (next != Win32GpuBackend::NONE) {
         const auto candidate = next;
-        next                 = static_cast<Win32GpuBackend>(static_cast<int>(next) + 1);
+        next = allowFallback ? static_cast<Win32GpuBackend>(static_cast<int>(next) + 1)
+                             : Win32GpuBackend::NONE;
         std::unique_ptr<Win32GpuRenderer> renderer;
         switch (candidate) {
         case Win32GpuBackend::ANGLE_VULKAN:
         case Win32GpuBackend::ANGLE_D3D:
+#if !defined(NXR_UI_D3D12_ONLY)
             renderer = CreateAngleRenderer(window, layered, candidate);
+#endif
             break;
         case Win32GpuBackend::VULKAN:
 #if defined(NXR_UI_VULKAN)
@@ -125,7 +129,7 @@ CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next) {
             renderer = std::make_unique<D3dRenderer>(window, layered);
 #endif
             break;
-        case Win32GpuBackend::END: break;
+        case Win32GpuBackend::NONE: break;
         }
         if (renderer && renderer->IsValid()) {
             return renderer;

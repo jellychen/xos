@@ -332,7 +332,7 @@ option_end()
 option("interpreter_stub")
     set_default(false)
     set_showmenu(true)
-    set_description("Build only the interpreter platform support queries, without V8 or CivetWeb")
+    set_description("Build only the interpreter platform support queries, without a JS engine or debugger")
 option_end()
 
 option("interpreter_engine")
@@ -382,12 +382,6 @@ option("interpreter_inspector_headers")
     set_default("")
     set_showmenu(true)
     set_description("Directory containing v8-inspector.h from the selected V8 SDK")
-option_end()
-
-option("interpreter_civetweb_root")
-    set_default("")
-    set_showmenu(true)
-    set_description("Use an existing CivetWeb SDK with WebSocket support")
 option_end()
 
 option("val_only")
@@ -456,10 +450,34 @@ option("ui_video")
     set_description("Enable the native VideoView and link the AV component into UI")
 option_end()
 
+option("ui_scripter")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build JavaScript UI bindings using the interpreter component")
+option_end()
+
 option("ui_only")
     set_default(false)
     set_showmenu(true)
     set_description("Configure only the desktop UI and its demo and tests")
+option_end()
+
+option("ui_views")
+    set_default("")
+    set_showmenu(true)
+    set_description("Comma-separated UI view names with transitive dependencies (empty uses xmake.config.lua)")
+option_end()
+
+option("ui_dead_strip")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Discard unused release UI sections without changing compiler speed optimization")
+option_end()
+
+option("ui_d3d12_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Use only D3D12 and CPU for Win32 presentation, without ANGLE")
 option_end()
 
 option("ui_onetbb")
@@ -995,7 +1013,16 @@ local function include_component(name, with_benchmarks)
 end
 
 includes("components/interpreter/targets.lua")
-local function include_interpreter(standalone)
+local function require_ui_interpreter()
+    local has_val = XOS_COMPONENTS.val and get_config("val") ~= false
+    if not is_plat("macosx", "windows", "linux") or not XOS_COMPONENTS.interpreter or
+       get_config("interpreter") == false or
+       not xos_interpreter_target(common_platform.system, has_val).native then
+        raise("--ui_scripter=y requires a desktop native interpreter and val. Try --interpreter_engine=quickjs")
+    end
+end
+
+local function include_interpreter(standalone, ui_only)
     local has_val = XOS_COMPONENTS.val and get_config("val") ~= false
     XOS_INTERPRETER_TARGET = xos_interpreter_target(common_platform.system, has_val)
     if standalone and XOS_INTERPRETER_TARGET.native and not include_component("val", false) then
@@ -1005,9 +1032,11 @@ local function include_interpreter(standalone)
         return
     end
     if XOS_COMPONENTS["interpreter-binding"] then
-        include_component("interpreter-binding")
+        include_component("interpreter-binding", not ui_only)
     end
-    includes("benchmark/interpreter/xmake.lua")
+    if not ui_only then
+        includes("benchmark/interpreter/xmake.lua")
+    end
 end
 
 -- Decide whether there is a matching SDK before declaring packages or choosing Clang.
@@ -1163,6 +1192,10 @@ for _, profile in ipairs(profiles) do
             XOS_BUILD_UI_NERION = true
             include_component("nerion", false)
         end
+        if name == "ui" and has_config("ui_scripter") then
+            require_ui_interpreter()
+            include_interpreter(true, true)
+        end
         if name == "ui" and has_config("ui_video") then
             if get_config("av") == false or get_config("audio") == false then
                 raise("--ui_video=y requires av and audio")
@@ -1238,6 +1271,9 @@ local common_enabled = enabled("common")
 local flexbox_layouter_enabled = enabled("flexbox-layouter")
 local ui_enabled = common_enabled and flexbox_layouter_enabled and
     enabled("ui", desktop and has_path("skia_root"))
+if ui_enabled and has_config("ui_scripter") then
+    require_ui_interpreter()
+end
 local zlib_enabled = enabled("zlib")
 local net_enabled = common_enabled and enabled("net")
 local audio_enabled = (XOS_AV_TARGET.stub or net_enabled) and enabled("audio")

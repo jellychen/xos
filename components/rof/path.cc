@@ -10,6 +10,44 @@
 
 namespace XOS::Rof::Detail {
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+/**
+ * @brief Reject Windows device names and components that Win32 would trim or reinterpret.
+ * @param name Validated UTF-8 basename of one archive entry.
+ * @return True if the basename is safe to create with normal Windows path resolution.
+ */
+bool IsNativeName(std::string_view name) {
+    if (name.empty() || name.back() == '.' || name.back() == ' ' ||
+        name.find_first_of(":<>\"|?*") != std::string_view::npos ||
+        std::any_of(name.begin(), name.end(), [](unsigned char byte) { return byte < 32; })) {
+        return false;
+    }
+
+    // Device names also match ahead of an extension, including the superscript COM/LPT suffixes.
+    std::string stem(name.substr(0, name.find('.')));
+    while (!stem.empty() && stem.back() == ' ') {
+        stem.pop_back();
+    }
+    for (auto& byte : stem) {
+        if (byte >= 'a' && byte <= 'z') {
+            byte -= 'a' - 'A';
+        }
+    }
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" ||
+        stem == "CONOUT$") {
+        return false;
+    }
+    if (stem.starts_with("COM") || stem.starts_with("LPT")) {
+        const auto suffix = std::string_view(stem).substr(3);
+        if ((suffix.size() == 1 && suffix.front() >= '0' && suffix.front() <= '9') ||
+            suffix == "\xc2\xb9" || suffix == "\xc2\xb2" || suffix == "\xc2\xb3") {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
 /**
  * @brief Convert a UTF-8 string view to a borrowed byte view.
  * @param path UTF-8 path storage owned by the caller.

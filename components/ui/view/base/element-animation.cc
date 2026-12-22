@@ -9,6 +9,7 @@
 #include "view/animation/animation-tracks.h"
 #include "view/animation/direct-animation.h"
 #include "view/animation/timeline-membership.h"
+#include "renderer/tile/tile-cache.h"
 #include "element-children.h"
 #include "element-host.h"
 
@@ -333,7 +334,8 @@ Element::AnimationId Element::AnimateValues(
     const AnimationValues&        values,
     const AnimationOptions&       options,
     std::function<void(Element&)> complete,
-    std::optional<double>         rotation) {
+    std::optional<double>         rotation,
+    AnimationStep                 update) {
     if (!Detail::AnimationTimeline::IsValid(options)) {
         return 0;
     }
@@ -365,17 +367,19 @@ Element::AnimationId Element::AnimateValues(
         return AnimateProperty(
             property,
             clock,
-            Detail::DirectAnimation(current, values, options, previous, rotation),
+            Detail::DirectAnimation(current, values, options, previous, rotation, std::move(update)),
             std::move(complete));
     }
     return AnimateProperty(
         property,
         Detail::AnimationTween::GetTiming(values, options),
-        [tween = Detail::AnimationTween(current, values, options.easing_, rotation)](
+        [tween = Detail::AnimationTween(current, values, options.easing_, rotation),
+         update = std::move(update)](
             Element& view, double progress) {
             Detail::AnimationPose sample;
             tween.Sample(sample, progress);
             Detail::AnimationTween::Apply(view, sample);
+            if (update) update(view, progress);
         },
         std::move(complete));
 }
@@ -590,16 +594,17 @@ void Element::StopAnimations() noexcept {
     stopping_animations_ = false;
 }
 
-void Element::StopAnimationTree() noexcept {
+void Element::StopAnimationTree(bool releaseTiles) noexcept {
     const auto self = weak_from_this().lock();
     // A cancellation callback can hide or remove its owner during StopAnimations().
     // Its own registry is already draining, but its children still need retiring.
     const bool draining = std::exchange(stopping_animations_, true);
+    if (releaseTiles && tile_cache_) tile_cache_->ReleaseBacking();
     if (!draining) RetireAnimations();
     // Cancellation callbacks may move siblings or rebuild the entire subtree.
     if (const auto snapshot = children_) {
         for (const auto& child : snapshot->order_) {
-            if (child->parent_ == this) child->StopAnimationTree();
+            if (child->parent_ == this) child->StopAnimationTree(releaseTiles);
         }
     }
     stopping_animations_ = draining;

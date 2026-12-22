@@ -4,7 +4,6 @@
  */
 
 #include "interpreter-binding.h"
-#include "performance/performance.h"
 
 #include "../interpreter/interpreter.h"
 

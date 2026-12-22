@@ -53,6 +53,7 @@ namespace XOS::Nerion::Detail {
     F(vkCreateFence) \
     F(vkCreateFramebuffer) \
     F(vkCreateGraphicsPipelines) \
+    F(vkCreatePipelineCache) \
     F(vkCreateImage) \
     F(vkCreateImageView) \
     F(vkCreateInstance) \
@@ -74,6 +75,7 @@ namespace XOS::Nerion::Detail {
     F(vkDestroyImageView) \
     F(vkDestroyInstance) \
     F(vkDestroyPipeline) \
+    F(vkDestroyPipelineCache) \
     F(vkDestroyPipelineLayout) \
     F(vkDestroyQueryPool) \
     F(vkDestroyRenderPass) \

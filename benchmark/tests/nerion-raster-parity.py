@@ -131,7 +131,7 @@ def main() -> int:
     parser.add_argument("reference", type=Path, help="Reference PNG, suite directory or executable")
     parser.add_argument("actual", type=Path, help="Actual PNG or capture directory")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--capture", choices=("metal", "d3d12"))
+    mode.add_argument("--capture", choices=("metal", "d3d12", "gles", "vulkan"))
     mode.add_argument("--suite", action="store_true", help="Require every built-in scene")
     parser.add_argument("--max-channel-error", type=int, default=0)
     parser.add_argument("--max-different-pixels", type=int, default=0)

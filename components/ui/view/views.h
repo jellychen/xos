@@ -20,6 +20,9 @@
 #if !defined(XOS_UI_DISABLE_VIEW_FILE_PICKER)
 #include "x/file-picker-window.h"
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_ALERT)
+#include "x/alert.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_DIALOG)
 #include "x/dialog.h"
 #endif
@@ -58,6 +61,7 @@
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
 #include "controller/basic/button.h"
+#include "x/window-controls.h"
 #endif
 #if defined(XOS_UI_HAS_NERION)
 #include "controller/ext/nerion-view.h"

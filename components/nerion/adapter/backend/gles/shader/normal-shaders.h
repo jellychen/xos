@@ -25,13 +25,15 @@ namespace XOS::Nerion::Detail {
  * @return Vertex source in GLSL ES 3.0.
  */
 inline std::string GlesNormalVertex(unsigned instanceCapacity, bool instanceTexture) {
-    std::string source = "#version 300 es\nprecision highp int;\n";
+    std::string source = R"glsl(#version 300 es
+precision highp int;
+layout(location=0) in vec3 position;
+layout(location=2) in vec3 normal;
+)glsl";
     if (instanceCapacity || instanceTexture) {
         source += GlesDeformationSource() + GlesMeshInstances(instanceCapacity, instanceTexture);
     }
     return source + R"glsl(
-layout(location=0) in vec3 position;
-layout(location=2) in vec3 normal;
 uniform mat4 transform;
 uniform mat4 model;
 uniform mat4 normalMatrix;

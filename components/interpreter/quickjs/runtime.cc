@@ -1364,6 +1364,9 @@ JsValue Runtime::Open(const NativeValue& value) {
     if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
         return OpenBuffer(*buffer);
     }
+    if (std::holds_alternative<Undefined>(value)) {
+        return JsValue(context_, JS_UNDEFINED);
+    }
     return Wrap(std::get<NativeObject>(value));
 }
 
@@ -1381,6 +1384,9 @@ JsValue Runtime::Return(NativeResult&& value) {
     }
     if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
         return OpenBuffer(*buffer);
+    }
+    if (std::holds_alternative<Undefined>(value)) {
+        return JsValue(context_, JS_UNDEFINED);
     }
     return Open(std::get<std::shared_ptr<ObjectHandle>>(value));
 }
@@ -1781,16 +1787,18 @@ std::shared_ptr<void> Runtime::Unwrap(JSValueConst value, const void* type) {
 
 /**
  * @brief Install a constructor and prototype methods.
- * @param name Nonempty unused global name.
+ * @param name Nonempty unused property name.
  * @param nativeType Identity of the C++ type produced by this class.
  * @param constructor Native factory.
  * @param methods Borrowed method descriptors.
+ * @param target Optional namespace in this context, null for global publication.
  */
 void Runtime::PublishClass(
     std::string_view              name,
     const void*                   nativeType,
     const NativeConstructor&      constructor,
-    std::span<const NativeMethod> methods) {
+    std::span<const NativeMethod> methods,
+    const ObjectHandle* target) {
     QuickJsScope scope(*this);
     if (!constructor) {
         throw std::invalid_argument("native class has no constructor");
@@ -1844,7 +1852,7 @@ void Runtime::PublishClass(
     auto saved                = JsValue(context_, JS_DupValue(context_, prototype.Get()));
     const auto [entry, added] = prototypes_.try_emplace(nativeType, std::move(saved));
     try {
-        Define(Target(nullptr).Get(), name, std::move(function), JS_PROP_ENUMERABLE);
+        Define(Target(target).Get(), name, std::move(function), JS_PROP_ENUMERABLE);
     } catch (...) {
         if (added) {
             prototypes_.erase(entry);

@@ -67,7 +67,8 @@ if (status.support_ == XOS::SystemSupport::UNSUPPORTED) {
 ## 各系统接入
 
 - **macOS、iOS、iPadOS、tvOS、watchOS、visionOS** 使用 Core Location。应用应在 `Info.plist` 中配置定位用途说明。macOS 使用 `NSLocationUsageDescription`，前台授权使用 `NSLocationWhenInUseUsageDescription`。沙盒应用需要相应的位置授权配置。可在主线程调用 `GPS::Apple::RequestLocationPermission()`。声明在 `components/location/backend/apple/permission.h`。等待系统授权后再请求坐标。[Apple 定位权限说明](https://developer.apple.com/documentation/corelocation/requesting-authorization-to-use-location-services)
-- **Windows** 优先使用 Windows Runtime。应用在前台 UI 线程调用 `Geolocator::RequestAccessAsync()` 获取权限，打包应用应声明 `location` capability。构建未提供 C++/WinRT 头文件时，可以使用存在于 Windows SDK 或 MinGW 中的桌面 Location API。这一路径依赖目标系统仍提供 Win32 定位服务。Windows 将系统关闭和应用拒绝合并报告时，服务开关字段保持为 `UNKNOWN`。[Windows 定位状态说明](https://learn.microsoft.com/en-us/uwp/api/windows.devices.geolocation.positionstatus)
+- **Windows** 构建时检查目标 SDK 的 C++/WinRT 是否支持 C++20。检查通过时优先使用 Windows Runtime。应用在前台 UI 线程调用 `Geolocator::RequestAccessAsync()` 获取权限，打包应用应声明 `location` capability。头文件缺失或不兼容时，改用桌面 Location API，依赖目标系统仍提供 Win32 定位服务。Windows 将系统关闭和应用拒绝合并报告时，服务开关字段保持为 `UNKNOWN`。[Windows 定位状态说明](https://learn.microsoft.com/en-us/uwp/api/windows.devices.geolocation.positionstatus)
+  包含 `windows.h` 后，请使用 `Error::LOCATION_SERVICE_DISABLED`，它与 `Error::SERVICE_DISABLED` 等值，且不与 Windows 服务宏冲突。
 - **Linux、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin** 可通过系统 D-Bus 接入 GeoClue 2。构建时缺少目标平台的 `gio-2.0`，或系统总线确认未注册 GeoClue 时，返回 `UNSUPPORTED`。已注册但尚未启动的服务仍算支持。运行时的服务连接故障和权限问题会单独报告。把应用的桌面 ID 放进选项即可，例如 `GPS::GetCurrentPosition({.desktop_id_ = "org.example.App"})`。桌面 ID 是已注册的 `.desktop` 文件名去掉后缀。GeoClue 没有统一的系统定位总开关或只读应用授权查询。服务公开可用精度时，模块可以报告服务已启用。
 - **Android、Wear OS** 使用 LocationManager。将 `backend/android/LocationBridge.java` 加入应用，在加载链接了 `location` 的 JNI 动态库后调用 `org.xos.location.LocationBridge.Install(context)`。应用声明并请求 `ACCESS_COARSE_LOCATION`，需要高精度时同时申请 `ACCESS_FINE_LOCATION`。启用代码压缩时应用同目录的 `proguard-rules.pro`。
 - **HarmonyOS/OpenHarmony** 使用 API 13 及以上的 Location Kit NDK。缺少 SDK 头文件或运行时必需的接口时返回 `UNSUPPORTED`。应用应声明并申请 `ohos.permission.APPROXIMATELY_LOCATION`，需要精确定位时还要申请 `ohos.permission.LOCATION`。
@@ -98,6 +99,16 @@ options.maximum_age_ = std::chrono::seconds(2);
 也可以直接给 `options.provider_` 赋值，接入应用已有的定位服务。自定义来源应遵守传入的单调时钟截止时间、缓存年龄和取消信号。
 
 ## 构建和验证
+
+在仓库根目录用 PowerShell 单独构建和测试。测试查询系统支持状态，通过模拟通知和自定义来源验证定位结果，无需读取本机坐标。
+
+```powershell
+xmake f -P components/location -m release
+xmake test -P components/location
+xmake install -P components/location -o build/location-sdk location
+```
+
+使用仓库的临时构建目录执行测试。
 
 ```sh
 python3 benchmark/run-clean.py --location_only=y -- xmake test 'location*tests/*'

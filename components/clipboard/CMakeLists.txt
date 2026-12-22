@@ -11,6 +11,7 @@ add_library(clipboard STATIC async-queue.cc clipboard.cc data.cc system-support.
 add_library(XOS::Clipboard ALIAS clipboard)
 set_target_properties(clipboard PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_features(clipboard PUBLIC cxx_std_20)
+target_compile_options(clipboard PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_include_directories(clipboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
     target_compile_options(clipboard PRIVATE -fno-exceptions)

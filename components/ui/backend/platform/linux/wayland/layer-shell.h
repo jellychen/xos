@@ -10,7 +10,7 @@
 
 namespace XOS::UI::Detail::LayerShell {
 /**
- * @brief Supported v2 protocol metadata, including dynamic layer changes.
+ * @brief Protocol metadata for dynamic placement and optional v4 keyboard focus.
  */
 extern const wl_interface kManager;
 
@@ -32,6 +32,8 @@ wl_proxy* Create(wl_proxy* manager, wl_surface* surface, bool above);
  * @param top Top margin relative to the assigned output.
  */
 void Place(wl_proxy* role, int width, int height, int left, int top);
+void Anchor(wl_proxy* role, unsigned index);
+void EnableOnDemandFocus(wl_proxy* role);
 
 /**
  * @brief Update stacking with the next surface commit.

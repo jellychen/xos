@@ -52,7 +52,8 @@ public:
             return Deadline(now);
         }
         // Shift the upper bound by the positive timeout before adding to the clock sample.
-        return Deadline(now > TimePoint::max() - delay ? TimePoint::max() : now + delay);
+        constexpr auto latest = (TimePoint::max)();
+        return Deadline(now > latest - delay ? latest : now + delay);
     }
 
     /**
@@ -82,8 +83,8 @@ public:
             return Duration::zero();
         }
         // Only samples before the clock epoch can make a positive difference overflow.
-        if (now < TimePoint{} && due_ > TimePoint::max() + now.time_since_epoch()) {
-            return Duration::max();
+        if (now < TimePoint{} && due_ > (TimePoint::max)() + now.time_since_epoch()) {
+            return (Duration::max)();
         }
         return due_ - now;
     }

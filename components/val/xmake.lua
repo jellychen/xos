@@ -1,5 +1,7 @@
 if os.projectdir() == os.scriptdir() then
     set_project("val")
+    set_languages("cxx20")
+    add_rules("mode.debug", "mode.release")
 end
 
 includes("../../common/platform.lua")

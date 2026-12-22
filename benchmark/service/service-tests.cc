@@ -4,6 +4,9 @@
  */
 
 #include <service/service.h>
+#ifdef _WIN32
+#include "../../components/service/backend/backend.h"
+#endif
 
 #include <array>
 #include <chrono>
@@ -14,6 +17,32 @@
 #include <thread>
 
 namespace {
+
+#ifdef _WIN32
+// Exercise cancellation before a pending accept or datagram receive is drained.
+bool CheckPendingIo() {
+    auto backend = XOS::Service::Detail::CreateBackend();
+    for (bool udp : {false, true}) {
+        std::uintptr_t id = 0;
+        std::uint16_t port = 0;
+        if (backend->Bind({}, udp, id, port) || backend->Read(id) ||
+            backend->Read(id) != std::errc::operation_in_progress) {
+            return false;
+        }
+        backend->Close(id);
+        if (backend->Read(id) != std::errc::bad_file_descriptor ||
+            backend->Write(id, "closed") != std::errc::bad_file_descriptor) {
+            return false;
+        }
+        XOS::Service::Detail::IoEvent event;
+        if (backend->Wait(1000, event) || event.socket_ != 0 ||
+            backend->Read(id) != std::errc::bad_file_descriptor) {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
 
 /**
  * @brief Fail the fixture if a callback runs on a different thread.
@@ -110,6 +139,12 @@ std::string ReadFixture(const std::filesystem::path& path) {
  * @return Zero on normal loop exit, nonzero on startup or dispatch errors.
  */
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    if (!CheckPendingIo()) {
+        std::cerr << "IOCP cancellation failed\n";
+        return 13;
+    }
+#endif
     namespace Service        = XOS::Service;
     const auto         owner = std::this_thread::get_id();
     Service::EventLoop loop(65);

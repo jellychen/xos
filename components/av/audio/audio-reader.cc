@@ -334,9 +334,10 @@ public:
         CheckInput(status, "Open audio input");
 
         // A complete fixed-width WAV header supplies the format before PCM is read.
-        // Bound remote probing so a later range cannot hold the first playable samples.
+        // Limit probing for both remote and application-provided I/O so later reads
+        // do not delay the first playable samples.
         const auto probeSize = format_->probesize;
-        if (http_ && format_->nb_streams == 1 &&
+        if ((http_ || read_) && format_->nb_streams == 1 &&
             std::string_view(format_->iformat->name) == "wav") {
             const auto& stream = *format_->streams[0];
             const auto& codec  = *stream.codecpar;

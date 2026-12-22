@@ -5,6 +5,8 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwmapi.h>
+#include <avrt.h>
 
 #include "../desktop-lifecycle.h"
 
@@ -29,7 +31,11 @@ public:
         const auto        instance    = GetModuleHandleW(nullptr);
         WNDCLASSEXW       cls{};
         cls.cbSize        = sizeof(cls);
-        cls.lpfnWndProc   = DefWindowProcW;
+        cls.lpfnWndProc   = WindowProc;
+        cls.hCursor       = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
+        if (!cls.hCursor) {
+            throw std::runtime_error("Could not load the system arrow cursor");
+        }
         cls.hInstance     = instance;
         cls.lpszClassName = className;
         if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
@@ -37,10 +43,10 @@ public:
         }
         // Both window generations start on the same monitor so retained DPI is comparable.
         handle_ = CreateWindowExW(
-            0,
+            WS_EX_NOREDIRECTIONBITMAP,
             className,
             L"Nerion Surface Smoke",
-            WS_OVERLAPPEDWINDOW,
+            WS_POPUP,
             112,
             128,
             width,
@@ -48,7 +54,7 @@ public:
             nullptr,
             nullptr,
             instance,
-            nullptr);
+            this);
         if (!handle_) {
             throw std::runtime_error("CreateWindowExW failed");
         }
@@ -66,6 +72,9 @@ public:
      * @brief Destroy the HWND after detaching the renderer.
      */
     ~Window() {
+        if (playback_) {
+            AvRevertMmThreadCharacteristics(playback_);
+        }
         DestroyWindow(handle_);
     }
 
@@ -107,8 +116,7 @@ public:
     void SetSize(int width, int height) const {
         const auto dpi = GetDpiForWindow(handle_);
         RECT       bounds{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
-        if (!AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi) ||
-            !SetWindowPos(
+        if (!SetWindowPos(
                 handle_,
                 nullptr,
                 0,
@@ -125,7 +133,7 @@ public:
      * @return Platform Surface referring to this window.
      */
     [[nodiscard]] XOS::Nerion::Surface PresentationSurface() const {
-        return XOS::Nerion::Surface::BorrowWin32(handle_);
+        return XOS::Nerion::Surface::BorrowWin32(handle_).WithCompositorAlpha();
     }
 
     /**
@@ -134,17 +142,102 @@ public:
      * @param scale Logical-to-physical scale used for that frame.
      */
     void VerifyLayout(XOS::Nerion::PixelSize size, float scale) const {
+        RECT window{};
+        POINT origin{};
+        if (!GetWindowRect(handle_, &window) || !ClientToScreen(handle_, &origin) ||
+            window.left != origin.x || window.top != origin.y ||
+            window.right - window.left != size.width_ || window.bottom - window.top != size.height_ ||
+            (GetWindowLongPtrW(handle_, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)) ||
+            !(GetWindowLongPtrW(handle_, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP)) {
+            throw std::runtime_error("Nerion requires a borderless composition client");
+        }
+        if (reinterpret_cast<HCURSOR>(GetClassLongPtrW(handle_, GCLP_HCURSOR)) !=
+            LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))) {
+            throw std::runtime_error("Nerion client has no default arrow cursor");
+        }
         if (Layout() != std::pair{size, scale}) {
             throw std::runtime_error("The Win32 client changed during presentation");
         }
     }
 
+    // Register only the interactive animation thread with the multimedia
+    // scheduler. Playback continues with normal scheduling if unavailable.
+    void BeginPlayback() {
+        DWORD index{};
+        playback_ = AvSetMmThreadCharacteristicsW(L"Playback", &index);
+    }
+
+    [[nodiscard]] bool WaitForDisplay() const {
+        return SUCCEEDED(DwmFlush());
+    }
+
+    [[nodiscard]] bool ShouldClose() const {
+        return closed_;
+    }
+
 private:
+    static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+        if (message == WM_NCCREATE) {
+            const auto* create = reinterpret_cast<const CREATESTRUCTW*>(l);
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        }
+        auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!self) {
+            return DefWindowProcW(window, message, w, l);
+        }
+        if (message == WM_CLOSE || (message == WM_KEYDOWN && w == VK_ESCAPE)) {
+            self->closed_ = true;
+            return 0;
+        }
+        switch (message) {
+        case WM_SETCURSOR:
+            if (LOWORD(l) == HTCLIENT) {
+                SetCursor(reinterpret_cast<HCURSOR>(GetClassLongPtrW(window, GCLP_HCURSOR)));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONDOWN: {
+            // Client-area dragging avoids a modal nonclient move loop stopping animation.
+            RECT rect{};
+            POINT point{};
+            if (GetWindowRect(window, &rect) && GetCursorPos(&point)) {
+                self->drag_ = {point.x - rect.left, point.y - rect.top};
+                SetCapture(window);
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+            if (GetCapture() == window) {
+                POINT point{};
+                if (GetCursorPos(&point)) {
+                    SetWindowPos(window, nullptr, point.x - self->drag_.x, point.y - self->drag_.y,
+                                 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (GetCapture() == window) ReleaseCapture();
+            return 0;
+        case WM_NCCALCSIZE:
+        case WM_NCPAINT:
+            return 0;
+        case WM_ERASEBKGND:
+        case WM_NCACTIVATE:
+            return TRUE;
+        case WM_NCHITTEST:
+            return HTCLIENT;
+        }
+        return DefWindowProcW(window, message, w, l);
+    }
+
 
     /**
      * @brief Borrowed by NXR while this host window generation is attached.
      */
     HWND handle_{};
+    HANDLE playback_{};
+    POINT drag_{};
+    bool closed_{};
 };
 
 }  // namespace

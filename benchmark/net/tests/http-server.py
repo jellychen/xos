@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -69,7 +70,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except ConnectionError:
+        except (ConnectionError, ssl.SSLEOFError):
+            # Cancellation can close a loopback TLS connection mid-response.
             pass
 
     def respond(self, status, body=b"", headers=()):
@@ -524,9 +526,14 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
+class LoopbackServer(ThreadingHTTPServer):
+    # Seven held responses and a probe can connect before the first accept on Windows.
+    request_queue_size = max(32, ThreadingHTTPServer.request_queue_size)
+
+
 @contextmanager
 def run_server(tls=None):
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with LoopbackServer(("127.0.0.1", 0), Handler) as server:
         server.upload_budget_released = threading.Event()
         server.queue_started = threading.Event()
         server.queue_released = threading.Event()

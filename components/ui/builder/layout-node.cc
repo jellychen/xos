@@ -3,10 +3,26 @@
  * @brief Store programmatic properties without serializing or parsing XML.
  */
 #include "layout-node.h"
+#include "renderer/control-glyph.h"
 
 #include <charconv>
 
 namespace XOS::UI {
+
+LayoutNode& LayoutNode::AddInitializer(Initializer next) {
+    if (initialize_) {
+        next = [first = initialize_, second = std::move(next)](Element& view) {
+            return (*first)(view) && second(view);
+        };
+    }
+    initialize_ = std::make_shared<const Initializer>(std::move(next));
+    return *this;
+}
+
+LayoutNode& LayoutNode::Icon(std::string_view nameOrFile) & {
+    if (Detail::ParseControlGlyph(nameOrFile)) return Attr("icon", nameOrFile);
+    return Attr(nameOrFile.ends_with(".svg") ? "svg-icon-src" : "icon-src", nameOrFile);
+}
 
 LayoutNode& LayoutNode::Attr(std::string_view name, std::string_view value) & {
     if (callbacks_ && callbacks_->contains(name)) {

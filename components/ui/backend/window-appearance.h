@@ -47,6 +47,8 @@ struct WindowAppearance {
      */
     bool client_title_bar_required_ = false;
 
+    bool reduced_transparency_ = false;
+
     /**
      * @brief Compare all appearance preferences.
      * @param other Window appearance to compare.

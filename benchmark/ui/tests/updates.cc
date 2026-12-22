@@ -245,8 +245,47 @@ void TestTitleBars() {
         CHECK_UPDATE(options.borderless_ == (backend != BackendKind::APPKIT));
         CHECK_UPDATE(options.extend_content_into_titlebar_ == (backend == BackendKind::APPKIT));
         options.layered_ = true;
-        CHECK_UPDATE(!options.ResolveTitleBar(backend));
+        CHECK_UPDATE(options.ResolveTitleBar(backend) == (backend == BackendKind::WINDOWS));
     }
+}
+
+void TestAnimationUpdates() {
+    auto view = std::make_shared<Element>();
+    double value = -1;
+    int done = 0;
+    auto handle = view->Animate().Paused().Ease("linear").Value(12, 92, [&](double x) {
+        value = x;
+    }).OnComplete([&] { ++done; }).Play(200ms);
+    CHECK_UPDATE(handle && handle.IsPaused() && value == -1);
+    CHECK_UPDATE(handle.Seek(50ms) && value == 32);
+    const auto before = allocations;
+    for (int i = 0; i < 1000; ++i) {
+        CHECK_UPDATE(handle.SeekProgress(i / 1000.));
+    }
+    CHECK_UPDATE(allocations == before && done == 0);
+    CHECK_UPDATE(handle.Resume() && handle.Complete() && value == 92 && done == 1);
+    CHECK_UPDATE(!view->Animate().Value(NAN, 1, [](double) {}).Play());
+    CHECK_UPDATE(!view->Animate().Value(0, 1, {}).Play());
+    CHECK_UPDATE(!view->Animate().Opacity(2).OnUpdate([](double) {}).Play());
+
+    auto group = view->Animate().X(100).Opacity(0).Ease("out").Paused()
+        .OnUpdate([&](Element& owner, double t) {
+            CHECK_UPDATE(&owner == view.get());
+            CHECK_UPDATE(std::abs(owner.GetTransform().getTranslateX() - t * 100) < .001);
+            CHECK_UPDATE(std::abs(owner.GetOpacity() - (1 - t)) < .001);
+            value = t;
+        }).Play(300);
+    CHECK_UPDATE(group.SeekProgress(.5) && value > .5 && value < 1);
+    const double sample = value;
+    auto replaced = view->MoveTo(0, 0);
+    CHECK_UPDATE(replaced && !group && replaced.Complete() && value == sample);
+    auto reverse = view->Animate().Reverse().Alternate().Loop(2).Ease("linear")
+        .OnUpdate([&](double t) { value = t; }).Play(100);
+    CHECK_UPDATE(reverse.Seek(25ms) && value == .75 && reverse.Seek(125ms) && value == .25);
+    CHECK_UPDATE(reverse.Complete() && value == 1);
+    AnimationHandle self;
+    self = view->Animate().OnUpdate([&](double) { self.Stop(); }).OnComplete([&] { ++done; }).Play();
+    CHECK_UPDATE(self.SeekProgress(.5) && !self && done == 1);
 }
 
 void TestSimpleAnimation() {
@@ -1095,6 +1134,7 @@ int main(int argc, char** argv) {
     TestTitleBars();
     TestAnimation();
     TestSimpleAnimation();
+    TestAnimationUpdates();
     TestAnimationLifecycle();
     TestAutomaticPaint();
     TestTextAndImages();

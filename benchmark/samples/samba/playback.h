@@ -36,7 +36,13 @@ public:
      * @return True after the requested pose is submitted.
      */
     [[nodiscard]] bool Present(Isolated& renderer, unsigned frame) {
-        mixer_.SetTime(17.5 + frame / 60.0);
+        return PresentAt(renderer, frame / 60.0);
+    }
+
+    // Interactive playback uses the continuous presentation clock, including
+    // on displays whose refresh rate is not a multiple of the test cadence.
+    [[nodiscard]] bool PresentAt(Isolated& renderer, double seconds) {
+        mixer_.SetTime(17.5 + seconds);
         return renderer.Render(scene_, camera_) == FrameStatus::RENDERED;
     }
 

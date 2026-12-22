@@ -17,6 +17,9 @@ local use_bluez = (is_plat("linux") or target_os == "linux") and has_config("blu
 
 target("bluetooth")
     set_kind("static")
+    if use_windows then
+        set_languages("cxx20")
+    end
     add_includedirs("../..", {public = true})
     add_headerfiles("(*.h)", {prefixdir = "components/bluetooth"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
@@ -62,11 +65,8 @@ target("bluetooth")
         if is_plat("linux", "bsd") or target_os == "linux" then
             target:add("syslinks", "pthread", {public = true})
         end
-        if use_apple then
-            target:add("files", backend_file("apple/apple-backend.mm"), {mxxflags = "-fobjc-arc"})
-            target:add("frameworks", "CoreBluetooth", "Foundation", {public = true})
-        elseif use_windows and target:has_tool("cxx", "cl", "clang_cl") and
-            target:check_cxxsnippets([[
+        local function check_winrt(flags)
+            return target:check_cxxsnippets([[
                 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
                 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
                 #include <winrt/Windows.Devices.Radios.h>
@@ -78,8 +78,22 @@ target("bluetooth")
                     BluetoothLEDevice peer{nullptr};
                     return peer ? 1 : 0;
                 }
-            ]], {configs = {syslinks = {"windowsapp", "ole32"}}}) then
-            target:add("files", backend_file("windows/windows-backend.cc"))
+            ]], {configs = {languages = "cxx20", cxxflags = flags, syslinks = {"windowsapp", "ole32"}}})
+        end
+        if use_apple then
+            target:add("files", backend_file("apple/apple-backend.mm"), {mxxflags = "-fobjc-arc"})
+            target:add("frameworks", "CoreBluetooth", "Foundation", {public = true})
+        elseif use_windows and target:has_tool("cxx", "cl", "clang_cl") then
+            local flags = {}
+            if not check_winrt(flags) then
+                -- Older SDK projections require experimental coroutine support.
+                flags = {"/await"}
+                if not target:has_tool("cxx", "cl") or not check_winrt(flags) then
+                    target:add("files", backend_file("unsupported.cc"))
+                    return
+                end
+            end
+            target:add("files", backend_file("windows/windows-backend.cc"), {cxxflags = flags})
             target:add("defines", "NOMINMAX")
             target:add("syslinks", "windowsapp", "ole32", {public = true})
         elseif use_android and target:has_cxxincludes("jni.h") then

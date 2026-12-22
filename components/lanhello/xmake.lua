@@ -1,5 +1,13 @@
-if os.projectdir() == os.scriptdir() then
+local standalone = os.projectdir() == os.scriptdir()
+if standalone then
     set_project("lanhello")
+    set_languages("cxx20")
+    add_rules("mode.debug", "mode.release")
+    option("lanhello_stub")
+        set_default(false)
+        set_showmenu(true)
+        set_description("Build without native discovery")
+    option_end()
 end
 
 -- Resolve cross builds from the target OS, including Wear OS, iPadOS and OpenHarmony aliases.
@@ -31,6 +39,7 @@ end
 target("lanhello")
     set_kind("static")
     set_languages("cxx20")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_exceptions(build.portable and "no-cxx" or "cxx")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
@@ -40,7 +49,8 @@ target("lanhello")
     add_files("cancellation.cc", "discovery.cc", "scan-dispatch.cc", "scan-task.cc", "system-support.cc")
 
     if build.native then
-        if not has_config("lanhello_only") and XOS_COMPONENTS.common and get_config("common") ~= false then
+        if not standalone and not has_config("lanhello_only") and XOS_COMPONENTS and
+            XOS_COMPONENTS.common and get_config("common") ~= false then
             add_deps("common")
         else
             -- Standalone builds need only these Common implementations.
@@ -67,3 +77,7 @@ target("lanhello")
         add_files("unsupported.cc")
     end
 target_end()
+
+if standalone and os.isfile(path.join(os.scriptdir(), "../../benchmark/lanhello/xmake.lua")) then
+    includes("../../benchmark/lanhello/xmake.lua")
+end

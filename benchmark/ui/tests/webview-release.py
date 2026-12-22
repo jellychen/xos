@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import shutil
 import struct
+import time
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -28,6 +30,29 @@ def read_pe(path: Path, *, dll: bool) -> str:
     if not flags & 0x0002 or bool(flags & 0x2000) != dll or machine not in PE_ARCHITECTURES:
         raise ValueError(f"{path} has an unsupported PE machine or image type")
     return PE_ARCHITECTURES[machine]
+
+
+def release_profile(scratch: Path) -> None:
+    """Allow the WebView2 child processes to finish closing this fixture's private profile."""
+    profile = scratch / "profile"
+    deadline = time.monotonic() + 20
+    while True:
+        # Only remove the disposable profile directly beneath this run's scratch directory.
+        resolved = profile.resolve()
+        if resolved.parent != scratch.resolve() or resolved.name != "profile":
+            raise ValueError("Unexpected WebView2 test profile location")
+        try:
+            shutil.rmtree(profile)
+            return
+        except OSError as error:
+            # Chromium can rename or delete metrics files while closing their handles.
+            if isinstance(error, FileNotFoundError) and not profile.exists():
+                return
+            if getattr(error, "winerror", None) not in (2, 3, 5, 32, 33, 145, 267):
+                raise
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.1)
 
 
 def main() -> int:
@@ -75,7 +100,11 @@ def main() -> int:
             environment = os.environ.copy()
             if windows_build:
                 environment["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(scratch) / "profile")
-            return subprocess.run(command, cwd=scratch, env=environment, timeout=90, check=False).returncode
+            try:
+                return subprocess.run(command, cwd=scratch, env=environment, timeout=90, check=False).returncode
+            finally:
+                if windows_build:
+                    release_profile(Path(scratch))
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"WebView release check failed: {error}\n")
 

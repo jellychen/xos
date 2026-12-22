@@ -118,8 +118,10 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
                minimum <= kMaxLogicalSize && maximum >= 0 && maximum <= kMaxLogicalSize &&
                (!maximum || minimum <= maximum);
     };
-    if ((options.popup_placement_ &&
-         (!options.owner_ || !options.tool_window_ || !options.borderless_ || options.modal_ ||
+    if ((options.anchor_ && (options.popup_placement_ || static_cast<unsigned>(*options.anchor_) > 8)) ||
+        (!options.focusable_ && options.modal_) ||
+        (options.popup_placement_ &&
+         (!options.owner_ || !options.borderless_ || options.modal_ ||
           !options.owner_->SupportsNativeToolPopup() ||
           !options.popup_placement_->anchor_.isFinite() ||
           options.popup_placement_->anchor_.isEmpty() ||
@@ -146,15 +148,24 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
         options.height_,
         std::max(1, options.min_height_),
         options.max_height_ ? options.max_height_ : kMaxLogicalSize);
-    if (options.tool_window_ && !normalized.owner_ && GetBackend() == BackendKind::WAYLAND) {
-        // xdg-shell represents tools as transients. Use the latest open independent toplevel.
+
+    /*
+     * Resolve implicit tools before creating the platform handle. A late style
+     * change can briefly publish an independent taskbar item during startup.
+     */
+    normalized.SetRole(options.GetRole());
+    if (normalized.tool_window_ && !options.modal_ && options.focusable_ &&
+        !options.anchor_ && !normalized.owner_ && GetBackend() == BackendKind::WAYLAND) {
+        /*
+         * Prefer a transient when possible. Standalone tools can still use a
+         * regular xdg_toplevel when the compositor has no task-list control.
+         */
         const auto owner = std::find_if(windows_.rbegin(), windows_.rend(), [](const auto& window) {
             return !window->IsClosed() && !window->GetOwner();
         });
-        if (owner == windows_.rend()) {
-            return {};
+        if (owner != windows_.rend()) {
+            normalized.owner_ = *owner;
         }
-        normalized.owner_ = *owner;
     }
 
     if (options.modal_ && (!normalized.owner_ || normalized.owner_->IsInputBlocked())) {

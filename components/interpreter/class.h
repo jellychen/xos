@@ -18,13 +18,12 @@ namespace Detail {
 
 /**
  * @brief Infer the native receiver from a value, shared pointer or unique pointer factory.
- * @tparam F Callable with a concrete signature.
+ * @tparam Signature Concrete std::function type deduced from the factory.
  * @return Type tag for the instance exposed by the constructor.
  */
-template <NativeCallable F>
+template <class Signature>
 consteval auto FactoryReceiver() {
-    using Signature = decltype(std::function(std::declval<F>()));
-    using Result    = std::remove_cvref_t<typename Signature::result_type>;
+    using Result = std::remove_cvref_t<typename Signature::result_type>;
     if constexpr (requires { OwnNativeObject(std::declval<Result>()); }) {
         return std::type_identity<typename Result::element_type>{};
     } else {
@@ -36,8 +35,10 @@ consteval auto FactoryReceiver() {
  * @brief Use the host's explicit receiver type or deduce it from the factory result.
  */
 template <class T, class F>
-using FactoryClass =
-    std::conditional_t<std::is_void_v<T>, typename decltype(FactoryReceiver<F>())::type, T>;
+using FactoryClass = std::conditional_t<
+    std::is_void_v<T>,
+    typename decltype(FactoryReceiver<NativeSignature<F>>())::type,
+    T>;
 
 }  // namespace Detail
 

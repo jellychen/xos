@@ -41,7 +41,7 @@ public:
      * @param window Live layered window with the same dimensions as the bitmap.
      * @return True when the window compositor accepted the frame.
      */
-    [[nodiscard]] bool Present(HWND window) const noexcept;
+    [[nodiscard]] bool Present(HWND window, const RECT* damage = nullptr) const noexcept;
 
     /**
      * @brief Copy premultiplied client pixels to a DWM-extended native window.

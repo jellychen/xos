@@ -78,7 +78,8 @@ LRESULT CALLBACK ObserveCaption(HWND native, UINT message, WPARAM wParam, LPARAM
 bool CheckWin32Pointer(Application& app) {
     using namespace std::chrono_literals;
     const auto window = app.OpenWindow(
-        {.title_ = "NXR native pointer check", .vsync_ = false, .render_mode_ = RenderMode::CPU});
+        {.title_ = "NXR native pointer check", .vsync_ = false, .render_mode_ = RenderMode::CPU,
+         .custom_title_bar_ = true});
     const auto list = std::make_shared<ListView>();
     const auto host = ElementHost::Attach(window, list);
     if (!host ||
@@ -167,6 +168,17 @@ bool CheckWin32Pointer(Application& app) {
         probe.press_.y != screen.y || releases != 0) {
         return false;
     }
+    if (!(GetClassLongPtrW(native, GCL_STYLE) & CS_DBLCLKS)) {
+        return false;
+    }
+    for (bool maximized : {true, false}) {
+        SendMessageW(native, WM_LBUTTONDBLCLK, MK_LBUTTON, clientParam);
+        SendMessageW(native, WM_LBUTTONUP, 0, clientParam);
+        if ((IsZoomed(native) != FALSE) != maximized || GetCapture() == native ||
+            probe.requests_ != 1 || releases != 0) {
+            return false;
+        }
+    }
     list->SetWindowDrag(false);
     SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, clientParam);
     SendMessageW(native, WM_CANCELMODE, 0, 0);
@@ -176,7 +188,9 @@ bool CheckWin32Pointer(Application& app) {
     }
     SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, clientParam);
     SendMessageW(native, WM_LBUTTONUP, 0, clientParam);
-    return releases == 1 && probe.requests_ == 1 && GetCapture() != native;
+    SendMessageW(native, WM_LBUTTONDBLCLK, MK_LBUTTON, clientParam);
+    SendMessageW(native, WM_LBUTTONUP, 0, clientParam);
+    return releases == 2 && !IsZoomed(native) && probe.requests_ == 1 && GetCapture() != native;
 }
 
 }

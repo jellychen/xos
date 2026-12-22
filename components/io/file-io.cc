@@ -21,6 +21,9 @@
 #endif
 #include <io.h>
 #include <windows.h>
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 #else
 #ifdef NXR_IO_POSIX_SIGNALS
 #include <pthread.h>
@@ -90,6 +93,37 @@ private:
 };
 #endif
 
+#ifdef NXR_IO_WINDOWS_CRT
+#if defined(_MSC_VER) && defined(_DEBUG)
+// Debug UCRT reports the validation assertion before calling the invalid-parameter
+// handler. Only consume reports from this thread's descriptor probe.
+thread_local bool probingDescriptor = false;
+
+int __cdecl HandleDescriptorReport(int type, wchar_t*, int* result) noexcept {
+    if (!probingDescriptor || type != _CRT_ASSERT) {
+        return FALSE;
+    }
+    *result = 0;
+    return TRUE;
+}
+#endif
+
+std::intptr_t NativeHandle(int descriptor) noexcept {
+#if defined(_MSC_VER) && defined(_DEBUG)
+    const bool installed = ::_CrtSetReportHookW2(_CRT_RPTHOOK_INSTALL, HandleDescriptorReport) >= 0;
+    probingDescriptor = true;
+    const auto handle = ::_get_osfhandle(descriptor);
+    probingDescriptor = false;
+    if (installed) {
+        ::_CrtSetReportHookW2(_CRT_RPTHOOK_REMOVE, HandleDescriptorReport);
+    }
+    return handle;
+#else
+    return ::_get_osfhandle(descriptor);
+#endif
+}
+#endif
+
 /**
  * @brief Normalize missing system operations while preserving other native failures.
  * @param error Native status captured at the point of failure.
@@ -128,7 +162,7 @@ std::error_code SetNonInheritable(int descriptor) noexcept {
 #if !defined(__MINGW32__) || defined(_UCRT)
     const ScopedInvalidParameter scope;
 #endif
-    const auto native = ::_get_osfhandle(descriptor);
+    const auto native = NativeHandle(descriptor);
     if (native == -1 || native == -2) {
         return std::make_error_code(std::errc::bad_file_descriptor);
     }
@@ -270,7 +304,8 @@ WriteDescriptor(int descriptor, const void* data, std::size_t size, bool sequent
  * @param seekable Whether seeking is supported.
  */
 FileIO::FileIO(int descriptor, Mode mode, bool closeDescriptor, bool seekable) noexcept
-    : descriptor_(descriptor), mode_(mode), owns_descriptor_(closeDescriptor), seekable_(seekable) {
+    : descriptor_(descriptor), mode_(mode), owns_descriptor_(closeDescriptor), seekable_(seekable),
+      seek_before_write_(seekable && mode.action_ == 'a') {
 }
 
 /**
@@ -328,10 +363,20 @@ FileIO::Open(const std::filesystem::path& path, Mode mode, FileOpener opener) {
         return Return::Failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
     if (const auto error = SetNonInheritable(descriptor)) {
+#ifdef NXR_IO_WINDOWS_CRT
+        // A custom opener can return a stale descriptor. It cannot be closed a second time.
+        if (opener && error == std::errc::bad_file_descriptor) {
+            static_cast<void>(guard.release());
+        }
+#endif
         return Return::Failure(error);
     }
     auto stream = FromDescriptor(descriptor, mode, true);
     if (stream) {
+        if (!opener) {
+            // GetFlags already requested atomic append where supported by the OS.
+            stream.GetValue()->seek_before_write_ = false;
+        }
         static_cast<void>(guard.release());
     }
     return stream;
@@ -360,7 +405,7 @@ FileIO::FromDescriptor(int descriptor, Mode mode, bool closeDescriptor) {
     const ScopedInvalidParameter scope;
 #endif
     // Validate the handle before querying metadata, which may fail without setting errno.
-    const auto native = ::_get_osfhandle(descriptor);
+    const auto native = NativeHandle(descriptor);
     if (native == -1 || native == -2) {
         return Return::Failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
@@ -503,6 +548,9 @@ Transfer FileIO::Write(std::span<const std::byte> input) {
     }
     if (input.empty()) {
         return {};
+    }
+    if (seek_before_write_ && SeekDescriptor(descriptor_, 0, SEEK_END) < 0) {
+        return {0, GetError()};
     }
 #ifdef NXR_IO_WINDOWS_CRT
     constexpr auto kLimit = static_cast<std::size_t>(std::numeric_limits<int>::max());

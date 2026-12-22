@@ -184,6 +184,17 @@ template <Detail::Value T>
 }
 
 /**
+ * @brief Check a borrowed C string before forming a view or opening the store.
+ * @throws std::invalid_argument If the fallback is null.
+ */
+[[nodiscard]] inline std::string Get(std::string_view key, const char* fallback) {
+    if (!fallback) {
+        throw std::invalid_argument("MMKV requires a non-null string fallback");
+    }
+    return Get(key, std::string_view(fallback));
+}
+
+/**
  * @brief Delete a setting regardless of its type.
  * @param key Nonempty key borrowed for this call.
  * @return True if deleted, false if absent or the native deletion was rejected.

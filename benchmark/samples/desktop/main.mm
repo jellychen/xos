@@ -506,6 +506,8 @@ void Run(int argc, char** argv) {
     // Opens the test window system and outlives the native window.
     GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+    glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, GLFW_TRUE);
     const auto windowSize = profileWideLines ? XOS::Nerion::sample::kWideLineWorkloadSize
                                             : XOS::Nerion::PixelSize{960, 640};
     if (profileWideLines) {
@@ -534,16 +536,23 @@ void Run(int argc, char** argv) {
     }
 
     // Native view provided by GLFW's Cocoa window.
-    NSView* content    = [glfwGetCocoaWindow(window.get()) contentView];
+    NSWindow* nativeWindow       = glfwGetCocoaWindow(window.get());
+    nativeWindow.opaque          = NO;
+    nativeWindow.backgroundColor = NSColor.clearColor;
+    nativeWindow.hasShadow       = NO;
+    NSView* content              = nativeWindow.contentView;
     content.wantsLayer = YES;
     // Presentation layer used by the selected graphics adapter.
     CAMetalLayer* layer = [CAMetalLayer layer];
+    layer.opaque        = NO;
     content.layer       = layer;
     if (options.backend_ == XOS::Nerion::Backend::VULKAN) {
         layer.delegate = (id<CALayerDelegate>)content;
     }
     // SDK instance that receives the native presentation layer.
-    XOS::Nerion::Isolated renderer{XOS::Nerion::AppleLayerSurface((__bridge void*)layer), options};
+    options.transparent_background_ = true;
+    XOS::Nerion::Isolated renderer{
+        XOS::Nerion::AppleLayerSurface((__bridge void*)layer).WithCompositorAlpha(), options};
     if (const auto driver = renderer.GetDriverName(); !driver.empty()) {
         std::cout << "Driver " << driver << std::endl;
     }

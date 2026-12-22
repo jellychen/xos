@@ -128,6 +128,7 @@ private:
      * @brief Caption size of generated selector buttons in logical pixels.
      */
     float tab_font_size_ = 13;
+    bool raised_tabs_ = false;
 };
 
 }

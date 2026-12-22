@@ -67,12 +67,12 @@ void ExpectPixel(const XOS::Nerion::Image& image, int x, int y, const std::array
  */
 void ExpectScene(const XOS::Nerion::Image& image, bool attached) {
     if (attached) {
-        ExpectPixel(image, 1, 1, {99, 120, 137, 255});
+        ExpectPixel(image, 1, 1, {0, 0, 0, 0});
         ExpectPixel(image, 10, 12, {99, 225, 240, 255});
         ExpectPixel(image, image.size_.width_ / 2, image.size_.height_ / 2, {255, 137, 71, 255});
         return;
     }
-    ExpectPixel(image, 1, 1, {32, 48, 64, 255});
+    ExpectPixel(image, 1, 1, {0, 0, 0, 0});
     ExpectPixel(image, 10, 12, {32, 191, 223, 255});
     ExpectPixel(image, image.size_.width_ / 2, image.size_.height_ / 2, {255, 64, 16, 255});
 }
@@ -160,7 +160,6 @@ struct SmokeHost {
     SmokeHost(XOS::Nerion::Backend backend, bool useSkia) : backend_(backend), use_skia_(useSkia) {
         using namespace XOS::Nerion;
         scene_.SetMsaaSamples(4);
-        scene_.background_ = Color{0.125f, 0.1875f, 0.25f, 1};
 
         auto box = std::make_shared<Mesh>(Geometry::Box(1.1f, 1.1f, 0.4f),
                                           MeshBasicMaterial{Color{1, 0.25f, 0.0625f, 1}});
@@ -219,11 +218,11 @@ struct SmokeHost {
      */
     void Attach(ANativeWindow* window, const ANativeActivity& activity) {
         using namespace XOS::Nerion;
-        const auto surface = AndroidWindowSurface(window);
+        const auto surface = AndroidWindowSurface(window).WithCompositorAlpha();
         if (!renderer_) {
-            renderer_ = std::make_unique<Isolated>(surface, IsolatedOptions{.backend_ = backend_});
+            renderer_ = std::make_unique<Isolated>(
+                surface, IsolatedOptions{.backend_ = backend_, .transparent_background_ = true});
             CheckAnimatedAsset(activity, *renderer_);
-            renderer_->SetClearColor(*scene_.background_);
             renderer_->CreateView<SceneView>(scene_, camera_);
             CreateHud();
             ExpectScene(renderer_->RenderToImage({96, 64}), true);
@@ -364,6 +363,7 @@ ANativeActivity_onCreate(
     ANativeActivity* activity, [[maybe_unused]] void* savedState,
     [[maybe_unused]] std::size_t savedStateSize) {
     try {
+        ANativeActivity_setWindowFormat(activity, WINDOW_FORMAT_RGBA_8888);
         CheckAsciiAsset(*activity);
         const auto backend = ReadIntentFlag(*activity, "vulkan") ? XOS::Nerion::Backend::VULKAN
                                                                 : XOS::Nerion::Backend::GLES;

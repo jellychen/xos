@@ -182,6 +182,16 @@ Activate (input) => (output)
     SaveModel(converted, path);
     CheckModelFile(path, true);
     Expect(LoadModel(path).SerializeAsString() == bytes, "File round trip changed the graph");
+#ifdef _WIN32
+    const auto unicode = path.parent_path() / L"\u6a21\u578b \U0001f9ea.onnx";
+    const auto filename = unicode.filename().u8string();
+    const std::string diagnostic(filename.begin(), filename.end());
+    ExpectFailure(TryLoadModel(unicode), ErrorCode::FILE_NOT_FOUND, diagnostic);
+    ExpectFailure(TryCheckModelFile(unicode), ErrorCode::FILE_NOT_FOUND, diagnostic);
+    SaveModel(converted, unicode);
+    CheckModelFile(unicode, true);
+    Expect(LoadModel(unicode).SerializeAsString() == bytes, "Unicode path round trip failed");
+#endif
 
     ExpectError<std::runtime_error>(
         [] { static_cast<void>(ParseModel("broken binary")); }, "Invalid protobuf was accepted");

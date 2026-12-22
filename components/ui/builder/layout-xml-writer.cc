@@ -7,7 +7,7 @@ namespace XOS::UI {
 namespace {
 
 bool Append(const LayoutNode& node, unsigned depth, std::string& out, std::string& error) {
-    if (depth >= 128 || node.callbacks_) {
+    if (depth >= 128 || node.callbacks_ || node.initialize_) {
         error = depth >= 128 ? "XML nesting exceeds 128 elements"
                              : "replace inline callbacks with named actions before XML export";
         return false;

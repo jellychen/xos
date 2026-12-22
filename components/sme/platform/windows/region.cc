@@ -82,7 +82,22 @@ Result<std::filesystem::path> Region::Directory(const std::string& directory) {
     if (directory.empty()) {
         root = std::filesystem::temp_directory_path(error);
     } else {
-        root = std::u8string(directory.begin(), directory.end());
+        if (directory.find('\0') != std::string::npos) {
+            return std::make_error_code(std::errc::invalid_argument);
+        }
+        // Reject invalid UTF-8 instead of replacing bytes or throwing from fs::path.
+        const int count = MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, directory.c_str(), -1, nullptr, 0);
+        if (!count) {
+            return LastError();
+        }
+        std::wstring wide(count, L'\0');
+        if (!MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, directory.c_str(), -1, wide.data(), count)) {
+            return LastError();
+        }
+        wide.pop_back();
+        root = std::move(wide);
     }
     if (error) {
         return error;

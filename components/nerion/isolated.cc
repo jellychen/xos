@@ -114,6 +114,13 @@ public:
          * Reject invalid input before creating a device or trying an alternative backend.
          */
         ValidateSize(size, ratio);
+        if (options.angle_backend_ != AngleBackend::AUTOMATIC) {
+            if (options.host_.backend_ != Backend::AUTOMATIC ||
+                (options.backend_ != Backend::AUTOMATIC && options.backend_ != Backend::GLES)) {
+                throw std::invalid_argument("ANGLE platform selection requires a renderer-owned GLES context");
+            }
+            options.backend_ = Backend::GLES;
+        }
         if (surface && options.host_.backend_ != Backend::AUTOMATIC) {
             throw std::invalid_argument("An exclusive window requires a renderer-owned device");
         }

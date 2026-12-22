@@ -2,6 +2,7 @@
 -- A View is built only when all its required Views are also enabled.
 XOS_UI_VIEWS = {
     activity_indicator = true,
+    alert              = true,
     button             = true,
     calendar           = true,
     canvas             = true,

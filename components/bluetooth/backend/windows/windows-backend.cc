@@ -7,6 +7,7 @@
 
 #include "../notification-queue.h"
 #include "../uuid.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -110,9 +111,7 @@ auto OnMta(F&& operation) -> std::invoke_result_t<F> {
         if (FAILED(initialized)) {
             return Error::SYSTEM_ERROR;
         }
-        const auto uninitialize = [](void*) { CoUninitialize(); };
-        const std::unique_ptr<void, decltype(uninitialize)> apartment(
-            static_cast<void*>(&operation), uninitialize);
+        const Common::ScopeExit apartment([]() noexcept { CoUninitialize(); });
         try {
             return operation();
         } catch (const winrt::hresult_access_denied&) {
@@ -165,7 +164,11 @@ Result<T> Await(const IAsyncOperation<T>& operation) {
         operation.Cancel();
         return Error::TIMEOUT;
     }
-    return operation.GetResults();
+    try {
+        return operation.GetResults();
+    } catch (const winrt::hresult_access_denied&) {
+        return Error::PERMISSION_DENIED;
+    }
 }
 
 /**
@@ -335,8 +338,16 @@ public:
             if (!peer || !peer.Value()) {
                 return peer ? Error::NOT_FOUND : peer.GetError();
             }
-            const auto gatt =
-                Await(peer.Value().GetGattServicesAsync(BluetoothCacheMode::Uncached));
+            peer_ = std::move(peer).Value();
+            // A failed discovery or event registration must not leave a live session.
+            Common::ScopeExit rollback([this]() noexcept {
+                try {
+                    Close();
+                } catch (...) {
+                    // Preserve the original connection failure.
+                }
+            });
+            const auto gatt = Await(peer_.GetGattServicesAsync(BluetoothCacheMode::Uncached));
             if (!gatt) {
                 return gatt.GetError();
             }
@@ -347,7 +358,6 @@ public:
             for (const auto& service : gatt.Value().Services()) {
                 services_.push_back(service);
             }
-            peer_           = std::move(peer).Value();
             peer_id_        = deviceId;
             alive_          = std::make_shared<std::atomic_bool>(true);
             const auto sink = NotificationSink();
@@ -367,10 +377,10 @@ public:
                         }
                     }
                 });
-            if (peer_.ConnectionStatus() != BluetoothConnectionStatus::Connected) {
-                Close();
+            if (peer_.ConnectionStatus() != BluetoothConnectionStatus::Connected || !*alive_) {
                 return Error::DISCONNECTED;
             }
+            rollback.Release();
             return std::monostate{};
         });
     }
@@ -493,14 +503,19 @@ public:
         std::string_view characteristicUuid,
         bool             enabled) override {
         return OnMta([&]() -> Action {
-            const auto attribute = Find(serviceUuid, characteristicUuid);
-            if (!attribute) {
-                return attribute.GetError();
+            if (!alive_ || !*alive_) {
+                return Error::DISCONNECTED;
             }
             const auto key   = std::pair{std::string(serviceUuid), std::string(characteristicUuid)};
             const auto found = subscriptions_.find(key);
             if ((found != subscriptions_.end()) == enabled) {
                 return std::monostate{};
+            }
+            // Disable the exact characteristic that owns the event handler.
+            const auto attribute = enabled ? Find(serviceUuid, characteristicUuid)
+                                           : Result<GattCharacteristic>(found->second.first);
+            if (!attribute) {
+                return attribute.GetError();
             }
             auto config = GattClientCharacteristicConfigurationDescriptorValue::None;
             GattCharacteristic::ValueChanged_revoker handler;
@@ -534,9 +549,8 @@ public:
                         }
                     });
             }
-            const auto& subscribedAttribute = enabled ? attribute.Value() : found->second.first;
-            const auto  configured          = Await(
-                subscribedAttribute.WriteClientCharacteristicConfigurationDescriptorAsync(config));
+            const auto configured = Await(
+                attribute.Value().WriteClientCharacteristicConfigurationDescriptorAsync(config));
             if (!configured) {
                 return configured.GetError();
             }
@@ -565,15 +579,16 @@ private:
         ReportDisconnected();
         subscriptions_.clear();
         disconnected_.revoke();
-        for (const auto& service : services_) {
+        // Clear the session even if a native Close call throws.
+        auto peer = std::exchange(peer_, nullptr);
+        auto services = std::exchange(services_, {});
+        peer_id_.clear();
+        for (const auto& service : services) {
             service.Close();
         }
-        services_.clear();
-        if (peer_) {
-            peer_.Close();
-            peer_ = nullptr;
+        if (peer) {
+            peer.Close();
         }
-        peer_id_.clear();
     }
 
     /**

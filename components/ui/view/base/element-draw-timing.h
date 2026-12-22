@@ -7,6 +7,8 @@
 #define NXR_UI_VIEW_BASE_ELEMENT_DRAW_TIMING_H
 
 #include <chrono>
+#include <cstddef>
+#include <optional>
 
 namespace XOS::UI {
 
@@ -49,7 +51,24 @@ struct ElementDrawTiming {
      * @brief Finish time for the host, before handing the completed surface back to the window.
      */
     std::chrono::steady_clock::time_point ended_{};
+
+    std::size_t visible_tiles_ = 0;
+    std::size_t reused_tiles_ = 0;
+    std::size_t recycled_tiles_ = 0;
+    /** Sum for caches drawn this frame, including their offscreen backings. */
+    std::size_t tile_backing_bytes_ = 0;
+    std::optional<std::size_t> gpu_cache_bytes_;
 };
+
+namespace Detail {
+// Scoped per host draw. Nested windows restore the outer observer.
+inline thread_local ElementDrawTiming* draw_observer = nullptr;
+struct DrawObserverScope {
+    ElementDrawTiming* previous_ = draw_observer;
+    explicit DrawObserverScope(ElementDrawTiming* timing) { draw_observer = timing; }
+    ~DrawObserverScope() { draw_observer = previous_; }
+};
+}
 
 }
 

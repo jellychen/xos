@@ -7,6 +7,8 @@
 #define NXR_UI_BACKEND_PLATFORM_WINDOWS_WIN32_WINDOW_H
 
 #include "backend/window.h"
+#include "backend/resize-frame.h"
+#include "backend/win32-gpu-backend.h"
 #include "win32-character-input.h"
 #include "win32-ime-session.h"
 #include "win32-wheel-settings.h"
@@ -20,13 +22,13 @@
 namespace XOS::UI::Detail {
 
 class Win32GpuRenderer;
-enum class Win32GpuBackend;
 
 class LayeredSurface;
 class VerticalBlank;
 class Win32Accessibility;
 class Win32Composition;
 class Win32FileDrop;
+class Win32Frame;
 
 /**
  * @brief Owns an HWND and sends top-down Skia pixels through GDI.
@@ -38,7 +40,8 @@ public:
      * @brief Create and show a Win32 window.
      * @param options Window properties and logical client size.
      */
-    explicit Win32Window(const WindowOptions& options);
+    explicit Win32Window(const WindowOptions& options, bool auxiliary = false,
+                         bool frameAlpha = false);
 
     /**
      * @brief Release any surviving native window.
@@ -50,6 +53,25 @@ public:
      * @return True if creation succeeded.
      */
     [[nodiscard]] bool IsValid() const noexcept;
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override;
+
+    /**
+     * @brief Inspect resize composition state on the UI thread.
+     * @return True until the outgoing visual is detached.
+     */
+    [[nodiscard]] bool HasResizeBacking() const noexcept;
+
+    /**
+     * @brief Inspect presentation storage on the window thread.
+     * @return True when the renderer owns releasable swap-chain buffers.
+     */
+    [[nodiscard]] bool HasPresentationBuffers() const noexcept;
+
+    /**
+     * @brief Query local GPU memory for this process on the active adapter.
+     * @return DXGI usage in bytes, or no value when unavailable.
+     */
+    [[nodiscard]] std::optional<std::uint64_t> GetLocalVideoMemoryBytes() const noexcept;
 
     /**
      * @brief Return the exclusive drawable and the window's present display assignment.
@@ -65,6 +87,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    bool PlaceNative(WindowAnchor anchor) override;
 
 private:
 
@@ -168,6 +191,20 @@ private:
      * @param displayChanged True when Win32 reports a display reconfiguration.
      */
     void UpdateMetrics(bool displayChanged = false) noexcept;
+
+    /**
+     * @brief Draw into an offscreen backing before the desktop expands the HWND.
+     * @param bounds Proposed nonclient calculation, in physical screen pixels.
+     */
+    void PrepareResize(const NCCALCSIZE_PARAMS& bounds) noexcept;
+
+    /**
+     * @brief Select the pending target only during offscreen preparation.
+     * @return Geometry to draw or validate before native presentation.
+     */
+    [[nodiscard]] WindowMetrics GetFrameMetrics() const noexcept override {
+        return preparing_resize_ ? resize_frame_.metrics_ : metrics_;
+    }
 
     /**
      * @brief Refresh the DXGI output associated with the window's monitor.
@@ -295,6 +332,21 @@ private:
     bool borderless_ = false;
 
     /**
+     * @brief Client decoration and independent shadow strips, if requested.
+     */
+    std::unique_ptr<Win32Frame> frame_;
+
+    /**
+     * @brief Suppress shadow windows until the first current client image is accepted.
+     */
+    bool first_frame_pending_ = true;
+
+    /**
+     * @brief Only release a compositor cloak installed by this window.
+     */
+    bool startup_cloaked_ = false;
+
+    /**
      * @brief True when the window compositor consumes per-pixel alpha.
      */
     bool layered_ = false;
@@ -346,6 +398,21 @@ private:
     bool resize_pending_ = false;
 
     /**
+     * @brief True while calculating a new extent with the old client still on screen.
+     */
+    bool preparing_resize_ = false;
+
+    /**
+     * @brief Temporary backing for a CPU or DirectComposition resize.
+     */
+    ResizeFrame resize_frame_;
+
+    /**
+     * @brief Latest logical client size requested recursively during a proposed resize.
+     */
+    std::optional<SIZE> deferred_client_size_;
+
+    /**
      * @brief Whether native non-client movement commands are allowed.
      */
     bool draggable_window_ = true;
@@ -374,6 +441,11 @@ private:
      * @brief Borrowed client device context held only during WM_PAINT.
      */
     HDC paint_dc_ = nullptr;
+
+    /**
+     * @brief Earliest valid minimized-buffer timer delivery in uptime milliseconds.
+     */
+    ULONGLONG trim_after_ = 0;
 
     /**
      * @brief Current client-area cursor handle, or null for a hidden pointer.
@@ -443,6 +515,9 @@ private:
      * @brief True during a primary-button capture.
      */
     bool pressed_ = false;
+
+    // Only interpret a double-click as a caption action after view hit testing.
+    bool double_click_press_ = false;
 
     /**
      * @brief Screen position of the current native primary press for a possible window move.

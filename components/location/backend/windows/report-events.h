@@ -8,8 +8,11 @@
 
 #if __has_include(<locationapi.h>)
 
+#include "../../error.h"
+
 #include <atomic>
 #include <chrono>
+#include <optional>
 
 #include <windows.h>
 #include <locationapi.h>
@@ -70,6 +73,9 @@ public:
      */
     [[nodiscard]] bool IsReady() const noexcept;
 
+    /** @brief Return a provider failure reported while waiting for a fix. */
+    [[nodiscard]] std::optional<Error> Failure() const noexcept;
+
     /**
      * @brief Wait for an update or a bounded timeout while allowing COM dispatch.
      * @param duration Maximum wait in milliseconds, bounded by the enclosing request.
@@ -82,6 +88,7 @@ private:
      * @brief COM ownership count and auto-reset notification event.
      */
     std::atomic<ULONG> owners_{1};
+    std::atomic<LOCATION_REPORT_STATUS> status_{REPORT_INITIALIZING};
     HANDLE             event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 };
 

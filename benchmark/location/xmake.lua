@@ -7,6 +7,9 @@ if is_plat("macosx", "windows", "mingw", "linux", "bsd", "freebsd", "netbsd", "o
         set_exceptions("cxx")
         add_deps("location")
         add_files("location-tests.cc")
+        if is_plat("windows", "mingw") then
+            add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "XOS_TEST_WINDOWS_LOCATION")
+        end
         add_tests("location", {timeout = 20})
     target_end()
 

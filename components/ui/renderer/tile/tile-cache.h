@@ -58,6 +58,20 @@ public:
      */
     [[nodiscard]] std::size_t GetResidentTextureCount() const noexcept;
 
+    /** Nominal RGBA backing bytes, excluding driver padding and external snapshots. */
+    [[nodiscard]] std::size_t GetBackingBytes() const noexcept;
+
+    /** Drop cached content without invalidating the displayed pixels or disabling future caching. */
+    std::size_t ReleaseBacking() noexcept {
+        if (drawing_) {
+            release_pending_ = true;
+            return 0;
+        }
+        const auto bytes = GetBackingBytes();
+        DiscardGrid();
+        return bytes;
+    }
+
 private:
 
     /**
@@ -73,12 +87,20 @@ private:
          * @brief Damage to the current snapshot, retained while the tile is offscreen.
          */
         TileDamage damage_;
+
+        std::uint64_t last_visible_ = 0;
     };
 
     /**
      * @brief Maximum number of images retained in one physical tile grid.
      */
     static constexpr int max_tiles_ = 256;
+    std::uint64_t frame_ = 0;
+
+    /** Make space for newly visible cells without discarding the current viewport. */
+    void RecycleOffscreen(int visible, int columns);
+    void ReuseVisibleBackings(SkIRect range, SkISize size, int edge, int columns, std::size_t count);
+    void DiscardGrid() noexcept;
 
     /**
      * @brief Discard snapshots and mark every grid cell for a full repaint.
@@ -168,6 +190,7 @@ private:
      * @brief Protects an active update if a paint callback draws the same cache again.
      */
     bool drawing_ = false;
+    bool release_pending_ = false;
 
     /**
      * @brief Changed content most recently drawn directly while its stability is unknown.
@@ -178,6 +201,8 @@ private:
      * @brief True after a subsequent paint matches the prepared content revision.
      */
     bool reused_recording_ = false;
+    // A single CPU pass filled every cell without retaining a picture.
+    bool raster_revision_ = false;
 
     /**
      * @brief Destination color space for the cached raster.

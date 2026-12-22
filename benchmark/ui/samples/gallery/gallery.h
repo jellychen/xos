@@ -62,6 +62,9 @@ public:
      * @return True when the palette could be applied.
      */
     bool SetAppearance(std::optional<bool> dark);
+    [[nodiscard]] bool IsDark() const noexcept {
+        return appearance_override_.value_or(system_appearance_.dark_);
+    }
 
     /**
      * @brief Apply a variant from the Markdown specimen's local theme package.
@@ -77,6 +80,9 @@ public:
      * @return True when all specimens are usable under the shared layout contract.
      */
     bool Check(std::string& error);
+
+    // Index zero restores live interaction. Indices 1..5 match the inspector.
+    void PreviewState(std::size_t index);
 
     /**
      * @brief Open the theme menu from the keyboard and resize it while it is visible.
@@ -175,7 +181,7 @@ private:
      * @param specimen Catalog entry whose data is being built.
      * @return True when the sample model was installed.
      */
-    bool ConfigureSample(Element& target, std::string_view specimen);
+    bool ConfigureSample(Element& root, Element& target, std::string_view specimen);
 
     /**
      * @brief Apply both width and height together and surface malformed settings.
@@ -257,6 +263,18 @@ private:
      * @brief Primary component targeted by the size inspector.
      */
     std::shared_ptr<Element> target_;
+
+    struct Workspace {
+        std::string name = "Field notes";
+        std::size_t renderer = 0;
+        float scale = .5f;
+        bool live = true;
+        bool include = false;
+        bool operator==(const Workspace&) const = default;
+    };
+    Workspace saved_;
+    bool restoring_ = false;
+    void UpdateWorkspace(std::string_view action);
 
     /**
      * @brief Navigation mapping from visible rows to catalog indexes.

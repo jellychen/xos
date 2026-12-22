@@ -21,7 +21,7 @@ class Value;
 
 namespace skia::textlayout {
 class Paragraph;
-class ParagraphStyle;
+struct ParagraphStyle;
 }
 
 namespace XOS::UI {

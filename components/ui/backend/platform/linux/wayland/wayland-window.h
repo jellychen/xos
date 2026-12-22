@@ -63,6 +63,7 @@ public:
      * @return True for an initialized toplevel.
      */
     [[nodiscard]] bool IsValid() const noexcept;
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override { return maximized_; }
 
     /**
      * @brief Deliver native logical input to the window client.
@@ -129,6 +130,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    bool PlaceNative(WindowAnchor anchor) override;
 
     /**
      * @brief Request a native stacking layer for a positioned overlay.
@@ -489,6 +491,7 @@ private:
      * @brief Requested top-left position relative to the selected output.
      */
     std::pair<int, int> overlay_offset_{};
+    bool compositor_anchored_ = false;
 
     /**
      * @brief Left and top coordinates of the selected output, refreshed on display notifications.

@@ -140,6 +140,11 @@ struct TraceOptions {
      */
     float filter_glossy_{1};
 
+    /** Apply the filmic display curve before sRGB encoding. Disable for Standard sRGB.
+     *  This setting affects previews and the final image, leaving linear radiance unchanged.
+     */
+    bool filmic_{true};
+
     /**
      * @brief Select a device previously returned by the capability probe.
      * @param device Device descriptor with the backend and its local index.

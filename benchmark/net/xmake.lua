@@ -1,6 +1,10 @@
 local native_downloads = NET_TARGET.native
 local use = NET_ENABLED
 
+if is_plat("windows") then
+    add_cxxflags("/utf-8", {tools = "cl"})
+end
+
 target("net_support_test")
     set_kind("binary")
     set_default(false)

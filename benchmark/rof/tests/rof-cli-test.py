@@ -47,6 +47,16 @@ def main(tool: Path) -> None:
         expected_raw = expected[:-1] + [expected[-1].replace("\tzlib\t", "\traw\t")]
         assert run_packer(tool, "list", raw).splitlines() == expected_raw
 
+        if sys.platform == "win32":
+            # Win32 trims trailing dots and spaces, potentially replacing a different file.
+            sentinel = root / "keep.rof"
+            sentinel.write_bytes(b"unchanged")
+            for suffix in (".", " "):
+                run_packer(tool, "pack", source, str(sentinel) + suffix, status=1)
+                assert sentinel.read_bytes() == b"unchanged"
+                run_packer(tool, "dump", packed, root / ("trimmed" + suffix), status=1)
+                assert not (root / "trimmed").exists()
+
         for archive, destination in ((packed, root / "restored"), (raw, root / "raw")):
             if archive == raw:
                 run_packer(tool, "dump", archive)

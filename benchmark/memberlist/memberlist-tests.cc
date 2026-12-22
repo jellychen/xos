@@ -3,6 +3,14 @@
  * @brief Verifies native and host-driven membership, I/O, and operation deadlines.
  */
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "../../components/memberlist/backend/worker-io.h"
+#endif
+
 #include <memberlist/memberlist.h>
 #include "../../components/memberlist/aes-gcm.h"
 #include "../../components/memberlist/wire.h"
@@ -421,6 +429,39 @@ void TestSharedWorker() {
 #endif
 }
 
+void TestResolver() {
+    std::error_code error;
+    Check(Gossip::Resolve({}, 7946, error).empty());
+    Check(error == std::errc::invalid_argument);
+    Check(Gossip::Resolve(std::string_view("127.0.0.1\0suffix", 16), 7946, error).empty());
+    Check(error == std::errc::invalid_argument);
+    const auto addresses = Gossip::Resolve("::ffff:127.0.0.1", 7946, error);
+    Check(!error && addresses.size() == 1);
+    Check(addresses.front() == Gossip::Address::Parse("127.0.0.1", 7946));
+}
+
+#if defined(_WIN32) && !defined(__CYGWIN__)
+void TestWindowsSockets() {
+    if (Gossip::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
+        return;
+    }
+    std::error_code error;
+    auto transport = Gossip::CreateNativeTransport(
+        Gossip::Address::Parse("127.0.0.1", 0), {}, 1s, error);
+    Check(transport && !error);
+    std::vector<Gossip::Detail::WaitHandle> handles;
+    Check(Gossip::Detail::CollectWaitHandles(*transport, handles));
+    Check(!handles.empty());
+    for (const auto& handle : handles) {
+        DWORD flags = 0;
+        Check(GetHandleInformation(reinterpret_cast<HANDLE>(handle.first), &flags));
+        Check((flags & HANDLE_FLAG_INHERIT) == 0);
+    }
+    auto duplicate = Gossip::CreateNativeTransport(transport->LocalAddress(), {}, 1s, error);
+    Check(!duplicate && error);
+}
+#endif
+
 /**
  * @brief Verifies the no-thread convenience factory and graceful close path.
  */
@@ -466,7 +507,12 @@ void TestNative(std::string_view host) {
     Check(second && !error);
     const auto       alpha = first->LocalNode().address_;
     const std::array seeds{alpha};
-    Check(second->Join(seeds, 1s));
+    const auto joined = second->Join(seeds, 1s);
+    if (!joined) {
+        std::cerr << "Loopback join failed on " << host << ": " << joined.error_ << " ("
+                  << joined.error_.message() << ")\n";
+    }
+    Check(joined);
     Check(first->NumMembers() == 2 && second->NumMembers() == 2);
     Check(second->Ping(alpha, "native-alpha", 1s));
 
@@ -509,6 +555,10 @@ int main() {
     TestEncryption();
     TestVirtualTransport();
     TestSharedWorker();
+    TestResolver();
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    TestWindowsSockets();
+#endif
     TestOpen();
     TestNative("127.0.0.1");
     TestNative("::1");

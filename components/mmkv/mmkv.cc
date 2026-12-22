@@ -13,6 +13,9 @@
 #include <system_error>
 
 #include <MMKV/MMKV.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #endif
 
 namespace XOS::MMKV {
@@ -65,6 +68,41 @@ bool IsAbsoluteDirectory(const std::filesystem::path& directory) noexcept {
            directory.native().find('\0') == std::filesystem::path::string_type::npos;
 }
 
+#if defined(_WIN32)
+// MMKV's own locks protect operations after open. Guard the earlier pair check
+// as well, so another process cannot observe a partially created store.
+class OpenLock final {
+public:
+    explicit OpenLock(const std::filesystem::path& directory) {
+        const auto file = CreateFileW(
+            (directory / L"settings.init.lock").c_str(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            throw std::system_error(
+                static_cast<int>(GetLastError()), std::system_category(), "MMKV open lock");
+        }
+        file_.reset(file);
+        if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset_)) {
+            throw std::system_error(
+                static_cast<int>(GetLastError()), std::system_category(), "MMKV initialization");
+        }
+    }
+
+    ~OpenLock() {
+        UnlockFileEx(file_.get(), 0, 1, 0, &offset_);
+    }
+
+private:
+    std::unique_ptr<void, decltype(&CloseHandle)> file_{nullptr, CloseHandle};
+    OVERLAPPED offset_{};
+};
+#endif
+
 /**
  * @brief Create and validate the application store before publishing its handle.
  * @param directory Absolute path to a dedicated MMKV directory.
@@ -83,6 +121,9 @@ Store Open(const std::filesystem::path& directory) {
     std::filesystem::create_directories(directory);
     Store store;
     store.directory_ = std::filesystem::canonical(directory);
+#if defined(_WIN32)
+    const OpenLock lock(store.directory_);
+#endif
 
     /*
      * Reject non-file collisions before MMKV maps either member of the pair.

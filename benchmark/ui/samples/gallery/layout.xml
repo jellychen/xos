@@ -1,49 +1,56 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Flex width="100%" height="100%" background="@color/window-shell">
-  <Flex flex-direction="row" align-items="center" height="38" padding-horizontal="14" gap="9">
-    <Label text="Component Workbench" font-size="13" font-weight="650" flex-grow="1" />
-    <Label text="Appearance" style="Caption" />
-    <ComboBox id="theme" items="System|Light|Dark" selected-index="0" width="92" height="24"
-              accessibility-label="Appearance" on-selection-changed="theme" />
+  <Flex flex-direction="row" align-items="center" height="56" padding-left="17" gap="12" window-drag="true">
+    <Flex id="native-inset" visible="false"/>
+    <Label text="Component Workbench" font-size="15" font-weight="650" flex-grow="1" />
+    <Label id="renderer" text="Skia" style="Caption" />
+    <ComboBox id="theme" items="System|Light|Dark" selected-index="0" width="102" height="28" window-drag="false"
+              accessibility-label="Appearance" on-selection-changed="theme" margin-right="5" />
+    <Flex id="frame-controls" flex-direction="row" align-self="start" width="138" height="34" flex-shrink="0" visible="false"/>
   </Flex>
   <Divider />
   <Flex flex-direction="row" flex-grow="1" min-height="0">
-    <Flex width="162" flex-shrink="0" padding="9" gap="8">
-      <TextField id="search" placeholder="Search components" height="24" max-length="64"
+    <Flex width="200" flex-shrink="0" padding="12" gap="12" background="@color/window-sidebar">
+      <TextField id="search" placeholder="Search components" height="30" max-length="64"
                  accessibility-label="Search components" on-text-changed="filter" />
-      <ListView id="catalog" flex-grow="1" min-height="0" row-height="24" />
+      <ListView id="catalog" flex-grow="1" min-height="0" row-height="32" />
       <Label id="matches" style="Caption" padding-horizontal="4" />
     </Flex>
     <Divider orientation="vertical" />
     <Flex flex-grow="1" min-width="0" min-height="0" background="@color/stage">
-      <Flex flex-direction="row" align-items="center" gap="8" padding-horizontal="18"
-            height="36" background="@color/shell">
-        <Label id="title" font-size="13" font-weight="650" flex-grow="1" />
+      <Flex flex-direction="row" align-items="center" gap="8" padding-horizontal="24"
+            height="66">
+        <Label id="title" font-size="23" font-weight="700" flex-grow="1" />
         <Label id="geometry" style="Caption" />
       </Flex>
-      <Divider />
       <ScrollView id="stage-scroll" flex-grow="1" min-height="0">
-        <Flex id="stage" width="100%" padding-horizontal="18" padding-vertical="19" />
+        <Flex id="stage" width="100%" padding-horizontal="24" padding-vertical="10"
+              normal-background="@color/stage" disabled-background="@color/stage" />
       </ScrollView>
     </Flex>
     <Divider orientation="vertical" />
-    <ScrollView width="212" flex-shrink="0" min-height="0">
-      <Flex gap="8" padding-horizontal="12" padding-vertical="12">
+    <ScrollView width="228" flex-shrink="0" min-height="0" background="@color/panel">
+      <Flex gap="14" padding-horizontal="16" padding-vertical="20">
         <Label style="Heading" text="Inspector" />
+        <Flex gap="4">
+          <Label text="Interaction state" style="Caption" />
+          <ComboBox id="preview-mode" accessibility-label="Preview state" items="Live|Normal|Hover|Pressed|Disabled|Focus" selected-index="0"
+                    width="100%" height="30" on-selection-changed="preview-state" />
+        </Flex>
         <Flex flex-direction="row" gap="8">
           <Flex flex-grow="1" flex-basis="0" min-width="0" gap="4">
             <Label text="Width" style="Caption" />
-            <TextField id="width" placeholder="Default" width="100%" height="24"
+            <TextField id="width" accessibility-label="Component width" placeholder="Default" width="100%" height="30"
                        max-length="12" on-submit="resize" />
           </Flex>
           <Flex flex-grow="1" flex-basis="0" min-width="0" gap="4">
             <Label text="Height" style="Caption" />
-            <TextField id="height" placeholder="Default" width="100%" height="24"
+            <TextField id="height" accessibility-label="Component height" placeholder="Default" width="100%" height="30"
                        max-length="12" on-submit="resize" />
           </Flex>
         </Flex>
         <Flex flex-direction="row" gap="6">
-          <Button id="apply" text="Apply size" flex-grow="1" on-click="resize" />
+          <Button id="apply" text="Apply size" height="29" flex-grow="1" on-click="resize" />
           <Button style="DesktopQuiet" text="Reset" on-click="reset" />
         </Flex>
         <Label id="size-status" text="Use pixels, %, or auto." wrap="true" style="Caption" />
@@ -52,8 +59,16 @@
           <Label style="Heading" text="Events" flex-grow="1" />
           <Button style="DesktopQuiet" text="Clear" on-click="clear-events" />
         </Flex>
+        <Flex flex-direction="row" align-items="center">
+          <Label style="Caption" text="Frame metrics" flex-grow="1" />
+          <Switch id="metrics-toggle" width="40" height="24" accessibility-label="Frame metrics" />
+        </Flex>
+        <Flex id="glass-row" visible="false" flex-direction="row" align-items="center">
+          <Label style="Caption" text="Frosted glass" flex-grow="1" />
+          <Switch id="glass-toggle" width="40" height="24" accessibility-label="Frosted glass" />
+        </Flex>
+        <Label id="metrics-output" style="Caption" visible="false" wrap="true" />
         <Label id="events" text="No events yet." style="Caption" wrap="true" />
-        <Label id="renderer" text="Skia" style="Caption" />
       </Flex>
     </ScrollView>
   </Flex>

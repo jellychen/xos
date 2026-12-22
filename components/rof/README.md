@@ -40,6 +40,10 @@ xmake build rof-pack
 xmake install -o ./build/rof-install common zlib rof rof-pack
 ```
 
+Windows 离线构建可在配置时指定 `--abseil_root=<Abseil 安装目录> --zlib_deps_root=<zlib 安装目录>`。MSVC 的 zlib 安装目录应包含 `include/zlib.h`、`include/zconf.h` 和 `lib/zlib.lib`。如果没有检测到可用的 zlib，构建会选择 `UNSUPPORTED` 实现。
+
+Windows 下打包和解包均会拒绝以点号或空格结尾的目标名称、保留设备名及非法字符，避免 Win32 自动改名后写入其他路径。
+
 原生安装目录包含 `bin/rof-pack`、`rof`、`zlib` 和 `common` 静态库，以及 `include/components/rof/rof.h` 等公开头文件。Windows 的工具名为 `rof-pack.exe`。当上游 zlib 使用 `zlib.lib` 时，组件库名为 `zlib_.lib`。使用说明随安装产物放在 `share/nxr/rof/README.md`。
 
 仓库内的 xmake 目标可以使用 `add_deps("rof")` 并包含 `"rof.h"`。使用安装目录的外部程序可以包含 `<components/rof/rof.h>`，然后链接 ROF、XOS zlib、Common 以及 XOS zlib 选用的 zlib、Brotli 和 Zstandard。macOS 示例假定依赖库已在链接器的搜索路径内。如使用预先安装的依赖，可以配置 `--zlib_deps_root=/path/to/prefix`，并在外部程序的链接命令中添加该前缀的库目录。

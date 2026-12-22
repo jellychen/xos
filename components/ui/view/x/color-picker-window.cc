@@ -9,6 +9,7 @@
 
 #include "view/attr/desktop-theme.h"
 #include "builder/layout-builder.h"
+#include "backend/application.h"
 #include "backend/text-input-event.h"
 #include "backend/window.h"
 #include "renderer/control-glyph.h"
@@ -35,8 +36,6 @@ constexpr char kHashPrefix[]            = "#";
 constexpr char kValue[]                 = "value";
 constexpr char kDegreeSign[]            = "°";
 constexpr char kPercentSign[]           = "%";
-constexpr char kCheckMark[]             = "✓";
-constexpr char kEmptyText[]             = "";
 constexpr char kTransparent[]           = "transparent";
 constexpr char kHexDigitsText[]         = "0123456789ABCDEF";
 constexpr char kHue[]                   = "Hue";
@@ -105,7 +104,6 @@ constexpr char kMinHeightAttribute[]          = "min-height";
 constexpr char kPaddingHorizontalAttribute[]  = "padding-horizontal";
 constexpr char kPaddingVerticalAttribute[]    = "padding-vertical";
 constexpr char kCornerRadiusAttribute[]       = "corner-radius";
-constexpr char kFontSizeAttribute[]           = "font-size";
 constexpr char kFocusRingWidthAttribute[]     = "focus-ring-width";
 
 /**
@@ -116,7 +114,6 @@ constexpr char kLightApplyHoverBorder[]    = "#55000000";
 constexpr char kDefaultMinHeight[]         = "20";
 constexpr char kDefaultPaddingHorizontal[] = "0";
 constexpr char kDefaultCornerRadius[]      = "6";
-constexpr char kDefaultFontSize[]          = "12";
 constexpr char kDefaultFocusRingWidth[]    = "1";
 
 /**
@@ -356,7 +353,7 @@ struct PickerState {
                 const auto preset = kPresets[index];
                 if (preset == previous || preset == color) {
                     if (const auto swatch = presets_[index].lock()) {
-                        swatch->SetText(preset == color ? kCheckMark : kEmptyText);
+                        swatch->SetAttribute("icon", preset == color ? "check" : "none");
                     }
                 }
             }
@@ -721,7 +718,8 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         swatch->SetAttribute(kPaddingVerticalAttribute, kDefaultPaddingHorizontal);
         swatch->SetAttribute(kButtonColorAttribute, hex);
         swatch->SetAttribute(kCornerRadiusAttribute, kDefaultCornerRadius);
-        swatch->SetAttribute(kFontSizeAttribute, kDefaultFontSize);
+        swatch->SetAttribute("icon-size", "15");
+        if (color == initial) swatch->SetAttribute("icon", "check");
         const auto ink = ContrastingInk(color);
         swatch->SetTextColor(ink);
         swatch->SetAttribute(kFocusRingColorAttribute, ColorPickerWindow::FormatHex(ink));
@@ -841,7 +839,8 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     const auto title = std::static_pointer_cast<Label>(content->FindViewById(kTitleId));
     title->SetText(options.title_);
     title->SetTextEllipsis(true);
-    content->FindViewById(kCloseId)->SetVisible(options.closable_);
+    const bool windows = app.GetBackend() == BackendKind::WINDOWS;
+    content->FindViewById(kCloseId)->SetVisible(false);
     auto window = Dialog::Open(app, options, content, [result, completed = std::move(completed)] {
         if (completed) {
             completed(*result);
@@ -849,7 +848,7 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     });
     if (window) {
         *dialog = window;
-        const bool customTitle = options.borderless_ || options.layered_;
+        const bool customTitle = windows || options.borderless_ || options.layered_;
         window->SetAppearanceCallback([root = std::weak_ptr(content), picker = std::weak_ptr(state),
                                        customTitle](WindowAppearance appearance) {
             if (const auto tree = root.lock()) {

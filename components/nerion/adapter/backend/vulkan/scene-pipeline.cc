@@ -1027,8 +1027,8 @@ VulkanScenePipeline::VulkanScenePipeline(const VulkanContext& context) : context
                 i,
                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 1,
-                i == vulkanDisplacementMap ? VK_SHADER_STAGE_VERTEX_BIT
-                                           : VK_SHADER_STAGE_FRAGMENT_BIT,
+                i == vulkanDisplacementMap ? VkShaderStageFlags{VK_SHADER_STAGE_VERTEX_BIT}
+                                           : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
                 nullptr};
         }
         const VkDescriptorSetLayoutCreateInfo litTextureInfo{

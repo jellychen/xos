@@ -36,6 +36,10 @@ std::unique_ptr<Transport> CreateNativeTransport(
  * @return Parsed numeric endpoint, or an empty vector.
  */
 std::vector<Address> Resolve(std::string_view host, std::uint16_t port, std::error_code& error) {
+    if (host.empty() || host.find('\0') != std::string_view::npos) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return {};
+    }
     const auto address = Address::Parse(host, port);
     if (address.size_ == 0) {
         error = std::make_error_code(std::errc::operation_not_supported);

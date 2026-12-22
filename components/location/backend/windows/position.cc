@@ -6,19 +6,20 @@
 #include "../backend.h"
 #include "legacy.h"
 
-#if __has_include(<winrt/Windows.Devices.Geolocation.h>)
+#if defined(XOS_LOCATION_WINRT)
 #include <algorithm>
 #include <cmath>
 #include <thread>
 
 #include <windows.h>
 #include <roapi.h>
+#include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Devices.Geolocation.h>
 #endif
 
 namespace XOS::Location::Detail {
 
-#if __has_include(<winrt/Windows.Devices.Geolocation.h>)
+#if defined(XOS_LOCATION_WINRT)
 namespace {
 
 using namespace winrt::Windows::Devices::Geolocation;
@@ -91,7 +92,7 @@ Error MapWindowsError(winrt::hresult code) noexcept {
  */
 PositionResult
 GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop) {
-#if __has_include(<winrt/Windows.Devices.Geolocation.h>)
+#if defined(XOS_LOCATION_WINRT)
     try {
         const Apartment  apartment;
         const Geolocator locator;
@@ -170,7 +171,7 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
  * @param status Output snapshot. WinRT can report a disabled provider without exposing its cause.
  */
 void QuerySystemStatus(LocationStatus& status) {
-#if __has_include(<winrt/Windows.Devices.Geolocation.h>)
+#if defined(XOS_LOCATION_WINRT)
     try {
         const Apartment  apartment;
         const Geolocator locator;

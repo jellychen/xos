@@ -32,14 +32,15 @@ inline XOS::UI::LayoutNode Content() {
 }
 
 inline void Preview(XOS::UI::ViewEvent& event) {
-    const auto name = UI::Find<XOS::UI::TextField>(event, "name");
-    const auto greet = UI::Find<XOS::UI::CheckBox>(event, "greet");
-    const auto result = UI::Find<XOS::UI::Label>(event, "result");
+    UI::Document doc(event);
+    const auto name = doc.QuerySelector<XOS::UI::TextField>("#name");
+    const auto greet = doc.QuerySelector<XOS::UI::CheckBox>("#greet");
+    const auto result = doc.QuerySelector("#result");
     if (!name || !greet || !result) return;
     auto text = name->GetText();
     if (text.empty()) text = "请先输入显示名称";
     else if (greet->IsChecked()) text.insert(0, "你好，");
-    result->SetText(text);
+    result->SetTextContent(text);
 }
 
 }

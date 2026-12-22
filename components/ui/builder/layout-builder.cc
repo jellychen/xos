@@ -373,10 +373,15 @@ std::shared_ptr<Element> Build(
     if (!applyStage(definition->after_children_) || !applyStage(definition->after_configuration_)) {
         return {};
     }
+    if (element.initialize_ && !(*element.initialize_)(*view)) {
+        error = Error(element, "OnCreate target type does not match this component");
+        return {};
+    }
     // Capture the configured starting pose only after all properties have been applied.
     if (const auto motion = effective.find("animate");
         motion != effective.end() && !deferred("animate") &&
         !applyProperty(motion->first, motion->second)) return {};
+    if (options.inspect_) options.inspect_(element, *view);
     return view;
 }
 
@@ -488,9 +493,79 @@ BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& 
     return root ? BuildLayout(*root, options, error) : nullptr;
 }
 
+namespace {
+// Expand before creating views. Controller diagnostics retain references to the expanded
+// tree until the entire build commits. Plain layouts never allocate a second tree.
+struct Expansion {
+    const LayoutComponents& components;
+    std::string& error;
+    std::size_t remaining = 65536;
+    using Slots = std::map<std::string, std::vector<LayoutNode>, std::less<>>;
+
+    bool Expand(const LayoutNode& source, LayoutNode& out, Slots* slots, unsigned depth) {
+        if (depth >= 128 || !remaining) {
+            error = Error(source, "component expansion limit reached (check recursive templates)");
+            return false;
+        }
+        --remaining;
+        const auto component = components.find(source.name_);
+        if (source.name_ == "Slot") {
+            error = Error(source, "Slot must be a child inside a component template");
+            return false;
+        }
+        std::vector<LayoutNode> children;
+        for (const auto& child : source.children_) {
+            if (child.name_ == "Slot") {
+                if (!slots || !child.children_.empty() ||
+                    child.attributes_.size() != child.attributes_.count("name")) {
+                    error = Error(child, "expected an empty template Slot with optional name");
+                    return false;
+                }
+                const auto name = Attribute(child, "name");
+                if (auto it = slots->find(name); it != slots->end()) {
+                    for (auto& item : it->second) children.push_back(std::move(item));
+                    slots->erase(it);
+                }
+            } else if (!Expand(child, children.emplace_back(), slots, depth + 1)) return false;
+        }
+        if (component == components.end()) {
+            out = {.name_ = source.name_, .attributes_ = source.attributes_,
+                   .children_ = std::move(children), .line_ = source.line_, .callbacks_ = source.callbacks_,
+                   .initialize_ = source.initialize_};
+            return true;
+        }
+        Slots supplied;
+        for (auto& child : children) {
+            const std::string name(Attribute(child, "slot"));
+            child.attributes_.erase("slot");
+            supplied[name].push_back(std::move(child));
+        }
+        if (!Expand(component->second, out, &supplied, depth + 1)) return false;
+        if (!supplied.empty()) {
+            error = Error(source, "no matching Slot for child content '" + supplied.begin()->first + "'");
+            return false;
+        }
+        if (source.line_) out.line_ = source.line_;
+        if (source.initialize_) out.AddInitializer(*source.initialize_);
+        for (const auto& [name, value] : source.attributes_) {
+            if (source.callbacks_ && source.callbacks_->contains(name)) {
+                out.On(std::string_view(name).substr(3), source.callbacks_->at(name));
+            } else out.Attr(name, value);
+        }
+        return true;
+    }
+};
+}
+
 std::shared_ptr<Element>
-BuildLayout(const LayoutNode& root, const LayoutOptions& options, std::string& error) {
+BuildLayout(const LayoutNode& declaration, const LayoutOptions& options, std::string& error) {
     error.clear();
+    std::optional<LayoutNode> expanded;
+    if (options.components_ && !options.components_->empty()) {
+        Expansion expansion{*options.components_, error};
+        if (!expansion.Expand(declaration, expanded.emplace(), nullptr, 0)) return {};
+    }
+    const auto& root = expanded ? *expanded : declaration;
     static const ViewFactory           kBuiltins;
     std::set<std::string, std::less<>> ids;
     auto effective = options;

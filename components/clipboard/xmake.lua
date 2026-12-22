@@ -25,6 +25,7 @@ local wasi = targets("wasi") or table.contains(table.wrap(get_config("toolchain"
 target("clipboard")
     set_kind(XOS_POCKET_SHARED and "shared" or "static")
     set_languages("cxx20")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_exceptions(wasi and "no-cxx" or "cxx")
     add_includedirs("../..", {public = true})
     add_files("async-queue.cc", "clipboard.cc", "data.cc", "system-support.cc",

@@ -4,12 +4,110 @@
  */
 
 #include "control-glyph.h"
+#include <utility>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 
 namespace XOS::UI::Detail {
+
+std::optional<ControlGlyph> ParseControlGlyph(std::string_view name) noexcept {
+    using G = ControlGlyph;
+    static constexpr std::pair<std::string_view, G> icons[]{
+        {"none", G::None}, {"back", G::Back}, {"forward", G::Forward}, {"up", G::Up},
+        {"down", G::Down}, {"check", G::Check}, {"share", G::Share}, {"more", G::More},
+        {"search", G::Search}, {"minimize", G::Minimize}, {"maximize", G::Maximize},
+        {"restore", G::Restore}, {"close", G::Close}, {"calendar", G::Calendar}};
+    for (const auto& [key, glyph] : icons) if (name == key) return glyph;
+    return std::nullopt;
+}
+
+// All stock marks use a common 16-unit artboard and optical centre. Paint
+// directly into the destination, including in builds without SVG decoding.
+void DrawControlGlyph(SkCanvas& canvas, ControlGlyph glyph, SkPoint center, float size, SkColor color) {
+    using G = ControlGlyph;
+    if (size <= 0 || glyph == G::None) return;
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.translate(center.x(), center.y());
+    canvas.scale(size / 16, size / 16);
+    SkPaint pen;
+    pen.setAntiAlias(true);
+    pen.setColor(color);
+    pen.setStyle(SkPaint::kStroke_Style);
+    pen.setStrokeWidth(1.35f);
+    pen.setStrokeCap(SkPaint::kRound_Cap);
+    pen.setStrokeJoin(SkPaint::kRound_Join);
+    switch (glyph) {
+    case G::None: break;
+    case G::Back:
+    case G::Forward:
+        canvas.scale(1.22f, 1.22f);
+        DrawControlChevron(canvas, {0, 0}, color, glyph == G::Back ? 90.f : -90.f);
+        break;
+    case G::Up:
+    case G::Down:
+        if (glyph == G::Down) canvas.rotate(180);
+        canvas.drawLine(0, -5, 0, 5, pen);
+        canvas.drawLine(-4, -1, 0, -5, pen);
+        canvas.drawLine(4, -1, 0, -5, pen);
+        break;
+    case G::Check:
+        canvas.scale(1.25f, 1.25f);
+        DrawControlCheck(canvas, {0, 0}, color);
+        break;
+    case G::More:
+        pen.setStyle(SkPaint::kFill_Style);
+        for (float x : {-5.f, 0.f, 5.f}) canvas.drawCircle(x, 0, 1.38f, pen);
+        break;
+    case G::Search:
+        canvas.drawCircle(-1.5f, -1.5f, 4.6f, pen);
+        canvas.drawLine(1.8f, 1.8f, 6.f, 6.f, pen);
+        break;
+    case G::Share: {
+        static const auto tray = SkPath::Polygon({{-3.5f, -1}, {-5.5f, -1}, {-5.5f, 6},
+                                                   {5.5f, 6}, {5.5f, -1}, {3.5f, -1}}, false);
+        canvas.drawPath(tray, pen);
+        canvas.drawLine(0, 2, 0, -6.5f, pen);
+        canvas.drawLine(-3, -3.5f, 0, -6.5f, pen);
+        canvas.drawLine(3, -3.5f, 0, -6.5f, pen);
+        break;
+    }
+    case G::Calendar:
+        pen.setStrokeWidth(1.25f);
+        canvas.drawRoundRect(SkRect::MakeLTRB(-6, -5, 6, 6), 2.1f, 2.1f, pen);
+        canvas.drawLine(-5.5f, -1.5f, 5.5f, -1.5f, pen);
+        for (float x : {-3.f, 3.f}) canvas.drawLine(x, -6.5f, x, -3.8f, pen);
+        pen.setStyle(SkPaint::kFill_Style);
+        canvas.drawCircle(2.4f, 2.2f, 1.25f, pen);
+        break;
+    case G::Close:
+        canvas.drawLine(-4.5f, -4.5f, 4.5f, 4.5f, pen);
+        canvas.drawLine(-4.5f, 4.5f, 4.5f, -4.5f, pen);
+        break;
+    case G::Minimize: canvas.drawLine(-5, 0, 5, 0, pen); break;
+    case G::Maximize: canvas.drawRoundRect(SkRect::MakeXYWH(-4.5f, -4.5f, 9, 9), 1, 1, pen); break;
+    case G::Restore:
+        canvas.save();
+        canvas.clipRect(SkRect::MakeXYWH(-5, -3, 8, 8), SkClipOp::kDifference, true);
+        canvas.drawRoundRect(SkRect::MakeXYWH(-3, -5, 8, 8), 1, 1, pen);
+        canvas.restore();
+        canvas.drawRoundRect(SkRect::MakeXYWH(-5, -3, 8, 8), 1, 1, pen);
+        break;
+    }
+}
+
+void DrawMenuHighlight(SkCanvas& canvas, const SkRect& bounds, SkColor color, float weight) {
+    if (weight <= 0) return;
+    const auto rect = bounds.makeInset(1, 1.5f);
+    if (rect.isEmpty()) return;
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColor(color);
+    paint.setAlphaf(paint.getAlphaf() * weight);
+    canvas.drawRoundRect(rect, 6, 6, paint);
+}
+
 namespace {
 
 /**

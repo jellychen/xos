@@ -34,7 +34,12 @@ target("mmkv")
     end
     if native then
         set_exceptions("cxx")
-        add_packages("mmkv_core")
+        if is_plat("windows") then
+            -- Consumers must link the same self-contained archive that we install.
+            add_packages("mmkv_core", {links = {}, linkdirs = {}})
+        else
+            add_packages("mmkv_core")
+        end
         if is_plat("applexros") then
             -- Xmake 3.1 selects GNU ar -M on visionOS. Apple's ar needs libtool here.
             after_link(function (target)
@@ -46,6 +51,14 @@ target("mmkv")
             end)
         else
             set_policy("build.merge_archive", true)
+            if is_plat("windows") then
+                -- The merge rule collects project dependencies, but not package links.
+                on_config(function (target)
+                    local core = target:pkg("mmkv_core"):libraryfiles()
+                    assert(core and #core > 0, "Missing MMKV Core static library")
+                    target:add("files", core)
+                end)
+            end
         end
         add_files("value.cc")
         add_headerfiles("(value.h)", {prefixdir = "components/mmkv"})
@@ -73,6 +86,6 @@ target("mmkv")
     end
 target_end()
 
-if standalone then
+if standalone and os.isfile(path.join(os.scriptdir(), "../../benchmark/mmkv/xmake.lua")) then
     includes("../../benchmark/mmkv/xmake.lua")
 end

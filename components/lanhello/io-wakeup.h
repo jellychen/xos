@@ -17,7 +17,7 @@ class IoWakeup final {
 public:
 
     /**
-     * @brief Create a POSIX pipe or a Winsock loopback notification socket.
+     * @brief Create a POSIX pipe or a Windows auto-reset event.
      * @throws std::system_error If the channel cannot be opened.
      */
     IoWakeup();
@@ -30,29 +30,41 @@ public:
      */
     ~IoWakeup();
 
+#ifdef XOS_LANHELLO_WINSOCK
+    [[nodiscard]] HANDLE Handle() const noexcept {
+        return event_;
+    }
+#else
     /**
      * @brief Borrow the pollable end of the channel for the lifetime of this object.
-     * @return Descriptor or Winsock handle to monitor for readability.
+     * @return Descriptor to monitor for readability.
      */
     [[nodiscard]] SocketHandle Handle() const noexcept;
+#endif
 
     /**
      * @brief Wake a waiting reactor. A full channel already guarantees a notification.
      */
     void Signal() const noexcept;
 
+#ifndef XOS_LANHELLO_WINSOCK
     /**
      * @brief Consume pending notifications on the reactor thread.
      */
     void Drain() const noexcept;
+#endif
 
 private:
 
+#ifdef XOS_LANHELLO_WINSOCK
+    HANDLE event_ = nullptr;
+#else
     /**
-     * @brief Pollable reader and notifier. Windows uses one socket for both roles.
+     * @brief Pollable reader and notifier.
      */
     SocketHandle reader_ = kInvalidSocket;
     SocketHandle writer_ = kInvalidSocket;
+#endif
 };
 
 }  // namespace XOS::LanHello::Detail

@@ -100,6 +100,9 @@ bool SvgView::SetAttribute(std::string_view name, std::string_view value) {
  * @return True when accepted.
  */
 bool SvgView::SetSvg(std::string_view xml) {
+    if (xml.size() <= 2048 && xml.find("href") == xml.npos && xml.find("url(") == xml.npos) {
+        return LoadIcon(xml, false);
+    }
     SkMemoryStream stream(xml.data(), xml.size(), false);
     return Load(stream, {});
 }
@@ -121,22 +124,30 @@ bool SvgView::LoadFile(std::string_view path) {
  * @return True when the icon was loaded or reused.
  */
 bool SvgView::LoadBundledFile(std::string_view path) {
+    return LoadIcon(path, true);
+}
+
+bool SvgView::LoadIcon(std::string_view source, bool bundled) {
     constexpr std::size_t kMaxIcons = 128;
     struct Asset { sk_sp<SkSVGDOM> document; SkSize size; bool candidate; };
     static thread_local std::unordered_map<std::string, Asset> icons;
-    std::string key(path);
-    if (const auto it = icons.find(key); it != icons.end()) {
+    static thread_local std::unordered_map<std::string, Asset> inlineIcons;
+    auto& cache = bundled ? icons : inlineIcons;
+    std::string key(source);
+    if (const auto it = cache.find(key); it != cache.end()) {
         ResetLayer(it->second.candidate);
         document_ = it->second.document;
         natural_  = it->second.size;
         InvalidateMeasurement();
         return true;
     }
-    if (!LoadFile(path)) {
+    SkMemoryStream stream(source.data(), source.size(), false);
+    if (!(bundled ? LoadFile(source) : Load(stream, {}))) {
         return false;
     }
-    if (icons.size() < kMaxIcons && !natural_.isEmpty()) {
-        icons.emplace(std::move(key), Asset{document_, natural_, cache_candidate_});
+    if (!natural_.isEmpty() && (!bundled || cache.size() < kMaxIcons)) {
+        if (cache.size() >= kMaxIcons) cache.erase(cache.begin());
+        cache.emplace(std::move(key), Asset{document_, natural_, cache_candidate_});
     }
     return true;
 }

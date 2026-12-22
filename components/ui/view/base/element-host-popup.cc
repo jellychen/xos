@@ -9,6 +9,9 @@
 #include "common/container/inlined-vector.h"
 #include "backend/application.h"
 #include "backend/window-options.h"
+#if defined(_WIN32)
+#include "backend/platform/windows/win32-frame-paint.h"
+#endif
 
 #include "include/core/SkCanvas.h"
 
@@ -108,7 +111,6 @@ bool ElementHost::OpenPopup(
             .height_          = initialDimension(placement->size_.height()),
             .resizable_       = false,
             .borderless_      = true,
-            .tool_window_     = true,
             .draggable_       = false,
             .closable_        = false,
             .owner_           = window_,
@@ -358,6 +360,18 @@ bool ElementHost::DrawPopup(SkCanvas& canvas, Window::Clock::time_point timestam
     popup->offset_.set(
         popup->frame_.left() - content.bounds_.left(), popup->frame_.top() - content.bounds_.top());
     SkAutoCanvasRestore restore(&canvas, true);
+#if defined(_WIN32)
+    if (window_->application_ && window_->application_->GetBackend() == BackendKind::WINDOWS) {
+        const float scale = window_->GetMetrics().scale_;
+        auto outline = content.GetPaintOutline(popup->frame_);
+        if (outline.isRect()) outline.setRectXY(popup->frame_, 10.f, 10.f);
+        Detail::PaintFrameShadow(canvas, outline, scale, 1.f / scale);
+        canvas.clipRRect(outline, true);
+        content.PaintAt(canvas, popup->offset_);
+        Detail::PaintFrameEdge(canvas, outline, scale, 1.f / scale);
+        return animate && popup == popup_;
+    }
+#endif
     canvas.clipRect(popup->frame_);
     content.PaintAt(canvas, popup->offset_);
     return animate && popup == popup_;

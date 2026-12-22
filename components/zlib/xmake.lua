@@ -43,6 +43,11 @@ if build.probe and build.root ~= "" then
     if build.platform.windows then
         suffixes = is_plat("mingw") and {".dll.a", ".a"} or {".lib"}
     end
+    local static_names = {
+        zlib = "zlibstatic", zstd = "zstd_static", deflate_static = "deflatestatic",
+        brotlienc = "brotlienc-static", brotlidec = "brotlidec-static",
+        brotlicommon = "brotlicommon-static"
+    }
     for codec, libraries in pairs(links) do
         -- A valid codec prefix can rely on the platform zlib (e.g. Apple's SDK).
         local system_zlib = codec == "zlib" and os.isdir(path.join(build.root, "include")) and
@@ -56,6 +61,10 @@ if build.probe and build.root ~= "" then
             for _, suffix in ipairs(suffixes) do
                 local file = (suffix == ".lib" and "" or "lib") .. name .. suffix
                 local lib = path.join(build.root, "lib", file)
+                -- Upstream CMake installs the static Windows targets under distinct names.
+                if suffix == ".lib" and static_names[name] and not os.isfile(lib) then
+                    lib = path.join(build.root, "lib", static_names[name] .. ".lib")
+                end
                 if os.isfile(lib) then
                     libraries[index] = path.absolute(lib)
                     break
@@ -76,6 +85,11 @@ for codec, requirement in pairs(requirements) do
         option("zlib_has_" .. codec)
             set_showmenu(false)
             set_languages("cxx20")
+            -- SDK probes must link with the same CRT as the consuming target.
+            local runtime = get_config("runtimes")
+            if is_plat("windows") and runtime and runtime:match("^M[DT]d?$") then
+                add_cxxflags("/" .. runtime, {tools = "cl", force = true})
+            end
             if build.root ~= "" then
                 add_sysincludedirs(path.join(build.root, "include"))
             end

@@ -128,9 +128,12 @@ void ScrollBar::SetMetrics(double content, double viewport, double offset) noexc
             fade_start_ = Window::Clock::now() + kScrollHold;
             SetFrameUpdatesEnabled(true);
         }
+        const bool roleChanged = HasAccessibilityLabel() && (content_ > viewport_) != (content > viewport);
+        if (roleChanged && content <= viewport) InvalidateAccessibilityTree();
         content_  = content;
         viewport_ = viewport;
         offset_   = offset;
+        if (roleChanged && content > viewport) InvalidateAccessibilityTree();
         if (content_ <= viewport_) {
             dragging_ = false;
             thumb_hovered_ = false;
@@ -259,8 +262,10 @@ bool ScrollBar::OnFrame(Window::Clock::time_point timestamp) {
  */
 void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
-    const auto hover = thumb_hovered_ || dragging_ ? thumb_hover_color_ : std::nullopt;
-    const auto color = dragging_ && thumb_drag_color_ ? thumb_drag_color_ : hover;
+    const bool active = dragging_ || GetState() == ElementState::PRESSED;
+    const auto hover = thumb_hovered_ || active || GetState() == ElementState::HOVER
+                         ? thumb_hover_color_ : std::nullopt;
+    const auto color = active && thumb_drag_color_ ? thumb_drag_color_ : hover;
     auto fill = color.value_or(thumb_color_);
     if (thumb_scroll_color_ && !color && scroll_weight_ > 0) {
         const auto active = *thumb_scroll_color_;
@@ -271,7 +276,7 @@ void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             mix(SkColorGetA(fill), SkColorGetA(active)), mix(SkColorGetR(fill), SkColorGetR(active)),
             mix(SkColorGetG(fill), SkColorGetG(active)), mix(SkColorGetB(fill), SkColorGetB(active)));
     }
-    if (thumb_scroll_color_ && !IsEnabled()) {
+    if (!IsEnabled()) {
         fill = SkColorSetA(thumb_color_, SkColorGetA(thumb_color_) / 2);
     }
     Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, fill);
@@ -316,16 +321,25 @@ bool ScrollBar::OnPointer(const PointerEvent& event) {
         }
     }
     if (const auto fraction = Detail::GetScrollFraction(bounds, thumb, event.y_, grab_)) {
-        const auto offset = *fraction * (content_ - viewport_);
-        if (offset != offset_) {
-            SetMetrics(content_, viewport_, offset);
-            if (auto callback = changed_;
-                EmitEvent(kScrollChangedEvent, static_cast<float>(*fraction)) && callback) {
-                (*callback)(offset);
-            }
-        }
+        ApplyScrollFraction(*fraction);
     }
     return true;
+}
+
+bool ScrollBar::SetAccessibleRangeValue(double fraction) {
+    if (content_ <= viewport_) return false;
+    ApplyScrollFraction(fraction);
+    return true;
+}
+
+void ScrollBar::ApplyScrollFraction(double fraction) {
+    const auto offset = fraction * (content_ - viewport_);
+    if (offset == offset_) return;
+    SetMetrics(content_, viewport_, offset);
+    if (auto callback = changed_;
+        EmitEvent(kScrollChangedEvent, static_cast<float>(fraction)) && callback) {
+        (*callback)(offset);
+    }
 }
 
 /**

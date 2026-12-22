@@ -243,31 +243,47 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     }
     SetNativeTitle(options.title_);
     UpdateSizeHints();
-    if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_) {
+    if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_ ||
+        !AllowsFrameAction(WindowFrameAction::MINIMIZE) ||
+        !AllowsFrameAction(WindowFrameAction::MAXIMIZE)) {
         // When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
         constexpr std::uint32_t kFunctions   = 1u;
         constexpr std::uint32_t kDecorations = 2u;
         constexpr std::uint32_t kAll         = 1u << 0;
         constexpr std::uint32_t kResize      = 1u << 1;
         constexpr std::uint32_t kMove        = 1u << 2;
+        constexpr std::uint32_t kMinimize    = 1u << 3;
         constexpr std::uint32_t kMaximize    = 1u << 4;
         constexpr std::uint32_t kClose       = 1u << 5;
         const auto              disabled     = (options.draggable_ ? 0u : kMove) |
                               (options.closable_ ? 0u : kClose) |
-                              (options.resizable_ ? 0u : kResize | kMaximize);
+                              (AllowsFrameAction(WindowFrameAction::MINIMIZE) ? 0u : kMinimize) |
+                              (options.resizable_ ? 0u : kResize) |
+                              (AllowsFrameAction(WindowFrameAction::MAXIMIZE) ? 0u : kMaximize);
         const auto                         motif = backend_.GetAtom("_MOTIF_WM_HINTS");
+        // Request only border, resize handles and title for a buttonless native frame.
+        constexpr std::uint32_t kBorder = 1u << 1, kResizeHandles = 1u << 2, kTitle = 1u << 3;
+        const bool specifyDecorations = borderless || !HasCaptionButtons();
         const std::array<std::uint32_t, 5> hints{
-            (borderless ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
+            (specifyDecorations ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
             kAll | disabled,
-            0,
+            borderless ? 0u : kBorder | kTitle | (resizable_ ? kResizeHandles : 0u),
             0,
             0,
         };
         xcb_change_property(
             native, XCB_PROP_MODE_REPLACE, xid_, motif, motif, 32, hints.size(), hints.data());
     }
-    if (options.tool_window_) {
-        const auto type = backend_.GetAtom("_NET_WM_WINDOW_TYPE_UTILITY");
+    /*
+     * Preserve dialog modality and menu placement while asking the desktop
+     * to omit every tool from its task list and workspace pager.
+     */
+    const bool tool = GetRole() == WindowRole::TOOL;
+    if (tool) {
+        const auto type = backend_.GetAtom(
+            options.popup_placement_ ? "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU"
+            : options.modal_         ? "_NET_WM_WINDOW_TYPE_DIALOG"
+                                     : "_NET_WM_WINDOW_TYPE_UTILITY");
         xcb_change_property(
             native,
             XCB_PROP_MODE_REPLACE,
@@ -278,9 +294,9 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             1,
             &type);
     }
-    if (options.tool_window_ || options.modal_ || options.always_on_top_) {
+    if (tool || options.always_on_top_) {
         std::vector<xcb_atom_t> states;
-        if (options.tool_window_) {
+        if (tool) {
             states.push_back(backend_.GetAtom("_NET_WM_STATE_SKIP_TASKBAR"));
             states.push_back(backend_.GetAtom("_NET_WM_STATE_SKIP_PAGER"));
         }
@@ -330,7 +346,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             }
         }
     }
-    if (!options.popup_placement_ && backend_.input_method_ && backend_.input_style_) {
+    if (IsFocusable() && backend_.input_method_ && backend_.input_style_) {
         if (backend_.input_style_ & XIMPreeditPosition) {
             XPoint spot{};
             auto   attributes = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
@@ -364,6 +380,16 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             }
         }
     }
+    if (!IsFocusable()) {
+        XWMHints hints{};
+        hints.flags = InputHint;
+        hints.input = False;
+        XSetWMHints(backend_.display_, xid_, &hints);
+    }
+    if (options.anchor_) {
+        initial_anchor_ = options.anchor_;
+        static_cast<void>(PlaceNative(*initial_anchor_));
+    }
     xcb_map_window(native, xid_);
     xcb_flush(native);
 }
@@ -384,13 +410,34 @@ void X11Window::Dispatch(XEvent& event) {
         return;
     }
     switch (event.type) {
+    case PropertyNotify:
+        if (event.xproperty.atom == backend_.GetAtom("_NET_WM_STATE")) {
+            // Read only on notification. A frame callback must not round-trip to X.
+            const auto horizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
+            const auto vertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+            const bool zoomed = MatchAtomList(backend_.connection_, xid_, event.xproperty.atom,
+                [&](auto first, auto last) {
+                    return std::find(first, last, horizontal) != last &&
+                           std::find(first, last, vertical) != last;
+                });
+            if (zoomed != maximized_) {
+                maximized_ = zoomed;
+                RequestFrame();
+            }
+        }
+        break;
     case MapNotify:
+        if (initial_anchor_) {
+            static_cast<void>(PlaceNative(*initial_anchor_));
+            initial_anchor_.reset();
+        }
         mapped_          = true;
         verify_extent_  = true;
         refresh_pending_ = true;
         RequestFrame();
         break;
     case UnmapNotify:
+        ReleaseTileCaches();
         mapped_          = false;
         refresh_pending_ = false;
         expose_pending_  = false;
@@ -1194,6 +1241,46 @@ bool X11Window::SetClientSize(int width, int height) {
         std::max(1L, std::lround(width * metrics_.scale_)),
         std::max(1L, std::lround(height * metrics_.scale_)));
     XFlush(backend_.display_);
+    return true;
+}
+
+bool X11Window::PlaceNative(WindowAnchor anchor) {
+    if (!xid_) return false;
+    auto* display = backend_.display_;
+    const auto root = backend_.screen_->root;
+    // EWMH values have 32-bit wire format even on LP64.
+    const auto property = [&](xcb_window_t window, const char* name, unsigned offset,
+                              unsigned count, std::uint32_t* result) {
+        const auto request = xcb_get_property(backend_.connection_, 0, window, backend_.GetAtom(name),
+                                              XCB_ATOM_CARDINAL, offset, count);
+        auto* reply = xcb_get_property_reply(backend_.connection_, request, nullptr);
+        const bool ok = reply && reply->format == 32 && reply->value_len == count;
+        if (ok) std::copy_n(static_cast<const std::uint32_t*>(xcb_get_property_value(reply)), count, result);
+        std::free(reply);
+        return ok;
+    };
+    XWindowAttributes attr{};
+    int x = 0, y = 0;
+    ::Window child{};
+    if (!XGetWindowAttributes(display, xid_, &attr) ||
+        !XTranslateCoordinates(display, xid_, root, 0, 0, &x, &y, &child)) return false;
+    auto work = SkIRect::MakeWH(backend_.screen_->width_in_pixels, backend_.screen_->height_in_pixels);
+    if (const auto* out = backend_.FindOutput(x + attr.width / 2, y + attr.height / 2)) {
+        work = SkIRect::MakeXYWH(out->x_, out->y_, out->width_, out->height_);
+    }
+    std::uint32_t desktop{}, area[4]{}, edges[4]{};
+    property(root, "_NET_CURRENT_DESKTOP", 0, 1, &desktop);
+    if (desktop < 65536 && property(root, "_NET_WORKAREA", desktop * 4, 4, area)) {
+        const auto usable = SkIRect::MakeXYWH(int(area[0]), int(area[1]), int(area[2]), int(area[3]));
+        if (SkIRect::Intersects(work, usable)) static_cast<void>(work.intersect(usable));
+    }
+    property(xid_, "_NET_FRAME_EXTENTS", 0, 4, edges);
+    for (auto edge : edges) if (edge > 65535) return false;
+    const int dx = edges[0] + edges[1], dy = edges[2] + edges[3];
+    const auto box = Detail::AnchorFrame(anchor, work, attr.width + dx, attr.height + dy);
+    if (box.width() <= dx || box.height() <= dy) return false;
+    XMoveResizeWindow(display, xid_, box.left(), box.top(), box.width() - dx, box.height() - dy);
+    XFlush(display);
     return true;
 }
 

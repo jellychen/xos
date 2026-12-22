@@ -3,6 +3,10 @@
  * @brief Verifies the installed SDK without using workspace headers or build targets.
  */
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+// Exercise SDK inclusion after Win32 headers without requiring NOMINMAX.
+#include <windows.h>
+#endif
 #include <ipc/ipc.h>
 
 #include <chrono>
@@ -15,6 +19,40 @@
 using namespace std::chrono_literals;
 
 #if !defined(XOS_IPC_SDK_STUB)
+#if defined(_WIN32) && !defined(__CYGWIN__)
+/**
+ * @brief Check that cancelling an overlapped accept leaves a usable pipe instance.
+ */
+bool TestPipeRecovery(const XOS::Ipc::Endpoint& endpoint) {
+    using namespace XOS::Ipc;
+    using XOS::Common::Deadline;
+    auto listener = Listener::Bind(endpoint);
+    if (!listener) {
+        return false;
+    }
+    auto idle = listener.GetValue().Accept(Deadline::After(20ms));
+    if (idle || idle.GetError() != std::errc::timed_out) {
+        return false;
+    }
+    auto client = Channel::Connect(endpoint, Deadline::After(1s));
+    if (!client) {
+        return false;
+    }
+    // The only pipe instance is occupied until Accept publishes its replacement.
+    auto busy = Channel::Connect(endpoint, Deadline::After(1s));
+    if (busy || !IsRetryableConnectError(busy.GetError())) {
+        return false;
+    }
+    auto peer = listener.GetValue().Accept(Deadline::After(1s));
+    if (!peer || !client.GetValue().SendText("ready")) {
+        return false;
+    }
+    auto message = peer.GetValue().ReceiveText(Deadline::After(1s));
+    return message && message.GetValue() == "ready" &&
+           Channel::Connect(endpoint, Deadline::After(1s));
+}
+#endif
+
 /**
  * @brief Confirms cancellation after a peer receives a request but withholds its reply.
  * @param endpoint Address in the relocated SDK test's private namespace.
@@ -66,6 +104,12 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
     const auto id       = std::hash<std::filesystem::path::string_type>{}(directory.native());
     const auto name     = "sdk." + std::to_string(id);
     const auto endpoint = Endpoint::Named(name, directory);
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    if (!TestPipeRecovery(endpoint)) {
+        std::cerr << "Named pipe recovery after timeout or busy instance failed.\n";
+        return false;
+    }
+#endif
     auto       server   = TextServer::StartConcurrent(
         endpoint, [](std::string_view text) { return std::string(text); }, {}, 5s);
     if (!server) {

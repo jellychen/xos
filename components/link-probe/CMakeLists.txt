@@ -4,13 +4,14 @@ project(link-probe VERSION 0.1.0 LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-option(XOS_LINK_PROBE_BUILD_TESTS "Build native loopback tests when a backend is available" OFF)
+option(XOS_LINK_PROBE_BUILD_TESTS "Build loopback or unsupported backend tests" OFF)
 option(XOS_LINK_PROBE_REQUIRE_LOOPBACK "Require IPv4 and IPv6 TCP and ICMP in loopback tests" OFF)
 option(XOS_LINK_PROBE_STUB "Build the unsupported backend without native dependencies" OFF)
 
 add_library(link-probe STATIC link-probe.cc hop.cc system-support.cc)
 add_library(XOS::LinkProbe ALIAS link-probe)
 target_compile_features(link-probe PUBLIC cxx_std_20)
+target_compile_options(link-probe PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 target_include_directories(link-probe PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>"
@@ -105,7 +106,17 @@ if(XOS_LINK_PROBE_BUILD_TESTS)
         set_tests_properties(link_probe_loopback PROPERTIES TIMEOUT 30)
     elseif(XOS_LINK_PROBE_REQUIRE_LOOPBACK)
         message(FATAL_ERROR "The target has no native Link Probe backend for strict loopback tests")
+    else()
+        add_executable(link_probe_tests ../../benchmark/link-probe/sdk-consumer/main.cc)
+        target_compile_definitions(link_probe_tests PRIVATE XOS_LINK_PROBE_EXPECT_UNSUPPORTED)
+        target_link_libraries(link_probe_tests PRIVATE XOS::LinkProbe)
+        if(link_probe_system STREQUAL "wasi")
+            target_compile_options(link_probe_tests PRIVATE -fno-exceptions)
+        endif()
+        add_test(NAME link_probe_unsupported COMMAND link_probe_tests)
+        set_tests_properties(link_probe_unsupported PROPERTIES TIMEOUT 10)
     endif()
+    target_compile_options(link_probe_tests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 endif()
 
 set(link_probe_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/XOSLinkProbe")

@@ -3,6 +3,10 @@
  * @brief Check portable operations with all, some or none of the codecs installed.
  */
 
+#if defined(_WIN32)
+// Consumers may include the Windows SDK with its min/max macros enabled.
+#include <windows.h>
+#endif
 #include "components/zlib/zlib.h"
 
 #include <array>

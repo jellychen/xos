@@ -8,6 +8,8 @@
 
 #include "backend/window.h"
 
+#include <algorithm>
+
 using XOS::UI::AccessibilityAction;
 using XOS::UI::AccessibilityNode;
 using XOS::UI::AccessibilityQuery;
@@ -38,6 +40,7 @@ NSString* ToNativeString(const std::string& value) {
  */
 bool CanPress(AccessibilityRole role) {
     return role == AccessibilityRole::BUTTON || role == AccessibilityRole::LINK ||
+           role == AccessibilityRole::COMBO_BOX ||
            role == AccessibilityRole::CHECK_BOX ||
            role == AccessibilityRole::RADIO_BUTTON;
 }
@@ -154,6 +157,11 @@ bool CanSetText(AccessibilityRole role) {
  */
 - (NSAccessibilityRole)accessibilityRole {
     switch ([self ReadNode].value_or(AccessibilityNode{}).role_) {
+    case AccessibilityRole::COMBO_BOX:      return NSAccessibilityPopUpButtonRole;
+    case AccessibilityRole::IMAGE:          return NSAccessibilityImageRole;
+    case AccessibilityRole::SCROLL_BAR:     return NSAccessibilityScrollBarRole;
+    case AccessibilityRole::SLIDER:         return NSAccessibilitySliderRole;
+    case AccessibilityRole::PROGRESS_BAR:   return NSAccessibilityProgressIndicatorRole;
     case AccessibilityRole::LABEL:          return NSAccessibilityStaticTextRole;
     case AccessibilityRole::LINK:           return NSAccessibilityLinkRole;
     case AccessibilityRole::BUTTON:         return NSAccessibilityButtonRole;
@@ -195,6 +203,7 @@ bool CanSetText(AccessibilityRole role) {
  */
 - (id)accessibilityValue {
     if (const auto node = [self ReadNodeForQuery:AccessibilityQuery::FULL]) {
+        if (const auto* range = std::get_if<double>(&node->value_)) return @(*range);
         if (const auto* checked = std::get_if<bool>(&node->value_)) {
             return @(*checked);
         }
@@ -340,11 +349,48 @@ bool CanSetText(AccessibilityRole role) {
     return [self accessibilityStringForRange:self.accessibilitySelectedTextRange];
 }
 
+- (id)accessibilityMinValue {
+    const auto node = [self ReadNode];
+    return node && std::holds_alternative<double>(node->value_) ? @0 : nil;
+}
+
+- (id)accessibilityMaxValue {
+    const auto node = [self ReadNode];
+    return node && std::holds_alternative<double>(node->value_) ? @1 : nil;
+}
+
+- (BOOL)applyRangeValue:(double)value {
+    const auto window = window_.lock();
+    const auto element = element_.lock();
+    const auto before = [self ReadNode];
+    if (!window || !element || !before || !before->enabled_ ||
+        !IsEditableRange(before->role_) ||
+        !window->SetAccessibilityRangeValue(*element, value)) return NO;
+    if (const auto after = [self ReadNode]; after && before->value_ != after->value_) {
+        NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+    }
+    return YES;
+}
+
+- (BOOL)adjustRangeBy:(double)delta {
+    const auto node = [self ReadNode];
+    const auto* value = node ? std::get_if<double>(&node->value_) : nullptr;
+    if (!value) return NO;
+    return [self applyRangeValue:std::clamp(*value + delta, 0., 1.)];
+}
+
+- (BOOL)accessibilityPerformIncrement { return [self adjustRangeBy:.01]; }
+- (BOOL)accessibilityPerformDecrement { return [self adjustRangeBy:-.01]; }
+
 /**
  * @brief Route a native text replacement through the editor's ordinary edit and undo path.
  * @param value Native string supplied by the accessibility client.
  */
 - (void)setAccessibilityValue:(id)value {
+    if ([value isKindOfClass:NSNumber.class]) {
+        [self applyRangeValue:[value doubleValue]];
+        return;
+    }
     const auto before  = [self ReadNodeForQuery:AccessibilityQuery::FULL];
     const auto window  = window_.lock();
     const auto element = element_.lock();
@@ -564,15 +610,44 @@ bool CanSetText(AccessibilityRole role) {
     }
 }
 
+- (BOOL)isAccessibilityExpanded {
+    const auto node = [self ReadNode];
+    return node && node->role_ == AccessibilityRole::COMBO_BOX && node->expanded_;
+}
+
+- (void)setAccessibilityExpanded:(BOOL)expanded {
+    const auto window = window_.lock();
+    const auto element = element_.lock();
+    if (window && element && !row_) {
+        static_cast<void>(window->PerformAccessibilityAction(*element, expanded
+            ? AccessibilityAction::EXPAND : AccessibilityAction::COLLAPSE));
+    }
+}
+
 /**
  * @brief Expose press and keyboard focus only where the component can handle them.
  * @param selector Requested native accessibility accessor or action.
  * @return True for a supported accessibility operation.
  */
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(isAccessibilityExpanded) || selector == @selector(setAccessibilityExpanded:)) {
+        const auto node = [self ReadNode];
+        return node && node->role_ == AccessibilityRole::COMBO_BOX &&
+               (selector == @selector(isAccessibilityExpanded) || node->enabled_);
+    }
     if (selector == @selector(setAccessibilityValue:)) {
         const auto node = [self ReadNode];
-        return node && node->enabled_ && CanSetText(node->role_);
+        return node && node->enabled_ && ((CanSetText(node->role_) && node->focusable_) ||
+                                            IsEditableRange(node->role_));
+    }
+    if (selector == @selector(accessibilityPerformIncrement) ||
+        selector == @selector(accessibilityPerformDecrement)) {
+        const auto node = [self ReadNode];
+        return node && node->enabled_ && IsEditableRange(node->role_);
+    }
+    if (selector == @selector(accessibilityMinValue) || selector == @selector(accessibilityMaxValue)) {
+        const auto node = [self ReadNode];
+        return node && std::holds_alternative<double>(node->value_);
     }
     if (selector == @selector(setAccessibilitySelectedText:) ||
         selector == @selector(setAccessibilityInsertionPointLineNumber:)) {
@@ -599,7 +674,7 @@ bool CanSetText(AccessibilityRole role) {
         return node && node->enabled_ &&
                (selector == @selector(accessibilityPerformPress)
                     ? CanPress(node->role_) || node->row_pressable_
-                    : node->role_ != AccessibilityRole::LABEL && !node->list_ && !row_);
+                    : node->focusable_ && !row_);
     }
     return [super isAccessibilitySelectorAllowed:selector];
 }

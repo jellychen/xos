@@ -29,13 +29,16 @@ public:
         const NSRect area          = NSMakeRect(112, 128, width, height);
         window_                    = [[NSWindow alloc]
             initWithContentRect:area
-                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable |
-                                NSWindowStyleMaskClosable
+                      styleMask:NSWindowStyleMaskBorderless
                         backing:NSBackingStoreBuffered
                           defer:NO];
         window_.releasedWhenClosed = NO;
         window_.title              = @"Nerion Surface Smoke";
+        window_.opaque             = NO;
+        window_.backgroundColor    = NSColor.clearColor;
+        window_.hasShadow          = NO;
         layer_                     = [CAMetalLayer layer];
+        layer_.opaque              = NO;
         NSView* content            = window_.contentView;
         content.wantsLayer         = YES;
         content.layer              = layer_;
@@ -59,7 +62,11 @@ public:
                                                        untilDate:[NSDate distantPast]
                                                           inMode:NSDefaultRunLoopMode
                                                          dequeue:YES]) {
-                [NSApp sendEvent:event];
+                if (event.type == NSEventTypeKeyDown && event.keyCode == 53) {
+                    [window_ orderOut:nil];
+                } else {
+                    [NSApp sendEvent:event];
+                }
             }
             [window_.contentView layoutSubtreeIfNeeded];
             [CATransaction flush];
@@ -93,7 +100,7 @@ public:
      * @return Platform Surface understood by all three macOS backends.
      */
     [[nodiscard]] XOS::Nerion::Surface PresentationSurface() const {
-        return XOS::Nerion::AppleLayerSurface((__bridge void*)layer_);
+        return XOS::Nerion::AppleLayerSurface((__bridge void*)layer_).WithCompositorAlpha();
     }
 
     /**
@@ -103,11 +110,18 @@ public:
      */
     void VerifyLayout(XOS::Nerion::PixelSize size, float scale) const {
         const auto actual = layer_.drawableSize;
+        if (window_.styleMask != NSWindowStyleMaskBorderless || window_.opaque ||
+            window_.hasShadow || layer_.opaque ||
+            !NSEqualSizes(window_.frame.size, window_.contentView.bounds.size)) {
+            throw std::runtime_error("Expected a transparent, all-content AppKit window");
+        }
         if (actual.width != size.width_ || actual.height != size.height_ ||
             layer_.contentsScale != scale) {
             throw std::runtime_error("CAMetalLayer extent or scale differs from the host");
         }
     }
+
+    [[nodiscard]] bool ShouldClose() const { return !window_.visible; }
 
 private:
 

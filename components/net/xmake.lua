@@ -85,6 +85,9 @@ end
 target("net")
     set_kind("static")
     set_languages("cxx20")
+    if is_plat("windows") then
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
     add_includedirs("../..", "..", ".", {public = true})
     add_files("system-support.cc")
     add_headerfiles("(net.h)", "(system-support.h)", "(core/error-kind.h)", {prefixdir = "net"})

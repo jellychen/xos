@@ -21,10 +21,11 @@ DirectAnimation::DirectAnimation(
     const AnimationValues&  values,
     const AnimationOptions& options,
     const DirectAnimation*  previous,
-    std::optional<double>   rotation)
+    std::optional<double>   rotation,
+    std::function<void(Element&, double)> update)
     : tween_(current, values, options.easing_, rotation),
       easing_(AnimationTween::GetTiming(values, options).easing_),
-      duration_(options.duration_) {
+      duration_(options.duration_), update_(std::move(update)) {
     if (!previous || !previous->position_ || *previous->position_ == 1 ||
         previous->Sample(*previous->position_).transform_ != current.transform_) {
         return;
@@ -49,10 +50,11 @@ DirectAnimation::DirectAnimation(
  * @param position Linear traversal position.
  * @return Resolved endpoint values for the sampled time.
  */
-AnimationPose DirectAnimation::Sample(double position) const noexcept {
+AnimationPose DirectAnimation::Sample(double position, double* eased) const noexcept {
     const auto*   velocity = velocity_ ? &*velocity_ : nullptr;
     double        weight   = 0;
     const auto    progress = easing_.Evaluate(position, velocity ? &weight : nullptr);
+    if (eased) *eased = progress;
     AnimationPose sample;
     tween_.Sample(sample, progress, velocity, weight);
     return sample;
@@ -65,7 +67,9 @@ AnimationPose DirectAnimation::Sample(double position) const noexcept {
  */
 void DirectAnimation::operator()(Element& target, double position) {
     position_ = position;
-    AnimationTween::Apply(target, Sample(position));
+    double progress;
+    AnimationTween::Apply(target, Sample(position, &progress));
+    if (update_) update_(target, progress);
 }
 
 }

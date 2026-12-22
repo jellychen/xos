@@ -29,6 +29,9 @@ namespace Net::Detail {
 class HttpCompletion;
 class HttpReactor;
 
+/** @brief Current aggregate payload charged to live HTTP responses. */
+[[nodiscard]] std::size_t BufferedHttpResponseBytes() noexcept;
+
 /**
  * @brief Create the failure returned when a caller stops an HTTP request.
  * @return Exception pointer carrying ErrorKind::CANCELLED.

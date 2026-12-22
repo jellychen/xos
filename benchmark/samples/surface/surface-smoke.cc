@@ -46,15 +46,22 @@ void ExpectPixel(
 }  // namespace
 
 /**
- * @brief Author MSAA geometry over an opaque background and keep the HUD in a separate View.
+ * @brief Author MSAA geometry over the requested background and keep the HUD in a separate View.
  * @param options Device configuration provided by the host.
  * @param skia Request a manual GPU Skia layer instead of the Canvas2D fixture.
  * @param surface Optional native window supplied at device creation.
  */
 SurfaceSmoke::SurfaceSmoke(const IsolatedOptions& options, bool skia, std::optional<Surface> surface)
-    : renderer_(surface ? Isolated(std::move(*surface), options) : Isolated(options)),
+    : renderer_([&]() -> Isolated {
+          if (surface) {
+              return Isolated(std::move(*surface), options);
+          }
+          return Isolated(options);
+      }()),
       attached_(surface.has_value()) {
-    scene_.background_ = Color{0.125f, 0.1875f, 0.25f, 1};
+    if (!options.transparent_background_) {
+        scene_.background_ = Color{0.125f, 0.1875f, 0.25f, 1};
+    }
     scene_.SetMsaaSamples(4);
     mesh_ = std::make_shared<Mesh>(
         Geometry::Box(1.36f, 1.10f, 0.4f),
@@ -175,7 +182,7 @@ void SurfaceSmoke::VerifyRetained(bool updated) {
     const auto backdrop = attached_ ? std::array{99, 120, 137, 255} : std::array{32, 48, 64, 255};
     const auto original = attached_ ? std::array{255, 137, 71, 255} : std::array{255, 64, 16, 255};
     const auto modified = attached_ ? std::array{99, 240, 137, 255} : std::array{32, 223, 64, 255};
-    ExpectPixel(image, 1, 1, backdrop, "background");
+    ExpectPixel(image, 1, 1, scene_.background_ ? backdrop : std::array{0, 0, 0, 0}, "background");
     const auto hud = static_cast<int>(12 * scale_);
     ExpectPixel(image, hud, hud, {0, 255, 255, 255}, "retained HUD");
     ExpectPixel(

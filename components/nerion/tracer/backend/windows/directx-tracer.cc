@@ -1,6 +1,6 @@
 /**
  * @file directx-tracer.cc
- * @brief Dispatch the portable BVH traversal through Direct3D 11 compute.
+ * @brief Dispatch the portable BVH traversal through Direct3D 11 and 12 compute.
  */
 
 #include "../../trace-device.h"
@@ -10,6 +10,10 @@
 #include <windows/shader/trace-sources.h>
 
 #include <d3d11.h>
+#if defined(NXR_HAS_D3D12)
+#include <d3d12.h>
+#include <windows/shader/path-dxil.h>
+#endif
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
@@ -170,7 +174,14 @@ const ComPtr<ID3DBlob>& DirectXTraceBytecode(bool path) {
 /**
  * @brief Own the hardware-only Direct3D device and a reusable compute command stream.
  */
+#if defined(NXR_HAS_D3D12)
+#include "d3d12-path.inl"
+#endif
+
 class DirectXTraceDevice final {
+#if defined(NXR_HAS_D3D12)
+    std::unique_ptr<D3D12Path> dx12_;
+#endif
 public:
 
     /**
@@ -184,13 +195,23 @@ public:
         std::span<const TracePrimitive> primitives,
         std::span<const TraceNode>      nodes,
         unsigned                        index,
-        const TraceDeviceScene*         pathScene = nullptr) {
+        const TraceDeviceScene*         pathScene = nullptr, bool d3d12 = false) {
         const auto factory = OpenTraceDxgi();
         const auto adapter = FindTraceDxgiAdapter(*factory.Get(), index);
         if (!adapter) {
             throw TraceException{
                 TraceError::DEVICE_UNAVAILABLE, "Requested Direct3D adapter disappeared"};
         }
+#if defined(NXR_HAS_D3D12)
+        if (d3d12 && pathScene) {
+            std::vector<std::byte> storage(PackTraceDeviceStorage(*pathScene));
+            PackTraceDeviceStorage(*pathScene, storage);
+            node_count_ = static_cast<UINT>(nodes.size());
+            dx12_ = std::make_unique<D3D12Path>(adapter.Get(), storage, std::as_bytes(nodes),
+                                                std::as_bytes(primitives));
+            return;
+        }
+#endif
         constexpr D3D_FEATURE_LEVEL kLevel = D3D_FEATURE_LEVEL_11_0;
         RequireDirectX(
             D3D11CreateDevice(
@@ -290,7 +311,12 @@ public:
         TraceStopToken   stop) {
         const auto count = static_cast<UINT>(extent.width_) * extent.height_;
         const auto records = work.OutputCount(count);
-        if (capacity_ < records) {
+#if defined(NXR_HAS_D3D12)
+        const bool allocate = !dx12_ && capacity_ < records;
+#else
+        const bool allocate = capacity_ < records;
+#endif
+        if (allocate) {
             AllocateBatch(records);
         }
         RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
@@ -300,6 +326,12 @@ public:
                 glm::uvec4{
                     sample, batch, work.LightWord(lights), (features << 1u) | unsigned(sample == first)}
             };
+#if defined(NXR_HAS_D3D12)
+            if (dx12_) {
+                dx12_->Dispatch(count, records, dispatch.data(), sample + batch == end);
+                return;
+            }
+#endif
             Dispatch(count, dispatch.data());
             if (sample + batch == end) {
                 CopyOutput(records * sizeof(glm::vec4));
@@ -307,6 +339,15 @@ public:
             WaitForBatch(stop);
         });
         if (!stop.stop_requested()) {
+#if defined(NXR_HAS_D3D12)
+            if (dx12_) {
+                const auto* sums = dx12_->Map();
+                work.AccumulateGuides(firstPixel, extent, frame.x, sums);
+                AccumulateTraceDeviceTile(firstPixel, extent, frame.x, sums, pixels);
+                dx12_->Unmap();
+                return;
+            }
+#endif
             const auto* sums = static_cast<const glm::vec4*>(MapOutput());
             if (!stop.stop_requested()) {
                 work.AccumulateGuides(firstPixel, extent, frame.x, sums);
@@ -513,12 +554,13 @@ TraceTileRenderer MakeDirectXPathTracer(
     const TraceOptions&             options,
     std::span<const TraceNode>      nodes,
     unsigned                        index,
-    TraceStopToken                  stop) {
+    TraceStopToken                  stop,
+    bool                            d3d12) {
     if (stop.stop_requested()) {
         return {};
     }
     auto device = std::make_shared<DirectXTraceDevice>();
-    device->Initialize(primitives, nodes, index, &packed);
+    device->Initialize(primitives, nodes, index, &packed, d3d12);
     return
         [device = std::move(device),
          frame =
@@ -557,10 +599,10 @@ TraceQueries MakeDirectXTracer(
 }
 
 /**
- * @brief Enumerate DXGI adapters capable of Direct3D 11 compute.
+ * @brief Enumerate DXGI adapters capable of the requested Direct3D compute version.
  * @return Compatible hardware adapters with their DXGI indices and memory sizes.
  */
-std::vector<TraceDeviceInfo> ListDirectXTraceDevices() {
+std::vector<TraceDeviceInfo> ListDirectXTraceDevices(bool d3d12) {
     const auto                   factory = OpenTraceDxgi();
     std::vector<TraceDeviceInfo> devices;
     for (unsigned index = 0;; ++index) {
@@ -574,6 +616,13 @@ std::vector<TraceDeviceInfo> ListDirectXTraceDevices() {
             continue;
         }
         constexpr D3D_FEATURE_LEVEL kLevel = D3D_FEATURE_LEVEL_11_0;
+#if defined(NXR_HAS_D3D12)
+        if (d3d12) {
+            if (FAILED(D3D12CreateDevice(adapter.Get(), kLevel, __uuidof(ID3D12Device), nullptr))) {
+                continue;
+            }
+        } else
+#endif
         if (FAILED(D3D11CreateDevice(
                 adapter.Get(),
                 D3D_DRIVER_TYPE_UNKNOWN,
@@ -595,7 +644,7 @@ std::vector<TraceDeviceInfo> ListDirectXTraceDevices() {
                 : description.DedicatedVideoMemory >= kLikelyDiscrete ? TraceDeviceType::DISCRETE_GPU
                                                                       : TraceDeviceType::UNKNOWN;
         devices.push_back(
-            {TraceBackend::DIRECTX_COMPUTE,
+            {d3d12 ? TraceBackend::D3D12_COMPUTE : TraceBackend::DIRECTX_COMPUTE,
              index,
              TraceDxgiName(description.Description),
              type,
@@ -609,7 +658,7 @@ std::vector<TraceDeviceInfo> ListDirectXTraceDevices() {
         static_assert(sizeof(description.AdapterLuid) == sizeof(luid));
         std::memcpy(luid.data(), &description.AdapterLuid, luid.size());
     }
-    if (!devices.empty()) {
+    if (!d3d12 && !devices.empty()) {
         (void)DirectXCompiler();
     }
     return devices;

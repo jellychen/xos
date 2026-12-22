@@ -67,8 +67,8 @@ T Take(Result<T> result) {
 }
 
 /**
- * @brief Create two seconds of easily distinguished video and a reference tone.
- * @param directory Test workspace storing source.mp4 and tone.wav.
+ * @brief Create two seconds of video, a reference tone and a copy with delayed audio.
+ * @param directory Test workspace storing source.mp4, tone.wav and muxed.mkv.
  */
 void MakeSources(const std::filesystem::path& directory) {
     using XOS::AV::Detail::TimelineOutput;
@@ -102,6 +102,13 @@ void MakeSources(const std::filesystem::path& directory) {
     }
     sound.Write(pcm);
     sound.Finish();
+    Take(
+        Composition::MuxAsync(
+            directory / "source.mp4",
+            directory / "tone.wav",
+            directory / "muxed.mkv",
+            {.audio_delay_ = 150ms})
+            .get());
 }
 
 /**
@@ -392,7 +399,6 @@ void TestExports(const std::filesystem::path& directory) {
     const auto source = directory / "source.mp4";
     const auto tone   = directory / "tone.wav";
     const auto muxed  = directory / "muxed.mkv";
-    Take(Composition::MuxAsync(source, tone, muxed, {.audio_delay_ = 150ms}).get());
     auto       joined = Take(VideoReader::Open(muxed));
     const auto first  = Take(joined->Read());
     Require(joined->Info().audio_track_.has_value(), "Mux output has no audio");
@@ -575,6 +581,169 @@ void TestTimeline(const std::filesystem::path& directory) {
     Require(
         !invalid && invalid.GetError().code_ == Error::Code::INVALID_ARGUMENT,
         "Invalid overlay placement was accepted");
+}
+
+/**
+ * @brief Verify both channels against the original tone and two 200 ms linear ramps.
+ * @param mix Timeline audio from zero to its exact end.
+ * @param source Tone samples beginning at the selected source trim.
+ * @param first First audible sample frame on the timeline, after any track delay.
+ * @param gain Expected amplitude between fades.
+ */
+void CheckFadedTone(
+    std::span<const float> mix,
+    std::span<const float> source,
+    std::size_t            first,
+    float                  gain) {
+    constexpr std::size_t kRamp = XOS::kAudioSampleRate / 5;
+    const auto            end   = mix.size() / 2;
+    for (std::size_t frame = 0; frame < end; ++frame) {
+        const auto elapsed = frame < first ? 0 : frame - first;
+        const auto ramp    = std::min({elapsed, end - frame, kRamp});
+        const auto scale   = gain * static_cast<float>(ramp) / static_cast<float>(kRamp);
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            const auto expected = source[elapsed * 2 + channel] * scale;
+            Require(
+                std::abs(mix[frame * 2 + channel] - expected) < 0.00001f,
+                "Audio fade or trim differed from the expected sample gain");
+        }
+    }
+}
+
+/**
+ * @brief Compare layered fades, random sample access and the encoded result.
+ * @param directory Workspace with the two-color video and reference tone.
+ */
+void TestClipFades(const std::filesystem::path& directory) {
+    const auto          source = directory / "source.mp4";
+    const auto          tone   = directory / "tone.wav";
+    const auto          output = directory / "fades.mp4";
+    constexpr ClipFade  kFade{.in_ = 200ms, .out_ = 200ms};
+    CompositionSettings settings{
+        .decode_acceleration_ = Acceleration::SOFTWARE,
+        .encode_acceleration_ = Acceleration::SOFTWARE,
+        .frame_rate_          = 10};
+    Composition edit;
+    edit.AddVideo({.path_ = source, .duration_ = 800ms})
+        .AddVideo({.path_ = source, .start_ = 1s, .duration_ = 600ms, .at_ = 100ms, .fade_ = kFade})
+        .AddAudio({.path_ = tone, .at_ = 100ms, .start_ = 100ms, .gain_ = 0.5f, .fade_ = kFade});
+    auto preview = Take(edit.OpenPreview(settings));
+    CheckColor(Take(preview->FrameAt(100ms)), false);
+    CheckColor(Take(preview->FrameAt(300ms)), true);
+    CheckColor(Take(preview->FrameAt(700ms)), false);
+    for (const auto at : {600ms, 200ms}) {
+        const auto frame = Take(preview->FrameAt(at));
+        Require(
+            frame && frame->pixels_[0] > 125 && frame->pixels_[0] < 200 &&
+                frame->pixels_[2] > 125 && frame->pixels_[2] < 200,
+            "The midpoint of a picture fade did not blend both layers");
+    }
+
+    std::vector<float> original(48000 * 2);
+    std::vector<float> mix(38400 * 2);
+    Require(XOS::AudioReader(tone).Read(original) == 48000, "Incomplete reference tone");
+    Require(Take(preview->ReadAudio(0ms, mix)) == 38400, "Incomplete faded preview");
+    CheckFadedTone(mix, std::span(original).subspan(4800 * 2), 4800, 0.5f);
+    std::array<float, 514> block{};
+    for (const auto at : {650ms, 130ms}) {
+        const auto offset = at.count() * 48 * 2;
+        Require(
+            Take(preview->ReadAudio(at, block)) == block.size() / 2 &&
+                std::equal(block.begin(), block.end(), mix.begin() + offset),
+            "Scrubbing changed the gain inside a fade");
+    }
+
+    // The encoder requests smaller blocks than the single preview read.
+    std::size_t checked     = 0;
+    settings.process_audio_ = [&](MediaTime, std::span<float> samples) {
+        Require(
+            checked + samples.size() <= mix.size() &&
+                std::equal(samples.begin(), samples.end(), mix.begin() + checked),
+            "Export and preview mixed different fades");
+        checked += samples.size();
+    };
+    Take(edit.Export(output, settings));
+    Require(checked == mix.size(), "The encoder skipped faded samples");
+    const auto encoded = Take(VideoReader::Open(output, {.acceleration_ = Acceleration::SOFTWARE}));
+    const auto picture = Take(encoded->FrameAt(200ms));
+    const auto middle  = Take(preview->FrameAt(200ms));
+    Require(
+        picture && middle && std::abs(picture->pixels_[0] - middle->pixels_[0]) <= 18 &&
+            std::abs(picture->pixels_[2] - middle->pixels_[2]) <= 18,
+        "Export changed the color of a faded frame");
+
+    // The embedded track in this fixture starts 150 ms after its picture.
+    settings.process_audio_ = {};
+    Composition embedded;
+    embedded.AddVideo({
+        .path_       = directory / "muxed.mkv",
+        .duration_   = 750ms,
+        .fade_       = kFade,
+        .audio_gain_ = 0.25f,
+        .audio_fade_ = kFade,
+    });
+    auto delayed = Take(embedded.OpenPreview(settings));
+    Require(Take(delayed->ReadAudio(0ms, mix)) == 36000, "Incorrect embedded audio length");
+    CheckFadedTone(std::span(mix).first(36000 * 2), original, 7200, 0.25f);
+    const auto black = Take(delayed->FrameAt(0ms));
+    Require(black && black->pixels_[0] == 0, "A full-canvas cut bypassed its fade");
+    CheckColor(Take(delayed->FrameAt(200ms)), false);
+
+    Composition muted;
+    muted.AddVideo({
+        .path_       = directory / "muxed.mkv",
+        .duration_   = 400ms,
+        .opacity_    = 0.5f,
+        .fade_       = kFade,
+        .audio_gain_ = 0,
+    });
+    const auto mutedPath = directory / "muted.mp4";
+    Take(muted.Export(mutedPath, settings));
+    Require(!Take(VideoReader::Probe(mutedPath)).audio_track_, "Muted source added an AAC track");
+    const auto mutedPreview = Take(muted.OpenPreview(settings));
+    const auto faded        = Take(mutedPreview->FrameAt(100ms));
+    Require(
+        faded && faded->pixels_[0] > 100 && faded->pixels_[0] < 135,
+        "Picture fade did not multiply the clip opacity");
+}
+
+/**
+ * @brief Reject invalid gains and fade lengths after resolving actual clip bounds.
+ * @param directory Workspace with generated sources and a delayed embedded track.
+ */
+void TestFadeValidation(const std::filesystem::path& directory) {
+    const auto source  = directory / "source.mp4";
+    const auto invalid = [](const VideoClip& video, std::optional<AudioClip> audio = {}) {
+        Composition edit;
+        edit.AddVideo(video);
+        if (audio) {
+            edit.AddAudio(*audio);
+        }
+        const auto result = edit.OpenPreview();
+        return !result && result.GetError().code_ == Error::Code::INVALID_ARGUMENT;
+    };
+    Require(
+        invalid({
+            .path_ = source, .fade_ = {.in_ = -1us}
+    }) &&
+            invalid({.path_ = source, .fade_ = {.in_ = 1s, .out_ = MediaTime::max()}}),
+        "Negative or overflowing picture fades were accepted");
+    Require(
+        invalid({.path_ = source, .audio_gain_ = std::numeric_limits<float>::quiet_NaN()}) &&
+            invalid({.path_ = source, .audio_gain_ = 4.1f}),
+        "Invalid embedded audio gain was accepted");
+    Require(
+        invalid({
+            .path_       = directory / "muxed.mkv",
+            .duration_   = 500ms,
+            .audio_fade_ = {.in_ = 200ms, .out_ = 200ms},
+    }),
+        "Embedded fades ignored a delayed stream start");
+    Require(
+        invalid(
+            {.path_ = source, .duration_ = 300ms},
+            AudioClip{.path_ = directory / "tone.wav", .at_ = 100ms, .fade_ = {.out_ = 201ms}}),
+        "Audio fades exceeded the remaining timeline");
 }
 
 /**
@@ -916,6 +1085,8 @@ int main(int argc, char** argv) {
         TestPreview(directory / "source.mp4");
         TestExports(directory);
         TestTimeline(directory);
+        TestClipFades(directory);
+        TestFadeValidation(directory);
         TestAsyncPreview(directory);
         TestUnindexedVideo(directory);
         TestExportJob(directory);

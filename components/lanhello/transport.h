@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -153,6 +154,13 @@ private:
     SocketHandle handle_ = kInvalidSocket;
 
 #ifdef XOS_LANHELLO_WINSOCK
+    struct EventCloser {
+        void operator()(WSAEVENT event) const noexcept {
+            WSACloseEvent(event);
+        }
+    };
+    std::unique_ptr<void, EventCloser> readable_;
+
     /**
      * @brief Provider function for IPv6 ancillary data, or null when unavailable.
      */

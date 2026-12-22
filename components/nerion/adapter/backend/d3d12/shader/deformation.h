@@ -16,7 +16,11 @@ ByteAddressBuffer morphWeights : register(t4);
 ByteAddressBuffer morphStream : register(t5);
 
 float3 Delta(uint index, uint offset) {
-    return offset == 0xffffffffu ? 0.0 : asfloat(morphStream.Load4((index+offset)*16)).xyz;
+    // Root SRVs have no bounds metadata. Keep the load address valid even if
+    // the compiler flattens a missing stream into a predicated select.
+    bool present = offset != 0xffffffffu;
+    uint texel = present ? index + offset : 0u;
+    return present ? asfloat(morphStream.Load4(texel * 16)).xyz : 0.0;
 }
 
 /*
@@ -29,9 +33,9 @@ void MorphVertex(uint index, uint first, uint count, inout float3 position,
     for (uint i = 0; i < count; ++i) {
         uint4 record = morphWeights.Load4((first+i)*16);
         float weight = asfloat(record.w);
-        if (record.z == 0xfffffffdu) {
+        [branch] if (record.z == 0xfffffffdu) {
             color.rgb *= asfloat(record.xyw);
-        } else if (record.z == 0xfffffffeu) {
+        } else [branch] if (record.z == 0xfffffffeu) {
             color += asfloat(morphStream.Load4((record.y+index)*16))*weight;
         } else {
             position += Delta(index,record.x)*weight;
@@ -56,7 +60,7 @@ float4x4 JointMatrix(uint index) {
 void Deform(uint index, float2 pose, inout float3 position, inout float3 normal,
             inout float3 tangent, inout float4 color) {
     MorphVertex(index, 0, uint(pose.y), position, normal, tangent, color);
-    if (pose.x > 0) {
+    [branch] if (pose.x > 0) {
         uint4 joints = uint4(asfloat(skinStream.Load4(index*32)));
         float4 weights = asfloat(skinStream.Load4(index*32+16));
         float4x4 skin = JointMatrix(joints.x)*weights.x + JointMatrix(joints.y)*weights.y +

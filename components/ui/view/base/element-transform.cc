@@ -61,7 +61,7 @@ bool Element::SetTransform(const SkMatrix& matrix) {
  * @return Element-local matrix or the identity.
  */
 SkMatrix Element::GetTransform() const noexcept {
-    return GetVisualTransform(GetState());
+    return GetVisualTransform(GetStates());
 }
 
 /**
@@ -77,7 +77,7 @@ const SkMatrix& Element::GetBaseTransform() const noexcept {
  * @param state Interaction state to use when no transform is being interpolated.
  * @return Borrowed matrix in the element's local coordinate system.
  */
-const SkMatrix& Element::GetVisualTransform(ElementState state) const noexcept {
+const SkMatrix& Element::GetVisualTransform(ElementStates state) const noexcept {
     if (state_styles_) {
         if (const auto* sample = GetStateTransitionSample(); sample && sample->transform_) {
             return *sample->transform_;
@@ -118,7 +118,7 @@ bool Element::SetTransformOrigin(YGValue x, YGValue y) {
  * @return True when the matrix changes element-local positions.
  */
 bool Element::HasTransform() const noexcept {
-    return (transform_ || state_styles_) && !GetVisualTransform(GetState()).isIdentity();
+    return (transform_ || state_styles_) && !GetVisualTransform(GetStates()).isIdentity();
 }
 
 /**
@@ -127,7 +127,7 @@ bool Element::HasTransform() const noexcept {
  * @return Matrix from element-local to parent-local coordinates.
  */
 SkMatrix Element::GetParentTransform(SkPoint offset) const noexcept {
-    return GetParentTransform(GetVisualTransform(GetState()), offset);
+    return GetParentTransform(GetVisualTransform(GetStates()), offset);
 }
 
 /**
@@ -161,7 +161,7 @@ SkRect Element::GetTransformedBounds(SkPoint offset) const noexcept {
     if (!transform_ && !state_styles_) {
         return bounds_.makeOffset(offset);
     }
-    const auto& matrix = GetVisualTransform(GetState());
+    const auto& matrix = GetVisualTransform(GetStates());
     return matrix.isIdentity() ? bounds_.makeOffset(offset)
                                : GetParentTransform(matrix, offset)
                                      .mapRect(SkRect::MakeWH(bounds_.width(), bounds_.height()));
@@ -172,7 +172,7 @@ SkRect Element::GetTransformedBounds(SkPoint offset) const noexcept {
  * @param previous Effective affine matrix before the change.
  */
 void Element::InvalidateTransformChange(const SkMatrix& previous) noexcept {
-    if (previous != GetVisualTransform(GetState())) {
+    if (previous != GetVisualTransform(GetStates())) {
         const auto previousBounds =
             previous.isIdentity() ? bounds_
                                   : GetParentTransform(previous, {})

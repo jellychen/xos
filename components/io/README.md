@@ -14,6 +14,10 @@
 
 ## 构建与使用
 
+Windows 项目包含 `windows.h` 后，可使用 `ErrorPolicy::STRICT_ERRORS` 和 `ErrorPolicy::IGNORE_ERRORS`，避免与系统宏冲突。原有枚举名仍可在没有同名宏的环境中使用。
+
+以追加模式包装外部可定位描述符时，流会在每次底层写入前定位到文件末尾。定位和写入是两个操作。若有多个写入者，请在打开描述符时启用原生追加标志，并按平台要求同步写入。
+
 ```sh
 xmake f --io_only=y -m release
 xmake build io

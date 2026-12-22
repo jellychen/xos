@@ -7,6 +7,7 @@
 #include "discovery.h"
 #include "windows-connection.h"
 
+#include <algorithm>
 #include <array>
 #include <cwchar>
 #include <string>
@@ -22,19 +23,42 @@ namespace {
 
 using DeviceSet = std::unique_ptr<void, decltype(&SetupDiDestroyDeviceInfoList)>;
 
+constexpr wchar_t UpperAscii(wchar_t ch) noexcept {
+    return ch >= L'a' && ch <= L'z' ? static_cast<wchar_t>(ch - L'a' + L'A') : ch;
+}
+
+// Match complete PnP fields, independent of the current locale and instance serial.
+constexpr std::wstring_view Field(std::wstring_view descriptor, std::wstring_view label) {
+    while (!descriptor.empty()) {
+        const auto end = descriptor.find_first_of(L"\\&");
+        const auto part = descriptor.substr(0, end);
+        if (part.size() >= label.size() &&
+            std::equal(label.begin(), label.end(), part.begin(),
+                       [](wchar_t a, wchar_t b) { return a == UpperAscii(b); })) {
+            return part.substr(label.size());
+        }
+        if (end == descriptor.npos) {
+            break;
+        }
+        descriptor.remove_prefix(end + 1);
+    }
+    return {};
+}
+
 /**
  * @brief Parse the hexadecimal identifier embedded in a PnP instance path.
  * @param instance Device instance string.
  * @param label Case-insensitive PnP field label in uppercase.
  * @return Descriptor identifier, or an empty optional for non-USB devices.
  */
-std::optional<std::uint16_t> ReadId(std::wstring_view instance, std::wstring_view label) {
-    const auto marker = instance.find(label);
-    if (marker == std::wstring_view::npos || instance.size() - marker - label.size() < 4) {
+constexpr std::optional<std::uint16_t> ReadId(std::wstring_view instance, std::wstring_view label) {
+    const auto field = Field(instance, label);
+    if (field.size() != 4) {
         return std::nullopt;
     }
     unsigned int value = 0;
-    for (wchar_t character : instance.substr(marker + label.size(), 4)) {
+    for (const auto byte : field) {
+        const auto character = UpperAscii(byte);
         auto digit = character >= L'0' && character <= L'9'   ? character - L'0'
                      : character >= L'A' && character <= L'F' ? character - L'A' + 10
                                                               : -1;
@@ -45,6 +69,11 @@ std::optional<std::uint16_t> ReadId(std::wstring_view instance, std::wstring_vie
     }
     return static_cast<std::uint16_t>(value);
 }
+
+static_assert(ReadId(L"USB\\vid_aBcD&pid_0012", L"VID_") == 0xabcd);
+static_assert(!ReadId(L"USB\\XVID_1234&PID_00000", L"VID_"));
+static_assert(!ReadId(L"USB\\VID_1234&PID_00000", L"PID_"));
+static_assert(Field(L"USB\\VID_1234&PID_abcd&mi_01", L"MI_") == L"01");
 
 /**
  * @brief Open the first WinUSB-compatible device path for a registered interface GUID.
@@ -265,11 +294,14 @@ Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* comp
                 instance.data(),
                 static_cast<DWORD>(instance.size()),
                 nullptr)) {
+            if (complete) {
+                *complete = false;
+            }
             continue;
         }
         const std::wstring_view id(instance.data());
         const auto              descriptor = id.substr(0, id.rfind(L'\\'));
-        if (descriptor.find(L"&MI_") != std::wstring_view::npos) {
+        if (!Field(descriptor, L"MI_").empty()) {
             continue;
         }
         const auto vendor  = ReadId(descriptor, L"VID_");

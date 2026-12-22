@@ -1,8 +1,15 @@
 if os.projectdir() == os.scriptdir() then
     set_project("onnx")
+    includes("options.lua")
+    add_rules("mode.debug", "mode.release")
 end
 
-add_requires("onnx 1.18.0", {system = false, configs = {exceptions = true, registration = true}})
+local model_root = get_config("onnx_model_root") or ""
+if model_root == "" then
+    add_requires("onnx 1.18.0", {system = false, configs = {exceptions = true, registration = true}})
+elseif not is_plat("windows") then
+    raise("onnx_model_root requires the Windows static SDK")
+end
 
 local inference = has_config("onnx_inference")
 local runtime_root = get_config("onnx_runtime_root") or ""
@@ -25,7 +32,26 @@ target("onnx")
     add_headerfiles("(onnx.h)", "(model.h)", "(error.h)", {prefixdir = "components/onnx"})
     add_headerfiles("../../common/types/(result.h)", {prefixdir = "common/types"})
     add_files("model.cc", "error.cc")
-    add_packages("onnx", {public = true})
+    if is_plat("windows") then
+        add_cxxflags("/utf-8", {tools = "cl"})
+        add_defines("NOMINMAX")
+    end
+    if model_root == "" then
+        add_packages("onnx", {public = true})
+    else
+        local root = path.absolute(model_root, os.projectdir())
+        for _, file in ipairs({"include/onnx/onnx_pb.h", "include/onnx/onnx-ml.pb.h",
+                               "include/google/protobuf/message.h", "lib/onnx.lib",
+                               "lib/onnx_proto.lib", "lib/libprotobuf.lib"}) do
+            if not os.isfile(path.join(root, file)) then
+                raise("ONNX SDK file missing: %s", path.join(root, file))
+            end
+        end
+        add_defines("ONNX_ML", "ONNX_NAMESPACE=onnx", {public = true})
+        add_sysincludedirs(path.join(root, "include"), {public = true})
+        add_linkdirs(path.join(root, "lib"), {public = true})
+        add_links("onnx", "onnx_proto", "libprotobuf", {public = true})
+    end
 
     if inference then
         add_defines("XOS_ONNX_HAS_RUNTIME=1", {public = true})
@@ -41,15 +67,23 @@ target("onnx")
         else
             local root = path.absolute(runtime_root, os.projectdir())
             local include = path.join(root, "include")
+            local lib = path.join(root, "lib")
+            if is_plat("windows") and not os.isdir(include) and
+                os.isfile(path.join(root, "build/native/include/onnxruntime_cxx_api.h")) then
+                include = path.join(root, "build/native/include")
+                lib = path.join(root, "runtimes", "win-" .. get_config("arch"), "native")
+            end
             if not os.isfile(path.join(include, "onnxruntime_cxx_api.h")) then
                 include = path.join(include, "onnxruntime")
             end
             if not os.isfile(path.join(include, "onnxruntime_cxx_api.h")) then
                 raise("ONNX Runtime SDK headers were not found under %s.", root)
             end
-            local lib = path.join(root, "lib")
             if os.isdir(path.join(root, "lib64")) and not os.isdir(lib) then
                 lib = path.join(root, "lib64")
+            end
+            if is_plat("windows") and not os.isfile(path.join(lib, "onnxruntime.lib")) then
+                raise("Missing ONNX Runtime import library under %s", lib)
             end
             add_sysincludedirs(include, {public = true})
             add_linkdirs(lib, {public = true})

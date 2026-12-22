@@ -6,11 +6,11 @@
 
 ```sh
 xmake f --interpreter_only=y --interpreter_engine=quickjs --interpreter_inspector=n -m release
-xmake build interpreter interpreter-binding
+xmake build interpreter-binding
 xmake test interpreter_tests/bindings interpreter_binding_tests/extensions interpreter_support_tests/support
 ```
 
-默认后端为 V8。切换时重新配置 `--interpreter_engine=v8` 并重新编译。宿主目标使用 `add_deps("interpreter-binding")`，只需要核心 API 时使用 `add_deps("interpreter")`。
+默认后端为 V8。切换时重新配置 `--interpreter_engine=v8` 并重新编译。构建 `interpreter-binding` 会同时构建核心库。宿主目标使用 `add_deps("interpreter-binding")`，只需要核心 API 时使用 `add_deps("interpreter")`。在 Windows 上用 MSVC 编译包含中文等 UTF-8 脚本字面量的宿主时，请启用 `/utf-8`。
 
 ```cpp
 #include <components/interpreter/interpreter.h>
@@ -52,7 +52,7 @@ int main() {
 
 核心库、扩展和独立的 [Inspector](inspector/README.md) 分别提供 `IsCurrentSystemSupported()`。请根据实际构建查询支持情况。
 
-- Windows、macOS、Linux 可选 V8 或内置的 QuickJS-NG v0.15.1。内置后端直接编译仓库中的 `quickjs/upstream/`。Inspector 另需启用 WebSocket 的 CivetWeb，V8 还需要匹配的 `v8-inspector.h`。[QuickJS-NG 上游版本](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)
+- Windows、macOS、Linux 可选 V8 或内置的 [QuickJS-NG v0.15.1](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)。内置后端直接编译仓库中的 `quickjs/upstream/`。Inspector 使用项目自带的 [WebSocket 实现](inspector/websocket.h)，无需单独安装网络库。V8 调试还需要匹配的 `v8-inspector.h`。
 - 使用 `--interpreter_quickjs_root=/path/to/sdk` 可换成匹配的 QuickJS-NG SDK，包含 `include/quickjs.h` 和 `lib/libqjs.a` 或 `lib/qjs.lib`。外部 SDK 缺少内置调试钩子，Inspector 返回 `UNSUPPORTED`。外部 0.15.1 版本的 `Array.prototype.push` 通过通用属性写入保留稀疏数组的空位。内置版本在引擎中修正了该问题，密集数组仍可使用快速路径。
 - Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin、Emscripten、WASI 和 Generic 默认提供支持查询。目标有 `val` 且显式提供兼容 QuickJS SDK 时，构建系统可选择该 SDK。请在具体目标上验证。
 - 缺少所需后端时返回 `XOS::SystemSupport::UNSUPPORTED`。回退构建允许创建空的 `Interpreter`，调用 `InstallAll()`、`Console::Install()` 和 `Performance::Install()` 查询支持。用 `XOS_INTERPRETER_AVAILABLE` 保护脚本执行代码，调试代码用 `XOS_INTERPRETER_HAS_INSPECTOR`。
@@ -133,10 +133,12 @@ int main() {
 桌面 QuickJS 构建另提供两个工具。示例脚本可写为 `console.log("answer", 6 * 7)`，默认构建的运行工具会安装 `interpreter-binding`。
 
 ```sh
-xmake build qjs_compile qjs_run
+xmake build qjs_compile
+xmake build qjs_run
 xmake run qjs_compile app.js app.qjbc
 xmake run qjs_run app.qjbc
-xmake install -o build/quickjs-tools qjs_compile qjs_run
+xmake install -o build/quickjs-tools qjs_compile
+xmake install -o build/quickjs-tools qjs_run
 ```
 
 **只加载可信来源、相同 QuickJS 版本和兼容构建生成的字节码。** 校验和用于检测损坏，不能证明来源。当前接口面向全局脚本。需要断点或单步时请使用源码。内置 QuickJS 每个上下文缓存最近一次可缓存的全局脚本，源码上限 64 KiB，文件名上限 1024 字节。源码和文件名都相同才会复用，包含反引号或已挂接调试器时跳过缓存。每次执行都会重新产生脚本副作用。
@@ -159,6 +161,28 @@ int main() {
 
 `Bind()` 接收常量、普通函数、具名参数类型的 lambda 或一组对象属性。数据和函数可以放在同一个花括号列表里。每个新绑定都是只读、不可删除的自有属性。绑定使用同名属性时会抛出异常。
 
+### 可选参数和 undefined
+
+混合类型的变长参数可以声明为唯一参数 `const XOS::Interpreter::Arguments& args`。用 `args.Size()` 获取实参数量，`args.IsString(i)` 检查字符串，`args.Get<T>(i)` 读取类型化值。支持 `Object` 和已注册的原生共享实例，按需转换。读取器和借用的字符串视图只在本次调用内有效。
+
+JS 调用原生函数、构造器、工厂和方法时，可以省略末尾连续的 `std::optional<T>` 参数。省略、传入 `undefined` 或 `null` 都会得到空的可选值。中间位置需要显式占位，缺少必填参数或传入多余参数会抛出异常。可选的 `Object` 保留 JS 对象身份，可选的 `std::string_view` 只在回调期间有效。
+
+```cpp
+using namespace XOS::Interpreter;
+Interpreter js;
+js.Bind("scale", [](int n, std::optional<int> factor, std::optional<int> offset) {
+    return n * factor.value_or(2) + offset.value_or(0);
+});
+js.Bind("done", [] { return Undefined{}; });
+js.Run("globalThis.withDefault = (value = 42) => value");
+const auto a = js.Evaluate<int>("scale(21)");            // 42
+const auto b = js.Call<int>("scale", 20, Undefined{}, 2); // 42
+const auto c = js.Call<int>("withDefault", Undefined{});  // 42
+const auto d = js.Evaluate<bool>("done() === undefined"); // true
+```
+
+`Undefined{}` 用于从 C++ 向 JS 传递单个值，支持绑定、属性赋值、调用参数和回调返回值。原有的 `void` 回调仍返回 JS `null`。读取为 `Value` 快照时，`undefined` 和 `null` 都表示为空值。
+
 ## 启动时挂载扩展
 
 在宿主的 xmake 目标中使用 `add_deps("interpreter-binding")`。调用 `XOS::InterpreterBinding::IsCurrentSystemSupported()` 可以在创建解释器前查询支持状态。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。注册成功返回 `SUPPORTED`，缺少后端时返回 `UNSUPPORTED`。通过 `CreateContext()` 创建的上下文独立选择扩展，每个扩展在同一上下文中只需挂载一次。
@@ -180,7 +204,7 @@ int main() {
 
 `console` 支持 `debug`、`log`、`info`、`warn` 和 `error`。默认将 `warn` 和 `error` 写入标准错误，其余写入标准输出。`InstallAll()` 和 `Console::Install()` 都支持传入接收 `(level, message)` 的宿主回调。宿主消息将各参数转换为字符串并用空格连接，V8 仍接收原始参数。
 
-`performance.now()` 返回从挂载起累计的单调毫秒数。`performance.timeOrigin` 返回挂载时的 Unix 时间戳，单位同样为毫秒。
+`performance.now()` 返回从挂载起累计的单调毫秒数。`performance.timeOrigin` 返回挂载时的 Unix 时间戳，单位同样为毫秒。还可使用 [performance 计时记录](#performance-计时记录)。
 
 自定义扩展可以用 `js.HasOwnGlobal("trace")` 检查自有属性。查询不会调用 getter，属性值为 `undefined` 时仍返回 `true`。普通函数直接用 `Bind()`。需要保留原日志方法并接收格式化参数时可这样注册。
 
@@ -192,6 +216,31 @@ js.Run("trace.info('answer', 42)");
 ```
 
 `BindLogMethods()` 在启动时创建一个只读全局绑定。已有可配置的普通日志对象会被浅复制，原方法先收到原始参数，再通知宿主。新方法可枚举、可写、可配置，返回 `undefined`。需要保护方法免于改写时，使用普通的分组 `Bind()`。
+
+### performance 计时记录
+
+`InstallAll(js)` 或 `Performance::Install(js)` 后，每个上下文有独立的计时记录。下面的脚本测量一段计算耗时。
+
+```js
+performance.mark("start", { detail: { batch: 1 } });
+const result = Array.from({ length: 1000 }, (_, i) => i * i);
+performance.mark("end");
+const span = performance.measure("compute", "start", "end");
+console.log(result.length, span.duration, "ms");
+performance.clearMarks("start");
+performance.clearMarks("end");
+performance.clearMeasures("compute");
+```
+
+| 方法 | 行为 |
+| --- | --- |
+| `mark(name, options?)` | 记录当前时间，或用 `options.startTime` 指定毫秒数。同名标记可以重复，测量时使用最后添加的一个。 |
+| `measure(name, startMark?, endMark?)` | 用标记名定位起点和终点。省略起点时从 0 开始，省略终点时用当前时间。找不到标记会抛出异常。 |
+| `measure(name, options)` | `start` 和 `end` 可填标记名或毫秒数。指定 `duration` 时只填一个端点，例如 `{ end: 12, duration: 5 }` 表示从第 7 毫秒开始。 |
+| `getEntries()`、`getEntriesByType(type)`、`getEntriesByName(name, type?)` | 返回按 `startTime` 升序排列的快照，相同时间按添加顺序排列。类型为 `"mark"` 或 `"measure"`。 |
+| `clearMarks(name?)`、`clearMeasures(name?)` | 移除指定类型的所有同名记录。省略名称时清空该类型。 |
+
+`mark` 和 `measure` 返回包含 `name`、`entryType`、`startTime`、`duration`、`detail` 的普通对象快照。两者的选项都可传入能转换为 `Value` 的 `detail` 数据，默认是 `null`。时间和时长参数需要是非负有限数。记录会一直保留到显式清理或上下文销毁，长时间运行的脚本应定期清理。
 
 ## 绑定 C++ 类
 
@@ -234,6 +283,8 @@ const int answer = started.CallMethod<int>("add", 2);  // 42
 `js.New(name, args...)` 直接实例化 `globalThis` 上的构造器。已持有构造器句柄时，使用 `constructor.New(args...)`。两者都接受 C++ 数据或同一解释器的 JS 对象作为参数。
 
 ### 从 C++ 回调返回实例
+
+注册原生类时，可以用 `{"enabled", &Control::IsEnabled, &Control::SetEnabled}` 提供实时属性。读取函数是无参数的 const 成员函数，写入函数接收一个类型化参数并返回 void。将写入函数换成 `nullptr` 可注册只读属性。
 
 下面的程序展示了完整流程，包括注册类、绑定三种返回方式、从 JS 调用成员方法，以及让 C++ 持有 JS 返回的对象。
 
@@ -671,5 +722,17 @@ python3 benchmark/run-clean.py --interpreter_only=y -m release -- xmake test int
 - macOS 默认选择标准 Homebrew 路径下 `brew install node` 提供的 V8 头文件和共享库。运行脚本直接调用 V8 C++ API。
 - Linux 和 Windows 默认使用 xmake 的 V8 13.5.212.10 静态包。ARM64 目标通过 `--interpreter_v8_root` 指定匹配的 SDK，缺少 SDK 时使用回退版本。Windows 默认包使用 VS 2022 和 `MT` 运行库，配置时传入 `--runtimes=MT`。
 - 三个平台均可通过 `--interpreter_v8_root=/path/to/sdk` 使用匹配目标架构的本地 V8 SDK。SDK 包含 `include/v8.h`、`include/libplatform/` 和 `lib/`，启动快照及 ICU 数据应内置到库中，或在构建 V8 时关闭 ICU。默认链接 `v8_monolith`，可用 `--interpreter_v8_libs` 指定逗号分隔的库名，并用 `--interpreter_v8_defines` 提供与该 SDK 一致的 V8 ABI 宏。
+
+在 Windows 上升级本地 V8 时，请将同一次构建的头文件、静态库和 ABI 宏一起替换。保持上游源码和头文件原样。若编译器的标准库版本过旧，请换用匹配的工具集。若仅在链接时缺少 `__std_*` 符号，可用 `--linkdirs` 指定构建 V8 时使用的 MSVC 库目录。
+
+例如，将逗号分隔的 ABI 宏列表保存为 SDK 根目录下的 `v8-defines.txt` 后，可在项目根目录用 PowerShell 验证本地 SDK。以下示例为 x64 指定了单独的 MSVC 14.39 库目录，已有匹配工具集时可省略 `$vcLib` 和 `--linkdirs`。
+
+```powershell
+$sdk = (Resolve-Path 'build/v8/sdk').Path
+$vcLib = (Resolve-Path 'build/v8/toolchain/VC/Tools/MSVC/14.39.33519/lib/x64').Path
+$defs = (Get-Content -LiteralPath "$sdk/v8-defines.txt" -Raw).Trim()
+xmake f --interpreter_only=y --interpreter_engine=v8 "--interpreter_v8_root=$sdk" "--interpreter_v8_defines=$defs" --interpreter_inspector=n --runtimes=MT "--linkdirs=$vcLib" -m release
+xmake test interpreter_tests/bindings interpreter_binding_tests/extensions interpreter_support_tests/support
+```
 
 链接可选的 `inspector` 后，把解释器传给独立的 `Inspector::Server` 即可启动本机调试端口。 [Chrome DevTools 接入说明](inspector/README.md)

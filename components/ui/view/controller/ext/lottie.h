@@ -40,6 +40,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibleImageRole();
+    }
+
     /**
      * @brief Parse and install a Lottie animation.
      * @param json Complete Lottie JSON.

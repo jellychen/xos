@@ -460,7 +460,9 @@ VkImageView VulkanTextureCache::Prepare(
         }
     }
     if (stagingSize != 0) {
-        if (!frame.staging_ || frame.staging_->Bytes().size() < stagingSize) {
+        if (!frame.staging_ || frame.staging_->Size() < stagingSize) {
+            // This slot is idle. Drop the old mapping before a potentially large allocation.
+            frame.staging_.reset();
             frame.staging_ = std::make_unique<VulkanBuffer>(
                 context_, stagingSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         }

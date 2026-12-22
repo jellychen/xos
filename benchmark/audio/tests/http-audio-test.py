@@ -145,7 +145,8 @@ def run(binary, smoke=None):
                         self.wfile.write(payload[startup_bytes:])
                 else:
                     self.wfile.write(payload)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                # Windows may report an aborted write when playback cancels a pending range.
                 pass
 
         def log_message(self, *_):

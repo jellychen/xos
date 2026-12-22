@@ -9,6 +9,8 @@
 #include "surface-smoke.h"
 #include "../samba/playback.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -35,6 +37,8 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     constexpr int   finalWidth    = 321;
     constexpr int   finalHeight   = 459;
     IsolatedOptions       options{.backend_ = defaultBackend};
+    options.transparent_background_ = true;
+    bool                  preview = false;
     bool                  skia = false;
     std::filesystem::path model;
     std::filesystem::path captures;
@@ -52,10 +56,24 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
             options.backend_ = Backend::D3D12;
         } else if (argument.starts_with("--angle-dir=")) {
             options.angle_library_directory_ = argument.substr(12);
+        } else if (argument == "--angle-backend=d3d11") {
+            options.angle_backend_ = AngleBackend::D3D11;
+        } else if (argument == "--angle-backend=d3d11on12") {
+            options.angle_backend_ = AngleBackend::D3D11_ON_12;
+        } else if (argument == "--angle-backend=vulkan") {
+            options.angle_backend_ = AngleBackend::VULKAN;
+        } else if (argument == "--angle-backend=opengl") {
+            options.angle_backend_ = AngleBackend::OPENGL;
+        } else if (argument == "--angle-backend=metal") {
+            options.angle_backend_ = AngleBackend::METAL;
+        } else if (argument == "--angle-backend=gles") {
+            options.angle_backend_ = AngleBackend::OPENGL_ES;
         } else if (argument.starts_with("--samba=")) {
             model = argument.substr(8);
         } else if (argument.starts_with("--captures=")) {
             captures = argument.substr(11);
+        } else if (argument == "--show") {
+            preview = true;
         } else if (argument == "--skia") {
             skia = true;
         } else {
@@ -63,6 +81,71 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
         }
     }
 
+    if (preview) {
+        if (model.empty() || !captures.empty()) {
+            throw std::invalid_argument("--show requires --samba=Michelle.glb without --captures");
+        }
+        Window window(360, 520);
+        const auto [size, scale] = window.Layout();
+        Isolated renderer(window.PresentationSurface(), size, scale, options);
+        SambaPlayback playback(model);
+        using Clock = std::chrono::steady_clock;
+        auto previous = Clock::now();
+        auto lastSubmission = previous;
+        double position = 0;
+        bool visible = false;
+        std::array<double, 180> intervals{}, costs{};
+        std::size_t count = 0, skipped = 0;
+        if constexpr (requires { window.BeginPlayback(); }) {
+            window.BeginPlayback();
+        }
+        while (!window.ShouldClose()) {
+            window.Pump();
+            if (window.ShouldClose()) {
+                break;
+            }
+            const auto [extent, ratio] = window.Layout();
+            renderer.Resize(extent, ratio);
+            const auto now = Clock::now();
+            if (visible) {
+                // Resume smoothly after a modal drag, a breakpoint or a long scheduling stall.
+                position += std::min(0.05, std::chrono::duration<double>(now - previous).count());
+            }
+            previous = now;
+            const bool presented = playback.PresentAt(renderer, position);
+            const auto submitted = Clock::now();
+            if (!presented) {
+                ++skipped;
+            } else {
+                if (!visible) {
+                    window.VerifyLayout(extent, ratio);
+                    std::cout << "NXR_TRANSPARENT_PREVIEW driver=" << renderer.GetDriverName() << std::endl;
+                    visible = true;
+                    previous = submitted;
+                } else {
+                    intervals[count] = std::chrono::duration<double, std::milli>(submitted - lastSubmission).count();
+                    costs[count++] = std::chrono::duration<double, std::milli>(submitted - now).count();
+                    if (count == intervals.size()) {
+                        std::ranges::sort(intervals);
+                        std::ranges::sort(costs);
+                        std::cout << "submitted=" << count << " skipped=" << skipped
+                                  << " interval_ms_p50=" << intervals[89] << " p95=" << intervals[170]
+                                  << " max=" << intervals.back() << " render_ms_p95=" << costs[170] << std::endl;
+                        count = skipped = 0;
+                    }
+                }
+                lastSubmission = submitted;
+            }
+            if constexpr (requires { window.WaitForDisplay(); }) {
+                if (presented && window.WaitForDisplay()) {
+                    continue;
+                }
+            }
+            std::this_thread::sleep_until(now + std::chrono::microseconds(16667));
+        }
+        renderer.DetachSurface();
+        return 0;
+    }
     if (!captures.empty() && model.empty()) {
         throw std::invalid_argument("--captures requires --samba=Michelle.glb");
     }

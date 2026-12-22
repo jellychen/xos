@@ -8,7 +8,7 @@
 #include "../isolate-state.h"
 #include "../runtime.h"
 #include "../value-conversion.h"
-#include "transport.h"
+#include "websocket.h"
 
 #include <stdexcept>
 #include <utility>
@@ -65,7 +65,7 @@ v8_inspector::StringView ProtocolText(std::string_view message) {
  */
 Session::Session(
     const std::shared_ptr<Detail::Runtime>& runtime,
-    Transport&                              transport,
+    WebSocket&                              transport,
     const ServerOptions&                    options)
     : runtime_(runtime),
       lock_(runtime_->isolate_),

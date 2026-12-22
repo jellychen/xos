@@ -85,7 +85,7 @@ void Expect(bool condition, const char* message) {
  * @param seed Reproducible source of paint order and colors.
  * @return Expected contents indexed by grid position.
  */
-std::array<Tile, kTileCount> Populate(ViewGroup& root, unsigned seed) {
+std::array<Tile, kTileCount> Populate(ViewGroup& root, unsigned seed, bool cache = false) {
     auto camera                          = std::make_shared<PerspectiveCamera>();
     camera->position_.z_                 = 4;
     const auto                  geometry = Geometry::Box(6, 6, 1);
@@ -124,6 +124,7 @@ std::array<Tile, kTileCount> Populate(ViewGroup& root, unsigned seed) {
 #endif
             }});
             view.SetBounds({0, 0, 8, 8});
+            view.SetCacheEnabled(cache);
         };
         // Exercise both paint orders, including a Skia target later occluded by 3D content.
         if (tile.skia_on_top_) {
@@ -192,6 +193,43 @@ void VerifyPlan() {
         std::ranges::count_if(images, [](const auto& image) { return !image.expired(); });
     Expect(live == kTileCount, "Removed layers retained target identities after the next plan");
     compositor.Finish(true);
+}
+
+// Static HUDs retain their local pixels per renderer while adjacent layers remain animated.
+void VerifySkiaCache() {
+    Detail::Compositor first, second;
+    ViewGroup root;
+    auto& hud = root.Add(SkiaView{[](SkCanvas&) {}});
+    hud.SetBounds({0, 0, 16, 12});
+    hud.SetCacheEnabled(true);
+    root.Add(SkiaView{[](SkCanvas&) {}});
+    const auto check = [&](Detail::Compositor& compositor, unsigned paints, float ratio = 1,
+                           bool accepted = true) {
+        const auto& frame = compositor.Build(root, {96, 64}, ratio, {});
+        Expect(frame.skia_.size() == paints, "Unexpected number of Skia layer paints");
+        Expect(frame.passes_.size() >= 2, "A retained layer vanished from the composite");
+        compositor.Finish(accepted, !accepted);
+    };
+    check(first, 2);
+    check(second, 2);
+    check(first, 1);
+    hud.SetBounds({3, 4, 16, 12});
+    hud.SetFilters({ViewFilter::Opacity(0.5f)});
+    check(first, 1);
+    hud.Invalidate();
+    check(first, 2, 1, false);
+    check(first, 2);
+    check(second, 2);
+    check(second, 1);
+    hud.SetBounds({3.25f, 4, 16, 12});
+    check(first, 2);
+    check(first, 2, 2);
+    check(first, 1, 2);
+    hud.SetBounds({3.25f, 4, 18, 12});
+    check(first, 2, 2);
+    hud.SetCacheEnabled(false);
+    check(first, 2, 2);
+    check(first, 2, 2);
 }
 
 /**
@@ -478,6 +516,7 @@ void VerifyDevice(const IsolatedOptions& options, bool domOnly) {
 int main(int argc, char** argv) {
     try {
         VerifyPlan();
+        VerifySkiaCache();
         std::cout << "64 scene and Skia pairs share two nested group targets\n";
         if (argc > 1) {
             // The optional GPU path uses the normal Isolated entry points on this thread.
@@ -496,16 +535,39 @@ int main(int argc, char** argv) {
             }
             bool domOnly = false;
             bool clearBenchmark = false;
+            bool skiaBenchmark = false;
             for (int i = 2; i < argc; ++i) {
                 if (std::string_view{argv[i]} == "--dom-only") {
                     domOnly = true;
                 } else if (std::string_view{argv[i]} == "--clear-bench") {
                     clearBenchmark = true;
+                } else if (std::string_view{argv[i]} == "--skia-bench") {
+                    skiaBenchmark = true;
                 } else {
                     options.angle_library_directory_ = argv[i];
                 }
             }
-            if (clearBenchmark) {
+            if (skiaBenchmark) {
+                using Detail::ReadbackProfile;
+                Isolated renderer(options);
+                Expect(renderer.SupportsSkia(), "Skia is unavailable");
+                renderer.SetTransparentBackground(true);
+                constexpr PixelSize size{kExtent, kExtent};
+                for (bool cache : {false, true}) {
+                    ViewGroup root;
+                    const auto expected = Populate(root, 88721, cache);
+                    std::array<double, 100> times{};
+                    for (int i = -10; i < 100; ++i) {
+                        const auto start = ReadbackProfile::Clock::now();
+                        const auto image = renderer.RenderToImage(root, size);
+                        if (i >= 0) times[i] = ReadbackProfile::Elapsed(start);
+                        VerifyPixels(image, expected, 1);
+                    }
+                    std::ranges::sort(times);
+                    std::cout << (cache ? "Cached" : "Repaint") << " with readback p50 "
+                              << times[49] << " ms p95 " << times[94] << " ms\n";
+                }
+            } else if (clearBenchmark) {
                 VerifyInitialClear(options);
                 BenchmarkInitialClear(options);
             } else {

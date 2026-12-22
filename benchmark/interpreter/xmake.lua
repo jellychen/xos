@@ -66,6 +66,10 @@ target("interpreter_tests")
     set_kind("binary")
     set_default(false)
     set_exceptions("cxx")
+    -- Preserve UTF-8 script literals and fixture paths on non-UTF-8 Windows locales.
+    if is_plat("windows") then
+        add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
+    end
     add_deps("interpreter")
     add_files("interpreter-tests.cc", "conversion-tests.cc", "workflow-tests.cc", "host-api-tests.cc")
     add_tests("bindings", {timeout = 30})

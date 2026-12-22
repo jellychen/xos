@@ -28,11 +28,11 @@ public:
     template <std::integral Integer> requires (!std::same_as<Integer, bool>)
     JsonInitializer(Integer value) {
         if constexpr (std::numeric_limits<Integer>::digits > std::numeric_limits<std::int64_t>::digits) {
-            if (value > static_cast<Integer>(std::numeric_limits<std::int64_t>::max())) {
+            if (value > static_cast<Integer>((std::numeric_limits<std::int64_t>::max)())) {
                 throw std::out_of_range("JSON integer is outside the signed 64-bit range");
             }
             if constexpr (std::signed_integral<Integer>) {
-                if (value < static_cast<Integer>(std::numeric_limits<std::int64_t>::min())) {
+                if (value < static_cast<Integer>((std::numeric_limits<std::int64_t>::min)())) {
                     throw std::out_of_range("JSON integer is outside the signed 64-bit range");
                 }
             }
@@ -43,7 +43,7 @@ public:
     template <std::floating_point Number>
     JsonInitializer(Number value) {
         if constexpr (std::numeric_limits<Number>::max_exponent > std::numeric_limits<double>::max_exponent) {
-            constexpr auto limit = static_cast<Number>(std::numeric_limits<double>::max());
+            constexpr auto limit = static_cast<Number>((std::numeric_limits<double>::max)());
             if (value < -limit || value > limit) {
                 throw std::out_of_range("JSON number is outside the double range");
             }

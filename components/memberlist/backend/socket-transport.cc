@@ -141,7 +141,13 @@ bool PollSockets(std::span<Readiness> readiness, int timeout = 0) {
  * @return Owned socket, potentially invalid on failure.
  */
 Socket OpenSocket(std::uint8_t familySize, int type) {
+#if defined(XOS_MEMBERLIST_WINSOCK) && defined(WSA_FLAG_NO_HANDLE_INHERIT)
+    Socket socketHandle(WSASocketW(
+        familySize == 4 ? AF_INET : AF_INET6, type, 0, nullptr, 0,
+        WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
+#else
     Socket socketHandle(socket(familySize == 4 ? AF_INET : AF_INET6, type, 0));
+#endif
     if (socketHandle.IsOpen() && !MakeNonBlocking(socketHandle.Get())) {
 #if defined(XOS_MEMBERLIST_WINSOCK)
         const auto error = WSAGetLastError();
@@ -189,12 +195,15 @@ Socket BindSocket(const Address& address, int type, std::error_code& error) {
 #if defined(XOS_MEMBERLIST_WINSOCK)
     // Windows' SO_REUSEADDR permits unrelated processes to bind this address.
     const int exclusive = 1;
-    setsockopt(
-        socketHandle.Get(),
-        SOL_SOCKET,
-        SO_EXCLUSIVEADDRUSE,
-        reinterpret_cast<const char*>(&exclusive),
-        sizeof(exclusive));
+    if (setsockopt(
+            socketHandle.Get(),
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<const char*>(&exclusive),
+            sizeof(exclusive)) != 0) {
+        error = SocketError();
+        return Socket{};
+    }
 #else
     if (type == SOCK_STREAM) {
         const int reuse = 1;
@@ -392,6 +401,12 @@ void SocketTransport::ReceiveDatagrams(std::vector<Packet>& events) {
             reinterpret_cast<sockaddr*>(&from),
             &length);
         if (received < 0) {
+#if defined(XOS_MEMBERLIST_WINSOCK)
+            // An ICMP error for a previous send must not delay other peers' queued datagrams.
+            if (WSAGetLastError() == WSAECONNRESET) {
+                continue;
+            }
+#endif
             break;
         }
         if (received != 0) {
@@ -690,6 +705,10 @@ std::unique_ptr<Transport> CreateNativeTransport(
  * @return Distinct IPv4 and IPv6 endpoints.
  */
 std::vector<Address> Resolve(std::string_view host, std::uint16_t port, std::error_code& error) {
+    if (host.empty() || host.find('\0') != std::string_view::npos) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return {};
+    }
     // A numeric literal works even when DNS is unavailable.
     if (const auto address = Address::Parse(host, port); address.size_ != 0) {
         error.clear();

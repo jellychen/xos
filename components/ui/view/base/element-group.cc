@@ -13,6 +13,11 @@
 
 namespace XOS::UI {
 
+bool Element::Remove() {
+    auto* group = dynamic_cast<ElementGroup*>(GetParent());
+    return group && group->RemoveChild(*this) != nullptr;
+}
+
 /**
  * @brief Construct a Yoga container with no intrinsic measure callback.
  */

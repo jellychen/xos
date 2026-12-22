@@ -10,6 +10,7 @@
 
 #include "common/format/format.h"
 #include "common/strings/ascii.h"
+#include "ui/view/controller/basic/divider.h"
 #include "ui/view/attr/attributes.h"
 #include "ui/view/attr/desktop-theme.h"
 #include "ui/intl/localization-manager.h"
@@ -40,6 +41,40 @@ constexpr int kCheckWidth = 220;
  * @brief Height applied through the inspector during the native smoke test.
  */
 constexpr int kCheckHeight = 44;
+
+constexpr std::array kStates{ElementState::NORMAL, ElementState::HOVER,
+                             ElementState::PRESSED, ElementState::DISABLED, ElementState::FOCUS};
+
+void PreviewTree(Element& view, std::optional<ElementState> state) {
+    if (view.GetId() == "borderless-states") return;
+    view.SetStatePreview(state);
+    if (auto* group = dynamic_cast<ElementGroup*>(&view)) {
+        for (const auto& child : group->GetChildren()) PreviewTree(*child, state);
+    }
+}
+
+// Use small line glyphs for control families, also when the catalog is filtered.
+std::string_view CatalogGlyph(std::string_view name) {
+    if (name == "Controls") return "M2 4h5m4 0h3M2 12h2m4 0h6M7 2h4v4H7zM4 10h4v4H4z";
+    if (name == "Button") return "M2 4h12v8H2zM6 8h4";
+    if (name == "TextField") return "M2 4h12v8H2zM5 6v4";
+    if (name == "Console") return "M2 3h12v10H2zM4 6l2 2-2 2m4 0h3";
+    if (name.find("Editor") != name.npos || name == "sublime-editor")
+        return "M2 14l1-4 8-8 3 3-8 8zM9 4l3 3";
+    if (name.find("Text") != name.npos || name == "MarkdownView")
+        return "M2 3h12M2 6.5h9M2 10h12M2 13.5h7";
+    if (name == "ComboBox") return "M2 3h12v10H2zM6 7l2 2 2-2";
+    if (name == "CheckBox") return "M2 2h12v12H2zM5 8l2 2 4-4";
+    if (name == "RadioButton") return "M8 2a6 6 0 1 0 .01 0M8 6a2 2 0 1 0 .01 0";
+    if (name == "Switch") return "M5 4h6a4 4 0 0 1 0 8H5a4 4 0 0 1 0-8M10 6a2 2 0 1 0 .01 0";
+    if (name == "Slider") return "M2 8h5m5 0h2M9.5 5.5a2.5 2.5 0 1 0 .01 0";
+    if (name.find("Spin") != name.npos) return "M2 8h5m2 0h5m-2.5-2.5v5";
+    if (name.find("Date") != name.npos || name == "CalendarView")
+        return "M2 4h12v10H2zM5 2v4m6-4v4M2 8h12";
+    if (name.starts_with("Charts")) return "M2 2v12h12M5 11V8m4 3V4m4 7V6";
+    if (name.find("List") != name.npos) return "M2 4h1m3 0h8M2 8h1m3 0h8M2 12h1m3 0h8";
+    return "M2 3h12v10H2zM2 6h12M6 6v7";
+}
 
 /**
  * @brief Leading folder glyph for the menu's open command.
@@ -152,6 +187,7 @@ bool Gallery::Load(const std::filesystem::path& directory, std::string& error) {
     }
     InstallDesktopTheme(*theme, {}, DesktopThemePreset::WORKBENCH);
     theme->SetResource("color/window-shell", "@color/shell");
+    theme->SetResource("color/window-sidebar", "@color/sidebar");
     theme_session_ = std::make_shared<ThemeSession>(std::move(*theme));
     root_ = std::dynamic_pointer_cast<ElementGroup>(
         BuildLayoutFile(directory / "layout.xml", MakeOptions(), error));
@@ -165,7 +201,7 @@ bool Gallery::Load(const std::filesystem::path& directory, std::string& error) {
     if (!stage_ || !navigation_ || !geometry_ || !renderer_ || !Find<Label>("title") ||
         !Find<Label>("events") || !Find<TextField>("width") || !Find<TextField>("height") ||
         !Find<Label>("size-status") || !Find<Label>("matches") ||
-        !Find<ScrollView>("stage-scroll") || !Find<Button>("apply") || !Find<ComboBox>("theme")) {
+        !Find<ScrollView>("stage-scroll") || !Find<ComboBox>("preview-mode") || !Find<Button>("apply") || !Find<ComboBox>("theme")) {
         error = "Missing a required inspector element.";
         return false;
     }
@@ -205,8 +241,15 @@ bool Gallery::SetAppearance(std::optional<bool> dark) {
     appearance.dark_ = dark.value_or(appearance.dark_);
     auto next = theme_session_->GetTheme();
     UpdateDesktopColors(next, appearance, DesktopThemePreset::WORKBENCH);
-    if (window_ && window_->GetBackdrop() != WindowBackdrop::NONE) {
-        next.SetResource("color/window-shell", "transparent");
+    const auto backdrop = window_ ? window_->GetBackdrop() : WindowBackdrop::NONE;
+    next.SetResource("color/window-shell", backdrop == WindowBackdrop::NONE ? "@color/shell" : "transparent");
+    next.SetResource("color/window-sidebar", "@color/sidebar");
+    if (backdrop == WindowBackdrop::GLASS && !appearance.increased_contrast_) {
+        auto glass = window_->GetGlassOptions();
+        glass.tint_ = appearance.dark_ ? 0x80202026u : 0x95F7F8FCu;
+        glass.inactive_tint_ = SkColorSetA(*glass.tint_, 185);
+        window_->SetGlassOptions(glass);
+        next.SetResource("color/window-sidebar", appearance.dark_ ? "#26202028" : "#26DCE1EC");
     }
     if (next == theme_session_->GetTheme()) {
         return true;
@@ -322,6 +365,13 @@ bool Gallery::Check(std::string& error) {
                     std::string(GetGalleryCatalog()[index].title_) + " has no initial bounds.\n";
                 continue;
             }
+            for (std::size_t i = 0; i < kStates.size(); ++i) {
+                PreviewState(i + 1);
+                if (target_->GetState() != kStates[i]) {
+                    error += std::string(GetGalleryCatalog()[index].title_) + " state mismatch.\n";
+                }
+            }
+            PreviewState(0);
             if (!target_->SetSize("65%", "40") || target_->SetSize("25%", "-1")) {
                 error += std::string(GetGalleryCatalog()[index].title_) + " rejected resizing.\n";
                 continue;
@@ -364,6 +414,15 @@ bool Gallery::BeginInteractionCheck(ElementHost& host) {
     const auto key   = [&](TextCommand command) {
         return host.OnTextInput(MakeTextCommand(command));
     };
+    const auto scale = Find<Slider>("workspace-scale");
+    const auto live = Find<Switch>("workspace-live");
+    const auto cancel = Find<Button>("workspace-cancel");
+    const auto value = Find<Label>("scale-value");
+    if (!scale || !live || !cancel || !value || !scale->RequestFocus() ||
+        !key(TextCommand::END) || value->GetText() != "150%" ||
+        !live->RequestFocus() || !key(TextCommand::ACTIVATE) || scale->IsEnabled() ||
+        !cancel->RequestFocus() || !key(TextCommand::ACTIVATE) ||
+        !scale->IsEnabled() || value->GetText() != "100%") return false;
     return target_->RequestFocus() && key(TextCommand::ACTIVATE) && !messages_.empty() &&
            messages_.front() == "click" && theme->RequestFocus() && key(TextCommand::DOWN) &&
            theme->IsOpen() && theme->SetOptionsSize(SkSize::Make(252, 90));
@@ -472,7 +531,7 @@ void Gallery::RefreshGeometry(float scale) {
         measured_scale_ = scale;
         geometry_->SetText(
             Common::Format(
-                "{:g} × {:g} logical px · {:g}× scale", size.width(), size.height(), scale));
+                "{:.0f} × {:.0f} pt  ·  {:g}×", size.width(), size.height(), scale));
     }
 }
 
@@ -482,6 +541,23 @@ void Gallery::RefreshGeometry(float scale) {
  */
 void Gallery::RecordBackend(RenderMode mode) {
     render_mode_ = mode;
+    if (window_ && window_->GetBackdropState().requested_ == WindowBackdrop::GLASS) {
+        const auto provider = window_->GetBackdropState().provider_;
+        const char* material = "Glass unavailable";
+        switch (provider) {
+            case WindowBackdropProvider::DWM: material = "Acrylic"; break;
+            case WindowBackdropProvider::WIN32_ACCENT: material = "Win32 blur"; break;
+            case WindowBackdropProvider::APPKIT_LIQUID_GLASS: material = "Liquid Glass"; break;
+            case WindowBackdropProvider::APPKIT: material = "AppKit blur"; break;
+            case WindowBackdropProvider::WAYLAND_EXT: material = "Wayland blur"; break;
+            case WindowBackdropProvider::X11_KDE:
+            case WindowBackdropProvider::WAYLAND_KDE: material = "KDE blur"; break;
+            default: break;
+        }
+        if (window_->GetBackdropState().suppressed_) material = "Opaque";
+        renderer_->SetText(Common::Format("{} · {}", mode == RenderMode::GPU ? "GPU" : "CPU", material));
+        return;
+    }
     renderer_->SetText(mode == RenderMode::GPU ? "Skia · GPU" : "Skia · CPU");
 }
 
@@ -513,42 +589,57 @@ void Gallery::Filter(std::string_view query) {
     }
     Find<Label>("matches")->SetText(
         Common::Format("{} of {} components", visible_.size(), catalog.size()));
+    navigation_->SetAttribute("accessibility-label", "Components");
+    const auto select = [this](std::size_t index) {
+        std::string error;
+        if (!Select(index, true, error)) Log(std::move(error));
+    };
+    navigation_->SetAccessibleRows(
+        [this](std::size_t row) { return std::string(GetGalleryCatalog()[visible_[row]].title_); },
+        [this, select](std::size_t row) { select(visible_[row]); });
     static_cast<void>(navigation_->SetItems(
         visible_.size(),
         [] {
             auto row = std::make_shared<Button>();
             row->SetAttribute("text-align", "left");
-            row->SetFontSize(12);
-            row->SetAttribute("min-height", "24");
-            row->SetAttribute("padding-horizontal", "7");
+            row->SetFontSize(13);
+            row->SetAttribute("transition", "desktop");
+            row->SetAttribute("pressed-opacity", "0.85");
+            row->SetAttribute("icon-size", "16");
+            row->SetAttribute("icon-gap", "9");
+            row->SetAttribute("min-height", "30");
+            row->SetAttribute("padding-horizontal", "10");
             row->SetAttribute("padding-vertical", "3");
-            row->SetCornerRadius(5);
+            row->SetCornerRadius(7);
             row->SetAttribute("cursor", "pointer");
             return row;
         },
-        [this](Element& view, std::size_t rowIndex) {
+        [this, select](Element& view, std::size_t rowIndex) {
             auto&      row   = static_cast<Button&>(view);
             const auto index = visible_[rowIndex];
             row.SetText(GetGalleryCatalog()[index].title_);
+            row.SetVisualState(ElementState::SELECTED, index == selected_);
+            const auto tint = Color(index == selected_ ? "@color/action-text" : "@color/muted");
+            static_cast<void>(row.SetSvgIcon(Common::Format(
+                R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="{}" fill="none" stroke="#{:06X}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>)",
+                CatalogGlyph(GetGalleryCatalog()[index].title_), tint & 0xFFFFFF)));
             row.SetAttribute(
                 "button-color",
-                index == selected_ ? theme_session_->GetTheme().Resolve("@color/highlight").value_or("transparent")
+                index == selected_ ? theme_session_->GetTheme().Resolve("@color/action").value_or("transparent")
                                    : "transparent");
             row.SetAttribute(
                 "hover-background",
-                theme_session_->GetTheme().Resolve(index == selected_ ? "@color/highlight" : "@color/hover")
+                theme_session_->GetTheme().Resolve(index == selected_ ? "@color/action" : "@color/hover")
                     .value_or("transparent"));
             row.SetAttribute("font-weight", index == selected_ ? "620" : "400");
             row.SetAttribute(
-                "focus-ring-color", theme_session_->GetTheme().Resolve("@color/focus").value_or("transparent"));
+                "focus-ring-color",
+                theme_session_->GetTheme().Resolve(index == selected_ ? "@color/action-focus-edge"
+                                                                     : "@color/focus-edge")
+                    .value_or("transparent"));
             row.SetAttribute("focus-ring-width", "1");
-            row.SetTextColor(Color(index == selected_ ? "@color/ink" : "@color/muted"));
-            row.SetOnClick([this, index] {
-                std::string error;
-                if (!Select(index, true, error)) {
-                    Log(std::move(error));
-                }
-            });
+            row.SetTextColor(Color(index == selected_ ? "@color/action-text" : "@color/ink"));
+            row.SetOnClick([select, index] { select(index); });
         }));
 }
 
@@ -568,7 +659,7 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
             target = group->FindViewById("sample");
         }
     }
-    if (!target || !ConfigureSample(*target, definition.title_)) {
+    if (!target || !ConfigureSample(*next, *target, definition.title_)) {
         error = std::string(definition.title_) + " · " +
                 (error.empty() ? "Missing or invalid sample view" : error);
         return false;
@@ -587,6 +678,8 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
     preview_  = std::move(next);
     target_   = std::move(target);
     selected_ = index;
+    if (definition.title_ == "Controls") UpdateWorkspace("mount");
+    PreviewState(Find<ComboBox>("preview-mode")->GetSelectedIndex().value_or(0));
     if (resetSize) {
         requested_size_.reset();
         static_cast<void>(Find<TextField>("width")->SetText({}));
@@ -605,6 +698,18 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
     return true;
 }
 
+void Gallery::PreviewState(std::size_t index) {
+    if (!preview_ || index > kStates.size()) return;
+    const auto state = index ? std::optional{kStates[index - 1]} : std::nullopt;
+    stage_->SetEnabled(state != ElementState::DISABLED);
+    stage_->SetStatePreview(state);
+    if (GetGalleryCatalog()[selected_].title_ == "Control states") {
+        preview_->SetStatePreview(state);
+    } else {
+        PreviewTree(*preview_, state);
+    }
+}
+
 /**
  * @brief Provide the selected theme, asset root and event callback to an XML build.
  * @return Build options whose borrowed theme lives as long as the workbench.
@@ -619,11 +724,90 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
 
 /**
  * @brief Populate fixtures that need application data or custom Skia drawing.
+ * @param root Complete specimen before mounting.
  * @param target The sample's primary resizable element.
  * @param specimen Catalog entry whose data is being built.
  * @return True when the sample model was installed.
  */
-bool Gallery::ConfigureSample(Element& target, std::string_view specimen) {
+bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view specimen) {
+    if (specimen == "Button") {
+        auto* container = dynamic_cast<ElementGroup*>(&root);
+        if (!container) return false;
+        auto row = std::dynamic_pointer_cast<ElementGroup>(container->FindViewById("borderless-states"));
+        if (!row) return false;
+        constexpr std::array titles{"Default", "Hover", "Pressed", "Disabled"};
+        for (std::size_t i = 0; i < titles.size(); ++i) {
+            std::string error;
+            auto column = BuildLayoutXml(R"xml(
+              <Flex gap="6" align-items="center" flex-grow="1" flex-basis="0" min-width="0">
+                <Label id="caption" style="Caption" />
+                <Button borderless="true" icon="share" text="Share" font-size="13" icon-size="16"
+                        height="30" icon-gap="6" padding-horizontal="10" />
+                <Button borderless="true" icon="more" accessibility-label="More" icon-size="16"
+                        width="30" height="30" padding="5" />
+                <Button borderless="true" text="Edit" height="30" text-color="@color/accent"
+                        padding-horizontal="10" font-size="13" font-weight="500" />
+              </Flex>)xml", MakeOptions(), error);
+            auto group = std::dynamic_pointer_cast<ElementGroup>(column);
+            if (!group || !row->AddChild(group)) return false;
+            auto caption = std::dynamic_pointer_cast<Label>(group->FindViewById("caption"));
+            if (!caption) return false;
+            caption->SetText(titles[i]);
+            for (const auto& control : group->GetChildren()) {
+                if (control == caption) continue;
+                control->SetEnabled(i != 3);
+                control->SetStatePreview(kStates[i]);
+            }
+        }
+        return true;
+    }
+    if (specimen == "Control states") {
+        auto& row = static_cast<ElementGroup&>(target);
+        constexpr std::array titles{"Normal", "Hover", "Pressed", "Disabled"};
+        for (std::size_t i = 0; i < titles.size(); ++i) {
+            std::string error;
+            auto column = BuildLayoutXml(R"xml(
+              <Flex gap="12" padding-horizontal="3" flex-grow="1" flex-basis="0" min-width="0">
+                <Label id="state-name" style="Heading" />
+                <Divider />
+                <Button style="DesktopPrimary" text="Save changes" height="30" />
+                <Button text="Search" height="30" svg-icon-src="search.svg" icon-color="@color/ink" />
+                <Flex flex-direction="row" gap="8" justify-content="center" padding-vertical="3">
+                  <Button text="Find" height="30" svg-icon-src="search.svg" icon-color="@color/ink"
+                          icon-position="trailing" />
+                  <Button width="30" height="30" padding-horizontal="4" accessibility-label="Search"
+                          svg-icon-src="search.svg" icon-color="@color/ink" />
+                </Flex>
+                <TextField text="Field notes" accessibility-label="Workspace name" height="30" />
+                <ComboBox items="Automatic|CPU|GPU" accessibility-label="Renderer" selected-index="0" height="30" />
+                <Flex flex-direction="row" gap="12" align-items="center">
+                  <Switch checked="true" accessibility-label="Live preview" width="56" height="24" />
+                  <Switch checked="false" accessibility-label="Auto save" width="40" height="24" />
+                </Flex>
+                <Flex flex-direction="row" gap="12" align-items="center">
+                  <CheckBox text="Sync" checked="true" width="56" />
+                  <CheckBox text="Log" width="56" />
+                </Flex>
+                <Flex flex-direction="row" gap="12" align-items="center">
+                  <RadioButton text="Auto" checked="true" width="56" />
+                  <RadioButton text="Off" width="56" />
+                </Flex>
+                <Slider accessibility-label="Adjustment" value="0.61" height="24" />
+                <ProgressBar accessibility-label="Progress" value="0.61" height="12" />
+              </Flex>)xml", MakeOptions(), error);
+            auto group = std::dynamic_pointer_cast<ElementGroup>(column);
+            if (!group || !row.AddChild(group)) return false;
+            auto label = std::dynamic_pointer_cast<Label>(group->FindViewById("state-name"));
+            if (!label) return false;
+            label->SetText(titles[i]);
+            for (const auto& control : group->GetChildren()) {
+                if (control == label || dynamic_cast<Divider*>(control.get())) continue;
+                control->SetEnabled(i != 3);
+                PreviewTree(*control, kStates[i]);
+            }
+        }
+        return true;
+    }
     if (auto* canvas = dynamic_cast<CanvasView*>(&target)) {
         canvas->SetDrawHandler(DrawCanvas);
     } else if (auto* board = dynamic_cast<CanvasBoard*>(&target)) {
@@ -651,21 +835,24 @@ bool Gallery::ConfigureSample(Element& target, std::string_view specimen) {
         for (std::size_t index = 0; index < heights.size(); ++index) {
             heights[index] = index % 7 == 0 ? 40.f : 24.f;
         }
+        const auto recordName = [](std::size_t index) { return Common::Format("Record {:05}", index + 1); };
+        const auto activate = [this](std::size_t index) { Log(Common::Format("row-click · {}", index + 1)); };
+        list->SetAccessibleRows(recordName, activate);
         return list->SetSizedItems(
             heights,
             [] { return std::make_shared<Button>(); },
-            [this](Element& view, std::size_t index) {
+            [this, recordName, activate](Element& view, std::size_t index) {
                 auto& row = static_cast<Button&>(view);
                 row.SetAttribute("text-align", "left");
                 row.SetAttribute("min-height", "0");
                 row.SetFontSize(12);
-                row.SetText(Common::Format("Record {:05}", index + 1));
+                row.SetText(recordName(index));
                 row.SetTextColor(Color("@color/ink"));
                 row.SetAttribute(
                     "button-color",
                     theme_session_->GetTheme().Resolve(index % 2 ? "@color/panel" : "@color/hover")
                         .value_or("transparent"));
-                row.SetOnClick([this, index] { Log(Common::Format("row-click · {}", index + 1)); });
+                row.SetOnClick([activate, index] { activate(index); });
             });
     } else if (auto* console = dynamic_cast<ConsoleView*>(&target)) {
         console->AppendLine("Build completed");
@@ -696,13 +883,55 @@ void Gallery::ApplySize() {
     Log(Common::Format("resize · {} × {}", width, height));
 }
 
+void Gallery::UpdateWorkspace(std::string_view action) {
+    if (restoring_) return;
+    const auto name = Find<TextField>("workspace-name");
+    const auto renderer = Find<ComboBox>("workspace-renderer");
+    const auto scale = Find<Slider>("workspace-scale");
+    const auto live = Find<Switch>("workspace-live");
+    const auto include = Find<CheckBox>("workspace-export");
+    if (!name || !renderer || !scale || !live || !include) return;
+    if (action == "mount" || action == "workspace-cancel") {
+        restoring_ = true;
+        static_cast<void>(name->SetText(saved_.name));
+        static_cast<void>(renderer->SetSelectedIndex(saved_.renderer));
+        scale->SetValue(saved_.scale);
+        live->SetChecked(saved_.live);
+        include->SetChecked(saved_.include);
+        restoring_ = false;
+    }
+    const Workspace draft{name->GetText(), renderer->GetSelectedIndex().value_or(0),
+                          scale->GetValue(), live->IsChecked(), include->IsChecked()};
+    const bool invalid = XOS::Common::TrimAsciiWhitespace(draft.name).empty();
+    if (!invalid && action == "workspace-save") saved_ = draft;
+    const auto status = Find<Label>("workspace-status");
+    status->SetText(invalid ? "Enter a workspace name" : draft != saved_ ? "Unsaved changes" :
+                    action == "workspace-save" ? "Saved for this session" :
+                    action == "workspace-cancel" ? "Changes discarded" : "Rendering and live preview");
+    target_->SetEnabled(!invalid);
+    scale->SetEnabled(draft.live);
+    const auto percent = 50 + static_cast<int>(std::lround(draft.scale * 100));
+    Find<Label>("scale-value")->SetText(std::to_string(percent) + "%");
+    const auto preview = Find<Label>("workspace-preview");
+    preview->SetText(!draft.live ? "Preview paused" : invalid ? "Untitled" : draft.name);
+    static_cast<void>(preview->SetFontSize(draft.live ? percent * .16f : 13.f));
+    const char* mode = draft.renderer == 1 ? "CPU" : draft.renderer == 2 ? "GPU" : "Automatic";
+    Find<Label>("workspace-detail")->SetText(std::string(mode) + (draft.include ? " / Export" : ""));
+}
+
 /**
  * @brief Run native or sample actions or log an ordinary semantic event.
  * @param action XML callback identity.
  * @param event Borrowed semantic event.
  */
 void Gallery::Handle(std::string_view action, ViewEvent& event) {
-    if (action == "filter") {
+    if (action.starts_with("workspace-")) {
+        if (restoring_) return;
+        UpdateWorkspace(action);
+        Log(DescribeEvent(event, false));
+    } else if (action == "preview-state") {
+        PreviewState(static_cast<ComboBox&>(event.GetTarget()).GetSelectedIndex().value_or(0));
+    } else if (action == "filter") {
         Filter(static_cast<TextField&>(event.GetTarget()).GetText());
     } else if (action == "tree-search" || action == "tree-search-key") {
         if (action == "tree-search-key" && std::get<TextCommand>(event.GetValue()) != TextCommand::ENTER) {
@@ -769,7 +998,7 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
     constexpr std::string_view kContent = R"xml(
       <Flex background="@color/panel" padding="14">
         <Flex id="overlay-content" gap="7">
-          <Label style="Heading" text="Workspace name" />
+          <Label style="Heading" text="Workspace name" window-drag="true" />
           <TextField placeholder="Enter a name" accessibility-label="Workspace name" />
           <Button text="Done" style="DesktopPrimary" width="68" align-self="end"
                   window-action="close" />
@@ -817,7 +1046,7 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
             .row_height_    = 24,
             .background_    = Color("@color/popup"),
             .border_        = Color("@color/field-line"),
-            .hover_         = Color("@color/highlight"),
+            .hover_         = Color("@color/menu-hover"),
             .text_          = Color("@color/ink"),
             .disabled_text_ = Color("@color/disabled-ink"),
             .accent_        = Color("@color/mark"),

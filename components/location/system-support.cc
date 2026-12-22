@@ -15,8 +15,7 @@ namespace XOS::Location {
  */
 SystemSupport Detail::GetBackendSupport() noexcept {
 #if defined(XOS_LOCATION_NATIVE) || defined(XOS_LOCATION_GEOCLUE) || \
-    (defined(XOS_LOCATION_WINDOWS) &&                                \
-     (__has_include(<winrt/Windows.Devices.Geolocation.h>) || __has_include(<locationapi.h>)))
+    (defined(XOS_LOCATION_WINDOWS) && (defined(XOS_LOCATION_WINRT) || __has_include(<locationapi.h>)))
     return SystemSupport::SUPPORTED;
 #elif defined(XOS_LOCATION_HARMONY)
     return HasLocationKit() ? SystemSupport::SUPPORTED : SystemSupport::UNSUPPORTED;

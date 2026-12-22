@@ -29,7 +29,8 @@ template <class T>
 T Require(Result<T>&& result) {
     if (!result) {
         std::cerr << result.GetError().message_ << '\n';
-        std::exit(EXIT_FAILURE);
+        // A peer may still be waiting in std::async. CRT shutdown can wait for it forever.
+        std::_Exit(EXIT_FAILURE);
     }
     if constexpr (!std::is_void_v<T>) {
         return std::move(result).GetValue();
@@ -46,7 +47,7 @@ template <class T>
 void RequireError(const Result<T>& result, ErrorCode expected) {
     if (result || result.GetError().code_ != expected) {
         std::cerr << "Unexpected result or error category\n";
-        std::exit(EXIT_FAILURE);
+        std::_Exit(EXIT_FAILURE);
     }
 }
 

@@ -96,7 +96,11 @@ inline void TestHttpDownloads(const ClientOptions& options, bool testLargeFile =
     auto directory = XOS::Common::TemporaryDirectory::Create();
     Expect(static_cast<bool>(directory), "could not create HTTP download test directory");
     const auto& root = directory.GetValue().Path();
+#ifdef _WIN32
+    const auto destination = root / L"\u4e0b\u8f7d data.bin";
+#else
     const auto destination = root / "data.bin";
+#endif
     const std::string_view binary("\0net\xff\r\n", 7);
     auto serial = options;
     serial.max_concurrent_requests_ = 1;

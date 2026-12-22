@@ -370,6 +370,14 @@ void TestLifecycle(const fs::path& root) {
         Write(unsafe, traversal);
         ExpectFailed(
             client.DownloadAsync(Source::FromFile(unsafe), root), std::errc::invalid_argument);
+#if defined(_WIN32)
+        for (const std::string name : {"NUL .txt", "ConOut$.dat", "com\xc2\xb9.log", "LPT\xc2\xb2"}) {
+            Write(unsafe, "d4:infod6:lengthi0e4:name" + std::to_string(name.size()) + ":" +
+                              name + "12:piece lengthi16384e6:pieces0:ee");
+            ExpectFailed(
+                client.DownloadAsync(Source::FromFile(unsafe), root), std::errc::invalid_argument);
+        }
+#endif
         const auto waiting = client.DownloadAsync(noPeers, root);
         const auto copy    = waiting;
         Require(!copy.WaitFor(50ms), "Absent peers unexpectedly completed the transfer");

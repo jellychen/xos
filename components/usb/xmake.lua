@@ -31,6 +31,9 @@ local backend = mode ~= "none" and native or "unsupported"
 
 target("usb")
     set_kind("static")
+    if is_plat("windows") then
+        add_cxxflags("/utf-8", {tools = "cl", public = true})
+    end
     set_languages("cxx20")
     if standalone then
         before_build(function (target)

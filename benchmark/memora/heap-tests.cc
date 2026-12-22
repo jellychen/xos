@@ -3,6 +3,11 @@
  * @brief Regression tests for precise reachability, failure handling and thread transitions.
  */
 
+#if defined(_WIN32)
+// Exercise public headers in applications that already included Win32 min/max macros.
+#include <windows.h>
+#endif
+
 #include "node.h"
 #include "record.h"
 #include "wide-node.h"

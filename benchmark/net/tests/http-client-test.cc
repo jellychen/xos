@@ -11,6 +11,7 @@
 #include "../../../components/net/core/stop-token.h"
 #include "../../../components/net/net.h"
 #include "../../../components/net/core/curl-support.h"
+#include "../../../components/net/protocol/http/transfer.h"
 #include "http-download-test.h"
 #include <common/functional/scope-exit.h>
 
@@ -1470,18 +1471,14 @@ void TestHttpReceiveBudget(const ClientOptions& options) {
     Expect(
         probe.Get("/receive-ready", {.timeout_ = 5s}).status_ == 200,
         "the server did not buffer the outstanding HTTP bodies");
-    // The server writing the body does not mean libcurl has collected all buffered bytes yet.
+    // Probing while socket buffers are still draining can reject a held transfer instead.
     const auto deadline = std::chrono::steady_clock::now() + 2s;
-    for (;;) {
-        try {
-            static_cast<void>(probe.Get("/callback-pressure", {.timeout_ = 1s}));
-        } catch (const Error& error) {
-            Expect(error.Kind() == ErrorKind::BACKPRESSURE, error.what());
-            break;
-        }
+    while (Detail::BufferedHttpResponseBytes() < held.size() * 18 * 1024 * 1024) {
         Expect(std::chrono::steady_clock::now() < deadline, "HTTP receive budget did not fill");
         std::this_thread::sleep_for(10ms);
     }
+    ExpectError([&] { static_cast<void>(probe.Get("/callback-pressure", {.timeout_ = 1s})); },
+                ErrorKind::BACKPRESSURE);
     Expect(probe.Get("/inspect").status_ == 200, "the HTTP receive budget blocked a small request");
     stop.request_stop();
     ExpectError(

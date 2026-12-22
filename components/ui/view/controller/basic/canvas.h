@@ -76,6 +76,10 @@ public:
     void RequestDraw(const SkRect& damage) noexcept;
 
 private:
+    AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibleImageRole();
+    }
+
 
     /** @brief Refresh all caller-drawn pixels on the next system paint. */
     void OnContentInvalidated() noexcept override {

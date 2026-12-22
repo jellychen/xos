@@ -92,6 +92,9 @@ std::vector<TraceDeviceInfo> DiscoverDevices(TraceBackend backend) {
 #endif
 #if defined(NXR_TRACER_HAS_DIRECTX)
     case TraceBackend::DIRECTX_COMPUTE: return ListDirectXTraceDevices();
+#if defined(NXR_HAS_D3D12)
+    case TraceBackend::D3D12_COMPUTE: return ListDirectXTraceDevices(true);
+#endif
 #endif
 #if defined(NXR_TRACER_HAS_WEBGPU) && NXR_TRACER_COOPERATIVE
     case TraceBackend::WEBGPU_COMPUTE: return ListWebGpuTraceDevices();
@@ -272,6 +275,10 @@ TraceTileRenderer CreateTraceTileRenderer(
         return MakeCudaPathTracer(primitives, packed, options, nodes, device.index_, stop);
 #endif
 #if defined(NXR_TRACER_HAS_DIRECTX)
+#if defined(NXR_HAS_D3D12)
+    case TraceBackend::D3D12_COMPUTE:
+        return MakeDirectXPathTracer(primitives, packed, options, nodes, device.index_, stop, true);
+#endif
     case TraceBackend::DIRECTX_COMPUTE:
         return MakeDirectXPathTracer(primitives, packed, options, nodes, device.index_, stop);
 #endif
@@ -284,14 +291,18 @@ TraceTileRenderer CreateTraceTileRenderer(
 }
 
 /**
- * @brief Map a linear HDR channel to a display-ready sRGB byte through a filmic curve.
+ * @brief Map a linear HDR channel to a display-ready sRGB byte with optional filmic mapping.
  * @param radiance Linear radiance.
  * @param exposure Linear exposure multiplier.
  * @param maxLinear Highest linear value needed for the display curve.
+ * @param useFilmic Apply the filmic curve before sRGB conversion.
  * @return Encoded byte in [0, 255].
  */
-std::uint8_t EncodeTraceChannel(float radiance, float exposure, float maxLinear) noexcept {
+std::uint8_t EncodeTraceChannel(float radiance, float exposure, float maxLinear, bool useFilmic) noexcept {
     const auto x = std::clamp(radiance, 0.0f, maxLinear) * exposure;
+    if (!useFilmic) {
+        return EncodeTraceSrgb(std::min(x, 1.0f));
+    }
     const auto filmic =
         std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
     return EncodeTraceSrgb(filmic);
@@ -324,9 +335,9 @@ Image EncodeTraceImage(
             }
             const auto pixel = integrator ? integrator->Resolve(i, samples) : pixels[i];
             auto*      rgba  = image.pixels_.data() + 4 * i;
-            rgba[0]          = EncodeTraceChannel(pixel.r_, scale, maxLinear);
-            rgba[1]          = EncodeTraceChannel(pixel.g_, scale, maxLinear);
-            rgba[2]          = EncodeTraceChannel(pixel.b_, scale, maxLinear);
+            rgba[0]          = EncodeTraceChannel(pixel.r_, scale, maxLinear, options.filmic_);
+            rgba[1]          = EncodeTraceChannel(pixel.g_, scale, maxLinear, options.filmic_);
+            rgba[2]          = EncodeTraceChannel(pixel.b_, scale, maxLinear, options.filmic_);
             rgba[3]          = static_cast<std::uint8_t>(std::lround(pixel.a_ * 255));
         }
     };

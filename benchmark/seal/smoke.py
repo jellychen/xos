@@ -19,6 +19,11 @@ os.chdir(os.environ["NXR_TEST_RUN_DIR"])
 tool = next(Path("build").glob("*/*/*/seal.exe" if os.name == "nt" else "*/*/*/seal")).resolve()
 run("keygen", "private.pem", "public.pem")
 run("keygen", "private.pem", "public.pem", status=2)
+if os.name == "nt":
+    run("keygen", "partial.pem", "missing/public.pem", status=2)
+    assert not Path("partial.pem").exists()
+    run("keygen", "密钥.pem", "./密钥.pem", status=2)
+    assert not Path("密钥.pem").exists()
 # Only valid authenticated text may reach stdout during verification.
 message = "插件授权.测试\r\n".encode() + b"\x00end"
 token = subprocess.check_output([tool, "sign-string", "private.pem"], input=message)

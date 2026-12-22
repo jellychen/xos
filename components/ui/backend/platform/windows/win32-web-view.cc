@@ -10,6 +10,7 @@
 #include "win32-composition.h"
 #include "backend/pointer-event.h"
 #include "backend/unicode.h"
+#include "include/core/SkImage.h"
 
 #include <WebView2.h>
 #include <wrl/client.h>
@@ -149,8 +150,8 @@ public:
             }
             composition_controller_->put_RootVisualTarget(nullptr);
         }
-        if (visual_) {
-            composition_->Remove(visual_.Get());
+        if (viewport_visual_) {
+            composition_->Remove(viewport_visual_.Get());
         }
         if (controller_) {
             controller_->Close();
@@ -178,7 +179,7 @@ public:
         if ((!clip_ && !composition_) || !create || FAILED(apartment.status_)) {
             return false;
         }
-        if (composition_ && !composition_->Append(visual_, opacity_effect_)) {
+        if (composition_ && !composition_->Append(viewport_visual_, visual_, opacity_effect_)) {
             return false;
         }
         const auto profile = GetBrowserProfile();
@@ -208,6 +209,14 @@ public:
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
         auto outer = ToPixels(clip, scale);
         if (visual_) {
+            if (overlay_ && overlay_scale_ != scale) {
+                const D2D_MATRIX_3X2_F transform{
+                    overlay_ratio_.width() * scale, 0, 0, overlay_ratio_.height() * scale,
+                    overlay_origin_.x() * scale, overlay_origin_.y() * scale};
+                if (SUCCEEDED(overlay_->SetTransform(transform)) && composition_->Commit()) {
+                    overlay_scale_ = scale;
+                }
+            }
             PlaceVisual(ToPixels(bounds, scale), outer);
             return;
         }
@@ -398,6 +407,7 @@ public:
      * @brief Enter native WebView2 keyboard handling.
      */
     void Focus() override {
+        if (GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) return;
         if (controller_ && visible_ && enabled_ && (!visual_ || GetCapture() != parent_)) {
             controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
@@ -434,7 +444,7 @@ public:
                 0,
                 {-1, -1});
         }
-        if (IsChild(parent_, GetFocus())) {
+        if (!(GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) && IsChild(parent_, GetFocus())) {
             ::SetFocus(parent_);
         }
     }
@@ -448,6 +458,25 @@ public:
             SUCCEEDED(opacity_effect_->SetOpacity(opacity)) && composition_->Commit()) {
             opacity_ = opacity;
         }
+    }
+
+    void SetForeground(const SkImage* image, const SkRect& bounds) override {
+        if (!viewport_visual_) return;
+        if (overlay_) {
+            viewport_visual_->RemoveVisual(overlay_.Get());
+            overlay_.Reset();
+        }
+        if (image && bounds.isFinite() && !bounds.isEmpty()) {
+            auto next = composition_->MakeOverlay(*image);
+            if (next && SUCCEEDED(viewport_visual_->AddVisual(next.Get(), TRUE, visual_.Get()))) {
+                overlay_ = std::move(next);
+                overlay_origin_ = {bounds.left(), bounds.top()};
+                overlay_ratio_ = {bounds.width() / image->width(), bounds.height() / image->height()};
+                overlay_scale_ = 0;
+                return;
+            }
+        }
+        static_cast<void>(composition_->Commit());
     }
 
     /**
@@ -589,6 +618,11 @@ private:
                 LeavePointer();
                 Blur();
             }
+            // Hiding the browser controller alone leaves its sibling overlay visible.
+            if (!IsRectEmpty(&outer_) && SUCCEEDED(viewport_visual_->SetClip(D2D_RECT_F{})) &&
+                composition_->Commit()) {
+                outer_ = {};
+            }
             ApplyVisibility(false);
             return;
         }
@@ -602,9 +636,9 @@ private:
                 static_cast<float>(intersection.top - bounds.top),
                 static_cast<float>(intersection.right - bounds.left),
                 static_cast<float>(intersection.bottom - bounds.top)};
-            if (FAILED(visual_->SetOffsetX(static_cast<float>(bounds.left))) ||
-                FAILED(visual_->SetOffsetY(static_cast<float>(bounds.top))) ||
-                FAILED(visual_->SetClip(relative)) || !composition_->Commit()) {
+            if (FAILED(viewport_visual_->SetOffsetX(static_cast<float>(bounds.left))) ||
+                FAILED(viewport_visual_->SetOffsetY(static_cast<float>(bounds.top))) ||
+                FAILED(viewport_visual_->SetClip(relative)) || !composition_->Commit()) {
                 return;
             }
             position_ = bounds;
@@ -939,6 +973,11 @@ private:
      * @brief Browser viewport visual positioned in the host client.
      */
     ComPtr<IDCompositionVisual> visual_;
+    ComPtr<IDCompositionVisual> viewport_visual_;
+    ComPtr<IDCompositionVisual> overlay_;
+    SkPoint overlay_origin_{};
+    SkSize overlay_ratio_{};
+    float overlay_scale_ = 0;
 
     /**
      * @brief Alpha effect applied to the complete browser visual.

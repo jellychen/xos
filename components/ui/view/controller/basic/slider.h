@@ -31,6 +31,14 @@ public:
     void SetOnValueChanged(std::function<void(float)> callback);
 
 private:
+    AccessibilityRole GetAccessibilityRole() const noexcept override {
+        return AccessibilityRole::SLIDER;
+    }
+    bool SetAccessibleRangeValue(double value) override {
+        SetValue(static_cast<float>(value));
+        return true;
+    }
+
 
     /**
      * @brief Draw the progress track and overlaid slider thumb.
@@ -100,6 +108,7 @@ private:
      * @brief Horizontal offset from the thumb's center at the time it was grabbed.
      */
     float grab_ = 0;
+    float drag_start_ = 0;
 
     /**
      * @brief Shared callback retained while reporting a new value.

@@ -107,6 +107,16 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
         return 1;
     }
     const auto& first = draws.front();
+#if defined(_WIN32)
+    // On Windows a single large instanced command can run past the GPU watchdog
+    // even when its transform buffer is small. Split before packing, so every
+    // backend starts each chunk at instance zero with matching pose offsets.
+    constexpr std::size_t elementBudget = 16u * 1024 * 1024;
+    const auto elements = first.NativeRange(first.Wireframe()).count_;
+    if (elements && limit > elementBudget / elements) {
+        limit = std::max<std::size_t>(1, elementBudget / elements);
+    }
+#endif
     const auto  end   = std::min(draws.size(), limit);
     auto        count = RigidInstanceAdvance(first, end);
     if (count >= end) {

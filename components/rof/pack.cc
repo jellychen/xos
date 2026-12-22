@@ -144,6 +144,11 @@ Result<void> PackDirectory(
         (compression != Compression::NONE && compression != Compression::ZLIB)) {
         return Result<void>::Failure(std::make_error_code(std::errc::invalid_argument));
     }
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    if (!IsNativeName(Utf8Bytes(destination.filename().u8string()))) {
+        return Result<void>::Failure(std::make_error_code(std::errc::invalid_argument));
+    }
+#endif
     std::error_code error;
     const auto      root = fs::canonical(source, error);
     if (error) {

@@ -316,7 +316,7 @@ private:
                              options_.window_.layered_ || nativeControls || clientRequired;
         Find<Element>("titlebar")->SetVisible(visible);
         Find<Element>("titlebar-divider")->SetVisible(visible);
-        Find<Element>("close")->SetVisible(!nativeControls && options_.window_.closable_);
+        Find<Element>("close")->SetVisible(!origin_ && options_.window_.closable_);
     }
 
     /** @brief Retrieve a named widget in the live browser. */
@@ -738,11 +738,10 @@ private:
         });
         for (std::size_t index = 0; index < columns.size(); ++index) {
             const auto& [id, text] = columns[index];
-            std::string caption(Text(text));
-            if (index == static_cast<std::size_t>(sort_)) {
-                caption += reverse_ ? "  ↓" : "  ↑";
-            }
-            Find<Button>(id)->SetText(caption);
+            const auto button = Find<Button>(id);
+            button->SetText(Text(text));
+            const bool sorted = index == static_cast<std::size_t>(sort_);
+            button->SetAttribute("icon", sorted ? (reverse_ ? "down" : "up") : "none");
         }
     }
 
@@ -1509,6 +1508,10 @@ FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion c
         return {};
     }
     windowOptions.title_ = WindowTitle(options, UsesChinese(options));
+    if (app.GetBackend() == BackendKind::WINDOWS) {
+        // Retain a draggable title while the action row provides Cancel.
+        options.window_.borderless_ = true;
+    }
     auto       result    = std::make_shared<Result>();
     auto       native    = std::make_shared<std::weak_ptr<Window>>();
     const auto state     = std::make_shared<FilePickerContent>(

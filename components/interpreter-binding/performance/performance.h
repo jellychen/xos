@@ -1,6 +1,6 @@
 /**
  * @file performance.h
- * @brief Exposes a monotonic clock to JavaScript.
+ * @brief Exposes a monotonic clock and user timing records to JavaScript.
  */
 
 #ifndef COMPONENTS_INTERPRETER_BINDING_PERFORMANCE_PERFORMANCE_H
@@ -17,11 +17,13 @@ class Interpreter;
 namespace XOS::InterpreterBinding::Performance {
 
 /**
- * @brief Install performance.now() and performance.timeOrigin in one JavaScript context.
+ * @brief Install the performance clock and a private timeline in one JavaScript context.
  * @param interpreter Target context, used on its owning thread before running application scripts.
  * @return SUPPORTED after installation, or UNSUPPORTED when built without an engine.
  * @details now() reports monotonic milliseconds since installation. timeOrigin reports the
- *          installation time in milliseconds since the Unix epoch.
+ *          installation time in milliseconds since the Unix epoch. mark() and measure()
+ *          record snapshots until clearMarks(), clearMeasures() or context shutdown.
+ *          getEntries(), getEntriesByName() and getEntriesByType() order results by start time.
  * @throws std::invalid_argument If the context already has an own performance property.
  * @throws std::runtime_error If the runtime cannot publish the binding.
  */

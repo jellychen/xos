@@ -30,6 +30,21 @@ target("mmkv_tests")
                         break
                     end
                 end
+                if passed and target:is_plat("windows") then
+                    import("core.base.process")
+                    local reader = process.openv(program, {"reader", root})
+                    local writer_status = os.execv(program, {"writer", root}, {timeout = 15000})
+                    local done, reader_status = reader:wait(15000)
+                    if done == 0 then
+                        reader:kill()
+                        reader:wait()
+                    end
+                    reader:close()
+                    passed = done == 1 and reader_status == 0 and writer_status == 0
+                    if not passed then
+                        print("MMKV cross-process exchange failed")
+                    end
+                end
                 os.tryrm(root)
                 return passed
             end)

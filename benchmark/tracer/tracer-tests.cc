@@ -1491,6 +1491,7 @@ void CheckGlassTransport(TraceBackend backend = TraceBackend::CPU) {
                                         backend == TraceBackend::VULKAN_RAY_TRACING ||
                                         backend == TraceBackend::VULKAN_COMPUTE ||
                                         backend == TraceBackend::DIRECTX_COMPUTE ||
+                                        backend == TraceBackend::D3D12_COMPUTE ||
                                         backend == TraceBackend::CUDA
         };
         return RenderFixture(scene, camera, options).linear_pixels_.front();
@@ -2265,6 +2266,7 @@ void MeasureDeviceIntegration() {
           TraceBackend::VULKAN_RAY_TRACING,
           TraceBackend::VULKAN_COMPUTE,
           TraceBackend::CUDA,
+          TraceBackend::D3D12_COMPUTE,
           TraceBackend::DIRECTX_COMPUTE}) {
         if (!Tracer::CheckBackend(backend).available_) {
             continue;
@@ -2479,6 +2481,10 @@ int main(int argc, char** argv) {
                 checkDevice(TraceBackend::CUDA);
                 CheckDeviceIntegration(TraceBackend::CUDA);
                 CheckGlassTransport(TraceBackend::CUDA);
+            } else if (arg == "d3d12-compute") {
+                checkDevice(TraceBackend::D3D12_COMPUTE);
+                CheckDeviceIntegration(TraceBackend::D3D12_COMPUTE);
+                CheckGlassTransport(TraceBackend::D3D12_COMPUTE);
             } else if (arg == "directx") {
                 checkDevice(TraceBackend::DIRECTX_COMPUTE);
                 CheckDeviceIntegration(TraceBackend::DIRECTX_COMPUTE);

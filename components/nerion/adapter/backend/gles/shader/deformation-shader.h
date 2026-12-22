@@ -42,6 +42,12 @@ inline std::string GlesDeformationSource() {
            R"glsl(
 layout(location=4) in vec4 joints;
 layout(location=5) in vec4 weights;
+// ANGLE D3D11 needs all floating-point inputs declared before the first
+// gl_VertexID use, including the optional UV sets and the vertex color.
+layout(location=6) in vec2 uv1;
+layout(location=7) in vec2 uv2;
+layout(location=8) in vec2 uv3;
+layout(location=9) in vec4 vertexColor;
 layout(std140) uniform JointPalette { mat4 jointMatrices[NXR_JOINT_CAPACITY]; };
 uniform bool skinned;
 

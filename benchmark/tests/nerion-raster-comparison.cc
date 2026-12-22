@@ -57,6 +57,11 @@ int Channel(const Image& image, int x, int y, unsigned channel) {
     return image.pixels_[4 * (y * image.size_.width_ + x) + channel];
 }
 
+// 50% alpha lies halfway between adjacent UNORM8 values after filtering.
+bool HalfAlpha(int alpha) {
+    return alpha == 127 || alpha == 128;
+}
+
 /**
  * @brief Check coverage so matching clear colors never count as asset parity.
  * @param image Transparent capture from the comparison renderer.
@@ -462,7 +467,7 @@ void CaptureMeshContours(Backend backend, const std::filesystem::path& outputPat
     const auto outlines = renderer.RenderToImage(view, kSize);
     Require(
         Channel(outlines, 35, 32, 0) > 200 && Channel(outlines, 80, 32, 1) > 100 &&
-            Channel(outlines, 80, 32, 3) == 128,
+            HalfAlpha(Channel(outlines, 80, 32, 3)),
         "Per-object outline styles lost their width, tint, or coverage");
     Require(
         renderer.ComposeToImage(view, kSize).pixels_ == outlines.pixels_,
@@ -1075,7 +1080,7 @@ void CaptureModel(
 int main(int argc, char** argv) try {
     Require(
         argc >= 2 && argc <= 4,
-        "Expected metal|d3d12 [output.png] [--lit|--animated|--maps|--ibl-light|--ibl|"
+        "Expected metal|d3d12|gles|vulkan [output.png] [--lit|--animated|--maps|--ibl-light|--ibl|"
         "--shadows|--fog|--fog-ortho|--clipping|--transparency|--glass[-rear|-uniform|-msaa|-views|-"
         "dispersion]|"
         "--local-clip|--local-clip-shadows|--clearcoat|--clearcoat-glass|--substrate|\n"
@@ -1088,8 +1093,11 @@ int main(int argc, char** argv) try {
         "samba="
         "path]");
     const std::string_view name = argv[1];
-    Require(name == "metal" || name == "d3d12", "Expected metal or d3d12");
-    const auto backend = name == "metal" ? Backend::METAL : Backend::D3D12;
+    Require(name == "metal" || name == "d3d12" || name == "gles" || name == "vulkan",
+            "Expected metal, d3d12, gles or vulkan");
+    const auto backend = name == "metal" ? Backend::METAL :
+                         name == "gles" ? Backend::GLES :
+                         name == "vulkan" ? Backend::VULKAN : Backend::D3D12;
 
     /*
      * Imported assets run through the same renderer but have their own camera and assertions.
@@ -1493,8 +1501,9 @@ int main(int argc, char** argv) try {
     Require(
         Channel(image, 1, 1, 3) == (sky ? 255 : 0),
         "Unexpected sky or transparent background coverage");
+    const auto alpha = Channel(image, 10, 10, 3);
     Require(
-        Channel(image, 10, 10, 1) > 60 && Channel(image, 10, 10, 3) == (sky ? 255 : 128),
+        Channel(image, 10, 10, 1) > 60 && (sky ? alpha == 255 : HalfAlpha(alpha)),
         "Premultiplied CanvasView did not survive the HDR output transform");
     Require(
         Channel(image, 46, 38, 0) > (shadows ? 20

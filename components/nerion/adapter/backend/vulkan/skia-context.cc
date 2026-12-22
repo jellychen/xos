@@ -17,6 +17,13 @@
 #include "include/gpu/vk/VulkanBackendContext.h"
 #include "include/gpu/vk/VulkanMutableTextureState.h"
 
+#if __has_include("include/core/SkMilestone.h")
+#include "include/core/SkMilestone.h"
+#endif
+#if defined(SK_MILESTONE) && SK_MILESTONE >= 159
+#include "skia-allocator.h"
+#endif
+
 #include <stdexcept>
 
 namespace XOS::Nerion::Detail {
@@ -39,6 +46,9 @@ sk_sp<GrDirectContext> CreateVulkanSkiaContext(const VulkanContext& context) {
     native.fGetProc            = [](const char* name, VkInstance instance, VkDevice device) {
         return device ? vkGetDeviceProcAddr(device, name) : vkGetInstanceProcAddr(instance, name);
     };
+#if defined(SK_MILESTONE) && SK_MILESTONE >= 159
+    native.fMemoryAllocator = sk_make_sp<VulkanSkiaAllocator>(context);
+#endif
     auto skia = GrDirectContexts::MakeVulkan(native);
     if (!skia) {
         throw std::runtime_error("Creating the Skia Vulkan context failed");

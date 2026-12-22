@@ -8,10 +8,24 @@
 
 #include "include/core/SkColor.h"
 #include "include/core/SkPoint.h"
+#include "include/core/SkRect.h"
+
+#include <optional>
+#include <string_view>
 
 class SkCanvas;
 
 namespace XOS::UI::Detail {
+
+enum class ControlGlyph : unsigned char {
+    None, Back, Forward, Up, Down, Check, Share, More, Search, Minimize, Maximize, Restore, Close, Calendar
+};
+
+[[nodiscard]] std::optional<ControlGlyph> ParseControlGlyph(std::string_view name) noexcept;
+void DrawControlGlyph(SkCanvas& canvas, ControlGlyph glyph, SkPoint center, float size, SkColor color);
+
+// Keep full-row hit targets while leaving a three-point gap between painted items.
+void DrawMenuHighlight(SkCanvas& canvas, const SkRect& bounds, SkColor color, float weight);
 
 /**
  * @brief Paint a checkmark centered in a control's indicator slot.

@@ -88,7 +88,7 @@ public:
      */
     [[nodiscard]] Buffer End(
         Bytes       input           = {},
-        std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+        std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
     /**
      * @brief Finish directly into a string, preserving embedded null bytes.
@@ -99,7 +99,7 @@ public:
      */
     [[nodiscard]] std::string EndText(
         Bytes       input           = {},
-        std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+        std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
     /**
      * @brief Finish the stream into caller-provided byte storage.
@@ -121,7 +121,7 @@ public:
      */
     [[nodiscard]] std::size_t MeasureEnd(
         Bytes       input           = {},
-        std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+        std::size_t maxOutputLength = (std::numeric_limits<std::size_t>::max)());
 
     /**
      * @brief Flush pending deflate output and change compression settings for later writes.

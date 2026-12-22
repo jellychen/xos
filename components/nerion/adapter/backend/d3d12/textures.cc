@@ -92,11 +92,16 @@ ID3D12Resource* Textures::Get(const std::shared_ptr<const Texture>& texture, Fra
             const auto& layout = layouts[level];
             const auto  rowBytes =
                 std::size_t(layout.Footprint.Width) * (source->IsRgba16f() ? 8 : 4);
-            for (UINT row = 0; row < layout.Footprint.Height; ++row) {
-                std::memcpy(
-                    upload.data_ + layout.Offset + row * layout.Footprint.RowPitch,
-                    data.data() + row * rowBytes,
-                    rowBytes);
+            auto* destination = upload.data_ + layout.Offset;
+            if (rowBytes == layout.Footprint.RowPitch) {
+                std::memcpy(destination, data.data(), rowBytes * layout.Footprint.Height);
+            } else {
+                for (UINT row = 0; row < layout.Footprint.Height; ++row) {
+                    std::memcpy(
+                        destination + row * layout.Footprint.RowPitch,
+                        data.data() + row * rowBytes,
+                        rowBytes);
+                }
             }
             D3D12_TEXTURE_COPY_LOCATION from{};
             from.pResource       = upload.resource_;

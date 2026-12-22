@@ -170,7 +170,8 @@ using TraceTileRenderer = std::function<void(
     const TraceOptions&             options,
     std::span<const TraceNode>      nodes,
     unsigned                        device,
-    TraceStopToken                  stop);
+    TraceStopToken                  stop,
+    bool                            d3d12 = false);
 
 /**
  * @brief Enumerate Metal adapters for a requested traversal mode.
@@ -193,10 +194,10 @@ using TraceTileRenderer = std::function<void(
 [[nodiscard]] std::vector<TraceDeviceInfo> ListCudaTraceDevices();
 
 /**
- * @brief Enumerate Direct3D 11 compute adapters through DXGI.
+ * @brief Enumerate Direct3D compute adapters through DXGI.
  * @return Runtime device descriptors.
  */
-[[nodiscard]] std::vector<TraceDeviceInfo> ListDirectXTraceDevices();
+[[nodiscard]] std::vector<TraceDeviceInfo> ListDirectXTraceDevices(bool d3d12 = false);
 
 /**
  * @brief Perform asynchronous browser adapter discovery from an Emscripten event-loop call.

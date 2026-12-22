@@ -819,6 +819,7 @@ void RichEditor::SetReadOnly(bool readOnly) noexcept {
         static_cast<void>(TextField::OnTextInput({.type_ = TextInputEvent::Type::UNMARK}));
     }
     read_only_ = readOnly;
+    SetVisualState(ElementState::READ_ONLY, readOnly);
 }
 
 /**

@@ -258,6 +258,12 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
                 : property == "margin"
                     ? (percent ? YGNodeStyleSetMarginPercent : YGNodeStyleSetMargin)
                     : (percent ? YGNodeStyleSetPositionPercent : YGNodeStyleSetPosition);
+            // Yoga prioritizes axis insets over All, including control defaults.
+            // Reset the axes on a new shorthand; later axis overrides still win.
+            if (property == "padding" && edge == YGEdgeAll) {
+                write(YGNodeStyleSetPadding, YGEdgeHorizontal, YGUndefined);
+                write(YGNodeStyleSetPadding, YGEdgeVertical, YGUndefined);
+            }
             write(setter, edge, *number);
             return true;
         }
@@ -338,7 +344,7 @@ bool ApplyLayoutAttribute(YGNodeRef node, std::string_view name, std::string_vie
 
 std::string_view AttributeHint(std::string_view name) noexcept {
     if (name == "animate") return "expected animation endpoints and optional timing, e.g. x(80) opacity(1) duration(200) ease(out)";
-    if (name == "window-backdrop") return "expected none, window, sidebar, transient or tabbed on a detached root";
+    if (name == "window-backdrop") return "expected none, window, sidebar, transient, tabbed or glass on a detached root";
     if (name == "opacity") return "expected a finite number in [0, 1]";
     if (name == "enabled" || name == "disabled" || name == "visible" || name == "focusable" ||
         name == "checked" || name == "multiline" || name == "wrap" || name == "tile-cache") {

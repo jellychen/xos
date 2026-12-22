@@ -196,6 +196,28 @@ python3 benchmark/run-clean.py --memora_only=y --memora_single_thread=y -m debug
 python3 benchmark/run-clean.py --memora_only=y -m release -- xmake build memora_bench
 ```
 
+### Windows 安装与接入
+
+在仓库根目录用 PowerShell 构建、测试和安装 SDK。
+
+```powershell
+cmake -S components/memora -B build/memora -DMEMORA_BUILD_TESTS=ON
+cmake --build build/memora --config Release
+ctest --test-dir build/memora -C Release --output-on-failure
+cmake --install build/memora --config Release --prefix build/memora-sdk
+```
+
+将安装目录的绝对路径加入使用方的 `CMAKE_PREFIX_PATH`。导出的目标会传递 C++20 要求、线程模式和构建时显式启用的槽下标设置。
+
+```cmake
+find_package(XOSMemora CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE XOS::Memora)
+```
+
+可用 CMake 的 `-DMEMORA_EXPLICIT_INDEX=ON` 或 xmake 的 `--memora_explicit_index=y` 强制存储槽下标。未开启时沿用平台默认值。MSVC 报 `LNK2038` 并指出 Memora 宏不匹配时，请统一库和应用的配置后重新编译。应用可以先包含 `windows.h`，无需为 Memora 禁用 Windows 的 `min` 和 `max` 宏。
+
+### 性能对照
+
 对照测试位于 benchmark/memora。运行下面的命令会在临时目录编译两个程序，将逐轮 CSV 写入当前目录。第三种场景使用一个共享热点引用，其他场景由各线程在同一堆内维护独立根集。
 
 ```sh

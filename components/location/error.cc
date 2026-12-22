@@ -18,7 +18,7 @@ std::string_view DescribeError(Error error) noexcept {
     case Error::INVALID_ARGUMENT:     return "The location request contains an invalid argument.";
     case Error::PERMISSION_REQUIRED:  return "The application must request location permission.";
     case Error::PERMISSION_DENIED:    return "Location access was denied.";
-    case Error::SERVICE_DISABLED:     return "Location services are turned off.";
+    case Error::LOCATION_SERVICE_DISABLED: return "Location services are turned off.";
     case Error::PROVIDER_UNAVAILABLE: return "The location provider is unavailable.";
     case Error::INVALID_DATA:         return "The location provider returned invalid data.";
     case Error::TIMED_OUT:            return "No usable position arrived before the deadline.";

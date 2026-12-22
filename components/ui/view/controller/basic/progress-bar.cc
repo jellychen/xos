@@ -4,6 +4,7 @@
  */
 
 #include "progress-bar.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 
@@ -45,6 +46,15 @@ ProgressBar::ProgressBar() : Element(true, false) {
  * @return True if the property was accepted.
  */
 bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "raised") {
+        const auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) return false;
+        if (*enabled != relief_) {
+            relief_ = *enabled;
+            InvalidateAppearance();
+        }
+        return true;
+    }
     if (name == kValueAttribute) {
         if (const auto number = Detail::ParseNumber(value);
             number && *number >= 0 && *number <= 1) {
@@ -142,10 +152,19 @@ void ProgressBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         const auto start = GetWritingDirection() == YGDirectionRTL ? bounds.right() - filled
                                                                   : bounds.left();
         SkAutoCanvasRestore restore(&canvas, true);
-        // The fill and the track share a silhouette even at a fractional percentage or DPI.
-        canvas.clipRect(SkRect::MakeXYWH(start, top, filled, height), true);
-        canvas.drawRRect(track, paint);
+        const auto fill = SkRect::MakeXYWH(start, top, filled, height);
+        if (HasRelief()) {
+            // Grow the end cap continuously, including fractions shorter than
+            // one track diameter. Keep very short fills inside the track.
+            if (filled < height) canvas.clipRRect(track, true);
+            canvas.drawRoundRect(fill, std::min(filled, height) * .5f, height * .5f, paint);
+        } else {
+            // Even a sub-pixel fraction stays inside the original track.
+            canvas.clipRect(fill, true);
+            canvas.drawRRect(track, paint);
+        }
     }
+    if (HasRelief() && IsEnabled() && height >= 8) Detail::ControlRelief(canvas, track, true);
 }
 
 /**

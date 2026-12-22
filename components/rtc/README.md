@@ -24,6 +24,8 @@ xmake build rtc
 
 macOS、iOS、Android、Linux 和 Windows 使用 [Shiguredo WebRTC M138](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m138.7204.0.5)。Linux 和 Android 的发行包使用 Chromium libc++，xmake 会安装匹配的标准库头文件。与 RTC 交换 C++ 对象的目标需要使用同一套 C++ ABI。Linux 独立构建会选择 Clang，在完整工程里使用 `--toolchain=clang`。Windows 使用静态发布版 CRT，业务目标应使用 `set_runtimes("MT")`。
 
+Windows 会话会在启动网络线程前初始化 Winsock，并在线程退出后释放该引用。应用可以独立管理自己的 Winsock 引用。请用 `xmake build rtc-loopback` 验证最终链接。本机 MSVC 14.33 自带的 `libcpmt.lib` 缺少 M138 使用的 `__std_min_element_f` 等符号。遇到这类 LNK2019 时，请使用带新版静态标准库的 VS 2022 工具链，并确保库与目标架构一致。
+
 OpenHarmony 使用 [OhosWebrtc M120](https://github.com/hezhubo/OhosWebrtc/tree/762168516c67a546955263c04d66014258992c8d) 的 arm64 库和配套头文件，视频使用 VP8。
 
 ## 判断平台支持

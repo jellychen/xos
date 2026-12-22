@@ -25,15 +25,19 @@ public:
      * @param tick Native presentation time when this paint consumed a display tick.
      * @param now Local paint time on the same monotonic clock.
      * @param paced Whether the native display link is still available.
+     * @param refreshHz Current output rate, or zero when unknown.
      * @return A nondecreasing sample. Fall back to local time when display ticks stop.
      */
     Clock::time_point
-    Sample(std::optional<Clock::time_point> tick, Clock::time_point now, bool paced) noexcept {
+    Sample(std::optional<Clock::time_point> tick, Clock::time_point now, bool paced, float refreshHz = 0) noexcept {
+        // Hold across incidental resize paints, but release a stale pose after three
+        // missing refreshes. Keep the 50 ms limit for unknown or slower outputs.
+        const auto timeout = std::chrono::duration<double>(refreshHz > 60 ? 3.0 / refreshHz : .05);
         // Replayed timestamps cannot keep the fallback timer alive indefinitely.
         if (tick && (!last_tick_ || *tick > sample_)) {
             last_tick_ = now;
             sample_    = std::max(sample_, *tick);
-        } else if (!paced || !last_tick_ || now - *last_tick_ >= std::chrono::milliseconds(50)) {
+        } else if (!paced || !last_tick_ || now - *last_tick_ >= timeout) {
             last_tick_.reset();
             sample_ = std::max(sample_, now);
         }

@@ -4,6 +4,7 @@
  */
 
 #include "check-box.h"
+#include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
 
@@ -11,6 +12,7 @@
 #include "include/core/SkPaint.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -90,6 +92,7 @@ bool CheckBox::SetAttribute(std::string_view name, std::string_view value) {
 void CheckBox::SetChecked(bool checked) noexcept {
     if (checked_ != checked) {
         checked_ = checked;
+        SetVisualState(ElementState::CHECKED, checked);
         Invalidate();
     }
 }
@@ -131,14 +134,31 @@ void CheckBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const bool rtl       = GetWritingDirection() == YGDirectionRTL;
     const auto x         = rtl ? bounds.right() - kLeading - width : bounds.left() + kLeading;
     const auto indicator = SkRect::MakeXYWH(x, bounds.centerY() - indicator_height_ * .5f, width, indicator_height_);
-    if (HasActiveKeyboardFocus()) {
+    const float focus = GetStateWeight(ElementState::FOCUS);
+    if (focus > 0 && IsEnabled() && HasActiveWindow()) {
         SkPaint ring;
         ring.setAntiAlias(true);
-        ring.setColor(SkColorSetA(GetFocusRingColor(), 100));
+        const bool contrast = GetWindowAppearance().increased_contrast_;
+        ring.setColor(SkColorSetA(GetFocusRingColor(), static_cast<unsigned>((contrast ? 205 : 88) * focus)));
         ring.setStyle(SkPaint::kStroke_Style);
-        ring.setStrokeWidth(2);
-        const auto radius = width > indicator_height_ ? indicator_height_ * .5f + 2 : 6.f;
+        ring.setStrokeWidth(contrast ? 2.f : 1.5f);
+        const bool round = width > indicator_height_ || GetAccessibilityRole() == AccessibilityRole::RADIO_BUTTON;
+        const auto radius = round ? indicator_height_ * .5f + 2 : 6.f;
         canvas.drawRoundRect(indicator.makeOutset(2, 2), radius, radius, ring);
+    }
+    if (HasRelief() && IsEnabled() && focus == 0) {
+        const auto hover = GetStateWeight(ElementState::HOVER);
+        const auto press = GetStateWeight(ElementState::PRESSED);
+        const float emphasis = std::max(hover * .60f, press);
+        if (emphasis > 0) {
+            const bool round = width > indicator_height_ || GetAccessibilityRole() == AccessibilityRole::RADIO_BUTTON;
+            const float spread = 2.f * emphasis;
+            const float radius = (round ? indicator_height_ * .5f : 4.f) + spread;
+            SkPaint halo;
+            halo.setAntiAlias(true);
+            halo.setColor(SkColorSetA(GetFocusRingColor(), static_cast<unsigned>(39 * emphasis)));
+            canvas.drawRoundRect(indicator.makeOutset(spread, spread), radius, radius, halo);
+        }
     }
     DrawIndicator(canvas, indicator);
     auto caption = bounds;
@@ -169,18 +189,29 @@ void CheckBox::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     paint.setAntiAlias(true);
     paint.setColor(GetIndicatorFill());
     canvas.drawRoundRect(box, 4, 4, paint);
+    if (HasRelief() && IsEnabled()) {
+        Detail::ControlRelief(canvas, SkRRect::MakeRectXY(box, 4, 4), GetStateWeight(ElementState::PRESSED),
+                              GetStateWeight(ElementState::HOVER));
+    }
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setColor(GetIndicatorBorder());
-    paint.setStrokeWidth(1);
+    paint.setStrokeWidth(HasRelief() ? 0 : 1);
     canvas.drawRoundRect(box, 4, 4, paint);
-    if (IsChecked()) {
+    const float amount = GetStateWeight(ElementState::CHECKED);
+    if (amount > 0) {
         paint.setColor(GetIndicatorMark());
         paint.setStrokeWidth(1.75f);
         paint.setStrokeCap(SkPaint::kRound_Cap);
-        canvas.drawLine(
-            box.left() + 3.5f, box.centerY(), box.centerX() - 1, box.bottom() - 4.5f, paint);
-        canvas.drawLine(
-            box.centerX() - 1, box.bottom() - 4.5f, box.right() - 3.5f, box.top() + 4.5f, paint);
+        const SkPoint start{box.left() + 3.5f, box.centerY()};
+        const SkPoint bend{box.centerX() - 1, box.bottom() - 4.5f};
+        const SkPoint end{box.right() - 3.5f, box.top() + 4.5f};
+        const float first = (bend - start).length();
+        const float length = (end - bend).length();
+        const float distance = amount * (first + length);
+        canvas.drawLine(start, start + (bend - start) * std::min(1.f, distance / first), paint);
+        if (distance > first) {
+            canvas.drawLine(bend, bend + (end - bend) * ((distance - first) / length), paint);
+        }
     }
 }
 
@@ -198,8 +229,17 @@ float CheckBox::GetIndicatorWidth() const noexcept {
  * @return Current ARGB fill.
  */
 SkColor CheckBox::GetIndicatorFill(std::optional<SkColor> unselected) const noexcept {
-    const auto color = IsChecked() ? GetButtonColor() : unselected.value_or(indicator_color_);
-    return IsEnabled() ? (IsArmed() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115);
+    const auto off = unselected.value_or(indicator_color_);
+    const auto on = GetButtonColor();
+    const float amount = GetStateWeight(ElementState::CHECKED);
+    const auto mix = [amount](unsigned a, unsigned b) {
+        return static_cast<unsigned>(std::lround(std::lerp(float(a), float(b), amount)));
+    };
+    const auto color = SkColorSetARGB(mix(SkColorGetA(off), SkColorGetA(on)),
+                                      mix(SkColorGetR(off), SkColorGetR(on)),
+                                      mix(SkColorGetG(off), SkColorGetG(on)),
+                                      mix(SkColorGetB(off), SkColorGetB(on)));
+    return IsEnabled() ? (IsArmed() && !HasRelief() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115);
 }
 
 /**
@@ -207,6 +247,15 @@ SkColor CheckBox::GetIndicatorFill(std::optional<SkColor> unselected) const noex
  * @return Current ARGB border.
  */
 SkColor CheckBox::GetIndicatorBorder() const noexcept {
+    if (HasRelief() && IsEnabled()) {
+        const float checked = GetStateWeight(ElementState::CHECKED);
+        const float hover = std::max(GetStateWeight(ElementState::HOVER), GetStateWeight(ElementState::PRESSED));
+        const auto base = SkColor4f::FromColor(indicator_border_color_);
+        const auto accent = SkColor4f::FromColor(GetButtonColor());
+        const float mix = std::max(checked, hover * .75f);
+        return SkColor4f{std::lerp(base.fR, accent.fR, mix), std::lerp(base.fG, accent.fG, mix),
+                         std::lerp(base.fB, accent.fB, mix), std::lerp(base.fA, accent.fA * .75f, checked)}.toSkColor();
+    }
     return !IsEnabled()  ? SkColorSetA(indicator_border_color_, 110)
            : IsChecked() ? SkColorSetA(indicator_border_color_, 125)
                          : indicator_border_color_;

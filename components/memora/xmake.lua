@@ -20,6 +20,12 @@ option("memora_single_thread")
     set_description("Override XOS_MEMORA_THREAD_MODE in xmake.config.lua (y: single, n: multi)")
 option_end()
 
+option("memora_explicit_index")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Force explicit slot indices instead of platform defaults")
+option_end()
+
 -- Resolve the file on every configuration pass, including builds with a cached option.
 local override = get_config("memora_single_thread")
 if type(override) == "boolean" then
@@ -40,6 +46,9 @@ target("memora")
     add_files("parallel-marker.cc", "mark-team.cc", "heap.cc", "marker.cc", "native-scope.cc", "thread.cc")
     add_headerfiles("(*.h)", {prefixdir = "components/memora"})
     add_includedirs("../..", {public = true})
+    if has_config("memora_explicit_index") then
+        add_defines("MEMORA_EXPLICIT_INDEX=1", {public = true})
+    end
     if XOS_MEMORA_SINGLE_THREAD then
         add_defines("MEMORA_SINGLE_THREAD=1", {public = true})
     else
@@ -51,6 +60,6 @@ target("memora")
     end
 target_end()
 
-if standalone then
+if standalone and os.isfile(path.join(os.scriptdir(), "../../benchmark/memora/xmake.lua")) then
     includes("../../benchmark/memora/xmake.lua")
 end

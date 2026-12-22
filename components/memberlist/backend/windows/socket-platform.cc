@@ -32,6 +32,12 @@ void CloseSocket(SocketHandle handle) noexcept {
  * @return True if the mode was set.
  */
 bool MakeNonBlocking(SocketHandle handle) {
+    // Accepted sockets also pass through here. Do not keep listeners or streams
+    // alive in a child process that inherits the parent's handles.
+    if (!SetHandleInformation(reinterpret_cast<HANDLE>(handle), HANDLE_FLAG_INHERIT, 0)) {
+        WSASetLastError(static_cast<int>(GetLastError()));
+        return false;
+    }
     u_long mode = 1;
     return ioctlsocket(handle, FIONBIO, &mode) == 0;
 }

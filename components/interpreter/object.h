@@ -223,6 +223,11 @@ private:
     friend class Detail::Runtime;
 
     /**
+     * @brief Allow class publication into a validated object in this same context.
+     */
+    friend class Interpreter;
+
+    /**
      * @brief Allow typed callbacks to retain JavaScript object arguments.
      */
     template <class T>

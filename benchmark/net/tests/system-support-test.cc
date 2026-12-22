@@ -3,6 +3,10 @@
  * @brief Checks the public Net capability contract without making network requests.
  */
 
+#if defined(_WIN32)
+// Net public headers must work even when Win32 min/max macros are already visible.
+#include <windows.h>
+#endif
 #include <net/net.h>
 
 #include <array>

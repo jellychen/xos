@@ -868,9 +868,12 @@ void TestWireFormat(const Endpoint& endpoint) {
  * @param argv Executable path and optional child arguments.
  * @return Zero on success, one on a failed assertion.
  */
-int RunTests(int argc, char** argv) {
+template <class Char>
+int RunTests(int argc, Char** argv) {
     if (argc == 4) {
-        return Child(argv[1], {argv[2], argv[3]});
+        // The child mode and portable endpoint name are ASCII. Keep native paths lossless.
+        return Child(std::filesystem::path(argv[1]).string(),
+                     {argv[2], std::filesystem::path(argv[3]).string()});
     }
 
     RunCase("portable error classification", TestErrorClassification);
@@ -961,7 +964,11 @@ int RunTests(int argc, char** argv) {
  * @param argv Executable path and test arguments.
  * @return Zero on success, one on failure.
  */
+#if defined(_WIN32) && !defined(__CYGWIN__)
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     try {
         return RunTests(argc, argv);
     } catch (const std::exception& error) {

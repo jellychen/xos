@@ -24,6 +24,28 @@ inline std::int64_t Samples(MediaTime time) {
 }
 
 /**
+ * @brief Evaluate a linear fade at an absolute picture or sample frame position.
+ * @param elapsed Ticks from the inclusive layer start.
+ * @param remaining Ticks until the exclusive layer end.
+ * @param fadeIn Number of ticks in the rising edge, or zero to disable it.
+ * @param fadeOut Number of ticks in the falling edge, or zero to disable it.
+ * @return Multiplier in [0, 1], independent of seek order and audio block size.
+ */
+inline float FadeFactor(
+    std::int64_t elapsed,
+    std::int64_t remaining,
+    std::int64_t fadeIn,
+    std::int64_t fadeOut) noexcept {
+    if (elapsed < fadeIn) {
+        return static_cast<float>(elapsed) / static_cast<float>(fadeIn);
+    }
+    if (remaining < fadeOut) {
+        return static_cast<float>(remaining) / static_cast<float>(fadeOut);
+    }
+    return 1;
+}
+
+/**
  * @brief Add two nonnegative timeline values with range validation.
  * @param begin Starting position.
  * @param length Nonnegative duration or offset.

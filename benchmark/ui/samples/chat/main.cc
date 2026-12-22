@@ -128,7 +128,8 @@ int RunWindow(
     bool        nativeKeyboard    = false,
     bool        verifyPerformance = false,
     bool        rolling           = false,
-    SkISize     benchmarkSize     = kBenchmarkSize) {
+    SkISize     benchmarkSize     = kBenchmarkSize,
+    bool        customFrame       = false) {
     auto app = Application::Create(backend);
     if (!app) {
         std::cerr << "Could not open a desktop session.\n";
@@ -142,7 +143,8 @@ int RunWindow(
          .layered_     = layered,
          .min_width_   = kMinimumSize.width(),
          .min_height_  = kMinimumSize.height(),
-         .render_mode_ = renderMode});
+         .render_mode_ = renderMode,
+         .custom_title_bar_ = customFrame});
     auto host = ElementHost::Attach(window, demo.GetRoot());
     if (!host) {
         std::cerr << "Could not attach the chat window.\n";
@@ -198,7 +200,10 @@ int main(int argc, char** argv) {
         const auto frameMode = argc >= 2 ? std::string_view(argv[1]) : std::string_view{};
         const bool layered   = frameMode == "--layered";
         const bool frameless = layered || frameMode == "--frameless";
-        if (frameless) {
+        const bool customFrame = frameMode == "--custom-frame" && argc >= 3 &&
+            (std::string_view(argv[2]) == "--benchmark-native" ||
+             std::string_view(argv[2]) == "--benchmark-native-input");
+        if (frameless || customFrame) {
             --argc;
             ++argv;
         }
@@ -208,7 +213,7 @@ int main(int argc, char** argv) {
             std::cerr << error << '\n';
             return 1;
         }
-        if (frameless) {
+        if (frameless || customFrame) {
             demo->GetRoot()->FindViewById("frame-controls")->SetVisible(true);
         }
         if (layered) {
@@ -262,7 +267,7 @@ int main(int argc, char** argv) {
                     nativeKeyboard,
                     verifyPerformance,
                     rolling,
-                    benchmarkSize);
+                    benchmarkSize, customFrame);
             }
         }
         if (argc == 2 && option == "--check") {
@@ -307,9 +312,9 @@ int main(int argc, char** argv) {
                "--compact-preview FILE "
                "| --check | "
                "--stress [COUNT] | --stress-preview FILE | --benchmark | "
-               "--benchmark-native [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
+               "[--custom-frame] --benchmark-native [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
                "[--verify-performance] | "
-               "--benchmark-native-input [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
+               "[--custom-frame] --benchmark-native-input [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
                "[--verify-performance]]\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

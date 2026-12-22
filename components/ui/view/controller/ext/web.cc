@@ -9,8 +9,10 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSamplingOptions.h"
+#include "include/core/SkSurface.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -213,10 +215,17 @@ std::optional<double> WebView::GetLoadProgress() const noexcept {
  * @param bounds Destination in the browser's logical viewport.
  */
 void WebView::SetForegroundImage(sk_sp<SkImage> image, const SkRect& bounds) {
+    foreground_element_.reset();
+    foreground_scale_ = 0;
     foreground_         = std::move(image);
     foreground_bounds_  = bounds;
     foreground_pending_ = true;
     Invalidate();
+}
+
+void WebView::SetForegroundElement(const std::shared_ptr<Element>& element) {
+    SetForegroundImage({}, SkRect::MakeEmpty());
+    if (element.get() != this) foreground_element_ = element;
 }
 
 /**
@@ -318,6 +327,41 @@ void WebView::Synchronize(
         }
         if (scene) {
             browser->SetWindowKeyboardFocused(!blocked && window.HasNativeKeyboardFocus());
+        }
+        const auto overlay = foreground_element_.lock();
+        if (!scene && overlay && overlay->GetParent() == GetParent() &&
+            overlay->IsVisible() && !overlay->GetBounds().isEmpty()) {
+            const auto rect = overlay->GetBounds();
+            const auto local = rect.makeOffset(-bounds_.left(), -bounds_.top());
+            const auto revision = overlay->GetPaintRevision();
+            if (foreground_scale_ != scale || foreground_revision_ != revision ||
+                foreground_bounds_ != local) {
+                foreground_.reset();
+                foreground_scale_ = 0;
+                foreground_pending_ = true;
+                const auto width = std::ceil(rect.width() * scale);
+                const auto height = std::ceil(rect.height() * scale);
+                if (width > 0 && height > 0 && width * height <= 16777216) {
+                    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(
+                        static_cast<int>(width), static_cast<int>(height)));
+                    if (surface) {
+                        auto& layer = *surface->getCanvas();
+                        layer.clear(SK_ColorTRANSPARENT);
+                        layer.scale(width / rect.width(), height / rect.height());
+                        layer.translate(-rect.left(), -rect.top());
+                        overlay->Paint(layer);
+                        if (native_ != browser || window.IsClosed()) return;
+                        foreground_ = surface->makeImageSnapshot();
+                        foreground_bounds_ = local;
+                        foreground_revision_ = revision;
+                        foreground_scale_ = scale;
+                    }
+                }
+            }
+        } else if (foreground_scale_ != 0) {
+            foreground_.reset();
+            foreground_scale_ = 0;
+            foreground_pending_ = true;
         }
         if (foreground_pending_) {
             foreground_pending_ = false;

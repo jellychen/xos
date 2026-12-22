@@ -3,6 +3,10 @@
  * @brief Drives the WebSocket upgrade, frame assembly and timed socket I/O.
  */
 
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
+
 #include "session.h"
 #include "core/error.h"
 #include "protocol/http/curl-headers.h"
@@ -500,6 +504,19 @@ std::shared_ptr<CURL> WebSocketSession::Connection(bool allowClosing) const {
 void WebSocketSession::Wait(CURLM* poll, short events, TimePoint deadline, bool allowClosing) {
     // Keep the descriptor owned during polling, even if another thread disconnects.
     const auto  handle = Connection(allowClosing);
+#ifdef _WIN32
+    // Concurrent curl_multi_poll calls use WSAEventSelect on the same socket.
+    // A writer would replace the reader's event registration and lose its wakeup.
+    if (events == CURL_WAIT_POLLOUT) {
+        WSAPOLLFD writer{socket_, POLLWRNORM, 0};
+        // WSAPoll has no curl_multi_wakeup. Bound the wait so disconnect stays responsive.
+        if (WSAPoll(&writer, 1, std::min(PollTimeout(deadline), 25)) == SOCKET_ERROR) {
+            throw Error(ErrorKind::TRANSPORT, "WebSocket write poll failed",
+                        std::error_code(WSAGetLastError(), std::system_category()));
+        }
+        return;
+    }
+#endif
     curl_waitfd descriptor{socket_, events, 0};
     CheckMulti(curl_multi_poll(poll, &descriptor, 1, PollTimeout(deadline), nullptr));
 }

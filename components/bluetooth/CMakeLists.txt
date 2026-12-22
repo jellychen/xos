@@ -88,7 +88,7 @@ if(bluetooth_threaded AND XOS_BLUETOOTH_NATIVE)
     elseif(WIN32 AND NOT CYGWIN)
         cmake_push_check_state(RESET)
         set(CMAKE_REQUIRED_LIBRARIES windowsapp ole32)
-        check_cxx_source_compiles([=[
+        set(bluetooth_winrt_probe [=[
             #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
             #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
             #include <winrt/Windows.Devices.Radios.h>
@@ -100,7 +100,18 @@ if(bluetooth_threaded AND XOS_BLUETOOTH_NATIVE)
                 BluetoothLEDevice peer{nullptr};
                 return peer ? 1 : 0;
             }
-        ]=] XOS_BLUETOOTH_WINRT_AVAILABLE)
+        ]=])
+        check_cxx_source_compiles("${bluetooth_winrt_probe}" XOS_BLUETOOTH_WINRT_AVAILABLE)
+        # Older Windows SDK projections include <experimental/coroutine> in C++20.
+        if(NOT XOS_BLUETOOTH_WINRT_AVAILABLE AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+            set(CMAKE_REQUIRED_FLAGS "/await")
+            check_cxx_source_compiles("${bluetooth_winrt_probe}" XOS_BLUETOOTH_WINRT_WITH_AWAIT)
+            if(XOS_BLUETOOTH_WINRT_WITH_AWAIT)
+                set_source_files_properties(backend/windows/windows-backend.cc
+                                            PROPERTIES COMPILE_OPTIONS "/await")
+                set(XOS_BLUETOOTH_WINRT_AVAILABLE ON)
+            endif()
+        endif()
         cmake_pop_check_state()
         if(XOS_BLUETOOTH_WINRT_AVAILABLE)
             set(bluetooth_backend backend/windows/windows-backend.cc)

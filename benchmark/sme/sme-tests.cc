@@ -332,6 +332,13 @@ int main(int argc, char** argv) {
     Options invalid;
     invalid.capacity_ = SIZE_MAX;
     REQUIRE(!Subscribe("") && !Publish(name, invalid));
+#if defined(_WIN32)
+    REQUIRE(!Discover(0, std::string("bad\0path", 8)));
+    REQUIRE(!Discover(0, "\xff"));
+    Options malformed;
+    malformed.directory_ = "\xff";
+    REQUIRE(!Publish(name, malformed));
+#endif
     CheckPool(name);
     CheckHistory(name);
     CheckRing(name);

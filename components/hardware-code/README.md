@@ -16,6 +16,8 @@ set_exceptions("cxx")
 add_deps("hardware-code", "seal")
 ```
 
+使用安装后的激活 SDK 时，将 hardware-code、Seal、Crypto 和 Common 安装到同一目录，并将该目录下的 `include` 加入头文件搜索路径。独立构建 Seal 时会随库安装所需的 Common Base64 和 Result 头文件。
+
 两端使用相同的产品标识，按产品和授权档位区分。上线后保持不变。
 
 ```cpp

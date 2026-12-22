@@ -79,7 +79,8 @@ bool ComparePixels(
     const SkPixmap& actual,
     const SkPixmap& reference,
     const SkPixmap& heatmap,
-    int             tolerance) {
+    int             tolerance,
+    bool            changesOnly) {
     // A single scan counts differences and derives their pixel bounds.
     std::size_t changed  = 0;
     int         maxDelta = 0;
@@ -107,6 +108,7 @@ bool ComparePixels(
             mark[3] = 255;
         }
     }
+    if (changesOnly && !changed) return true;
     std::cout << "Compared " << actual.width() << 'x' << actual.height() << ": " << changed
               << " differing pixels, maximum channel delta " << maxDelta << "/255, tolerance "
               << tolerance << '\n';
@@ -130,6 +132,7 @@ bool ComparePixels(
  * @param difference PNG destination for the heat map when comparing.
  * @param tolerance Allowed per-channel delta from 0 through 255.
  * @param host Optional in-memory host for drawing open overlays.
+ * @param changesOnly Skip matching outputs and diagnostics in batch comparisons.
  * @return Zero on match or export, one for invalid images or failed output, two for differences.
  */
 int WriteProof(
@@ -141,7 +144,8 @@ int WriteProof(
     const std::filesystem::path& reference,
     const std::filesystem::path& difference,
     int                          tolerance,
-    ElementHost*                 host) {
+    ElementHost*                 host,
+    bool                         changesOnly) {
     const int  pixelWidth  = static_cast<int>(std::lround(width * scale));
     const int  pixelHeight = static_cast<int>(std::lround(height * scale));
     const auto info        = SkImageInfo::Make(
@@ -181,7 +185,8 @@ int WriteProof(
         std::cerr << "Could not allocate difference raster.\n";
         return 1;
     }
-    const bool matches = ComparePixels(actual, expected.pixmap(), heatmap.pixmap(), tolerance);
+    const bool matches = ComparePixels(actual, expected.pixmap(), heatmap.pixmap(), tolerance, changesOnly);
+    if (matches && changesOnly) return 0;
     if (!WritePng(output, actual) || !WritePng(difference, heatmap.pixmap())) {
         return 1;
     }

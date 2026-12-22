@@ -61,7 +61,7 @@ if uikit_surface_host or is_plat("macosx", "windows", "mingw", "linux", "bsd") t
         else
             add_files("samples/surface/windows/main.cc")
             add_defines("NOMINMAX", "_WIN32_WINNT=0x0A00")
-            add_syslinks("user32")
+            add_syslinks("user32", "dwmapi", "avrt")
         end
     target_end()
 end
@@ -87,6 +87,9 @@ if (native_egl or (is_plat("macosx", "windows", "mingw", "linux") and gles_heade
         set_default(false)
         add_deps("nerion")
         add_files("samples/host-texture/gles.cc")
+        if is_plat("windows", "mingw") then
+            add_defines("NOMINMAX")
+        end
         if gles_headers ~= "" then
             add_includedirs(gles_headers)
         end
@@ -278,6 +281,18 @@ if desktop_viewer then
 end
 
 if is_plat("macosx", "windows", "mingw", "linux") and (not NXR_FEATURES or NXR_FEATURES.path_tracing) then
+    target("nerion_quality")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tracer/quality.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
+    target_end()
+
     target("nerion_tracer_tests")
         set_kind("binary")
         set_default(false)

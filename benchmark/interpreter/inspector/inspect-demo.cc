@@ -14,6 +14,73 @@
 #include <string_view>
 #include <thread>
 
+namespace {
+
+/**
+ * @brief Command-line modes shared with the DevTools test driver.
+ */
+constexpr char kModePrefix[]        = "--";
+constexpr char kInteractiveMode[]   = "--interactive";
+constexpr char kIdleMode[]          = "--idle";
+constexpr char kSharedContextMode[] = "--shared-context";
+constexpr char kUnattachedMode[]    = "--unattached";
+constexpr char kRestartMode[]       = "--restart";
+constexpr char kWaitTimeoutMode[]   = "--wait-timeout";
+constexpr char kTimeoutMode[]       = "--timeout";
+constexpr char kNativePauseMode[]   = "--native-pause";
+
+/**
+ * @brief Bindings used by the named script and debugger expressions.
+ */
+constexpr char kStart[]      = "START";
+constexpr char kSettings[]   = "settings";
+constexpr char kStep[]       = "step";
+constexpr char kHost[]       = "host";
+constexpr char kAdd[]        = "add";
+constexpr char kReport[]     = "report";
+constexpr char kRootOnly[]   = "rootOnly";
+constexpr char kFinishIdle[] = "finishIdle";
+
+/**
+ * @brief Output formats for the test driver and interactive sessions.
+ */
+constexpr char kPortFormat[]      = "PORT %u\n";
+constexpr char kWebSocketFormat[] = "WS %s\n";
+constexpr char kResultFormat[]    = "RESULT %d\n";
+constexpr char kReportFormat[]    = "host.report(%d)\n";
+constexpr char kErrorFormat[]     = "%s\n";
+
+/**
+ * @brief Expected attachment error and fixture failure messages.
+ */
+constexpr char kAlreadyAttached[]        = "already attached";
+constexpr char kDuplicateDebuggerError[] = "a second debugger attached to the same isolate";
+constexpr char kContextError[]           = "debugger handoff changed the sibling context";
+constexpr char kRestartError[]           = "interpreter did not run after debugger destruction";
+constexpr char kIdleError[]              = "debugger did not finish the idle poll";
+constexpr char kNextScriptError[]        = "the next script did not return the expected result";
+
+/**
+ * @brief Script name and expressions for restart and pause checks.
+ */
+constexpr char kScriptName[]        = "inspect-demo.js";
+constexpr char kRestartExpression[] = "START + 2";
+constexpr char kNextExpression[]    = "40 + 2";
+
+/**
+ * @brief Keep these line numbers aligned with the DevTools stepping tests.
+ */
+constexpr char kDemoSource[] =
+    "function plusOne(value) {\n"
+    "  return host.add(value, settings.step);\n"
+    "}\n"
+    "let total = plusOne(START);\n"
+    "total = host.add(total, settings.step);\n"
+    "host.report(total);\n"
+    "total;\n";
+
+}  // namespace
+
 /**
  * @brief Run a small named script with optional debugger startup gating.
  * @param argc Command argument count.
@@ -27,70 +94,93 @@ int main(int argc, char** argv) {
     using XOS::Interpreter::Inspector::ServerOptions;
 
     try {
-        /** @brief Test modes use ephemeral ports and a short debugger timeout. */
-        const std::string_view mode         = argc > 1 ? argv[1] : "";
-        const bool             test         = mode.starts_with("--");
-        const bool             pollWhenIdle = mode == "--idle" || mode == "--shared-context";
-        const bool runImmediately = mode == "--unattached" || pollWhenIdle || mode == "--restart";
+        /*
+         * Manual sessions and protocol tests can run side by side on assigned ports.
+         * Idle and restart tests drive the server without blocking the first script.
+         */
+        const std::string_view mode = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        const bool             interactive  = mode == kInteractiveMode;
+        const bool             test         = mode.starts_with(kModePrefix) && !interactive;
+        const bool             pollWhenIdle = mode == kIdleMode || mode == kSharedContextMode;
+        const bool runImmediately = mode == kUnattachedMode || pollWhenIdle || mode == kRestartMode;
 
-        /** @brief Idle completion flag outlives its bound native callback. */
-        bool idleDone    = false;
-        auto root        = mode == "--shared-context" ? std::make_unique<Interpreter>() : nullptr;
-        auto interpreter = root ? root->CreateContext() : Interpreter();
-        interpreter.Bind("START", 40)
+        /*
+         * The completion flag outlives its native callback. Only the context handoff
+         * test needs a second global environment on the same heap.
+         */
+        bool idleDone = false;
+        auto root     = mode == kSharedContextMode ? std::make_unique<Interpreter>() : nullptr;
+
+        /*
+         * Separate returns avoid a copy of the non-movable interpreter on MSVC.
+         */
+        auto interpreter = [&root] {
+            if (root) {
+                return root->CreateContext();
+            }
+            return Interpreter();
+        }();
+        interpreter.Bind(kStart, 40)
             .Bind(
-                "settings",
+                kSettings,
                 {
-                    {"step", 1}
+                    {kStep, 1}
         })
             .Bind(
-                "host",
-                {{"add", [](int left, int right) { return left + right; }},
-                 {"report", [](int total) { std::printf("host.report(%d)\n", total); }}});
+                kHost,
+                {{kAdd, [](int left, int right) { return left + right; }},
+                 {kReport, [](int total) { std::printf(kReportFormat, total); }}});
 
-        /** @brief Separately owned debugger with bounded startup and pause timeouts. */
+        /*
+         * Leave 30 minutes per manual pause while keeping the automatic tests short.
+         * The optional owner releases the old server before a restart on the same port.
+         */
         const ServerOptions options{
-            .port_ = static_cast<std::uint16_t>(test ? 0 : 9229),
+            .port_ = static_cast<std::uint16_t>(test || interactive ? 0 : 9229),
             .break_on_start_timeout_ =
-                mode == "--wait-timeout" ? 600ms : (runImmediately ? 0s : (test ? 3s : 180s)),
-            .pause_timeout_ = mode == "--timeout" ? 600ms : (test ? 15s : 120s)};
+                mode == kWaitTimeoutMode ? 600ms : (runImmediately ? 0s : (test ? 3s : 180s)),
+            .pause_timeout_ =
+                interactive ? 30min : (mode == kTimeoutMode ? 600ms : (test ? 15s : 120s))};
         std::optional<Server> debugger(std::in_place, root ? *root : interpreter, options);
         if (root) {
-            root->Bind("rootOnly", 42);
+            root->Bind(kRootOnly, 42);
             bool rejected = false;
             try {
                 Server duplicate(interpreter, options);
             } catch (const std::runtime_error& error) {
-                rejected = std::string_view(error.what()).find("already attached") !=
-                           std::string_view::npos;
+                rejected =
+                    std::string_view(error.what()).find(kAlreadyAttached) != std::string_view::npos;
             }
             if (!rejected) {
-                throw std::runtime_error("a second debugger attached to the same isolate");
+                throw std::runtime_error(kDuplicateDebuggerError);
             }
             debugger.reset();
             debugger.emplace(interpreter, options);
-            if (root->Evaluate<int>("rootOnly") != 42) {
-                throw std::runtime_error("debugger handoff changed the sibling context");
+            if (root->Evaluate<int>(kRootOnly) != 42) {
+                throw std::runtime_error(kContextError);
             }
             root.reset();
         }
-        if (mode == "--restart") {
-            /** @brief Port reused after the first debugger is destroyed. */
+        if (mode == kRestartMode) {
+            /*
+             * Reusing the original port checks that shutdown released the listener.
+             */
             const auto port = debugger->GetPort();
             debugger.reset();
-            if (interpreter.EvaluateAs<int>("START + 2") != 42) {
-                throw std::runtime_error("interpreter did not run after debugger destruction");
+            if (interpreter.EvaluateAs<int>(kRestartExpression) != 42) {
+                throw std::runtime_error(kRestartError);
             }
             debugger.emplace(interpreter, port);
         }
-        std::printf("PORT %u\n", static_cast<unsigned>(debugger->GetPort()));
-        std::printf("WS %s\n", debugger->GetWebSocketUrl().c_str());
+        std::printf(kPortFormat, static_cast<unsigned>(debugger->GetPort()));
+        std::printf(kWebSocketFormat, debugger->GetWebSocketUrl().c_str());
         std::fflush(stdout);
 
         if (pollWhenIdle) {
-            interpreter.Bind("finishIdle", [&] { idleDone = true; });
+            interpreter.Bind(kFinishIdle, [&] { idleDone = true; });
 
-            /** @brief Fails the fixture if the host's idle loop did not receive a debugger command.
+            /*
+             * Limit the wait for the debugger to call the idle callback.
              */
             const auto deadline = std::chrono::steady_clock::now() + 5s;
             while (!idleDone && std::chrono::steady_clock::now() < deadline) {
@@ -98,27 +188,18 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_for(10ms);
             }
             if (!idleDone) {
-                throw std::runtime_error("debugger did not finish the idle poll");
+                throw std::runtime_error(kIdleError);
             }
         }
 
-        /** @brief Named script and source locations used by the protocol stepping tests. */
-        const auto result = interpreter.EvaluateAs<int>(
-            "function plusOne(value) {\n"
-            "  return host.add(value, settings.step);\n"
-            "}\n"
-            "let total = plusOne(START);\n"
-            "total = host.add(total, settings.step);\n"
-            "host.report(total);\n"
-            "total;\n",
-            "inspect-demo.js");
-        if (mode == "--native-pause" && interpreter.EvaluateAs<int>("40 + 2") != result) {
-            throw std::runtime_error("the next script did not return the expected result");
+        const auto result = interpreter.EvaluateAs<int>(kDemoSource, kScriptName);
+        if (mode == kNativePauseMode && interpreter.EvaluateAs<int>(kNextExpression) != result) {
+            throw std::runtime_error(kNextScriptError);
         }
-        std::printf("RESULT %d\n", result);
+        std::printf(kResultFormat, result);
         return result == 42 ? 0 : 1;
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "%s\n", error.what());
+        std::fprintf(stderr, kErrorFormat, error.what());
         return 1;
     }
 }

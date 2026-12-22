@@ -7,6 +7,7 @@
 
 #include "common/functional/scope-exit.h"
 #include "element-host.h"
+#include "element-children.h"
 #include "element-spatial-index.h"
 #include "renderer/tile/tile-cache.h"
 
@@ -28,13 +29,42 @@ void Element::SetTileCaching(bool enabled) {
     }
 }
 
+std::size_t Element::ReleaseTileCaches() noexcept {
+    const auto cache = tile_cache_;
+    auto bytes = cache ? cache->ReleaseBacking() : 0;
+    if (const auto children = children_) {
+        for (const auto& child : children->order_) bytes += child->ReleaseTileCaches();
+    }
+    return bytes;
+}
+
 /**
  * @brief Carry clipped content damage up to each enclosing tile cache.
  * @param damage Conservative changed rectangle in element-local logical pixels.
  */
 void Element::InvalidatePaint(const SkRect& damage) noexcept {
     if (auto* root = MarkClippedPaintDirty(damage); root->host_) {
-        root->host_->Invalidate();
+        auto& host = *root->host_;
+        if (host.preparing_frame_ || host.root_.get() != root || host.popup_ ||
+            root->subtree_has_backdrop_ || root->frame_sources_ || !damage.isFinite() ||
+            root->NeedsLayout(host.viewport_, host.root_direction_)
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
+            || !host.web_views_.empty()
+#endif
+        ) {
+            host.Invalidate();
+            return;
+        }
+        auto region = damage;
+        for (auto* node = this; node; node = node->parent_) {
+            if (node->GetLayerBlur() > 0 || node->HasTransform()) {
+                host.Invalidate();
+                return;
+            }
+            const auto offset = node->parent_ ? node->parent_->GetChildOffset(*node) : SkPoint{};
+            region.offset(node->bounds_.x() + offset.x(), node->bounds_.y() + offset.y());
+        }
+        host.window_->RequestFrameRegion(region);
     }
 }
 
@@ -132,7 +162,11 @@ bool Element::PaintClippedChildren(
             candidates.swap(spare);
         }
     });
-    if (tiles.size() <= 1 || area >= clip.width() * clip.height() * 0.9f) {
+    if (tiles.size() == 1) {
+        // Raster canvases outset their reported clip for AA. The damage region
+        // already includes that allowance, so avoid visiting an extra row/column.
+        if (clip.intersect(tiles.front())) index->Search(clip, candidates);
+    } else if (direct || area >= clip.width() * clip.height() * 0.9f) {
         index->Search(clip, candidates);
     } else {
         for (auto tile : tiles) {
@@ -143,7 +177,7 @@ bool Element::PaintClippedChildren(
     }
     if (direct && candidates.size() > children.size() / 2) return false;
     const auto revision = paint_revision_;
-    std::ranges::sort(candidates);
+    if (!std::ranges::is_sorted(candidates)) std::ranges::sort(candidates);
     const auto unique = std::ranges::unique(candidates);
     for (auto current = candidates.begin(); current != unique.begin(); ++current) {
         const auto& child = children[*current];

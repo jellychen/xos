@@ -7,6 +7,7 @@
 #define COMPONENTS_INTERPRETER_BINDING_INTERPRETER_BINDING_H
 
 #include "console/console.h"
+#include "performance/performance.h"
 #include "system-support.h"
 
 namespace XOS::InterpreterBinding {

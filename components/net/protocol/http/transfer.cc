@@ -94,6 +94,10 @@ void CheckFile(std::error_code error, const char* operation) {
 
 }  // namespace
 
+std::size_t BufferedHttpResponseBytes() noexcept {
+    return httpResponseBudget.Used();
+}
+
 /**
  * @brief Create the failure returned when a caller stops an HTTP request.
  * @return Exception pointer carrying ErrorKind::CANCELLED.

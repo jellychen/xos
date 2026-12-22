@@ -22,6 +22,103 @@ namespace XOS::InterpreterBinding {
 namespace {
 
 /**
+ * @brief Expression for checking that a second context has an independent timeline.
+ */
+constexpr char kEmptyTimeline[] = "performance.getEntries().length === 0";
+
+/**
+ * @brief Diagnostics for ordering, context isolation, endpoints and clearing.
+ */
+constexpr char kTimingOrderError[] =
+    "timing records lost order, mark resolution or snapshot isolation";
+constexpr char kTimingIsolationError[] = "timing records leaked to another context";
+constexpr char kTimingEndpointsError[] = "measure endpoints, options or monotonic defaults";
+constexpr char kTimingClearError[] =
+    "invalid calls recorded entries or selective clearing changed unrelated records";
+
+/**
+ * @brief Set up repeated marks and check ordering and detail snapshots.
+ */
+constexpr std::string_view kTimingOrderScript = R"js(
+    (() => {
+        const p = performance;
+        const {mark, measure, getEntries} = p;
+        const detail = {items: [42]};
+        const first = mark('step', {startTime: 9, detail});
+        if (first.entryType !== 'mark' || first.duration !== 0 || first.name !== 'step' ||
+            first.startTime !== 9 || first.detail.items[0] !== 42) return false;
+        first.detail.items[0] = 0;
+        detail.items[0] = -1;
+        mark('step', {startTime: 2});
+        mark('end', {startTime: 7});
+        const span = measure('step', 'step', 'end');
+        if (span.startTime !== 2 || span.duration !== 5 || span.entryType !== 'measure' ||
+            span.detail !== null) return false;
+        const all = getEntries();
+        if (all.map(e => e.startTime).join() !== '2,2,7,9' ||
+            all.map(e => e.entryType).join() !== 'mark,measure,mark,mark' ||
+            all[3].detail.items[0] !== 42) return false;
+        all[3].detail.items[0] = 99;
+        return p.getEntriesByName('step').length === 3 &&
+            p.getEntriesByName('step', 'mark')[1].detail.items[0] === 42 &&
+            p.getEntriesByType('measure').length === 1 &&
+            p.getEntriesByType('unknown').length === 0;
+    })()
+)js";
+
+/**
+ * @brief Resolve numeric and named endpoints against the marks created above.
+ */
+constexpr std::string_view kTimingEndpointsScript = R"js(
+    (() => {
+        const p = performance;
+        const a = p.measure('a', {start: 'step', duration: 4, detail: false});
+        const b = p.measure('b', {end: 'end', duration: 3});
+        const c = p.measure('c', {start: 1, end: 3});
+        const d = p.measure('d', undefined, 'end');
+        const now = p.mark('now');
+        const elapsed = p.measure('elapsed', 'now');
+        const total = p.measure('total');
+        return a.startTime === 2 && a.duration === 4 && a.detail === false &&
+            b.startTime === 4 && b.duration === 3 && c.startTime === 1 && c.duration === 2 &&
+            d.startTime === 0 && d.duration === 7 && elapsed.startTime === now.startTime &&
+            elapsed.duration >= 0 && total.startTime === 0 && total.duration <= p.now();
+    })()
+)js";
+
+/**
+ * @brief Verify failed calls and selective removal preserve unrelated entries.
+ */
+constexpr std::string_view kTimingClearScript = R"js(
+    (() => {
+        const p = performance;
+        if (p.clearMarks('step') !== undefined || p.getEntriesByName('step').length !== 1 ||
+            p.getEntriesByName('end').length !== 1) return false;
+        const before = p.getEntries().length;
+        for (const bad of [
+            () => p.mark(), () => p.mark('x', {startTime: -1}), () => p.mark('x', 1),
+            () => p.measure('x', 'step'), () => p.measure('x', 'end', 'missing'),
+            () => p.measure('x', {start: 0, end: 1, duration: 1}),
+            () => p.measure('x', {start: -1}), () => p.measure('x', {duration: 2}),
+            () => p.measure('x', {end: 1, duration: 2}),
+            () => p.measure('x', {start: 0}, 'end')
+        ]) {
+            try { bad(); return false; } catch {}
+        }
+        if (p.getEntries().length !== before || p.clearMeasures('step') !== undefined ||
+            p.getEntriesByName('step').length || !p.getEntriesByType('measure').length)
+            return false;
+        p.mark(''); p.mark('a\0b'); p.clearMarks('');
+        if (p.getEntriesByName('a\0b').length !== 1 || p.getEntriesByName('').length)
+            return false;
+        p.clearMeasures();
+        if (p.getEntriesByType('measure').length || !p.getEntries().length) return false;
+        p.clearMarks();
+        return p.getEntries().length === 0;
+    })()
+)js";
+
+/**
  * @brief Records a failed check in the test runner.
  * @param condition True when the extension behaved as expected.
  * @param message Failure reported by the test runner.
@@ -130,6 +227,21 @@ void CheckPerformance() {
         sibling.Evaluate<double>("performance.timeOrigin") !=
             interpreter.Evaluate<double>("performance.timeOrigin"),
         "performance contexts shared a time origin");
+}
+
+/**
+ * @brief Check context-local timing records, deterministic ordering and failed calls.
+ */
+void CheckUserTiming() {
+    Interpreter::Interpreter js;
+    auto                     sibling = js.CreateContext();
+    InstallAll(js);
+    Performance::Install(sibling);
+    Check(js.Evaluate<bool>(kTimingOrderScript), kTimingOrderError);
+    js.CollectGarbage();
+    Check(sibling.Evaluate<bool>(kEmptyTimeline), kTimingIsolationError);
+    Check(js.Evaluate<bool>(kTimingEndpointsScript), kTimingEndpointsError);
+    Check(js.Evaluate<bool>(kTimingClearScript), kTimingClearError);
 }
 
 /**
@@ -247,6 +359,7 @@ int main() {
     try {
         XOS::InterpreterBinding::CheckConsole();
         XOS::InterpreterBinding::CheckPerformance();
+        XOS::InterpreterBinding::CheckUserTiming();
         XOS::InterpreterBinding::CheckPublicBindings();
         XOS::InterpreterBinding::CheckInstallAll();
         return 0;

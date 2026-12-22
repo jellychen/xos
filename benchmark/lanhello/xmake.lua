@@ -6,6 +6,7 @@ target("lanhello_tests")
     set_kind("binary")
     set_default(false)
     add_deps("lanhello")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_exceptions(build.portable and "no-cxx" or "cxx")
     if build.native then
         add_files("lanhello-tests.cc")
@@ -26,13 +27,18 @@ target("lanhello_tests")
     end
 target_end()
 
-if build.native and is_plat("macosx", "linux") then
+if build.native and is_plat("macosx", "linux", "windows", "mingw") then
     target("lanhello_runtime_tests")
         set_kind("binary")
         set_default(false)
         set_exceptions("cxx")
         add_deps("lanhello")
-        add_files("runtime-tests.cc")
+        if build.platform.windows then
+            add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+            add_files("windows-runtime-tests.cc")
+        else
+            add_files("runtime-tests.cc")
+        end
         add_tests("runtime", {timeout = 10})
     target_end()
 end

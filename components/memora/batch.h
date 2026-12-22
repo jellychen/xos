@@ -39,7 +39,7 @@ public:
     Batch(Thread& thread, std::size_t capacity) noexcept : thread_(thread) {
         thread_.Poll();
         if (capacity &&
-            capacity <= std::numeric_limits<std::ptrdiff_t>::max() / sizeof(Detail::Cell*)) {
+            capacity <= (std::numeric_limits<std::ptrdiff_t>::max)() / sizeof(Detail::Cell*)) {
             storage_.reset(new (std::nothrow) Detail::Cell*[capacity]);
             if (storage_) {
                 capacity_ = capacity;
@@ -170,7 +170,7 @@ public:
              */
             const auto start  = range_.size_;
             const auto first  = page->cursor_;
-            const auto count  = std::min({kRun, capacity_ - start, page->end_ - first});
+            const auto count  = (std::min)({kRun, capacity_ - start, page->end_ - first});
             auto*      output = range_.cells_ + start;
             auto*      bytes  = page->storage_ + first * sizeof(Detail::Box<T>);
             thread_.state_    = Thread::State::BUSY;
@@ -212,7 +212,7 @@ public:
             /*
              * A callback may inspect the value but cannot invalidate the active range.
              */
-            const auto end = std::min(start + kLimit, range_.size_);
+            const auto end = (std::min)(start + kLimit, range_.size_);
             thread_.state_ = Thread::State::BUSY;
             for (; start < end; ++start) {
                 /*
@@ -340,7 +340,7 @@ private:
                 /*
                  * The collector never reads a leaf payload. Preserve its cell prefix.
                  */
-                const auto stop = std::min(run.end_, begin + kLimit);
+                const auto stop = (std::min)(run.end_, begin + kLimit);
                 thread_.state_  = Thread::State::BUSY;
                 while (begin < stop) {
                     /*

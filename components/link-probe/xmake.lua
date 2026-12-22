@@ -1,5 +1,7 @@
-if os.projectdir() == os.scriptdir() then
+local standalone = os.projectdir() == os.scriptdir()
+if standalone then
     set_project("link-probe")
+    add_rules("mode.debug", "mode.release")
 end
 
 includes("../../common/platform.lua")
@@ -46,6 +48,7 @@ end
 target("link-probe")
     set_kind("static")
     set_languages("cxx20")
+    add_cxxflags("/utf-8", {tools = "cl"})
     set_exceptions(platform.system == "wasi" and "no-cxx" or "cxx")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("(link-probe.h)", "(cancellation.h)", "(probe-future.h)",
@@ -71,7 +74,9 @@ target("link-probe")
             local libdir = path.join(cares_root, "lib")
             local archive
             if backend == "windows" then
-                for _, name in ipairs({"cares_static.lib", "libcares_static.a", "cares.lib", "libcares.a"}) do
+                -- The upstream MSVC makefile calls its static archive libcares.lib.
+                for _, name in ipairs({"cares_static.lib", "libcares_static.a", "libcares.lib",
+                                       "cares.lib", "libcares.a"}) do
                     local candidate = path.join(libdir, name)
                     if os.isfile(candidate) then
                         archive = candidate
@@ -85,7 +90,13 @@ target("link-probe")
             on_load(function (target)
                 assert(archive and os.isfile(archive),
                        "link_probe_cares_root must contain a static c-ares library in lib")
-                target:add("links", archive, {public = true})
+                if backend == "windows" and path.extension(archive) == ".lib" then
+                    -- Let the MSVC linker driver quote /LIBPATH even for prefixes with spaces.
+                    target:add("linkdirs", libdir, {public = true})
+                    target:add("links", path.basename(archive), {public = true})
+                else
+                    target:add("links", archive, {public = true})
+                end
             end)
         else
             add_packages("xos_link_probe_cares", {public = true})
@@ -109,3 +120,7 @@ target("link-probe")
         end
     end
 target_end()
+
+if standalone and os.isfile(path.join(os.scriptdir(), "../../benchmark/link-probe/xmake.lua")) then
+    includes("../../benchmark/link-probe/xmake.lua")
+end

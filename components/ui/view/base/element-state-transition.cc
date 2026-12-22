@@ -6,6 +6,7 @@
 #include "element.h"
 
 #include "view/animation/state-transition.h"
+#include "renderer/paint-border-style.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,6 +77,12 @@ std::optional<Value> InterpolationStart(
  * @brief Configure the standard interaction spring used by the XML shorthand.
  * @return True after storing the preset.
  */
+bool Element::SetDesktopTransition() {
+    if (!SetStateTransition(std::chrono::milliseconds(180), Easing::EaseOut())) return false;
+    state_transition_->desktop_timing_ = true;
+    return true;
+}
+
 bool Element::SetStateTransition() {
     return SetStateTransition(kInteractionDuration, Easing::InteractiveSpring());
 }
@@ -100,6 +107,7 @@ bool Element::SetStateTransition(std::chrono::milliseconds duration, Easing easi
             state_transition_ = std::make_unique<Detail::StateTransition>();
         }
         StopStateTransition();
+        state_transition_->desktop_timing_ = false;
         state_transition_->duration_ = duration;
         state_transition_->easing_   = easing;
     }
@@ -118,15 +126,27 @@ const ElementStateStyle* Element::GetStateTransitionSample() const noexcept {
                                                             : nullptr;
 }
 
+float Element::GetStateWeight(ElementState state) const noexcept {
+    if (state < ElementState::NORMAL || state > ElementState::ERROR_STATE) return 0;
+    if (GetStateTransitionSample()) {
+        return state_transition_->weights_[static_cast<std::size_t>(state)];
+    }
+    return GetStates().Has(state) ? 1.f : 0.f;
+}
+
+std::optional<SkColor> Element::ResolveTransitionFill(ElementStates state) const noexcept {
+    if (const auto fill = GetStateValue(&ElementStateStyle::background_, state)) return fill;
+    return GetBaseTransitionFill();
+}
+
 /**
  * @brief Begin or reverse an interaction transition from the last displayed values.
  * @param previous Interaction state before changing input eligibility, focus or hover.
  */
-void Element::UpdateStateTransition(ElementState previous) noexcept {
-    const auto target = GetState();
-    if (!state_styles_ || previous == target) {
-        return;
-    }
+void Element::UpdateStateTransition(ElementStates previous) noexcept {
+    const auto target = GetStates();
+    // Borderless feedback interpolates state weights even without a style table.
+    if ((!state_styles_ && !content_only_) || previous == target) return;
     const auto previousMatrix = GetVisualTransform(previous);
     auto*      transition     = state_transition_.get();
     if (!transition || !CanStartAnimation() || bounds_.isEmpty() || !HasDisplayClock() ||
@@ -136,20 +156,18 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
         return;
     }
 
-    const auto endpoints = [&](ElementState state) {
+    // Resolve ordinary borders too, so a single hover/focus override has two endpoints.
+    const auto baseBorder = Element::GetPaintBorder().color_;
+    const auto endpoints = [&](ElementStates state) {
         return ElementStateStyle{
-            .background_   = GetStateValue(&ElementStateStyle::background_, state),
-            .border_color_ = GetStateValue(&ElementStateStyle::border_color_, state),
+            .background_   = ResolveTransitionFill(state),
+            .border_color_ = GetStateValue(&ElementStateStyle::border_color_, state).value_or(baseBorder),
             .opacity_      = GetStateValue(&ElementStateStyle::opacity_, state).value_or(opacity_),
             .transform_ =
                 GetStateValue(&ElementStateStyle::transform_, state).value_or(GetBaseTransform())};
     };
     auto current = endpoints(previous);
     auto to      = endpoints(target);
-    if (current.background_.has_value() != to.background_.has_value()) {
-        const auto base = GetBaseTransitionFill();
-        (current.background_ ? to.background_ : current.background_) = base;
-    }
     current.transform_ = previousMatrix;
     if (const auto* sample = GetStateTransitionSample()) {
         if (sample->background_) {
@@ -190,7 +208,30 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
     if (from.transform_ && !transform) {
         transform.emplace(*from.transform_, *to.transform_);
     }
-    if (from.background_ || from.border_color_ || from.opacity_ || from.transform_) {
+    // Do not run a frame clock for semantic flags with no painted change.
+    const bool artwork = (has_pressed_style_ || content_only_) && (transition->running_ ||
+        previous.Has(ElementState::PRESSED) != target.Has(ElementState::PRESSED) ||
+        previous.Has(ElementState::HOVER) != target.Has(ElementState::HOVER) ||
+        previous.Has(ElementState::FOCUS) != target.Has(ElementState::FOCUS) ||
+        previous.Has(ElementState::CHECKED) != target.Has(ElementState::CHECKED));
+    if (from.background_ || from.border_color_ || from.opacity_ || from.transform_ || artwork) {
+        if (!transition->running_) {
+            for (std::size_t i = 0; i < transition->weights_.size(); ++i) {
+                transition->weights_[i] = previous.Has(static_cast<ElementState>(i)) ? 1.f : 0.f;
+            }
+        }
+        transition->start_weights_ = transition->weights_;
+        transition->target_ = target;
+        transition->active_duration_ = transition->duration_;
+        if (transition->desktop_timing_) {
+            using namespace std::chrono_literals;
+            transition->active_duration_ =
+                target.Has(ElementState::CHECKED) != previous.Has(ElementState::CHECKED) ? 160ms :
+                target.Has(ElementState::PRESSED) ? 80ms :
+                previous.Has(ElementState::PRESSED) || previous.Has(ElementState::FOCUS) !=
+                    target.Has(ElementState::FOCUS) ? 180ms :
+                target.Has(ElementState::HOVER) ? 150ms : 200ms;
+        }
         transition->from_        = from;
         transition->to_          = to;
         transition->current_     = from;
@@ -231,18 +272,22 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
     auto&      transition = *state_transition_;
     const auto previous   = transition.transform_ ? GetTransform() : SkMatrix::I();
     const auto elapsed    = timestamp - transition.start_;
-    if (!paced || elapsed >= transition.duration_) {
+    if (!paced || elapsed >= transition.active_duration_ || GetWindowAppearance().reduced_motion_) {
         StopStateTransition();
     } else {
         transition.sample_time_ = std::max(
             0.0,
             std::chrono::duration<double>(elapsed) /
-                std::chrono::duration<double>(transition.duration_));
+                std::chrono::duration<double>(transition.active_duration_));
         const auto* velocity = transition.velocity_ ? &*transition.velocity_ : nullptr;
         double      weight   = 0;
         const auto  eased =
             transition.easing_.Evaluate(transition.sample_time_, velocity ? &weight : nullptr);
         const auto  amount  = std::clamp(eased, 0.0, 1.0);
+        for (std::size_t i = 0; i < transition.weights_.size(); ++i) {
+            const float end = transition.target_.Has(static_cast<ElementState>(i)) ? 1.f : 0.f;
+            transition.weights_[i] = std::lerp(transition.start_weights_[i], end, static_cast<float>(amount));
+        }
         const auto& from    = transition.from_;
         const auto& to      = transition.to_;
         auto&       current = transition.current_;
@@ -259,7 +304,7 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
             current.transform_ = transition.transform_->Sample(eased, velocity, weight);
         }
     }
-    if (transition.from_.background_ || transition.from_.border_color_) {
+    if (transition.from_.background_ || transition.from_.border_color_ || has_pressed_style_ || content_only_) {
         InvalidatePaint(SkRect::MakeWH(bounds_.width(), bounds_.height()));
     }
     if (transition.from_.opacity_) {

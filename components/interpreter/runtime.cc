@@ -400,6 +400,8 @@ void Runtime::ReturnValue(const CallInfo& info, NativeResult&& result) {
     } else if (auto* object = std::get_if<NativeObject>(&result)) {
         info.GetReturnValue().Set(
             WrapNativeObject(isolate_->GetCurrentContext(), std::move(*object)));
+    } else if (std::holds_alternative<Undefined>(result)) {
+        info.GetReturnValue().SetUndefined();
     } else {
         info.GetReturnValue().Set(OpenObject(std::get<std::shared_ptr<ObjectHandle>>(result)));
     }
@@ -1116,6 +1118,9 @@ v8::Local<v8::Value> Runtime::OpenValue(v8::Local<v8::Context> context, const Na
     if (const auto* buffer = std::get_if<ArrayBuffer>(&value)) {
         return OpenBuffer(*buffer);
     }
+    if (std::holds_alternative<Undefined>(value)) {
+        return v8::Undefined(isolate_);
+    }
     return WrapNativeObject(context, std::get<NativeObject>(value));
 }
 
@@ -1823,12 +1828,14 @@ void Runtime::PublishObject(
  * @param nativeType Identity of the C++ type produced by this class.
  * @param constructor Native factory copied into the constructor callback.
  * @param methods Borrowed method descriptors.
+ * @param target Optional namespace in this context, null for global publication.
  */
 void Runtime::PublishClass(
     std::string_view              name,
     const void*                   nativeType,
     const NativeConstructor&      constructor,
-    std::span<const NativeMethod> methods) {
+    std::span<const NativeMethod> methods,
+    const ObjectHandle* target) {
     if (!constructor) {
         throw std::invalid_argument("native class needs a constructor");
     }
@@ -1837,7 +1844,7 @@ void Runtime::PublishClass(
      * @brief Current context and validated global key.
      */
     ContextScope scope(*this);
-    const auto   key = CheckName(isolate_, scope.context_, scope.context_->Global(), name);
+    const auto   key = CheckName(isolate_, scope.context_, ResolveTarget(scope.context_, target), name);
 
     /**
      * @brief Staged constructor and methods retained once the class is published.
@@ -1945,7 +1952,7 @@ void Runtime::PublishClass(
         }
         entry->second.templates_.emplace_back(isolate_, type);
         try {
-            DefineBinding(scope.context_, scope.context_->Global(), key, function);
+            DefineBinding(scope.context_, ResolveTarget(scope.context_, target), key, function);
         } catch (...) {
             entry->second.templates_.pop_back();
             throw;

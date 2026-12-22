@@ -9,8 +9,8 @@
 #include "date-picker-editor.h"
 #include "view/attr/attributes.h"
 #include "intl/localization-manager.h"
-#include "renderer/control-glyph.h"
 #include "renderer/paint-border-style.h"
+#include "renderer/control-glyph.h"
 #include "view/x/popup.h"
 
 #include "include/core/SkCanvas.h"
@@ -38,7 +38,6 @@ constexpr char kMonth[]               = "month";
 constexpr char kDay[]                 = "day";
 constexpr char kChooseDateRangeText[] = "Choose date range";
 constexpr char kChooseDateText[]      = "Choose date";
-constexpr char kClearGlyph[]          = "×";
 constexpr char kMutedColor[]          = "muted-color";
 constexpr char kRangeColor[]          = "range-color";
 constexpr char kSelectedTextColor[]   = "selected-text-color";
@@ -90,7 +89,6 @@ constexpr char kDisabledColorAttribute[]     = "disabled-color";
  * @brief Default values and palette entries.
  */
 constexpr char kDefaultButtonColor[] = "#00000000";
-constexpr char kDefaultTextColor[]   = "#475569";
 constexpr char kBorderWidth[]        = "border-width";
 constexpr char kBorderColor[]        = "border-color";
 
@@ -158,6 +156,9 @@ DatePicker::DatePicker(SelectionMode mode)
     placeholder_ = LocalizationManager::GetInstance()
                        .Format(IsRange() ? kCalendarRangePlaceholderKey : kCalendarPlaceholderKey)
                        .value_or(IsRange() ? kChooseDateRangeText : kChooseDateText);
+    trigger_->SetAttribute("accessibility-label", placeholder_);
+    clear_->SetAttribute("accessibility-label",
+                         LocalizationManager::GetInstance().Format("calendar.clear").value_or("Clear date"));
     editor_->SetAttribute(kPlaceholderAttribute, placeholder_);
     calendar_->commit_on_activation_ = !IsRange();
     calendar_->EditLayout([](YGNodeRef node) {
@@ -187,8 +188,10 @@ DatePicker::DatePicker(SelectionMode mode)
     clear_->EditLayout(styleButton);
     trigger_->SetAttribute(kButtonColorAttribute, kDefaultButtonColor);
     clear_->SetAttribute(kButtonColorAttribute, kDefaultButtonColor);
-    clear_->SetAttribute(kTextColorAttribute, kDefaultTextColor);
-    clear_->SetText(kClearGlyph);
+    clear_->SetAttribute("icon", "close");
+    clear_->SetAttribute("icon-size", "12");
+    clear_->SetAttribute("icon-color", "#475569");
+    clear_->SetBorderless();
     clear_->SetVisible(false);
     SetBackground(SK_ColorWHITE);
     SetCornerRadius(6);
@@ -214,6 +217,7 @@ DatePicker::~DatePicker() {
  * @return True for recognized valid input.
  */
 bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "accessibility-label") return editor_->SetAttribute(name, value);
     if (name == kDateAttribute || name == kDateRangeAttribute) {
         return name == (IsRange() ? kDateRangeAttribute : kDateAttribute) && CommitText(value);
     }
@@ -277,7 +281,7 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         return false;
     }
     if (name == kClearColorAttribute) {
-        return clear_->SetAttribute(kTextColorAttribute, value);
+        return clear_->SetAttribute("icon-color", value);
     }
     if (name == kErrorColorAttribute) {
         if (auto color = Detail::ParseColor(value)) {
@@ -304,11 +308,11 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         name == kTextVerticalAlignAttribute) {
         return editor_->SetAttribute(name, value);
     }
-    if (name == kSvgIconAttribute || name == kIconSrcAttribute || name == kSvgIconSrcAttribute) {
+    if (name == "icon" || name == kSvgIconAttribute || name == kIconSrcAttribute || name == kSvgIconSrcAttribute) {
         if (!trigger_->SetAttribute(name, value)) {
             return false;
         }
-        custom_icon_ = true;
+        custom_icon_ = name != "icon" || value != "none";
         Invalidate();
         return true;
     }
@@ -364,6 +368,7 @@ void DatePicker::SetEnabled(bool enabled) {
 void DatePicker::SetInputReadOnly(bool readOnly) {
     if (input_read_only_ != readOnly) {
         input_read_only_ = readOnly;
+        SetVisualState(ElementState::READ_ONLY, readOnly);
         editor_->RefreshInputMode();
         if (readOnly) {
             RefreshCaption();
@@ -678,12 +683,10 @@ void DatePicker::CommitDraft(bool revertInvalid) {
 void DatePicker::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto trigger = trigger_->GetBounds();
     if (!custom_icon_ && bounds.width() >= 20 && indicator_size_ > 0 && !trigger.isEmpty()) {
-        const auto scale = std::min({indicator_size_, trigger.width(), trigger.height()}) / 16;
-        SkAutoCanvasRestore restore(&canvas, true);
-        canvas.translate(trigger.centerX(), trigger.centerY());
-        canvas.scale(scale, scale);
+        const auto size = std::min({indicator_size_, trigger.width(), trigger.height()});
         const auto color = IsEnabled() ? indicator_color_ : SkColorSetA(indicator_color_, 120);
-        Detail::DrawControlChevron(canvas, {0, 0}, color, IsOpen() ? 180 : 0);
+        Detail::DrawControlGlyph(canvas, Detail::ControlGlyph::Calendar, {trigger.centerX(), trigger.centerY()},
+                                 size, IsOpen() ? focus_ring_color_ : color);
     }
 }
 

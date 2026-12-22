@@ -113,7 +113,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
             float threshold = material[3].z;
             float opacity = material[7].w;
             float coverage = material[5].x > 0.0 ? base.a : 1.0;
-            if ((materialMaps & 8) != 0) {
+    )shader" R"shader(        if ((materialMaps & 8) != 0) {
                 coverage *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
             }
             bool blend = material[3].x > 0.0;
@@ -291,7 +291,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
         NXR_OUTPUT(color);
         return;
     }
-    float3 view = lighting.eyeDirection.w > 0.0
+)shader" R"shader(    float3 view = lighting.eyeDirection.w > 0.0
         ? lighting.eyeDirection.xyz : NxrUnit(lighting.camera.xyz - worldPosition);
     // Use the unperturbed tangent frame. Perturbing the normal leaves the brush direction in
     // the material's UV frame, as in the reference anisotropic GGX model.
@@ -538,7 +538,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
         compensation += f0 * (1.0 / ess - 1.0);
         float occlusion = 1.0;
         float specularOcclusion = 1.0;
-        if ((materialMaps & 8) != 0) {
+)shader" R"shader(        if ((materialMaps & 8) != 0) {
             occlusion = mix(1.0, NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).r, material[3].w);
             if (occlusion < 1.0) {
                 // The base specular lobe needs a view-dependent occlusion term. Diffuse,
@@ -772,7 +772,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
             }
             float lobe;
             if (anisotropy > 0.0) {
-                float alphaB = roughness * roughness;
+)shader" R"shader(                float alphaB = roughness * roughness;
                 float alphaT = mix(alphaB, 1.0, anisotropy * anisotropy);
                 float2 tl = float2(dot(anisotropicTangent, direction), dot(anisotropicBitangent, direction));
                 float2 th = float2(dot(anisotropicTangent, halfway), dot(anisotropicBitangent, halfway));

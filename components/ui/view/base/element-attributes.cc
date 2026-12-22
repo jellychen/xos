@@ -176,8 +176,10 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         const auto current = accessibility_label_ ? std::string_view(*accessibility_label_)
                                                   : std::string_view{};
         if (current != value) {
+            // A named image loses its semantic role when its description is cleared.
+            if (value.empty()) InvalidateAccessibilityTree();
             accessibility_label_ = value.empty() ? nullptr : std::make_unique<std::string>(value);
-            InvalidateAccessibilityTree();
+            if (!value.empty()) InvalidateAccessibilityTree();
         }
         return true;
     }
@@ -204,6 +206,8 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         } else {
             return false;
         }
+        InvalidateAppearance();
+        InvalidateAccessibilityTree();
         return true;
     }
     if (name == kOpacityAttribute) {
@@ -348,7 +352,7 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         }
         return false;
     }
-    if (name == kBorderWidthAttribute && value == kHairline) {
+    if (name == kBorderWidthAttribute && (value == kHairline || value == "1px")) {
         return SetPhysicalBorder(1, decoration_ ? decoration_->border_color_ : SK_ColorTRANSPARENT);
     }
     if (name == kCornerRadiusAttribute || name == kBorderWidthAttribute) {

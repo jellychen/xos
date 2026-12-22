@@ -17,6 +17,11 @@
 
 namespace XOS::Xcom {
 
+namespace Detail {
+template <class T>
+concept HasPrimaryInterface = requires { typename T::XComPrimaryInterface; };
+}
+
 /**
  * @brief Construct a linked component using ordinary C++ constructor arguments.
  * @tparam Object Ordinary C++ implementation or a component with its own interface list.
@@ -33,9 +38,8 @@ template <class Object, class Interface = typename Object::XComPrimaryInterface,
     /*
      * Preserve the entire interface set and synchronization policy of an existing component.
      */
-    using Concrete = std::conditional_t<requires {
-        typename Object::XComPrimaryInterface;
-    }, Object, Component<Object, Interface>>;
+    using Concrete = std::conditional_t<
+        Detail::HasPrimaryInterface<Object>, Object, Component<Object, Interface>>;
     static_assert(
         std::is_same_v<Concrete, Object> || std::is_constructible_v<Concrete, Args...>,
         "Make requires a public constructor accepting the supplied arguments");
@@ -54,7 +58,7 @@ template <class Object, class Interface = typename Object::XComPrimaryInterface,
 template <class Object, class... Interfaces>
 [[nodiscard]] constexpr XComClass MakeClass(Id id, std::span<const char* const> contracts = {}) {
     static_assert(
-        sizeof...(Interfaces) == 0 || !requires { typename Object::XComPrimaryInterface; },
+        sizeof...(Interfaces) == 0 || !Detail::HasPrimaryInterface<Object>,
         "Use MakeClass<Object> for a component that already declares its interfaces");
     using Concrete =
         std::conditional_t<sizeof...(Interfaces) == 0, Object, Component<Object, Interfaces...>>;

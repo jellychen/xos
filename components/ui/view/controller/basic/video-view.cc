@@ -6,6 +6,7 @@
 #include "video-view.h"
 #include "../../../system-support.h"
 #include "view/attr/attributes.h"
+#include "view/base/element-host.h"
 #include "../../../renderer/fit-rect.h"
 #include "../../../renderer/video/video-presenter.h"
 #include "common/thread/event-looper.h"
@@ -371,14 +372,23 @@ public:
      */
     void Submit() {
         try {
+            auto acceleration = options_.decode_.acceleration_;
             if (status_.state_ == VideoPlaybackStatus::State::LOADING) {
-                presenter_.SetPolicy(policy_);
+                // Decide before the worker opens the decoder. Only the native host can
+                // request a CPU window. An occasional raster snapshot must not opt in.
+                const auto host       = view_.GetElementHost();
+                const auto window     = host ? host->GetWindow() : nullptr;
+                const bool raster     = window && window->GetRequestedRenderMode() == RenderMode::CPU;
                 const auto& decode    = options_.decode_;
+                presenter_.SetPolicy(policy_, raster);
                 allow_software_retry_ = policy_ == VideoPresentationPolicy::AUTO &&
                                         decode.acceleration_ == AV::Acceleration::AUTO &&
                                         decode.device_.empty() && !decode.device_context_;
+                if (raster && allow_software_retry_) {
+                    acceleration          = AV::Acceleration::SOFTWARE;
+                    allow_software_retry_ = false;
+                }
             }
-            auto acceleration = options_.decode_.acceleration_;
             if (!presenter_.AllowsCpu()) {
                 if (status_.state_ == VideoPlaybackStatus::State::LOADING &&
                     acceleration == AV::Acceleration::SOFTWARE) {

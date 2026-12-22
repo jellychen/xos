@@ -48,6 +48,8 @@ enum class TraceBackend {
      * @brief Traverse a software BVH using WebGPU on the browser's selected GPU adapter.
      */
     WEBGPU_COMPUTE,
+    /** Traverse the software BVH on a Direct3D 12 compute queue. */
+    D3D12_COMPUTE,
 };
 
 }  // namespace XOS::Nerion

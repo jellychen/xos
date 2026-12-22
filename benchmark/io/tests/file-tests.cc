@@ -215,6 +215,17 @@ void CheckDescriptor(const std::filesystem::path& path) {
     Require(
         Take(owner->Truncate(4)) == 4 && Take(owner->Tell()) == 2,
         "native truncate preserves cursor");
+    for (const int capacity : {0, 8}) {
+        auto append =
+            Take(OpenBinary(fd, "ab+", {.buffering_ = capacity, .close_descriptor_ = false}));
+        Require(Take(append->Seek(0)) == 0, "seek borrowed append descriptor");
+        const auto result = append->Write(AsBytes("X"));
+        Require(result.count_ == 1 && !result.error_ && !append->Close(), "append one byte");
+        Require(
+            Take(owner->Seek(0)) == 0 && AsChars(Take(owner->ReadAll())) == "\xc3\xa9\r\nX",
+            "append preserves existing bytes after seek");
+        Require(Take(owner->Truncate(4)) == 4, "restore fixture length");
+    }
     // Seek beyond 32 bits without extending the fixture, including on 32-bit hosts.
     constexpr std::int64_t kWideOffset = std::int64_t{1} << 33;
     Require(
@@ -239,6 +250,14 @@ void CheckDescriptor(const std::filesystem::path& path) {
     Require(
         !closed && closed.GetError() == std::errc::bad_file_descriptor,
         "closing an adopted stream closes its native descriptor");
+#ifdef NXR_IO_WINDOWS_CRT
+    const auto stale = FileIO::Open(
+        path, Take(ParseMode("rb")), [](const std::filesystem::path&, int) {
+            return Result<int>::Success((std::numeric_limits<int>::max)());
+        });
+    Require(!stale && stale.GetError() == std::errc::bad_file_descriptor,
+            "reject an invalid custom opener descriptor without a CRT assertion");
+#endif
 }
 
 /**

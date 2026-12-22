@@ -91,7 +91,26 @@ enum class AccessibilityRole {
      * @brief A hyperlink that can open an external destination.
      */
     LINK,
+
+    /** An adjustable normalized value. */
+    SLIDER,
+
+    /** A read-only normalized completion value. */
+    PROGRESS_BAR,
+
+    /** A non-editable choice with an expandable list. */
+    COMBO_BOX,
+
+    /** A named image. Decorative images are omitted. */
+    IMAGE,
+
+    /** A standalone named scrollbar with a normalized position. */
+    SCROLL_BAR,
 };
+
+constexpr bool IsEditableRange(AccessibilityRole role) noexcept {
+    return role == AccessibilityRole::SLIDER || role == AccessibilityRole::SCROLL_BAR;
+}
 
 /**
  * @brief User actions offered by a native accessibility client.
@@ -116,6 +135,10 @@ enum class AccessibilityAction {
      * @brief Bring a logical row into its list's viewport.
      */
     SCROLL_TO_VISIBLE,
+
+    /** Idempotent popup commands. Never commit the highlighted option. */
+    EXPAND,
+    COLLAPSE,
 };
 
 /**
@@ -138,9 +161,9 @@ struct AccessibilityNode {
     std::string name_;
 
     /**
-     * @brief Optional UTF-8 text or checked state. A password has no value here.
+     * @brief Optional UTF-8 text, checked state or normalized range value. A password has no value here.
      */
-    std::variant<std::monostate, bool, std::string> value_;
+    std::variant<std::monostate, bool, std::string, double> value_;
 
     /**
      * @brief Whether the control is currently available for interaction.
@@ -171,6 +194,12 @@ struct AccessibilityNode {
      * @brief Requested serialization scope passed to the component's description hook.
      */
     AccessibilityQuery query_ = AccessibilityQuery::FULL;
+
+    /** Whether the native adapter may move keyboard focus to this control. */
+    bool focusable_ = false;
+
+    /** Whether the choice list is currently presented. */
+    bool expanded_ = false;
 };
 
 }

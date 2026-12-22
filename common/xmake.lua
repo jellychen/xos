@@ -169,6 +169,7 @@ target("common")
         add_files("thread/backend/linux/*.cc")
     end
     if platform.windows then
+        add_cxxflags("/utf-8", {tools = "cl"})
         add_headerfiles("(thread/backend/windows/run-loop.h)", "(thread/backend/windows/io-run-loop.h)",
             "(thread/backend/windows/job-notification.h)",
             {prefixdir = "common"})

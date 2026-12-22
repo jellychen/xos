@@ -164,6 +164,7 @@ private:
      * @return True for input owned by the calendar.
      */
     bool OnPointer(const PointerEvent& event) override;
+    void OnPointerLeave() noexcept override;
 
     /**
      * @brief Locate an eligible day or navigation button under the pointer.
@@ -334,6 +335,7 @@ private:
      * @brief Pressed cell or navigation identity until release or cancellation.
      */
     std::optional<int> pressed_;
+    std::optional<int> hover_action_;
 
     /**
      * @brief Whether the grid has logical keyboard focus.
