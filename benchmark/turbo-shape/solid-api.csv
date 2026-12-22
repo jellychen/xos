@@ -147,26 +147,26 @@ crates/kernel-api/src/dxf.rs,146,Dxf.admit_piece,,pending
 crates/kernel-api/src/dxf.rs,149,Dxf.recognized_path,,pending
 crates/kernel-api/src/dxf.rs,151,Dxf.path_shapes,,pending
 crates/kernel-api/src/dxf.rs,153,Dxf.exact_piece,,pending
-crates/kernel-api/src/dxf.rs,156,Dxf.bulge_arc,,pending
-crates/kernel-api/src/dxf.rs,158,Dxf.bulged_edge_points,,pending
-crates/kernel-api/src/dxf.rs,160,Dxf.arc_fields_finite,,pending
-crates/kernel-api/src/dxf.rs,162,Dxf.distinct_degrees,,pending
-crates/kernel-api/src/dxf.rs,164,Dxf.finite_degrees,,pending
-crates/kernel-api/src/dxf.rs,166,Dxf.finite_span,,pending
-crates/kernel-api/src/dxf.rs,168,Dxf.scaled_positive,,pending
-crates/kernel-api/src/dxf.rs,172,Dxf.union_bounds,,pending
-crates/kernel-api/src/dxf.rs,174,Dxf.supporting_circle,,pending
-crates/kernel-api/src/dxf.rs,176,Dxf.ellipse_bounds,,pending
-crates/kernel-api/src/dxf.rs,178,Dxf.point_bounds,,pending
-crates/kernel-api/src/dxf.rs,180,Dxf.transformed_point,,pending
-crates/kernel-api/src/dxf.rs,182,Dxf.scaled_axis,,pending
-crates/kernel-api/src/dxf.rs,184,Dxf.axis_nonzero,,pending
+crates/kernel-api/src/dxf.rs,156,Dxf.bulge_arc,DxfGeometry::BulgeArc - Reconstructs an oriented circular edge from its chord and signed bulge,partial
+crates/kernel-api/src/dxf.rs,158,Dxf.bulged_edge_points,DxfGeometry::BulgedEdgePoints - Collects endpoints and cardinal extrema in angular order from the positive X axis,partial
+crates/kernel-api/src/dxf.rs,160,Dxf.arc_fields_finite,DxfGeometry::ArcFieldsFinite - Checks the degree fields and the difference before sampling,partial
+crates/kernel-api/src/dxf.rs,162,Dxf.distinct_degrees,DxfGeometry::DistinctDegrees - Compares endpoints modulo one turn,partial
+crates/kernel-api/src/dxf.rs,164,Dxf.finite_degrees,DxfGeometry::FiniteDegrees - Checks conversion from degrees to radians,partial
+crates/kernel-api/src/dxf.rs,166,Dxf.finite_span,DxfGeometry::FiniteSpan - Checks the stored parameter difference,partial
+crates/kernel-api/src/dxf.rs,168,Dxf.scaled_positive,DxfGeometry::ScaledPositive - Checks a dimension after unit conversion,partial
+crates/kernel-api/src/dxf.rs,172,Dxf.union_bounds,DxfGeometry::UnionBounds - Unites two already validated rectangles,partial
+crates/kernel-api/src/dxf.rs,174,Dxf.supporting_circle,DxfGeometry::SupportingCircle - Encloses a complete circle with outward rounding,partial
+crates/kernel-api/src/dxf.rs,176,Dxf.ellipse_bounds,DxfGeometry::EllipseBounds - Encloses the full supporting ellipse even for a trimmed interval,partial
+crates/kernel-api/src/dxf.rs,178,Dxf.point_bounds,DxfGeometry::PointBounds - Bounds stored points in one pass without allocating a converted copy,partial
+crates/kernel-api/src/dxf.rs,180,Dxf.transformed_point,DxfGeometry::TransformedPoint - Transforms a written point and checks the result,partial
+crates/kernel-api/src/dxf.rs,182,Dxf.scaled_axis,DxfGeometry::ScaledAxis - Scales an axis without translating it,partial
+crates/kernel-api/src/dxf.rs,184,Dxf.axis_nonzero,DxfGeometry::AxisNonzero - Tests whether an axis has a usable length,partial
 crates/kernel-api/src/dxf.rs,187,Dxf.bulged_bounds,,pending
-crates/kernel-api/src/dxf.rs,196,Dxf.transform_anchor,,pending
-crates/kernel-api/src/dxf.rs,200,Dxf.scale_point,,pending
-crates/kernel-api/src/dxf.rs,202,Dxf.scale_value,,pending
-crates/kernel-api/src/dxf.rs,204,Dxf.collapsed_coordinate,,pending
-crates/kernel-api/src/dxf.rs,206,Dxf.ellipse_support,,pending
+crates/kernel-api/src/dxf.rs,196,Dxf.transform_anchor,DxfGeometry::TransformAnchor - Moves a retained anchor using one rounding per coordinate,partial
+crates/kernel-api/src/dxf.rs,200,Dxf.scale_point,DxfGeometry::ScalePoint - Converts both stored coordinates independently,partial
+crates/kernel-api/src/dxf.rs,202,Dxf.scale_value,DxfGeometry::ScaleValue - Converts a stored scalar without translation,partial
+crates/kernel-api/src/dxf.rs,204,Dxf.collapsed_coordinate,DxfGeometry::CollapsedCoordinate - Detects underflow of a nonzero coordinate,partial
+crates/kernel-api/src/dxf.rs,206,Dxf.ellipse_support,DxfGeometry::EllipseSupport - Validates both source ellipse axes without changing them,partial
 crates/kernel-api/src/eval.rs,63,CurveEval.point,Curve::Point,partial
 crates/kernel-api/src/eval.rs,65,CurveEval.derivs,Curve::Jet,partial
 crates/kernel-api/src/eval.rs,71,SurfaceEval.point,Surface::Point,partial
@@ -175,13 +175,13 @@ crates/kernel-api/src/eval.rs,75,SurfaceEval.partials,Surface::Partials,partial
 crates/kernel-api/src/eval.rs,77,SurfaceEval.domain,Surface::Domain,partial
 crates/kernel-api/src/eval.rs,79,SurfaceEval.project,SurfaceProjector::Project,partial
 crates/kernel-api/src/eval.rs,81,SurfaceEval.form,Surface::Form,partial
-crates/kernel-api/src/eval.rs,102,RecordEval.curve,,pending
-crates/kernel-api/src/eval.rs,104,RecordEval.surface,,pending
-crates/kernel-api/src/exchange.rs,26,Exchange.step_string,,pending
+crates/kernel-api/src/eval.rs,102,RecordEval.curve,"RecordCurve::Read, Circle, ReadSpline and Intersection for exact record evaluation",partial
+crates/kernel-api/src/eval.rs,104,RecordEval.surface,"RecordSurface::Read, PlaneThrough and ReadSpline for domains, jets and projection",partial
+crates/kernel-api/src/exchange.rs,26,Exchange.step_string,StepString for quoted UTF-8 labels with X2 and X4 escapes,partial
 crates/kernel-api/src/exchange.rs,30,Exchange.step_brep_with_forms,"SaveGeometry(planar or tensor-patch Body, STEP, bytes)",partial
-crates/kernel-api/src/exchange.rs,45,StepCrossing.write,,pending
-crates/kernel-api/src/exchange.rs,52,StepCrossing.read,,pending
-crates/kernel-api/src/exchange.rs,59,StepCrossing.marks,,pending
+crates/kernel-api/src/exchange.rs,45,StepCrossing.write,StepCrossing::Write for supported closed STEP body families,partial
+crates/kernel-api/src/exchange.rs,52,StepCrossing.read,StepCrossing::Read for a single supported solid with identity placement,partial
+crates/kernel-api/src/exchange.rs,59,StepCrossing.marks,StepCrossing::Marks in local face and edge order for measurable supports,partial
 crates/kernel-api/src/foot_blend.rs,18,FootBlends.foot_blend_body,,pending
 crates/kernel-api/src/hatch.rs,17,Hatching.clip_line_family,,pending
 crates/kernel-api/src/hatch.rs,19,Hatching.dot_region,,pending
@@ -326,10 +326,10 @@ crates/kernel-api/src/held.rs,1575,HeldKernel.split_faces_where_crossed,SplitFac
 crates/kernel-api/src/held.rs,1594,HeldKernel.blend_between,,pending
 crates/kernel-api/src/held.rs,1613,HeldKernel.patch_edges_on_face,,pending
 crates/kernel-api/src/held.rs,1627,HeldKernel.morph,,pending
-crates/kernel-api/src/held.rs,1643,HeldKernel.split_body,,pending
-crates/kernel-api/src/held.rs,1651,HeldKernel.split_body_by_faces,,pending
+crates/kernel-api/src/held.rs,1643,HeldKernel.split_body,DivideBody on planar shells or axial cuts of round solids with component face and edge ancestry,partial
+crates/kernel-api/src/held.rs,1651,HeldKernel.split_body_by_faces,DivideBodyByFaces for one connected coplanar region including selected additional faces,partial
 crates/kernel-api/src/held.rs,1666,HeldKernel.split_sheet_where_it_cuts,,pending
-crates/kernel-api/src/held.rs,1677,HeldKernel.split_body_by_sheet_where_it_cuts,,pending
+crates/kernel-api/src/held.rs,1677,HeldKernel.split_body_by_sheet_where_it_cuts,DivideBodyBySheet with a planar Region covering the entire section and BodyDivision::Separated,partial
 crates/kernel-api/src/held.rs,1689,HeldKernel.trim_keep,,pending
 crates/kernel-api/src/held.rs,1703,HeldKernel.mutual_trim,,pending
 crates/kernel-api/src/held.rs,1719,HeldKernel.revolve_curves,,pending
@@ -357,13 +357,13 @@ crates/kernel-api/src/lines.rs,18,Lines.line_plane_crossing,LinePlaneCrossing,pa
 crates/kernel-api/src/measure.rs,62,Measures.measure,"Body::Counts, Bounds and mass properties for one shell",partial
 crates/kernel-api/src/measure.rs,64,Measures.measure_mass,"Body::Area, Volume, Centroid and Bounds",partial
 crates/kernel-api/src/measure.rs,67,Measures.measure_inertia,"Body::Inertia(unit density, world axes)",partial
-crates/kernel-api/src/measure.rs,69,Measures.levels_along,,pending
-crates/kernel-api/src/measure.rs,72,Measures.levels_along_direction,,pending
-crates/kernel-api/src/measure.rs,74,Measures.box_levels,,pending
-crates/kernel-api/src/measure.rs,76,Measures.reaches_past_plane,,pending
-crates/kernel-api/src/measure.rs,78,Measures.reach_past,,pending
-crates/kernel-api/src/measure.rs,83,Measures.pull_side_facts,,pending
-crates/kernel-api/src/measure.rs,86,Measures.faces_on_pull_plane,,pending
+crates/kernel-api/src/measure.rs,69,Measures.levels_along,BodyQuery::LevelsAlong on straight-edged planar shells in the oriented plane frame,partial
+crates/kernel-api/src/measure.rs,72,Measures.levels_along_direction,BodyQuery::LevelsAlongDirection through sketch normal construction on polyhedra,partial
+crates/kernel-api/src/measure.rs,74,Measures.box_levels,BodyQuery::BoxLevels over all eight unpadded polyhedron box corners,partial
+crates/kernel-api/src/measure.rs,76,Measures.reaches_past_plane,"BodyQuery::ReachesPastPlane using box rejection, vertex witnesses and oriented span on polyhedra",partial
+crates/kernel-api/src/measure.rs,78,Measures.reach_past,BodyQuery::ReachPast from the native perpendicular section frame on polyhedra,partial
+crates/kernel-api/src/measure.rs,83,Measures.pull_side_facts,"BodyQuery::PullSideFacts on planar shells, including orientation, angular interval, coplanar groups and overhangs",partial
+crates/kernel-api/src/measure.rs,86,Measures.faces_on_pull_plane,BodyQuery::FacesOnPullPlane with two-sided plane checks and outward counts on planar shells,partial
 crates/kernel-api/src/mesh_fit.rs,115,MeshFit.reconstruct_mesh,,pending
 crates/kernel-api/src/mesh_fit.rs,123,MeshFit.repair_mesh,,pending
 crates/kernel-api/src/modelling.rs,375,Modelling.primitive,Box and Cylinder,partial
@@ -401,9 +401,9 @@ crates/kernel-api/src/modelling.rs,486,Modelling.loft_regions,"Loft(Region seque
 crates/kernel-api/src/modelling.rs,488,Modelling.loft_to_point,"LoftToPoint(single loop or matched stations, apex), without rails",partial
 crates/kernel-api/src/modelling.rs,491,Modelling.loft_to_point_tangent,"LoftToPoint(single loop, apex, true) quarter-ellipse walls",partial
 crates/kernel-api/src/modelling.rs,497,Modelling.assemble,,pending
-crates/kernel-api/src/nets.rs,535,ControlNets.face_net,,pending
-crates/kernel-api/src/nets.rs,543,ControlNets.check_net,,pending
-crates/kernel-api/src/nets.rs,558,ControlNets.edit_nets,,pending
+crates/kernel-api/src/nets.rs,535,ControlNets.face_net,ControlNets::FaceNet for stored tensor patches with trim and seam metadata,partial
+crates/kernel-api/src/nets.rs,543,ControlNets.check_net,"ControlNets::CheckNet for spacing, near pairs, irregular creases and certified knot removal",partial
+crates/kernel-api/src/nets.rs,558,ControlNets.edit_nets,"ControlNets::EditNets for closed polynomial tensor patches, joint rows, displacement certificates and sampled continuity",partial
 crates/kernel-api/src/picks.rs,87,FacePicks.face_edge_indices,Body::FaceEdgeIndices sorted distinct snapshot edges across all loops,partial
 crates/kernel-api/src/picks.rs,89,FacePicks.edge_circle,BodyQuery::EdgeCircle for oriented spline arcs with sampled fallback,partial
 crates/kernel-api/src/picks.rs,91,FacePicks.cylinder_between_rims,BodyQuery::CylinderBetweenRims for normal circular rims on recognized supports,partial
@@ -482,10 +482,10 @@ crates/kernel-api/src/probe.rs,166,Probes.surface_net,Surface::ControlNet for st
 crates/kernel-api/src/profiles.rs,65,Profiles.zone_tolerance,ZoneTolerance in model units,partial
 crates/kernel-api/src/profiles.rs,75,Profiles.revolve_curves,"Revolve(closed curves, RotationAxis, angle) capped",partial
 crates/kernel-api/src/profiles.rs,91,Profiles.extrude_curves,"Extrude(closed curves, direction, distance) capped",partial
-crates/kernel-api/src/profiles.rs,97,Profiles.planar_faces,,pending
-crates/kernel-api/src/profiles.rs,105,Profiles.ball,,pending
-crates/kernel-api/src/profiles.rs,112,Profiles.curve_pieces,,pending
-crates/kernel-api/src/profiles.rs,117,Profiles.seg_spans,,pending
+crates/kernel-api/src/profiles.rs,97,Profiles.planar_faces,"PlanarFaces for checked planar sheets, oriented curve loops, nested holes and islands, with conservative join and clearance guards",partial
+crates/kernel-api/src/profiles.rs,105,Profiles.ball,"Ball with native pole and seam incidence, orthogonal right-handed placement and positive scales",partial
+crates/kernel-api/src/profiles.rs,112,Profiles.curve_pieces,"RecordCurve::CurvePieces for straight, circular, elliptic and clamped spline intervals",partial
+crates/kernel-api/src/profiles.rs,117,Profiles.seg_spans,"SegmentSpans for open lines, arcs, cubics, conics and Bezier segments",partial
 crates/kernel-api/src/projection.rs,26,Projections.is_big_net,IsBigNet on Curve controls,partial
 crates/kernel-api/src/projection.rs,29,Projections.plane_relation,RelatePlanes on orthonormal sketch frames,partial
 crates/kernel-api/src/projection.rs,31,Projections.project_points,ProjectPoints between valid sketch frames,partial
@@ -540,13 +540,13 @@ crates/kernel-api/src/query.rs,322,Queries.face_surface_domain,"BodyQuery::UVBou
 crates/kernel-api/src/query.rs,325,Queries.face_surface_closest,FaceProjection::Closest and BodyQuery::FaceSurfaceClosest on supported face parameter boxes,partial
 crates/kernel-api/src/query.rs,330,Queries.surface_at,Surface::Point for the native C++ evaluator,partial
 crates/kernel-api/src/regions.rs,76,Regions.region_boolean,"RegionBoolean(a, b, op) for coplanar straight-edged regions",partial
-crates/kernel-api/src/regions.rs,81,Regions.offset_loop,,pending
-crates/kernel-api/src/regions.rs,86,Regions.region_place,,pending
-crates/kernel-api/src/regions.rs,94,Regions.region_reach_lower,,pending
-crates/kernel-api/src/regions.rs,100,Regions.planar_faces_on,,pending
-crates/kernel-api/src/regions.rs,105,Regions.plane_section_regions,,pending
-crates/kernel-api/src/regions.rs,112,Regions.parallel_faces,,pending
-crates/kernel-api/src/regions.rs,115,Regions.regions_overlap,,pending
+crates/kernel-api/src/regions.rs,81,Regions.offset_loop,"OffsetLoop for lines, tangent joins and circular chains with collapsed slots",partial
+crates/kernel-api/src/regions.rs,86,Regions.region_place,ClassifyRegion on borrowed sketch loops and holes,partial
+crates/kernel-api/src/regions.rs,94,Regions.region_reach_lower,RegionReachLower with planar or interval projected spatial directions,partial
+crates/kernel-api/src/regions.rs,100,Regions.planar_faces_on,BodyQuery::PlanarFacesOn for polyhedra with snapshot-local indices,partial
+crates/kernel-api/src/regions.rs,105,Regions.plane_section_regions,BodyQuery::PlaneSectionRegions on polyhedra with fully resolved contours,partial
+crates/kernel-api/src/regions.rs,112,Regions.parallel_faces,BodyQuery::ParallelFaces on polyhedra in snapshot order,partial
+crates/kernel-api/src/regions.rs,115,Regions.regions_overlap,RegionsOverlap using bounded rational subdivision and chord capsules,partial
 crates/kernel-api/src/runtime.rs,16,Runtime.guarded,,pending
 crates/kernel-api/src/runtime.rs,23,Runtime.guarded_refusable,,pending
 crates/kernel-api/src/runtime.rs,31,Runtime.new_token,,pending

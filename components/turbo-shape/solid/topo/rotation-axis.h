@@ -24,7 +24,8 @@ struct RotationAxis {
 /**
  * @brief Finds the shared line of a closed solid with coaxial analytic faces and square caps.
  * @param body Immutable solid to inspect.
- * @return Unit axis or no value for an unsupported, partial or indeterminate revolution.
+ * @return Unit axis based at the first verified cylinder origin, cone apex or torus centre.
+ * Returns no value for an unsupported, partial or indeterminate revolution.
  */
 [[nodiscard]] std::optional<RotationAxis> RevolutionAxis(const Body& body);
 

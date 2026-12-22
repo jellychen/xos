@@ -47,7 +47,7 @@ Owns a nondecreasing knot vector. Evaluation continues the end polynomials.
 Reports the degree bound supported by the local evaluators.
 - **返回**　Highest degree accepted by basis construction.
 
-**内核调用**　[uv-spline.h L27](../../../solid/curve/uv-spline.h#L27)
+**内核调用**　[record-curve.cc L97](../../../solid/curve/record-curve.cc#L97)
 
 ```cpp
 decltype(auto) result = Basis::MaxDegree();

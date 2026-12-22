@@ -49,7 +49,7 @@ Packs imported face corners, preserving welded indices across sharp boundaries.
 - **参数**　`origin` Local render origin.
 - **返回**　Mesh or a diagnostic on a precision or topology failure.
 
-**内核调用**　[body-mesh.cc L54](../../../solid/tessellation/body-mesh.cc#L54)
+**内核调用**　[body-mesh.cc L58](../../../solid/tessellation/body-mesh.cc#L58)
 
 ```cpp
 Detail::PackShell(*data_, tolerance, origin);

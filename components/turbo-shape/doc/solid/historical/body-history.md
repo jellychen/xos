@@ -61,10 +61,10 @@ Publishes a completed edit and discards obsolete redo entries.
 - **参数**　`body` Candidate snapshot. Empty and unchanged snapshots do not change history.
 - **返回**　True if a new revision was added.
 
-**测试调用**　[solid-wire-test.cc L126](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L126)
+**测试调用**　[solid-ball-compare.cc L352](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L352)
 
 ```cpp
-decltype(auto) result = stack.Commit(box);
+decltype(auto) result = history.Commit(a);
 ```
 
 <a id="h46"></a>

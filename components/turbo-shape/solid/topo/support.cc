@@ -9,6 +9,7 @@
 #endif
 
 #include "body.h"
+#include "ball-form.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +74,11 @@ std::optional<FaceExact> Body::ExactFace(std::size_t face) const {
         return FaceExact{Surface::Plane(shell.faces_[face].plane_), {}};
     }
     const auto& surface = shell.geometry_->surfaces_[face];
+    if (shell.geometry_->ball_) {
+        if (const auto sphere = shell.geometry_->ball_->Support()) {
+            return FaceExact{*sphere, surface};
+        }
+    }
     if (surface.ControlNet()) {
         if (const auto* wall = surface.LinearSupport()) {
             return FaceExact{*wall, surface};

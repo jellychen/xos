@@ -7,7 +7,7 @@
 #include "rotation-axis.h"
 
 #include "solid/nurbs/homogeneous.h"
-#include "solid/surface/revolved-patch.h"
+#include "solid/query/axis-match.h"
 
 #include <cmath>
 #include <numbers>
@@ -21,62 +21,16 @@ namespace XOS::TS::Solid {
  * @return Unit line contributed by a cylinder, cone or torus, when unambiguous.
  */
 std::optional<RotationAxis> RevolutionAxis(const Body& body) {
-    if (!body || !body.Shell().geometry_) {
+    if (!body) {
         return {};
     }
-    constexpr double kTolerance = 1e-9;
-    const auto&      faces      = body.Shell().geometry_->surfaces_;
-    const auto       support    = [](const Surface& surface) -> std::optional<AxialForm> {
-        if (const auto* tagged = surface.LinearSupport()) {
-            return *tagged;
-        }
-        const auto patch = RecognizeRevolution(surface);
-        return patch ? patch->analytic_ : std::nullopt;
-    };
-    std::optional<RotationAxis> line;
-    std::size_t                 first = 0;
-    for (; first < faces.size(); ++first) {
-        if (std::get_if<PlaneForm>(faces[first].Form())) {
-            continue;
-        }
-        const auto form = support(faces[first]);
-        if (!form) {
-            return {};
-        }
-        if (form->kind_ != AxialKind::SPHERE) {
-            // SolidCore orients a cone toward increasing radius.
-            const bool narrowing =
-                form->kind_ == AxialKind::LINEAR && form->end_radius_ < form->radius_;
-            line = RotationAxis{form->origin_, narrowing ? -form->z_ : form->z_};
-            break;
-        }
+    std::vector<AxisFace> faces;
+    faces.reserve(body.Shell().faces_.size());
+    for (std::size_t f = 0; f < body.Shell().faces_.size(); ++f) {
+        faces.emplace_back(std::cref(body), f);
     }
-    if (!line) {
-        return {};
-    }
-    const auto parallel = [&](glm::dvec3 d) {
-        return glm::length(glm::cross(d, line->direction_)) <= kTolerance;
-    };
-    for (std::size_t i = 0; i < faces.size(); ++i) {
-        if (i == first) {
-            continue;
-        }
-        if (const auto* plane = std::get_if<PlaneForm>(faces[i].Form())) {
-            if (!parallel(glm::normalize(glm::cross(plane->du_, plane->dv_)))) {
-                return {};
-            }
-            continue;
-        }
-        const auto form = support(faces[i]);
-        if (!form || (form->kind_ != AxialKind::SPHERE && !parallel(form->z_))) {
-            return {};
-        }
-        const auto d = form->origin_ - line->origin_;
-        if (!(glm::length(glm::cross(d, line->direction_)) <= kTolerance * (1. + glm::length(d)))) {
-            return {};
-        }
-    }
-    return line;
+    const auto result = CommonAxis(faces);
+    return result.status_ == AxisStatus::ABOUT ? std::optional(result.axis_) : std::nullopt;
 }
 
 /**

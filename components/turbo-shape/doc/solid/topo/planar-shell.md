@@ -11,7 +11,6 @@
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `Solid` | `using Index = std::uint32_t` |  |
-| `Solid` | `using Edges = Detail::ShellEdges` |  |
 
 ## 函数索引
 

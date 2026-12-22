@@ -8,7 +8,7 @@
 #pragma clang fp contract(off)
 #endif
 
-#include "binomial.h"
+#include "elevation-weights.h"
 #include "degree-span.h"
 
 #include "solid/curve/joints.h"
@@ -24,31 +24,6 @@ namespace XOS::TS::Solid {
 namespace {
 using Pole    = glm::dvec4;
 using Polygon = Detail::DegreePolygon;
-using Matrix  = std::array<std::array<double, 17>, 17>;
-
-/**
- * @brief Computes the lower half and mirrors its coefficients in both indices.
- * @param p Original degree.
- * @param q Raised degree.
- * @return Bezier elevation coefficients indexed by output and input pole.
- */
-Matrix Coefficients(unsigned p, unsigned q) noexcept {
-    constexpr auto& kChoose = Detail::kPascal;
-    const auto      delta   = q - p;
-    Matrix          table{};
-    table[0][0] = table[q][p] = 1.;
-    for (unsigned i = 1; i <= q / 2; ++i) {
-        const double inverse = 1. / kChoose[q][i];
-        for (unsigned j = i > delta ? i - delta : 0; j <= std::min(i, p); ++j) {
-            const double value = inverse * kChoose[p][j] * kChoose[delta][i - j];
-            table[i][j]        = value;
-            if (i != q - i) {
-                table[q - i][p - j] = value;
-            }
-        }
-    }
-    return table;
-}
 
 /**
  * @brief Raises each knot multiplicity by the degree increment.
@@ -137,14 +112,14 @@ void Reconcile(
  * @param polynomial Preserve implicit unit weights throughout the net.
  */
 void ElevateLine(
-    const Basis&  source,
-    const Basis&  target,
-    const Matrix& table,
-    const Pole*   input,
-    Pole*         out,
-    std::size_t   stride,
-    bool          surface,
-    bool          polynomial) noexcept {
+    const Basis&                  source,
+    const Basis&                  target,
+    const Detail::ElevationTable& table,
+    const Pole*                   input,
+    Pole*                         out,
+    std::size_t                   stride,
+    bool                          surface,
+    bool                          polynomial) noexcept {
     const auto p = source.Degree(), q = target.Degree(), delta = q - p;
     const auto knots = source.Knots();
     Polygon    current, next, raised;
@@ -233,7 +208,7 @@ std::optional<Curve> ElevateDegree(const Curve& curve, unsigned degree) {
     if (!target) {
         return {};
     }
-    const auto        table = Coefficients(source.Degree(), degree);
+    const auto        table = Detail::ElevationWeights(source.Degree(), degree);
     std::vector<Pole> result(target->Count());
     ElevateLine(
         source, *target, table, curve.Controls().data(), result.data(), 1, false, polynomial);
@@ -267,7 +242,7 @@ Surface Surface::ElevateDegree(unsigned axis, unsigned degree) const {
     if (!target || target->Count() > net->controls_.max_size() / lines) {
         return {};
     }
-    const auto table  = Coefficients(source.Degree(), degree);
+    const auto table  = Detail::ElevationWeights(source.Degree(), degree);
     const auto stride = axis ? lines : 1, read = axis ? 1 : source.Count(),
                write = axis ? 1 : target->Count();
     std::vector<Pole> result(lines * target->Count());

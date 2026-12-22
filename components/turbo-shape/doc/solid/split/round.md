@@ -10,27 +10,28 @@
 
 ## 函数索引
 
-- [`SplitRound`](#h20)
+- [`SplitRound`](#h22)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h20"></a>
+<a id="h22"></a>
 
 ### `XOS::TS::Solid::Detail::SplitRound`
 
-实现细节 · [round.cc L23](../../../solid/split/round.cc#L23) · [round.h L20](../../../solid/split/round.h#L20)
+实现细节 · [round.cc L26](../../../solid/split/round.cc#L26) · [round.h L22](../../../solid/split/round.h#L22)
 
 ```cpp
-std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool);
+std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, bool& missed);
 ```
 
 Splits a complete two-chart round body at constant height.
 - **参数**　`body` Input solid.
 - **参数**　`tool` Oriented plane.
+- **参数**　`missed` True only for a valid axial plane outside or on the end caps.
 - **返回**　Two exact solids or no value outside the supported chart arrangement.
 
-**内核调用**　[split.cc L141](../../../solid/split/split.cc#L141)
+**内核调用**　[split.cc L163](../../../solid/split/split.cc#L163)
 
 ```cpp
-Detail::SplitRound(body, tool);
+Detail::SplitRound(body, tool, missed);
 ```

@@ -12,6 +12,14 @@
 namespace XOS::TS::Solid {
 
 /**
+ * @brief Returns the homogeneous Bezier spans of a single open segment.
+ * @param segment Analytic or polynomial sketch primitive.
+ * @return Control nets in travel order or no value for invalid input.
+ */
+[[nodiscard]] std::optional<std::vector<std::vector<glm::dvec3>>> SegmentSpans(
+    const SketchSegment& segment);
+
+/**
  * @brief Evaluates a segment with angle-linear arc parameters.
  * @param segment Planar primitive.
  * @param t Local parameter, normally in the unit interval.

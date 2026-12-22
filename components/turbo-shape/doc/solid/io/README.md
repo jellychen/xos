@@ -11,6 +11,8 @@
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
 | [codec](codec.md) | `Trim`、`Number`、`Format`、`Publish` | 16 |
+| [dxf-edge-points](dxf-edge-points.md) | `DxfEdgePoints` | 2 |
+| [dxf-geometry](dxf-geometry.md) | `DxfEllipseSupport`、`DxfBounds`、`DxfGeometry` | 22 |
 | [dxf-reader](dxf-reader.md) | `Line`、`Field`、`Position`、`Frame` | 8 |
 | [file-access](file-access.md) | `Create` | 1 |
 | [geometry](geometry.md) | `GeometryFormat`、`ReadStatus`、`Geometry` | 12 |
@@ -19,10 +21,12 @@
 | [mesh-codec](mesh-codec.md) | `Select`、`Valid`、`Compact` | 3 |
 | [ply-reader](ply-reader.md) | `Type` | 1 |
 | [point-cloud](point-cloud.md) | `PointCloud` | 1 |
+| [record-marks](record-marks.md) | `RecordMarks` | 0 |
 | [scan-field](scan-field.md) | `ScanField`、`Column` | 13 |
 | [scan-writer](scan-writer.md) | `Append`、`Allowed` | 2 |
 | [scan](scan.md) | `Line`、`Token`、`DetectScan`、`ReadScan` | 8 |
 | [step-assembly](step-assembly.md) | `Relation` | 8 |
+| [step-crossing](step-crossing.md) | `StepCrossing` | 4 |
 | [step-cursor](step-cursor.md) | `StepCursor` | 10 |
 | [step-model](step-model.md) | `StepRecord`、`StepModel` | 17 |
 | [step-reader](step-reader.md) | `Spline` | 7 |

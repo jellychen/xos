@@ -6,6 +6,8 @@
 #include "face-triangles.h"
 
 #include <algorithm>
+#include <limits>
+#include <unordered_map>
 #include <cmath>
 #include <numeric>
 
@@ -191,6 +193,89 @@ bool FaceTriangles::Prepare(
     }
     direction_ = direction;
     return convex_ || !checkBoundary || IsSimple();
+}
+
+/**
+ * @brief Removes clipping slivers caused by rounding a point on a straight side.
+ * @param points Source positions used by the projection.
+ * @param triangles Checked counterclockwise triples before restoring source winding.
+ */
+void FaceTriangles::Stabilize(
+    std::span<const glm::vec3>         points,
+    std::span<std::array<unsigned, 3>> triangles) const {
+    /*
+     * Match the dominant projection used by Prepare and the clipping routine.
+     * The original slots and every boundary edge must survive a diagonal swap.
+     */
+    const auto normal = glm::abs(direction_);
+    const int  drop   = normal.x >= normal.y && normal.x >= normal.z ? 0
+                        : normal.y >= normal.z                       ? 1
+                                                                     : 2;
+    const auto point  = [&](unsigned id) { return glm::dvec3(points[id]); };
+    const auto key    = [](unsigned a, unsigned b) { return (uint64_t(a) << 32) | b; };
+    std::unordered_map<uint64_t, size_t> neighbors;
+    const auto                           index = [&](size_t slot) {
+        const auto& tri = triangles[slot];
+        for (size_t i = 0; i < 3; ++i) {
+            neighbors[key(tri[i], tri[(i + 1) % 3])] = slot;
+        }
+    };
+
+    for (size_t slot = 0; slot < triangles.size(); ++slot) {
+        auto&            ear = triangles[slot];
+        const auto       x = point(ear[0]), y = point(ear[1]), z = point(ear[2]);
+        const auto       area      = glm::cross(y - x, z - x);
+        const auto       squared   = [](glm::dvec3 v) { return glm::dot(v, v); };
+        const auto       scale     = std::max({squared(x), squared(y), squared(z)});
+        constexpr auto   kRounding = 2. * std::numeric_limits<float>::epsilon();
+        const auto       threshold = scale * kRounding * kRounding;
+        const std::array lengths{squared(y - x), squared(z - y), squared(x - z)};
+        const auto       longest = std::ranges::max_element(lengths);
+        if (squared(area) > threshold * (*longest)) {
+            continue;
+        }
+
+        /*
+         * The opposite directed side must be an internal diagonal. Construct
+         * adjacency only when a thin ear is present, then update just two entries.
+         */
+        if (neighbors.empty()) {
+            neighbors.reserve(3 * triangles.size());
+            for (size_t i = 0; i < triangles.size(); ++i) {
+                index(i);
+            }
+        }
+        const auto edge = size_t(longest - lengths.begin());
+        const auto from = ear[edge], to = ear[(edge + 1) % 3], tip = ear[(edge + 2) % 3];
+        const auto found = neighbors.find(key(to, from));
+        if (found == neighbors.end()) {
+            continue;
+        }
+        const auto other    = found->second;
+        auto&      adjacent = triangles[other];
+        const auto opposite =
+            adjacent[(std::ranges::find(adjacent, to) - adjacent.begin() + 2) % 3];
+
+        /*
+         * Restrict the change to a rounded sample on the diagonal. Both new
+         * triangles must have a reliable altitude and positive projected area.
+         */
+        const auto a = point(from), b = point(to), c = point(tip), d = point(opposite);
+        const auto first = glm::cross(d - a, c - a), second = glm::cross(b - d, c - d);
+        const auto limit =
+            threshold * std::max({*longest, squared(d - a), squared(d - b), squared(d - c)});
+        if (glm::dot(c - a, b - c) <= 0 || squared(first) <= limit || squared(second) <= limit ||
+            (drop == 1 ? first[drop] >= 0 || second[drop] >= 0
+                       : first[drop] <= 0 || second[drop] <= 0)) {
+            continue;
+        }
+        neighbors.erase(found);
+        neighbors.erase(key(from, to));
+        ear      = {from, opposite, tip};
+        adjacent = {opposite, to, tip};
+        index(slot);
+        index(other);
+    }
 }
 
 /**

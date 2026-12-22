@@ -26,23 +26,23 @@ Single linear and quadratic spans use Bernstein weights directly. Other directio
 | `PatchMass` | `glm::dvec3 squares_{}, products_{}` |  |
 | `PatchMass` | `std::vector<double> areas_` | Signed loops combined per trimmed face in shell order, in square model units. |
 | `Detail` | `using Values = std::array<double, 11>` | Area, volume, first moments, squared coordinates and products yz, zx, xy. |
-| `MassLine` | `std::array<glm::dvec4, 3> points_, tangents_` | 文件内部　Homogeneous controls and their derivatives with respect to the outer parameter. |
-| `MassLine` | `double start_, inverse_` | 文件内部　Affine native-to-unit parameter transformation and degree selection. |
-| `MassLine` | `bool quadratic_` | 文件内部　 |
+| `MassLine` | `std::array<glm::dvec4, 5> points_, tangents_` | 文件内部　Homogeneous controls and their derivatives with respect to the outer parameter. |
+| `MassLine` | `double start_, middle_, inverse_` | 文件内部　Affine native-to-unit parameter transformation and degree selection. |
+| `MassLine` | `bool quadratic_, paired_` | 文件内部　 |
 
 ## 函数索引
 
-- [`Accumulate`](#cc36) · [`Integrate`](#cc54) · [`Spans`](#cc104) · [`Flux`](#cc129) · [`Prepare`](#cc162) · [`Evaluate`](#cc199)
-- [`Polynomial`](#cc226) · [`Column`](#cc264) · [`MomentNoise`](#cc290) · [`ArcFlux`](#cc309) · [`BandMass`](#cc365) · [`WallMass`](#cc481)
-- [`PlaneMass`](#cc550) · [`CloseTrim`](#cc637)
+- [`Accumulate`](#cc37) · [`Integrate`](#cc55) · [`Spans`](#cc105) · [`Flux`](#cc130) · [`Prepare`](#cc165) · [`Evaluate`](#cc213)
+- [`Polynomial`](#cc243) · [`Column`](#cc281) · [`MomentNoise`](#cc307) · [`ArcFlux`](#cc326) · [`BandMass`](#cc382) · [`WallMass`](#cc498)
+- [`PlaneMass`](#cc567) · [`CloseTrim`](#cc654)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc36"></a>
+<a id="cc37"></a>
 
 ### `XOS::TS::Solid::Detail::Accumulate`
 
-文件内部 · [patch-mass.cc L36](../../../solid/topo/patch-mass.cc#L36)
+文件内部 · [patch-mass.cc L37](../../../solid/topo/patch-mass.cc#L37)
 
 ```cpp
 void Accumulate(Values& sum, const Values& value, double factor = 1.) noexcept;
@@ -53,17 +53,17 @@ Adds a weighted group of integrals without intermediate heap storage.
 - **参数**　`value` Current sample.
 - **参数**　`factor` Quadrature weight.
 
-**内核调用**　[patch-mass.cc L623](../../../solid/topo/patch-mass.cc#L623)
+**内核调用**　[patch-mass.cc L640](../../../solid/topo/patch-mass.cc#L640)
 
 ```cpp
 Accumulate(total, sum);
 ```
 
-<a id="cc54"></a>
+<a id="cc55"></a>
 
 ### `XOS::TS::Solid::Detail::Integrate`
 
-文件内部 · [patch-mass.cc L54](../../../solid/topo/patch-mass.cc#L54)
+文件内部 · [patch-mass.cc L55](../../../solid/topo/patch-mass.cc#L55)
 
 ```cpp
 template <class Evaluate> bool Integrate(double a,
@@ -85,17 +85,17 @@ Integrates a smooth interval with embedded error estimates and a shared work cap
 - **参数**　`depth` Number of interval halvings so far.
 - **返回**　False for unresolved error, evaluation failure or nonfinite results.
 
-**内核调用**　[patch-mass.cc L115](../../../solid/topo/patch-mass.cc#L115)
+**内核调用**　[patch-mass.cc L116](../../../solid/topo/patch-mass.cc#L116)
 
 ```cpp
 Integrate(a, b, eval, total, work, noise);
 ```
 
-<a id="cc104"></a>
+<a id="cc105"></a>
 
 ### `XOS::TS::Solid::Detail::Spans`
 
-文件内部 · [patch-mass.cc L104](../../../solid/topo/patch-mass.cc#L104)
+文件内部 · [patch-mass.cc L105](../../../solid/topo/patch-mass.cc#L105)
 
 ```cpp
 bool Spans(const Basis& space,
@@ -115,17 +115,17 @@ Integrates only nonempty knot spans, preserving interior derivative breaks.
 - **参数**　`limits` Optional trimmed subinterval within the active domain.
 - **返回**　True after all spans meet the error criterion.
 
-**内核调用**　[patch-mass.cc L778](../../../solid/topo/patch-mass.cc#L778)
+**内核调用**　[patch-mass.cc L795](../../../solid/topo/patch-mass.cc#L795)
 
 ```cpp
 Spans(curve.Space(), speed, total, work);
 ```
 
-<a id="cc129"></a>
+<a id="cc130"></a>
 
 ### `XOS::TS::Solid::Detail::Flux`
 
-文件内部 · [patch-mass.cc L129](../../../solid/topo/patch-mass.cc#L129)
+文件内部 · [patch-mass.cc L130](../../../solid/topo/patch-mass.cc#L130)
 
 ```cpp
 Values Flux(const Point& p, const Point& n, double area) noexcept;
@@ -137,20 +137,20 @@ Evaluates the axial divergence fields for moments through second order.
 - **参数**　`area` Signed surface area density, zero on a tolerance strip.
 - **返回**　Contributions in the shared property order of Values.
 
-**内核调用**　[patch-mass.cc L578](../../../solid/topo/patch-mass.cc#L578)
+**内核调用**　[patch-mass.cc L595](../../../solid/topo/patch-mass.cc#L595)
 
 ```cpp
 Flux(triple / 3., area, weight);
 ```
 
-<a id="cc162"></a>
+<a id="cc165"></a>
 
 ### `XOS::TS::Solid::Detail::MassLine::Prepare`
 
-文件内部 · [patch-mass.cc L162](../../../solid/topo/patch-mass.cc#L162)
+文件内部 · [patch-mass.cc L165](../../../solid/topo/patch-mass.cc#L165)
 
 ```cpp
-bool Prepare(const Tensor& net, unsigned outer, double t, const Point& origin) noexcept;
+bool Prepare(const Tensor& net, unsigned outer, double t, const Point& origin, bool polar) noexcept;
 ```
 
 Prepares positions and outer derivatives in homogeneous coordinates.
@@ -158,19 +158,20 @@ Prepares positions and outer derivatives in homogeneous coordinates.
 - **参数**　`outer` Parameter of the current quadrature column.
 - **参数**　`t` Fixed column coordinate.
 - **参数**　`origin` Reference for the volume integrals.
-- **返回**　True when the inner direction is one supported Bezier span.
+- **参数**　`polar` True for a full two-pole primitive with a quadratic meridian.
+- **返回**　True for a line, a quadratic span or two joined quadratic spans.
 
-**内核调用**　[patch-mass.cc L860](../../../solid/topo/patch-mass.cc#L860)
+**内核调用**　[patch-mass.cc L877](../../../solid/topo/patch-mass.cc#L877)
 
 ```cpp
-line.Prepare(*net, outer, u, origin);
+line.Prepare(*net, outer, u, origin, bool(g.ball_));
 ```
 
-<a id="cc199"></a>
+<a id="cc213"></a>
 
 ### `XOS::TS::Solid::Detail::MassLine::Evaluate`
 
-文件内部 · [patch-mass.cc L199](../../../solid/topo/patch-mass.cc#L199)
+文件内部 · [patch-mass.cc L213](../../../solid/topo/patch-mass.cc#L213)
 
 ```cpp
 bool Evaluate(double v, double orientation, Values& sample) const noexcept;
@@ -182,17 +183,17 @@ Evaluates local moments with the same rational quotient rule as Surface::Jet.
 - **参数**　`sample` Output densities.
 - **返回**　True when the projective divisor is nonzero.
 
-**内核调用**　[patch-mass.cc L863](../../../solid/topo/patch-mass.cc#L863)
+**内核调用**　[patch-mass.cc L880](../../../solid/topo/patch-mass.cc#L880)
 
 ```cpp
 line.Evaluate(v, outer ? -orientation : orientation, sample);
 ```
 
-<a id="cc226"></a>
+<a id="cc243"></a>
 
 ### `XOS::TS::Solid::Detail::MassLine::Polynomial`
 
-文件内部 · [patch-mass.cc L226](../../../solid/topo/patch-mass.cc#L226)
+文件内部 · [patch-mass.cc L243](../../../solid/topo/patch-mass.cc#L243)
 
 ```cpp
 bool Polynomial() const noexcept;
@@ -201,17 +202,17 @@ bool Polynomial() const noexcept;
 Recognizes an affine ruling with parallel same-sense endpoint normals.
 - **返回**　True if the area density is linear and all moment densities are polynomial.
 
-**内核调用**　[patch-mass.cc L887](../../../solid/topo/patch-mass.cc#L887)
+**内核调用**　[patch-mass.cc L904](../../../solid/topo/patch-mass.cc#L904)
 
 ```cpp
 line.Polynomial();
 ```
 
-<a id="cc264"></a>
+<a id="cc281"></a>
 
 ### `XOS::TS::Solid::Detail::Column`
 
-文件内部 · [patch-mass.cc L264](../../../solid/topo/patch-mass.cc#L264)
+文件内部 · [patch-mass.cc L281](../../../solid/topo/patch-mass.cc#L281)
 
 ```cpp
 void Column(const std::array<Point, 2>& first,
@@ -228,17 +229,17 @@ Integrates a ruled strip exactly across its width with three Gauss points.
 - **参数**　`normal` Optional plane normal for signed face area. Null for gap closure.
 - **参数**　`result` Moment densities along the rail.
 
-**内核调用**　[patch-mass.cc L604](../../../solid/topo/patch-mass.cc#L604)
+**内核调用**　[patch-mass.cc L621](../../../solid/topo/patch-mass.cc#L621)
 
 ```cpp
 Column({(*jet)[0] - origin, (*jet)[1]}, center, direction, &normal, value);
 ```
 
-<a id="cc290"></a>
+<a id="cc307"></a>
 
 ### `XOS::TS::Solid::Detail::MomentNoise`
 
-文件内部 · [patch-mass.cc L290](../../../solid/topo/patch-mass.cc#L290)
+文件内部 · [patch-mass.cc L307](../../../solid/topo/patch-mass.cc#L307)
 
 ```cpp
 Values MomentNoise(double area, double volume, double arm) noexcept;
@@ -250,17 +251,17 @@ Propagates a roundoff estimate to the first and second moments.
 - **参数**　`arm` Local moment arm in model units.
 - **返回**　Error floors in the order of the quadrature components.
 
-**内核调用**　[patch-mass.cc L753](../../../solid/topo/patch-mass.cc#L753)
+**内核调用**　[patch-mass.cc L770](../../../solid/topo/patch-mass.cc#L770)
 
 ```cpp
 MomentNoise(0., loss, arm);
 ```
 
-<a id="cc309"></a>
+<a id="cc326"></a>
 
 ### `XOS::TS::Solid::Detail::ArcFlux`
 
-文件内部 · [patch-mass.cc L309](../../../solid/topo/patch-mass.cc#L309)
+文件内部 · [patch-mass.cc L326](../../../solid/topo/patch-mass.cc#L326)
 
 ```cpp
 void ArcFlux(const AxialForm& wall,
@@ -284,17 +285,17 @@ Position and normal are affine in cosine and sine. Even second moments therefore
 - **参数**　`orientation` Sign of the outward support normal.
 - **参数**　`values` Accumulator for one edge parameter.
 
-**内核调用**　[patch-mass.cc L420](../../../solid/topo/patch-mass.cc#L420)
+**内核调用**　[patch-mass.cc L437](../../../solid/topo/patch-mass.cc#L437)
 
 ```cpp
 ArcFlux( wall, r, {angle, z}, origin, tangent, sign * speed->y, g.reversed_[face] ? -1. : 1., out);
 ```
 
-<a id="cc365"></a>
+<a id="cc382"></a>
 
 ### `XOS::TS::Solid::Detail::BandMass`
 
-文件内部 · [patch-mass.cc L365](../../../solid/topo/patch-mass.cc#L365)
+文件内部 · [patch-mass.cc L382](../../../solid/topo/patch-mass.cc#L382)
 
 ```cpp
 bool BandMass(const Boundary& shell,
@@ -315,17 +316,17 @@ Use the two rail integrals of the angular primitive. The meridian derivative sta
 - **参数**　`work` Remaining global quadrature budget.
 - **返回**　True for a finite positive surface contribution.
 
-**内核调用**　[patch-mass.cc L799](../../../solid/topo/patch-mass.cc#L799)
+**内核调用**　[patch-mass.cc L816](../../../solid/topo/patch-mass.cc#L816)
 
 ```cpp
 BandMass(shell, i, *band, origin, part, work);
 ```
 
-<a id="cc481"></a>
+<a id="cc498"></a>
 
 ### `XOS::TS::Solid::Detail::WallMass`
 
-文件内部 · [patch-mass.cc L481](../../../solid/topo/patch-mass.cc#L481)
+文件内部 · [patch-mass.cc L498](../../../solid/topo/patch-mass.cc#L498)
 
 ```cpp
 bool WallMass(const Boundary& shell,
@@ -346,17 +347,17 @@ Integrate directly in the native spline parameter. The two oriented rails cancel
 - **参数**　`work` Remaining quadrature budget.
 - **返回**　True for converged integrals with strictly positive surface area.
 
-**内核调用**　[patch-mass.cc L808](../../../solid/topo/patch-mass.cc#L808)
+**内核调用**　[patch-mass.cc L825](../../../solid/topo/patch-mass.cc#L825)
 
 ```cpp
 WallMass(shell, i, *wall, origin, part, work);
 ```
 
-<a id="cc550"></a>
+<a id="cc567"></a>
 
 ### `XOS::TS::Solid::Detail::PlaneMass`
 
-文件内部 · [patch-mass.cc L550](../../../solid/topo/patch-mass.cc#L550)
+文件内部 · [patch-mass.cc L567](../../../solid/topo/patch-mass.cc#L567)
 
 ```cpp
 bool PlaneMass(const Boundary& shell,
@@ -374,17 +375,17 @@ Integrates a planar face by oriented fans from its first boundary vertex.
 - **参数**　`work` Shared evaluation budget.
 - **返回**　True when the outer loop exceeds the signed hole area.
 
-**内核调用**　[patch-mass.cc L809](../../../solid/topo/patch-mass.cc#L809)
+**内核调用**　[patch-mass.cc L826](../../../solid/topo/patch-mass.cc#L826)
 
 ```cpp
 PlaneMass(shell, i, origin, part, work);
 ```
 
-<a id="cc637"></a>
+<a id="cc654"></a>
 
 ### `XOS::TS::Solid::Detail::CloseTrim`
 
-文件内部 · [patch-mass.cc L637](../../../solid/topo/patch-mass.cc#L637)
+文件内部 · [patch-mass.cc L654](../../../solid/topo/patch-mass.cc#L654)
 
 ```cpp
 bool CloseTrim(const Boundary& shell,
@@ -404,7 +405,7 @@ Closes a curved support to one spatial edge without inflating its area.
 - **参数**　`work` Remaining evaluations.
 - **返回**　True for a finite strip over all correspondence and curve breaks.
 
-**内核调用**　[patch-mass.cc L907](../../../solid/topo/patch-mass.cc#L907)
+**内核调用**　[patch-mass.cc L924](../../../solid/topo/patch-mass.cc#L924)
 
 ```cpp
 CloseTrim(shell, use, *net, origin, part, work);

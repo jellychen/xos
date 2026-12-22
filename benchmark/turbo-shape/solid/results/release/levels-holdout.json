@@ -1,0 +1,97 @@
+{
+  "smlib": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "seed": 918251,
+  "counts": {
+    "bodies": 1024,
+    "rust_levels": 120,
+    "different_vertices": 78,
+    "levels_with_changed_vertices": 39,
+    "faces": 6784,
+    "on_plane": 190,
+    "overhangs": 35,
+    "shared_planar_faces": 256,
+    "native_boxes": 512,
+    "rust_box_signed_zero": 52,
+    "exact_native_past_errors": 0,
+    "exact_rust_past_errors": 3,
+    "loose_world_box": 230,
+    "box_past_body_behind": 37,
+    "rust_box": 34,
+    "rust_reach": 15,
+    "rust_angles": 212,
+    "slot_pulls": 26,
+    "slot_overhangs": 26,
+    "rust_past": 3,
+    "past_with_changed_vertices": 3,
+    "past_at_threshold": 3
+  },
+  "max_error": {
+    "rust_levels": 2.1316282072803006e-14,
+    "source_vertices": 2.842170943040401e-14,
+    "geometry": 5.684341886080802e-14,
+    "rust_box": 2.1316282072803006e-14,
+    "rust_reach": 2.1316282072803006e-14,
+    "rust_angles": 3.1086244689504383e-15,
+    "rust_past": 1.0
+  },
+  "first_difference": {
+    "rust_levels": [
+      0,
+      [
+        -54.375,
+        0.0
+      ],
+      [
+        -54.375,
+        -0.0
+      ]
+    ],
+    "rust_box": [
+      6,
+      [
+        -37.75,
+        18.875
+      ],
+      [
+        -37.75000000000001,
+        18.875000000000007
+      ]
+    ],
+    "rust_reach": [
+      6,
+      [
+        18.875
+      ],
+      [
+        18.875000000000007
+      ]
+    ],
+    "rust_angles": [
+      6,
+      [
+        0.7233660509846884,
+        0.7233660509846933
+      ],
+      [
+        0.7233660509846886,
+        0.7233660509846935
+      ]
+    ],
+    "rust_past": [
+      604,
+      [
+        0.0
+      ],
+      [
+        1.0
+      ]
+    ]
+  },
+  "input_sha256": "85d6e6852d62e2dda142c6389dfdcff617a081870b67801bba5f83b7bd6fa486",
+  "native_sha256": "3c11771fcc44f020e23d40227820f8619377b741964a85fd12df67287820355f",
+  "rust_sha256": "d9ae3738cb45afad517f761ee1263d404a2c4afdd460a78c0d2c0036e50a26b4",
+  "reference_sha256": "6dcf251fbb01b328a0d861fd55b41f5eb476a81047343a6e54fdf06c9d9e853d",
+  "parallel": true,
+  "sanitized": true
+}

@@ -25,6 +25,7 @@
 #include <span>
 #include <utility>
 #include <glm/mat3x3.hpp>
+#include <glm/mat4x4.hpp>
 
 namespace XOS::TS::Solid {
 
@@ -404,6 +405,15 @@ private:
     friend Body Extrude(const Region& region, double height);
 
     /**
+     * @brief Creates a closed one-face sphere with one shared meridian and two poles.
+     * @param center Center before placement, in model units.
+     * @param radius Positive radius above the primitive tolerance.
+     * @param place Right-handed orthogonal axes with optional positive scales and translation.
+     * @return Verified solid or a failure handle for invalid or unresolved geometry.
+     */
+    friend Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place);
+
+    /**
      * @brief Published data and diagnostic for empty handles.
      */
     std::shared_ptr<const Detail::BodyData> data_;
@@ -425,6 +435,16 @@ private:
  * @return Validated six-face solid or a failure handle.
  */
 [[nodiscard]] Body Box(const glm::dvec3& size, const glm::dvec3& origin = {});
+
+/**
+ * @brief Creates a closed one-face sphere with one shared meridian and two poles.
+ * @param center Center before placement, in model units.
+ * @param radius Positive radius above the primitive tolerance.
+ * @param place Right-handed orthogonal axes with optional positive scales and translation.
+ * @return Verified solid or a failure handle for invalid or unresolved geometry.
+ */
+[[nodiscard]] Body
+Ball(const glm::dvec3& center, double radius, const glm::dmat4& place = glm::dmat4(1.));
 
 /**
  * @brief Builds a capped circular cylinder with two regular rational wall charts.

@@ -199,6 +199,11 @@ if enabled.base then
             exclude_unavailable("sculpter/voxel-remesh.cc", enabled.voxels and enabled.convert and enabled.bvh)
         end
         if enabled.soup then
+            if has_config("turbo_shape_soup_assist") then
+                add_defines("TS_HAS_SOUP_ASSIST=1", {public = true})
+            else
+                remove_files("soup/doctor/assist/**.cc")
+            end
             exclude_unavailable("soup/boolean/*.cc", enabled.boolean)
             exclude_unavailable("soup/modifier/op-convex-hull.cc", enabled.bvh)
             exclude_unavailable("soup/parameterization/uv-accurate.cc", enabled.uv_unfold)

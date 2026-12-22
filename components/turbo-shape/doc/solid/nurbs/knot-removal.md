@@ -41,7 +41,8 @@ Tracks the error estimate, accumulated span charge and current multiplicity.
 ## 函数索引
 
 - [`InvertKnot`](#h27) · [`Trial`](#cc64) · [`Merge`](#cc102) · [`ValidWeights`](#cc112) · [`Commit`](#cc127) · [`Polygon`](#cc157)
-- [`Budget`](#cc170) · [`Remove`](#cc185) · [`Finish`](#cc229) · [`Protected`](#cc247) · [`Charge`](#cc289) · [`SweepKnots`](#cc330)
+- [`Budget`](#cc170) · [`TryRemoval`](#cc185) · [`Remove`](#cc219) · [`Smooth`](#cc246) · [`Finish`](#cc340) · [`Protected`](#cc358)
+- [`Charge`](#cc400) · [`SweepKnots`](#cc441)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -49,7 +50,7 @@ Tracks the error estimate, accumulated span charge and current multiplicity.
 
 ### `XOS::TS::Solid::Detail::InvertKnot`
 
-实现细节 · [knot-removal.cc L414](../../../solid/nurbs/knot-removal.cc#L414) · [knot-removal.h L27](../../../solid/nurbs/knot-removal.h#L27)
+实现细节 · [knot-removal.cc L525](../../../solid/nurbs/knot-removal.cc#L525) · [knot-removal.h L27](../../../solid/nurbs/knot-removal.h#L27)
 
 ```cpp
 bool InvertKnot(std::span<const double> knots,
@@ -102,7 +103,7 @@ Inverts from opposite ends in the original N_CrvRemoveKnot order.
 - **参数**　`pass` Number of previously removed copies in this call.
 - **参数**　`polynomial` Whether weights can be omitted.
 
-**内核调用**　[knot-removal.cc L343](../../../solid/nurbs/knot-removal.cc#L343)
+**内核调用**　[knot-removal.cc L454](../../../solid/nurbs/knot-removal.cc#L454)
 
 ```cpp
 auto instance = Trial(u, controls, p, i, candidates[i].copies_, 0, polynomial);
@@ -122,7 +123,7 @@ Stores the weighted middle on the side kept by polygon compaction.
 - **参数**　`weight` Weight of the right estimate.
 - **参数**　`polynomial` Whether to preserve implicit unit weights.
 
-**内核调用**　[knot-removal.cc L202](../../../solid/nurbs/knot-removal.cc#L202)
+**内核调用**　[knot-removal.cc L199](../../../solid/nurbs/knot-removal.cc#L199)
 
 ```cpp
 trial.Merge(w, polynomial_);
@@ -142,7 +143,7 @@ Checks only the newly computed weights on both sides of the deletion.
 - **参数**　`last` Index of the rightmost affected control.
 - **返回**　True when all participating weights fall within the native range.
 
-**内核调用**　[knot-removal.cc L207](../../../solid/nurbs/knot-removal.cc#L207)
+**内核调用**　[knot-removal.cc L204](../../../solid/nurbs/knot-removal.cc#L204)
 
 ```cpp
 trial.ValidWeights(last);
@@ -162,7 +163,7 @@ Copies reconstructed runs without touching the controls pending compaction.
 - **参数**　`controls` Mutable polygon.
 - **参数**　`last` Rightmost affected index.
 
-**内核调用**　[knot-removal.cc L210](../../../solid/nurbs/knot-removal.cc#L210)
+**内核调用**　[knot-removal.cc L207](../../../solid/nurbs/knot-removal.cc#L207)
 
 ```cpp
 trial.Commit(controls_, last);
@@ -202,7 +203,7 @@ Applies the minimum weight multiplier used after the native radius reset.
 - **参数**　`tolerance` Nominal tolerance.
 - **返回**　Homogeneous budget for the current curve.
 
-**内核调用**　[knot-removal.cc L340](../../../solid/nurbs/knot-removal.cc#L340)
+**内核调用**　[knot-removal.cc L451](../../../solid/nurbs/knot-removal.cc#L451)
 
 ```cpp
 polygon.Budget(tolerance);
@@ -210,9 +211,32 @@ polygon.Budget(tolerance);
 
 <a id="cc185"></a>
 
-### `XOS::TS::Solid::Polygon::Remove`
+### `XOS::TS::Solid::Polygon::TryRemoval`
 
 文件内部 · [knot-removal.cc L185](../../../solid/nurbs/knot-removal.cc#L185)
+
+```cpp
+bool TryRemoval(std::size_t r, unsigned s, unsigned pass, double budget) noexcept;
+```
+
+Tests the native peak and weights before updating the two affected runs.
+- **参数**　`r` Original last copy of the knot.
+- **参数**　`s` Multiplicity at the start of this native call.
+- **参数**　`pass` Copies already accepted in the same call.
+- **参数**　`budget` Homogeneous tolerance for this call.
+- **返回**　True when the controls can be compacted.
+
+**内核调用**　[knot-removal.cc L224](../../../solid/nurbs/knot-removal.cc#L224)
+
+```cpp
+TryRemoval(r, s, pass, budget);
+```
+
+<a id="cc219"></a>
+
+### `XOS::TS::Solid::Polygon::Remove`
+
+文件内部 · [knot-removal.cc L219](../../../solid/nurbs/knot-removal.cc#L219)
 
 ```cpp
 unsigned Remove(std::size_t r, unsigned s, unsigned limit, double tolerance);
@@ -225,17 +249,36 @@ Applies the single-knot native peak test and defers control compaction.
 - **参数**　`tolerance` Unscaled per-pass tolerance.
 - **返回**　Number of accepted removals.
 
-**内核调用**　[knot-removal.cc L554](../../../solid/nurbs/knot-removal.cc#L554)
+**内核调用**　[knot-removal.cc L603](../../../solid/nurbs/knot-removal.cc#L603)
 
 ```cpp
-polygon.Remove(r, left, 1, tolerance);
+polygon.Remove(last - u.begin() - 1, unsigned(last - first), copies, tolerance);
 ```
 
-<a id="cc229"></a>
+<a id="cc246"></a>
+
+### `XOS::TS::Solid::Polygon::Smooth`
+
+文件内部 · [knot-removal.cc L246](../../../solid/nurbs/knot-removal.cc#L246)
+
+```cpp
+void Smooth(double tolerance);
+```
+
+Removes original full breaks while keeping each unedited suffix in place.
+- **参数**　`tolerance` Unscaled tolerance restored before every single-copy call.
+
+**内核调用**　[knot-removal.cc L655](../../../solid/nurbs/knot-removal.cc#L655)
+
+```cpp
+polygon.Smooth(tolerance);
+```
+
+<a id="cc340"></a>
 
 ### `XOS::TS::Solid::Polygon::Finish`
 
-文件内部 · [knot-removal.cc L229](../../../solid/nurbs/knot-removal.cc#L229)
+文件内部 · [knot-removal.cc L340](../../../solid/nurbs/knot-removal.cc#L340)
 
 ```cpp
 std::optional<Curve> Finish();
@@ -244,17 +287,17 @@ std::optional<Curve> Finish();
 Transfers the working buffers after final finite and dimension checks.
 - **返回**　Result or no curve when the native candidate cannot be represented.
 
-**内核调用**　[knot-removal.cc L397](../../../solid/nurbs/knot-removal.cc#L397)
+**内核调用**　[knot-removal.cc L508](../../../solid/nurbs/knot-removal.cc#L508)
 
 ```cpp
 polygon.Finish();
 ```
 
-<a id="cc247"></a>
+<a id="cc358"></a>
 
 ### `XOS::TS::Solid::Protected`
 
-文件内部 · [knot-removal.cc L247](../../../solid/nurbs/knot-removal.cc#L247)
+文件内部 · [knot-removal.cc L358](../../../solid/nurbs/knot-removal.cc#L358)
 
 ```cpp
 bool Protected(Knots u,
@@ -272,17 +315,17 @@ Checks original support windows for point and tangent constraints.
 - **参数**　`constraints` Borrowed native parameters.
 - **返回**　True if any constraint lies strictly inside its protected window.
 
-**内核调用**　[knot-removal.cc L364](../../../solid/nurbs/knot-removal.cc#L364)
+**内核调用**　[knot-removal.cc L475](../../../solid/nurbs/knot-removal.cc#L475)
 
 ```cpp
 Protected(u, p, r, s, constraints);
 ```
 
-<a id="cc289"></a>
+<a id="cc400"></a>
 
 ### `XOS::TS::Solid::Charge`
 
-文件内部 · [knot-removal.cc L289](../../../solid/nurbs/knot-removal.cc#L289)
+文件内部 · [knot-removal.cc L400](../../../solid/nurbs/knot-removal.cc#L400)
 
 ```cpp
 bool Charge(const Polygon& polygon,
@@ -302,17 +345,17 @@ Charges a removal to each affected nonempty interval in the original order.
 - **参数**　`failed` Receives the last native basis search status.
 - **返回**　True when all affected intervals remain within tolerance.
 
-**内核调用**　[knot-removal.cc L365](../../../solid/nurbs/knot-removal.cc#L365)
+**内核调用**　[knot-removal.cc L476](../../../solid/nurbs/knot-removal.cc#L476)
 
 ```cpp
 Charge(polygon, candidates, r, budget, weight, failed);
 ```
 
-<a id="cc330"></a>
+<a id="cc441"></a>
 
 ### `XOS::TS::Solid::SweepKnots`
 
-文件内部 · [knot-removal.cc L330](../../../solid/nurbs/knot-removal.cc#L330)
+文件内部 · [knot-removal.cc L441](../../../solid/nurbs/knot-removal.cc#L441)
 
 ```cpp
 std::optional<Curve> SweepKnots(const Curve& curve,
@@ -326,7 +369,7 @@ Runs the native minimum-residual sweep, retaining leftmost ties and blocked knot
 - **参数**　`tolerance` Finite nonnegative native budget.
 - **返回**　Raw result or no value for invalid input or computational failure.
 
-**内核调用**　[knot-removal.cc L507](../../../solid/nurbs/knot-removal.cc#L507)
+**内核调用**　[knot-removal.cc L618](../../../solid/nurbs/knot-removal.cc#L618)
 
 ```cpp
 SweepKnots(curve, {}, tolerance);

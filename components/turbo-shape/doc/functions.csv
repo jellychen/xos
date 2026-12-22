@@ -1474,6 +1474,14 @@ solid/boolean/symmetry.cc,125,XOS::TS::Solid::Joined,std::optional<Parts> Joined
 solid/boolean/symmetry.cc,197,XOS::TS::Solid::SameBoundary,"std::optional<bool> SameBoundary(const Body& a, const Body& b, double epsilon)",文件内部,内核调用,solid/boolean/symmetry.md#cc197
 solid/boolean/symmetry.cc,276,XOS::TS::Solid::PrismMatch,"std::optional<bool> PrismMatch(const Body& source, const Body& target, Point origin, Point normal, double epsilon, Detail::Overlay& overlay)",文件内部,内核调用,solid/boolean/symmetry.md#cc276
 solid/boolean/symmetry.cc,335,XOS::TS::Solid::Compare,"std::optional<bool> Compare(std::span<const Body> parts, Point origin, Point normal)",文件内部,内核调用,solid/boolean/symmetry.md#cc335
+solid/construct/ball.cc,44,XOS::TS::Solid::Arc,"template <unsigned Segments> std::array<Weighted, 2 * Segments + 1> Arc(Point center, Point x, Point y, double radius, double start) noexcept",文件内部,内核调用,solid/construct/ball.md#cc44
+solid/construct/ball.cc,81,XOS::TS::Solid::Placed,"Point Placed(const glm::dmat4& place, Point point) noexcept",文件内部,内核调用,solid/construct/ball.md#cc81
+solid/construct/ball.cc,92,XOS::TS::Solid::Frame,"glm::dmat4 Frame(const glm::dmat4& place, Point& scale) noexcept",文件内部,内核调用,solid/construct/ball.md#cc92
+solid/construct/ball.cc,107,XOS::TS::Solid::Pole,"Point Pole(const Detail::BallForm& form, bool north) noexcept",文件内部,内核调用,solid/construct/ball.md#cc107
+solid/construct/ball.cc,128,XOS::TS::Solid::RevolveBall,"bool RevolveBall(const Detail::BallForm& form, std::span<Weighted, 45> net) noexcept",文件内部,内核调用,solid/construct/ball.md#cc128
+solid/construct/ball.cc,179,XOS::TS::Solid::Regular,bool Regular(const Detail::BallForm& form) noexcept,文件内部,内核调用,solid/construct/ball.md#cc179
+solid/construct/ball.cc,203,XOS::TS::Solid::EdgeLimit,double EdgeLimit(const Detail::BallForm& form) noexcept,文件内部,内核调用,solid/construct/ball.md#cc203
+solid/construct/ball.cc,216,XOS::TS::Solid::Seam,"bool Seam(const Boundary& shell, const TrimGeometry& g) noexcept",文件内部,内核调用,solid/construct/ball.md#cc216
 solid/construct/cap-triangulation.cc,47,XOS::TS::Solid::Detail::PlanarFill::PlanarFill,explicit PlanarFill(const Section& section),文件内部,内核调用,solid/construct/cap-triangulation.md#cc47
 solid/construct/cap-triangulation.cc,59,XOS::TS::Solid::Detail::PlanarFill::Run,bool Run(std::vector<glm::uvec3>& triangles),文件内部,内核调用,solid/construct/cap-triangulation.md#cc59
 solid/construct/cap-triangulation.cc,109,XOS::TS::Solid::Detail::PlanarFill::Side,"double Side(Index a, Index b, Index v) const noexcept",文件内部,内核调用,solid/construct/cap-triangulation.md#cc109
@@ -1575,6 +1583,22 @@ solid/construct/planar-predicates.cc,154,XOS::TS::Solid::Detail::Product,"Pair P
 solid/construct/planar-predicates.cc,165,XOS::TS::Solid::Detail::Sum,"Pair Sum(Pair a, Pair b) noexcept",文件内部,内核调用,solid/construct/planar-predicates.md#cc165
 solid/construct/planar-predicates.cc,178,XOS::TS::Solid::Detail::CompensatedCircle,"double CompensatedCircle(Point a, Point b, Point c, Point d) noexcept",文件内部,内核调用,solid/construct/planar-predicates.md#cc178
 solid/construct/planar-predicates.cc,200,XOS::TS::Solid::Detail::ResolveCircle,"bool ResolveCircle(Point a, Point b, Point c, Point d) noexcept",文件内部,内核调用,solid/construct/planar-predicates.md#cc200
+solid/construct/planar-sheet.h,28,XOS::TS::Solid::PlanarSheet::Incidence,[[nodiscard]] const Topology& Incidence() const noexcept,头文件接口,测试调用,solid/construct/planar-sheet.md#h28
+solid/construct/planar-sheet.h,36,XOS::TS::Solid::PlanarSheet::Edges,[[nodiscard]] std::span<const Curve> Edges() const noexcept,头文件接口,测试调用,solid/construct/planar-sheet.md#h36
+solid/construct/planar-sheet.h,44,XOS::TS::Solid::PlanarSheet::Support,[[nodiscard]] Tensor Support() const,头文件接口,测试调用,solid/construct/planar-sheet.md#h44
+solid/construct/planar-sheet.h,50,XOS::TS::Solid::PlanarSheet::Chart,[[nodiscard]] const PlanarChart& Chart() const noexcept,头文件接口,测试调用,solid/construct/planar-sheet.md#h50
+solid/construct/planar-sheet.h,59,XOS::TS::Solid::PlanarSheet::Trims,[[nodiscard]] std::span<const UVSpline> Trims(std::size_t face) const noexcept,头文件接口,测试调用,solid/construct/planar-sheet.md#h59
+solid/construct/planar-sheet.h,71,XOS::TS::Solid::PlanarSheet::Properties,"[[nodiscard]] std::optional<std::pair<double, glm::dvec3>> Properties(std::size_t face) const",头文件接口,测试调用,solid/construct/planar-sheet.md#h71
+solid/construct/planar-sheet.h,78,XOS::TS::Solid::PlanarSheet::Triangulate,[[nodiscard]] RenderMesh Triangulate(double tolerance = .01) const,头文件接口,测试调用,solid/construct/planar-sheet.md#h78
+solid/construct/planar-sheet.h,87,XOS::TS::Solid::PlanarSheet::PlanarSheet,PlanarSheet() = default,私有,按签名构造的调用片段,solid/construct/planar-sheet.md#h87
+solid/construct/planar-sheet.h,117,XOS::TS::Solid::PlanarFaces,std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves),头文件接口,测试调用,solid/construct/planar-sheet.md#h117
+solid/construct/planar-sheet.cc,33,XOS::TS::Solid::Project,"std::optional<UVSpline> Project(const Curve& curve, bool forward, const PlanarChart& chart)",文件内部,内核调用,solid/construct/planar-sheet.md#cc33
+solid/construct/planar-sheet.cc,59,XOS::TS::Solid::Classify,"bool Classify(std::span<const Curve> edges, const Detail::PlaneLoops& loops, std::vector<unsigned>& parent, std::vector<double>& areas)",文件内部,内核调用,solid/construct/planar-sheet.md#cc59
+solid/construct/planar-sheet.cc,128,XOS::TS::Solid::Orient,"void Orient(Cycle& uses, bool reverse, bool island)",文件内部,内核调用,solid/construct/planar-sheet.md#cc128
+solid/construct/plane-loops.h,48,XOS::TS::Solid::Detail::PlaneLoops::Order,[[nodiscard]] bool Order(std::span<const Curve> edges),实现细节,内核调用,solid/construct/plane-loops.md#h48
+solid/construct/plane-loops.cc,37,XOS::TS::Solid::Detail::PairEnds,"bool PairEnds(std::span<const Point> points, int axis, double limit, std::vector<unsigned>& mate, double& gap)",文件内部,内核调用,solid/construct/plane-loops.md#cc37
+solid/construct/plane-loops.cc,83,XOS::TS::Solid::Detail::ExtendBox,"void ExtendBox(const Curve& edge, Point& low, Point& high)",文件内部,内核调用,solid/construct/plane-loops.md#cc83
+solid/construct/plane-loops.cc,115,XOS::TS::Solid::Detail::Accumulate,"bool Accumulate(const Curve& curve, bool forward, Point& normal, Point& sum, unsigned& count)",文件内部,内核调用,solid/construct/plane-loops.md#cc115
 solid/construct/point-path.h,39,XOS::TS::Solid::PathCurves,std::vector<Curve> PathCurves(std::span<const PointPiece> path),头文件接口,测试调用,solid/construct/point-path.md#h39
 solid/construct/point-path.cc,25,XOS::TS::Solid::Bounded,bool Bounded(Point p),文件内部,内核调用,solid/construct/point-path.md#cc25
 solid/construct/point-path.cc,36,XOS::TS::Solid::Interpolate,"bool Interpolate(const PointPiece& piece, std::vector<Curve>& out)",文件内部,内核调用,solid/construct/point-path.md#cc36
@@ -1618,13 +1642,16 @@ solid/construct/rotational-sweep.cc,278,XOS::TS::Solid::Detail::Sweep::Wall,"boo
 solid/construct/rotational-sweep.cc,325,XOS::TS::Solid::Detail::Sweep::Cap,void Cap(unsigned k),文件内部,内核调用,solid/construct/rotational-sweep.md#cc325
 solid/construct/section.h,49,XOS::TS::Solid::Detail::PrepareLoops,"BodyStatus PrepareLoops(std::span<const glm::dvec2> outer, std::span<const std::vector<glm::dvec2>> holes, const PlaneForm& frame, Section& section)",实现细节,内核调用,solid/construct/section.md#h49
 solid/construct/section.h,61,XOS::TS::Solid::Detail::PrepareSection,"BodyStatus PrepareSection(const Region& region, Section& section)",实现细节,内核调用,solid/construct/section.md#h61
-solid/construct/section.h,69,XOS::TS::Solid::Detail::CoversSection,"bool CoversSection(const Section& sheet, const Section& patch)",实现细节,内核调用,solid/construct/section.md#h69
-solid/construct/section.h,76,XOS::TS::Solid::Detail::FillSection,bool FillSection(Section& section),实现细节,内核调用,solid/construct/section.md#h76
+solid/construct/section.h,71,XOS::TS::Solid::Detail::NestLoops,"bool NestLoops(std::span<const std::vector<glm::dvec2>> rings, double margin, std::vector<unsigned>& parent, std::vector<double>& areas)",实现细节,内核调用,solid/construct/section.md#h71
+solid/construct/section.h,83,XOS::TS::Solid::Detail::CoversSection,"bool CoversSection(const Section& sheet, const Section& patch)",实现细节,内核调用,solid/construct/section.md#h83
+solid/construct/section.h,90,XOS::TS::Solid::Detail::FillSection,bool FillSection(Section& section),实现细节,内核调用,solid/construct/section.md#h90
 solid/construct/section.cc,30,XOS::TS::Solid::Detail::Cross,"double Cross(Point a, Point b) noexcept",文件内部,内核调用,solid/construct/section.md#cc30
 solid/construct/section.cc,41,XOS::TS::Solid::Detail::Distance2,"double Distance2(Point p, Point a, Point b) noexcept",文件内部,内核调用,solid/construct/section.md#cc41
 solid/construct/section.cc,55,XOS::TS::Solid::Detail::Inside,"bool Inside(const Section& section, unsigned ring, Point p) noexcept",文件内部,内核调用,solid/construct/section.md#cc55
 solid/construct/section.cc,71,XOS::TS::Solid::Detail::Separated,bool Separated(Section& section),文件内部,内核调用,solid/construct/section.md#cc71
 solid/construct/section.cc,137,XOS::TS::Solid::Detail::Append,"BodyStatus Append(Section& out, std::span<const Point> ring, bool hole)",文件内部,内核调用,solid/construct/section.md#cc137
+solid/construct/sheet-boundary.h,23,XOS::TS::Solid::Detail::SheetPoint,"inline glm::dvec2 SheetPoint(const PlanarChart& chart, glm::dvec3 point)",实现细节,内核调用,solid/construct/sheet-boundary.md#h23
+solid/construct/sheet-boundary.h,38,XOS::TS::Solid::Detail::SheetBoundary,"bool SheetBoundary(std::span<const Curve> edges, const PlanarChart& chart, std::span<const PlaneLoops::Cycle> cycles, double limit, std::vector<std::vector<glm::dvec2>>& rings, double& error)",实现细节,内核调用,solid/construct/sheet-boundary.md#h38
 solid/construct/skin.h,24,XOS::TS::Solid::Detail::FitSkin,"std::optional<Basis> FitSkin(std::span<glm::dvec4> rows, unsigned count, unsigned degree, std::span<const double> parameters = {})",实现细节,内核调用,solid/construct/skin.md#h24
 solid/construct/skin.cc,27,XOS::TS::Solid::Detail::Parameterize,"bool Parameterize(std::span<const Control> rows, std::span<double> t)",文件内部,内核调用,solid/construct/skin.md#cc27
 solid/construct/skin.cc,71,XOS::TS::Solid::Detail::Solve,"bool Solve(const Basis& basis, std::span<const double> t, std::span<Control> rows)",文件内部,内核调用,solid/construct/skin.md#cc71
@@ -1646,9 +1673,13 @@ solid/construct/sweep.cc,69,XOS::TS::Solid::Motion::Rotate,"[[nodiscard]] Point 
 solid/construct/sweep.cc,80,XOS::TS::Solid::Motion::Apply,[[nodiscard]] Point Apply(Point p) const,文件内部,内核调用,solid/construct/sweep.md#cc80
 solid/construct/sweep.cc,91,XOS::TS::Solid::Decode,"bool Decode(const Curve& piece, Motion& motion)",文件内部,内核调用,solid/construct/sweep.md#cc91
 solid/construct/sweep.cc,120,XOS::TS::Solid::Turn,"Surface Turn(const Curve& edge, const Motion& motion, Point start)",文件内部,内核调用,solid/construct/sweep.md#cc120
+solid/construct/trim-trace.h,21,XOS::TS::Solid::Detail::TraceTrim,"bool TraceTrim(const Curve& curve, std::vector<glm::dvec3>& points)",实现细节,内核调用,solid/construct/trim-trace.md#h21
+solid/construct/trim-trace.cc,49,XOS::TS::Solid::Detail::Test,"Step Test(const Jet& a, const Jet& b, double limit)",文件内部,内核调用,solid/construct/trim-trace.md#cc49
+solid/construct/trim-trace.cc,79,XOS::TS::Solid::Detail::Interior,"bool Interior(const Curve& curve, const Jet& a, double start, double end, double limit)",文件内部,内核调用,solid/construct/trim-trace.md#cc79
 solid/construct/turn-prism.cc,35,XOS::TS::Solid::Detail::Orbit::End,Point End(Point r) const,文件内部,内核调用,solid/construct/turn-prism.md#cc35
 solid/construct/turn-prism.cc,46,XOS::TS::Solid::Detail::Orbit::Bridge,"bool Bridge(Point a, Point b, std::vector<Curve>& out) const",文件内部,内核调用,solid/construct/turn-prism.md#cc46
 solid/construct/turn-prism.cc,88,XOS::TS::Solid::Detail::Orbit::Append,"bool Append(const PlaneForm& frame, std::span<const glm::dvec2> loop, std::vector<Curve>& out) const",文件内部,内核调用,solid/construct/turn-prism.md#cc88
+solid/curve/arc-corner.h,26,XOS::TS::Solid::Detail::ArcCorner,"inline glm::dvec3 ArcCorner(glm::dvec3 a, glm::dvec3 u, glm::dvec3 b, glm::dvec3 v) noexcept",实现细节,内核调用,solid/curve/arc-corner.md#h26
 solid/curve/arc-length.cc,37,XOS::TS::Solid::Coincident,"bool Coincident(double a, double b) noexcept",文件内部,内核调用,solid/curve/arc-length.md#cc37
 solid/curve/arc-length.cc,48,XOS::TS::Solid::Integrate,"double Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexcept",文件内部,内核调用,solid/curve/arc-length.md#cc48
 solid/curve/arc-parameter.cc,39,XOS::TS::Solid::RefineDistance,"std::optional<std::pair<double, bool>> RefineDistance(const Curve& curve, glm::dvec2 span, double distance, bool forward, double length, double tolerance, double parameterTolerance) noexcept",文件内部,内核调用,solid/curve/arc-parameter.md#cc39
@@ -1893,6 +1924,24 @@ solid/curve/recognition.cc,39,XOS::TS::Solid::Dot,"double Dot(glm::dvec3 a, glm:
 solid/curve/recognition.cc,48,XOS::TS::Solid::Length,double Length(glm::dvec3 v) noexcept,文件内部,内核调用,solid/curve/recognition.md#cc48
 solid/curve/recognition.cc,58,XOS::TS::Solid::Center,"std::optional<glm::dvec2> Center(glm::dvec2 b, glm::dvec2 c) noexcept",文件内部,内核调用,solid/curve/recognition.md#cc58
 solid/curve/recognition.cc,85,XOS::TS::Solid::Sweep,"double Sweep(glm::dvec3 x, glm::dvec3 last, glm::dvec3 axis) noexcept",文件内部,内核调用,solid/curve/recognition.md#cc85
+solid/curve/record-curve.h,33,XOS::TS::Solid::RecordCurve::Read,[[nodiscard]] static std::optional<RecordCurve> Read(RecordGeometry geometry),头文件接口,测试调用,solid/curve/record-curve.md#h33
+solid/curve/record-curve.h,41,XOS::TS::Solid::RecordCurve::Circle,"[[nodiscard]] static std::optional<RecordCurve> Circle(const PlaneForm& frame, double radius)",头文件接口,测试调用,solid/curve/record-curve.md#h41
+solid/curve/record-curve.h,49,XOS::TS::Solid::RecordCurve::ReadSpline,"[[nodiscard]] static std::optional<RecordCurve> ReadSpline(std::vector<double> knots, std::vector<glm::dvec4> controls)",头文件接口,测试调用,solid/curve/record-curve.md#h49
+solid/curve/record-curve.h,61,XOS::TS::Solid::RecordCurve::Intersection,"[[nodiscard]] static std::optional<RecordCurve> Intersection(RecordCurve leader, RecordSurface first, RecordSurface second)",头文件接口,测试调用,solid/curve/record-curve.md#h61
+solid/curve/record-curve.h,68,XOS::TS::Solid::RecordCurve::Point,[[nodiscard]] std::optional<glm::dvec3> Point(double t) const,头文件接口,测试调用,solid/curve/record-curve.md#h68
+solid/curve/record-curve.h,75,XOS::TS::Solid::RecordCurve::Derivs,[[nodiscard]] std::optional<SpatialLine> Derivs(double t) const noexcept,头文件接口,测试调用,solid/curve/record-curve.md#h75
+solid/curve/record-curve.h,82,XOS::TS::Solid::RecordCurve::CurvePieces,[[nodiscard]] std::optional<std::vector<PlacedSegment>> CurvePieces(glm::dvec2 interval) const,头文件接口,测试调用,solid/curve/record-curve.md#h82
+solid/curve/record-curve.h,90,XOS::TS::Solid::RecordCurve::RecordCurve,explicit RecordCurve(RecordGeometry&& geometry),私有,内核调用,solid/curve/record-curve.md#h90
+solid/curve/record-curve.h,98,XOS::TS::Solid::RecordCurve::Evaluate,[[nodiscard]] std::optional<SpatialLine> Evaluate(double t) const noexcept,私有,内核调用,solid/curve/record-curve.md#h98
+solid/curve/record-curve.cc,32,XOS::TS::Solid::Solve,"std::optional<XYZ> Solve(const std::array<XYZ, 2>& n, UV rhs, XYZ lead, XYZ along) noexcept",文件内部,内核调用,solid/curve/record-curve.md#cc32
+solid/curve/record-pieces.cc,35,XOS::TS::Solid::Orthonormal,"bool Orthonormal(const PlaneForm& f, bool circle) noexcept",文件内部,内核调用,solid/curve/record-pieces.md#cc35
+solid/curve/record-pieces.cc,48,XOS::TS::Solid::Degrees,double Degrees(double t) noexcept,文件内部,内核调用,solid/curve/record-pieces.md#cc48
+solid/curve/record-pieces.cc,60,XOS::TS::Solid::Polar,"double Polar(double angle, UV r) noexcept",文件内部,内核调用,solid/curve/record-pieces.md#cc60
+solid/curve/record-pieces.cc,75,XOS::TS::Solid::Unit,XYZ Unit(XYZ v) noexcept,文件内部,内核调用,solid/curve/record-pieces.md#cc75
+solid/curve/record-pieces.cc,85,XOS::TS::Solid::Magnitude,double Magnitude(XYZ v) noexcept,文件内部,内核调用,solid/curve/record-pieces.md#cc85
+solid/curve/record-pieces.cc,99,XOS::TS::Solid::OnQuadric,"bool OnQuadric(std::span<const glm::dvec4> net, const std::array<XYZ, 3>& matrix, XYZ linear, double constant, double size) noexcept",文件内部,内核调用,solid/curve/record-pieces.md#cc99
+solid/curve/record-pieces.cc,166,XOS::TS::Solid::OnEllipse,"bool OnEllipse(std::span<const glm::dvec4> net, const SpatialEllipse& ellipse) noexcept",文件内部,内核调用,solid/curve/record-pieces.md#cc166
+solid/curve/record-pieces.cc,190,XOS::TS::Solid::EllipsePiece,"std::optional<Curve> EllipsePiece(const SpatialEllipse& ellipse, UV interval)",文件内部,内核调用,solid/curve/record-pieces.md#cc190
 solid/curve/rim-gap.h,49,XOS::TS::Solid::RimProof::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/curve/rim-gap.md#h49
 solid/curve/rim-gap.h,63,XOS::TS::Solid::RationalRimGap,"RimProof RationalRimGap(std::span<const RimPiece> first, std::span<const RimPiece> second, std::array<bool, 2> reversed, double tolerance, std::size_t& work)",头文件接口,测试调用,solid/curve/rim-gap.md#h63
 solid/curve/rim-gap.h,79,XOS::TS::Solid::RationalRimToNativeGap,"RimProof RationalRimToNativeGap(std::span<const RimPiece> first, RationalCurveView native, std::array<bool, 2> reversed, double tolerance, std::size_t& work)",头文件接口,测试调用,solid/curve/rim-gap.md#h79
@@ -2074,6 +2123,30 @@ solid/io/codec.h,145,XOS::TS::Solid::Detail::ReadStepBodies,"ReadStatus ReadStep
 solid/io/codec.h,155,XOS::TS::Solid::Detail::WriteStepBodies,"bool WriteStepBodies(std::span<const Body> bodies, std::string& output, std::span<const CircularSheet> sheets = {}, const Assembly* assembly = nullptr)",实现细节,内核调用,solid/io/codec.md#h155
 solid/io/codec.h,167,XOS::TS::Solid::Detail::ReadStep,"ReadStatus ReadStep(std::string_view bytes, Geometry& result)",实现细节,内核调用,solid/io/codec.md#h167
 solid/io/codec.h,175,XOS::TS::Solid::Detail::ReadDxf,"ReadStatus ReadDxf(std::string_view bytes, Geometry& result)",实现细节,内核调用,solid/io/codec.md#h175
+solid/io/dxf-edge-points.h,34,XOS::TS::Solid::DxfEdgePoints::Points,[[nodiscard]] std::span<const glm::dvec2> Points() const& noexcept,头文件接口,测试调用,solid/io/dxf-edge-points.md#h34
+solid/io/dxf-edge-points.h,41,XOS::TS::Solid::DxfEdgePoints::Points,std::span<const glm::dvec2> Points() const&& = delete,头文件接口,编译期约束,solid/io/dxf-edge-points.md#h41
+solid/io/dxf-geometry.h,57,XOS::TS::Solid::DxfGeometry::ArcFieldsFinite,"[[nodiscard]] static bool ArcFieldsFinite(double start, double end) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h57
+solid/io/dxf-geometry.h,65,XOS::TS::Solid::DxfGeometry::DistinctDegrees,"[[nodiscard]] static bool DistinctDegrees(double start, double end) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h65
+solid/io/dxf-geometry.h,72,XOS::TS::Solid::DxfGeometry::FiniteDegrees,[[nodiscard]] static bool FiniteDegrees(double angle) noexcept,头文件接口,测试调用,solid/io/dxf-geometry.md#h72
+solid/io/dxf-geometry.h,80,XOS::TS::Solid::DxfGeometry::FiniteSpan,"[[nodiscard]] static bool FiniteSpan(double start, double end) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h80
+solid/io/dxf-geometry.h,88,XOS::TS::Solid::DxfGeometry::ScaleValue,"[[nodiscard]] static double ScaleValue(double value, double scale) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h88
+solid/io/dxf-geometry.h,96,XOS::TS::Solid::DxfGeometry::ScalePoint,"[[nodiscard]] static glm::dvec2 ScalePoint(glm::dvec2 point, double scale) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h96
+solid/io/dxf-geometry.h,104,XOS::TS::Solid::DxfGeometry::CollapsedCoordinate,"[[nodiscard]] static bool CollapsedCoordinate(glm::dvec2 source, glm::dvec2 scaled) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h104
+solid/io/dxf-geometry.h,114,XOS::TS::Solid::DxfGeometry::TransformAnchor,"[[nodiscard]] static glm::dvec2 TransformAnchor(glm::dvec2 point, double scale, glm::dvec2 translation) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h114
+solid/io/dxf-geometry.h,124,XOS::TS::Solid::DxfGeometry::TransformedPoint,"[[nodiscard]] static std::optional<glm::dvec2> TransformedPoint(glm::dvec2 point, double scale, glm::dvec2 translation) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h124
+solid/io/dxf-geometry.h,132,XOS::TS::Solid::DxfGeometry::ScaledPositive,"[[nodiscard]] static std::optional<double> ScaledPositive(double value, double scale) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h132
+solid/io/dxf-geometry.h,140,XOS::TS::Solid::DxfGeometry::ScaledAxis,"[[nodiscard]] static std::optional<glm::dvec2> ScaledAxis(glm::dvec2 axis, double scale) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h140
+solid/io/dxf-geometry.h,149,XOS::TS::Solid::DxfGeometry::AxisNonzero,[[nodiscard]] static bool AxisNonzero(glm::dvec2 axis) noexcept,头文件接口,测试调用,solid/io/dxf-geometry.md#h149
+solid/io/dxf-geometry.h,159,XOS::TS::Solid::DxfGeometry::EllipseSupport,"[[nodiscard]] static DxfEllipseSupport EllipseSupport(glm::dvec2 center, glm::dvec2 major, double ratio) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h159
+solid/io/dxf-geometry.h,167,XOS::TS::Solid::DxfGeometry::UnionBounds,"[[nodiscard]] static DxfBounds UnionBounds(DxfBounds a, DxfBounds b) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h167
+solid/io/dxf-geometry.h,174,XOS::TS::Solid::DxfGeometry::PointBounds,[[nodiscard]] static std::optional<DxfBounds> PointBounds(std::span<const glm::dvec2> points) noexcept,头文件接口,测试调用,solid/io/dxf-geometry.md#h174
+solid/io/dxf-geometry.h,183,XOS::TS::Solid::DxfGeometry::SupportingCircle,"[[nodiscard]] static std::optional<DxfBounds> SupportingCircle(glm::dvec2 center, double radius) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h183
+solid/io/dxf-geometry.h,196,XOS::TS::Solid::DxfGeometry::EllipseBounds,"[[nodiscard]] static std::optional<DxfBounds> EllipseBounds(glm::dvec2 center, glm::dvec2 major, double ratio, double start, double end) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h196
+solid/io/dxf-geometry.h,211,XOS::TS::Solid::DxfGeometry::BulgeArc,"[[nodiscard]] static std::optional<CircularArc> BulgeArc(glm::dvec2 from, glm::dvec2 to, double bulge) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h211
+solid/io/dxf-geometry.h,221,XOS::TS::Solid::DxfGeometry::BulgedEdgePoints,"[[nodiscard]] static std::optional<DxfEdgePoints> BulgedEdgePoints(glm::dvec2 from, glm::dvec2 to, double bulge) noexcept",头文件接口,测试调用,solid/io/dxf-geometry.md#h221
+solid/io/dxf-geometry.cc,26,XOS::TS::Solid::Finite,bool Finite(glm::dvec2 point) noexcept,文件内部,内核调用,solid/io/dxf-geometry.md#cc26
+solid/io/dxf-geometry.cc,35,XOS::TS::Solid::Up,double Up(double value) noexcept,文件内部,内核调用,solid/io/dxf-geometry.md#cc35
+solid/io/dxf-geometry.cc,45,XOS::TS::Solid::Enclose,"std::optional<DxfBounds> Enclose(glm::dvec2 center, glm::dvec2 extent) noexcept",文件内部,内核调用,solid/io/dxf-geometry.md#cc45
 solid/io/dxf-reader.cc,26,XOS::TS::Solid::Detail::Line,View Line(View& input) noexcept,文件内部,内核调用,solid/io/dxf-reader.md#cc26
 solid/io/dxf-reader.cc,41,XOS::TS::Solid::Detail::Field,"bool Field(Fields fields, unsigned code, auto& output, bool required = true)",文件内部,内核调用,solid/io/dxf-reader.md#cc41
 solid/io/dxf-reader.cc,62,XOS::TS::Solid::Detail::Position,"bool Position(Fields fields, unsigned code, Point& point)",文件内部,内核调用,solid/io/dxf-reader.md#cc62
@@ -2139,6 +2212,10 @@ solid/io/step-assembly.cc,93,XOS::TS::Solid::Detail::Property,"bool Property(con
 solid/io/step-assembly.cc,107,XOS::TS::Solid::Detail::Product,"bool Product(const StepModel& model, unsigned id, std::string& name)",文件内部,内核调用,solid/io/step-assembly.md#cc107
 solid/io/step-assembly.cc,130,XOS::TS::Solid::Detail::Relationship,"bool Relationship(const StepRecord& row, Relation& link)",文件内部,内核调用,solid/io/step-assembly.md#cc130
 solid/io/step-assembly.cc,163,XOS::TS::Solid::Detail::Position,"bool Position(const StepModel& model, const Relation& link, bool firstChild, const Index& groups, const Keys& listed, const std::unordered_map<unsigned, double>& scales, glm::dmat4& result)",文件内部,内核调用,solid/io/step-assembly.md#cc163
+solid/io/step-crossing.h,22,XOS::TS::Solid::StepString,std::string StepString(std::string_view text),头文件接口,测试调用,solid/io/step-crossing.md#h22
+solid/io/step-crossing.h,35,XOS::TS::Solid::StepCrossing::Write,[[nodiscard]] static std::optional<std::string> Write(const Body& body),头文件接口,测试调用,solid/io/step-crossing.md#h35
+solid/io/step-crossing.h,42,XOS::TS::Solid::StepCrossing::Read,[[nodiscard]] static Body Read(std::string_view step),头文件接口,测试调用,solid/io/step-crossing.md#h42
+solid/io/step-crossing.h,49,XOS::TS::Solid::StepCrossing::Marks,[[nodiscard]] static std::optional<RecordMarks> Marks(const Body& body),头文件接口,测试调用,solid/io/step-crossing.md#h49
 solid/io/step-cursor.h,25,XOS::TS::Solid::Detail::StepCursor::StepCursor,explicit StepCursor(std::string_view input) noexcept,实现细节,内核调用,solid/io/step-cursor.md#h25
 solid/io/step-cursor.h,32,XOS::TS::Solid::Detail::StepCursor::Next,[[nodiscard]] std::string_view Next() noexcept,实现细节,内核调用,solid/io/step-cursor.md#h32
 solid/io/step-cursor.h,67,XOS::TS::Solid::Detail::StepCursor::Take,[[nodiscard]] bool Take(std::string_view value) noexcept,实现细节,内核调用,solid/io/step-cursor.md#h67
@@ -2254,6 +2331,66 @@ solid/io/text.h,49,XOS::TS::Solid::Detail::Text::Real,void Real(double value),�
 solid/io/text.h,76,XOS::TS::Solid::Detail::Text::Valid,[[nodiscard]] bool Valid() const noexcept,实现细节,内核调用,solid/io/text.md#h76
 solid/io/text.h,85,XOS::TS::Solid::Detail::Text::Finish,[[nodiscard]] bool Finish(std::string& output),实现细节,内核调用,solid/io/text.md#h85
 solid/io/text.h,111,XOS::TS::Solid::Detail::StepSpline,"bool StepSpline(Text& out, std::size_t& next, const Basis& u, const Basis* v, std::span<const glm::dvec4> controls)",实现细节,内核调用,solid/io/text.md#h111
+solid/net/control-net.h,135,XOS::TS::Solid::ControlNet::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/net/control-net.md#h135
+solid/net/control-net.h,145,XOS::TS::Solid::ControlNet::Point,"[[nodiscard]] std::optional<glm::dvec3> Point(std::size_t u, std::size_t v) const noexcept",头文件接口,测试调用,solid/net/control-net.md#h145
+solid/net/control-nets.h,37,XOS::TS::Solid::ControlNets::Read,"[[nodiscard]] static ControlNet Read(const Surface& surface, std::size_t maxPoints = kMaxPoints, double coincident = 1.e-7)",头文件接口,测试调用,solid/net/control-nets.md#h37
+solid/net/control-nets.h,47,XOS::TS::Solid::ControlNets::FaceNet,"[[nodiscard]] static ControlNet FaceNet(const Body& body, std::size_t face, std::size_t maxPoints = kMaxPoints, double coincident = 1.e-7)",头文件接口,测试调用,solid/net/control-nets.md#h47
+solid/net/control-nets.h,61,XOS::TS::Solid::ControlNets::Check,"[[nodiscard]] static NetCheck Check(const Surface& surface, double tolerance, std::size_t maxPoints = kMaxPoints, double coincident = 1.e-7)",头文件接口,测试调用,solid/net/control-nets.md#h61
+solid/net/control-nets.h,76,XOS::TS::Solid::ControlNets::CheckNet,"[[nodiscard]] static NetCheck CheckNet(const Body& body, std::size_t face, double tolerance, std::size_t maxPoints = kMaxPoints, double coincident = 1.e-7)",头文件接口,测试调用,solid/net/control-nets.md#h76
+solid/net/control-nets.h,91,XOS::TS::Solid::ControlNets::EditNets,"[[nodiscard]] static NetEdited EditNets(const Body& body, std::span<const FaceEdit> edits, EditLimits limits)",头文件接口,测试调用,solid/net/control-nets.md#h91
+solid/net/control-nets.cc,31,XOS::TS::Solid::Periodic,bool Periodic(const Basis& basis) noexcept,文件内部,内核调用,solid/net/control-nets.md#cc31
+solid/net/control-nets.cc,55,XOS::TS::Solid::TieBoundaries,"void TieBoundaries(ControlNet& net, double tolerance)",文件内部,内核调用,solid/net/control-nets.md#cc55
+solid/net/control-nets.cc,133,XOS::TS::Solid::Refuse,ControlNet Refuse(NetStatus status),文件内部,内核调用,solid/net/control-nets.md#cc133
+solid/net/control-nets.cc,145,XOS::TS::Solid::FullDomain,"bool FullDomain(const Boundary& shell, std::size_t face) noexcept",文件内部,内核调用,solid/net/control-nets.md#cc145
+solid/net/crease-run.cc,34,XOS::TS::Solid::Detail::Course,"std::pair<GapTrend, std::size_t> Course(std::span<const double> values, double floor) noexcept",文件内部,内核调用,solid/net/crease-run.md#cc34
+solid/net/crease-run.cc,75,XOS::TS::Solid::Detail::Violation,"double Violation(Gaps gaps, std::span<const NetIndex> links, std::size_t i, double floor) noexcept",文件内部,内核调用,solid/net/crease-run.md#cc75
+solid/net/crease-run.cc,116,XOS::TS::Solid::Detail::Fit,"std::vector<unsigned char> Fit(Gaps gaps, double floor)",文件内部,内核调用,solid/net/crease-run.md#cc116
+solid/net/crease-run.cc,174,XOS::TS::Solid::Detail::Expected,"double Expected(Gaps gaps, std::size_t i, std::size_t p, std::size_t q) noexcept",文件内部,内核调用,solid/net/crease-run.md#cc174
+solid/net/crease-run.cc,192,XOS::TS::Solid::Detail::Components,"std::pair<double, double> Components(XYZ delta, XYZ chord) noexcept",文件内部,内核调用,solid/net/crease-run.md#cc192
+solid/net/crease-run.cc,209,XOS::TS::Solid::Detail::Address,"NetIndex Address(unsigned direction, std::size_t line, std::size_t k) noexcept",文件内部,内核调用,solid/net/crease-run.md#cc209
+solid/net/crease-run.cc,222,XOS::TS::Solid::Detail::Analyze,"void Analyze(NetCheck& check, unsigned direction, std::size_t line, std::size_t first, std::size_t last, double floor)",文件内部,内核调用,solid/net/crease-run.md#cc222
+solid/net/diagnostics.h,23,XOS::TS::Solid::Detail::InspectNet,"void InspectNet(const Surface& surface, double coincident, double tolerance, NetCheck& check)",实现细节,内核调用,solid/net/diagnostics.md#h23
+solid/net/diagnostics.h,31,XOS::TS::Solid::Detail::InspectCreases,"void InspectCreases(NetCheck& check, double coincident, std::span<unsigned char> runs)",实现细节,内核调用,solid/net/diagnostics.md#h31
+solid/net/diagnostics.h,41,XOS::TS::Solid::Detail::InspectKnots,"KnotCheck InspectKnots(const Surface& surface, const ControlNet& net, double tolerance)",实现细节,内核调用,solid/net/diagnostics.md#h41
+solid/net/diagnostics.cc,34,XOS::TS::Solid::Detail::CellAt,"Cell CellAt(glm::dvec3 point, double length) noexcept",文件内部,内核调用,solid/net/diagnostics.md#cc34
+solid/net/diagnostics.cc,53,XOS::TS::Solid::Detail::NextCell,"std::int64_t NextCell(std::int64_t x, int delta) noexcept",文件内部,内核调用,solid/net/diagnostics.md#cc53
+solid/net/diagnostics.cc,67,XOS::TS::Solid::Detail::Spacing,"double Spacing(const ControlNet& net, double tolerance)",文件内部,内核调用,solid/net/diagnostics.md#cc67
+solid/net/diagnostics.cc,99,XOS::TS::Solid::Detail::Nearby,"void Nearby(NetCheck& check, double coincident, std::span<const unsigned char> runs)",文件内部,内核调用,solid/net/diagnostics.md#cc99
+solid/net/edge-continuity.h,23,XOS::TS::Solid::Detail::EdgeContinuity,"std::optional<std::pair<int, double>> EdgeContinuity(const Boundary& shell, std::size_t edge)",实现细节,内核调用,solid/net/edge-continuity.md#h23
+solid/net/edge-continuity.cc,31,XOS::TS::Solid::Detail::Section,"std::optional<double> Section(const SurfaceJet& jet, glm::dvec3 normal, glm::dvec3 tangent)",文件内部,内核调用,solid/net/edge-continuity.md#cc31
+solid/net/edit-nets.cc,62,XOS::TS::Solid::Refuse,"NetEdited Refuse(Status status, std::optional<std::size_t> face = {}, std::optional<std::size_t> edge = {})",文件内部,内核调用,solid/net/edit-nets.md#cc62
+solid/net/edit-nets.cc,76,XOS::TS::Solid::Owner,"std::size_t Owner(const Boundary& shell, unsigned use)",文件内部,内核调用,solid/net/edit-nets.md#cc76
+solid/net/edit-nets.cc,86,XOS::TS::Solid::Rising,"bool Rising(const Boundary& shell, unsigned use)",文件内部,内核调用,solid/net/edit-nets.md#cc86
+solid/net/edit-nets.cc,100,XOS::TS::Solid::Pole,"glm::dvec4& Pole(Tensor& net, unsigned side, std::size_t i)",文件内部,内核调用,solid/net/edit-nets.md#cc100
+solid/net/edit-nets.cc,113,XOS::TS::Solid::MapBasis,"std::optional<Basis> MapBasis(const Basis& from, const Basis& to, bool reversed)",文件内部,内核调用,solid/net/edit-nets.md#cc113
+solid/net/edit-nets.cc,139,XOS::TS::Solid::ShareKnots,bool ShareKnots(Picks& picks),文件内部,内核调用,solid/net/edit-nets.md#cc139
+solid/net/edit-nets.cc,194,XOS::TS::Solid::Validate,"std::optional<NetEdited> Validate(std::span<const FaceEdit> edits, EditLimits limits)",文件内部,内核调用,solid/net/edit-nets.md#cc194
+solid/net/edit-nets.cc,235,XOS::TS::Solid::Plan,"std::optional<NetEdited> Plan(const Boundary& shell, Picks& picks, Edges& edges, Held& held)",文件内部,内核调用,solid/net/edit-nets.md#cc235
+solid/net/edit-nets.cc,288,XOS::TS::Solid::Fit,std::optional<NetEdited> Fit(Picks& picks),文件内部,内核调用,solid/net/edit-nets.md#cc288
+solid/net/edit-nets.cc,335,XOS::TS::Solid::Stitch,"std::optional<NetEdited> Stitch(const Boundary& shell, Picks& picks, const Edges& edges, const Held& held, std::map<std::size_t, Curve>& curves)",文件内部,内核调用,solid/net/edit-nets.md#cc335
+solid/net/edit-nets.cc,411,XOS::TS::Solid::Assemble,"std::optional<NetEdited> Assemble(const Boundary& shell, Picks& picks, const std::map<std::size_t, Curve>& curves, double tolerance, Body& candidate)",文件内部,内核调用,solid/net/edit-nets.md#cc411
+solid/net/edit-nets.cc,459,XOS::TS::Solid::Inspect,"std::optional<NetEdited> Inspect(const Boundary& shell, const Boundary& candidate, const Picks& picks, const Edges& edges, const Held& held, NetContinuity policy, std::vector<EdgeEdited>& reports)",文件内部,内核调用,solid/net/edit-nets.md#cc459
+solid/net/knot-check.cc,36,XOS::TS::Solid::Detail::Gamma,double Gamma(std::size_t n) noexcept,文件内部,内核调用,solid/net/knot-check.md#cc36
+solid/net/knot-check.cc,46,XOS::TS::Solid::Detail::MaxAbs,double MaxAbs(XYZ v) noexcept,文件内部,内核调用,solid/net/knot-check.md#cc46
+solid/net/knot-check.cc,61,XOS::TS::Solid::Detail::Restore,"std::optional<std::vector<double>> Restore(std::vector<XYZ>& net, std::size_t& width, unsigned axis, const Basis& basis, std::span<const double> cuts)",文件内部,内核调用,solid/net/knot-check.md#cc61
+solid/net/knot-check.cc,149,XOS::TS::Solid::Detail::Decompose,"bool Decompose(std::span<const double> knots, unsigned p, const XYZ* source, std::size_t stride, std::span<XYZ> destination) noexcept",文件内部,内核调用,solid/net/knot-check.md#cc149
+solid/net/knot-check.cc,207,XOS::TS::Solid::Detail::Columns,"bool Columns(const Tensor& net, XYZ origin, const std::array<std::vector<double>, 2>& cuts, std::vector<XYZ>& columns, std::vector<double>& v)",文件内部,内核调用,solid/net/knot-check.md#cc207
+solid/net/knot-check.cc,250,XOS::TS::Solid::Detail::Partition,"std::vector<double> Partition(const Basis& a, const Basis& b)",文件内部,内核调用,solid/net/knot-check.md#cc250
+solid/net/knot-check.cc,277,XOS::TS::Solid::Detail::Raise,"void Raise(const XYZ* values, std::size_t stride, unsigned p, unsigned q, const ElevationTable& weights, std::span<XYZ> out)",文件内部,内核调用,solid/net/knot-check.md#cc277
+solid/net/knot-check.cc,309,XOS::TS::Solid::Detail::PartitionU,"bool PartitionU(const Tensor& net, XYZ origin, const std::array<std::vector<double>, 2>& cuts, unsigned degree, std::vector<XYZ>& out, std::vector<double>& v)",文件内部,内核调用,solid/net/knot-check.md#cc309
+solid/net/knot-check.cc,354,XOS::TS::Solid::Detail::PartitionV,"bool PartitionV(const XYZ* first, std::size_t stride, std::span<const double> v, unsigned q, unsigned degree, const ElevationTable& weights, std::span<XYZ> work, std::span<XYZ> out)",文件内部,内核调用,solid/net/knot-check.md#cc354
+solid/net/knot-check.cc,563,XOS::TS::Solid::Detail::Removed,"void Removed(std::span<const double> before, std::span<const double> after, std::vector<std::pair<double, std::size_t>>& removed)",文件内部,内核调用,solid/net/knot-check.md#cc563
+solid/net/net-edited.h,119,XOS::TS::Solid::NetEdited::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/net/net-edited.md#h119
+solid/net/refit.h,28,XOS::TS::Solid::Detail::RefitSpace,"std::optional<Basis> RefitSpace(glm::dvec2 range, unsigned degree, std::size_t spans)",实现细节,测试调用,solid/net/refit.md#h28
+solid/net/refit.h,36,XOS::TS::Solid::Detail::RefitNet,"std::optional<Tensor> RefitNet(const Tensor& source, std::array<Basis, 2> target)",实现细节,内核调用,solid/net/refit.md#h36
+solid/net/refit.h,44,XOS::TS::Solid::Detail::CertificateSize,"std::size_t CertificateSize(const Tensor& source, const std::array<Basis, 2>& target)",实现细节,内核调用,solid/net/refit.md#h44
+solid/net/refit.h,52,XOS::TS::Solid::Detail::NetDistance,"std::optional<double> NetDistance(const Tensor& a, const Tensor& b)",实现细节,测试调用,solid/net/refit.md#h52
+solid/net/refit.h,61,XOS::TS::Solid::Detail::HeldBoundary,"std::optional<std::vector<glm::dvec4>> HeldBoundary(const Tensor& source, unsigned side, Basis& target)",实现细节,内核调用,solid/net/refit.md#h61
+solid/net/refit.cc,35,XOS::TS::Solid::Detail::Endpoint,"double Endpoint(const Basis& space, double t, bool end)",文件内部,内核调用,solid/net/refit.md#cc35
+solid/net/refit.cc,71,XOS::TS::Solid::Detail::FitAxis::Prepare,"bool Prepare(const Basis& input, const Basis& output)",文件内部,内核调用,solid/net/refit.md#cc71
+solid/net/refit.cc,134,XOS::TS::Solid::Detail::FitAxis::Solve,"bool Solve(std::span<const Point> points, std::span<Point> poles) const",文件内部,内核调用,solid/net/refit.md#cc134
+solid/net/refit.cc,207,XOS::TS::Solid::Detail::FitAxis::Samples,std::span<const Station> Samples() const noexcept,文件内部,内核调用,solid/net/refit.md#cc207
+solid/net/refit.cc,230,XOS::TS::Solid::Detail::RestorePoles,"void RestorePoles(const Tensor& source, Tensor& fit)",文件内部,内核调用,solid/net/refit.md#cc230
 solid/nurbs/band-lu.h,22,XOS::TS::Solid::Detail::SafeQuotient,"inline bool SafeQuotient(double numerator, double denominator) noexcept",实现细节,测试调用,solid/nurbs/band-lu.md#h22
 solid/nurbs/band-lu.h,40,XOS::TS::Solid::Detail::FactorBand,"bool FactorBand(std::span<double> rows, std::size_t band) noexcept",实现细节,测试调用,solid/nurbs/band-lu.md#h40
 solid/nurbs/banded.h,32,XOS::TS::Solid::BandedFactor::Create,"[[nodiscard]] static std::optional<BandedFactor> Create(std::size_t size, std::size_t band, std::span<const double> rows, double leastPivot)",头文件接口,测试调用,solid/nurbs/banded.md#h32
@@ -2301,10 +2438,10 @@ solid/nurbs/elevation-check.cc,261,XOS::TS::Solid::VerifyCells,"bool VerifyCells
 solid/nurbs/elevation-check.cc,355,XOS::TS::Solid::AcceptReduction,"std::optional<Curve> AcceptReduction(const Curve& original, std::optional<Curve>&& candidate, double tolerance)",文件内部,内核调用,solid/nurbs/elevation-check.md#cc355
 solid/nurbs/elevation-check.cc,379,XOS::TS::Solid::VerifyReduction,"bool VerifyReduction(const Surface& original, bool sameDegree, const Surface& candidate, double tolerance) noexcept",文件内部,内核调用,solid/nurbs/elevation-check.md#cc379
 solid/nurbs/elevation-check.cc,427,XOS::TS::Solid::MatchesStations,"template <class Sample> bool MatchesStations(const Curve& curve, std::span<const double> parameters, std::span<const Sample> points, double tolerance) noexcept",文件内部,内核调用,solid/nurbs/elevation-check.md#cc427
-solid/nurbs/elevation.cc,35,XOS::TS::Solid::Coefficients,"Matrix Coefficients(unsigned p, unsigned q) noexcept",文件内部,内核调用,solid/nurbs/elevation.md#cc35
-solid/nurbs/elevation.cc,60,XOS::TS::Solid::RaisedSpace,"std::optional<Basis> RaisedSpace(const Basis& source, unsigned degree, std::size_t spans)",文件内部,内核调用,solid/nurbs/elevation.md#cc60
-solid/nurbs/elevation.cc,93,XOS::TS::Solid::Reconcile,"void Reconcile(std::span<const double> knots, double start, double end, std::size_t cursor, std::size_t count, unsigned previous, unsigned degree, bool surface, Polygon& raised, Pole* out, std::size_t stride) noexcept",文件内部,按签名构造的调用片段,solid/nurbs/elevation.md#cc93
-solid/nurbs/elevation.cc,139,XOS::TS::Solid::ElevateLine,"void ElevateLine(const Basis& source, const Basis& target, const Matrix& table, const Pole* input, Pole* out, std::size_t stride, bool surface, bool polynomial) noexcept",文件内部,内核调用,solid/nurbs/elevation.md#cc139
+solid/nurbs/elevation-weights.h,26,XOS::TS::Solid::Detail::ElevationWeights,"inline ElevationTable ElevationWeights(unsigned p, unsigned q) noexcept",实现细节,内核调用,solid/nurbs/elevation-weights.md#h26
+solid/nurbs/elevation.cc,35,XOS::TS::Solid::RaisedSpace,"std::optional<Basis> RaisedSpace(const Basis& source, unsigned degree, std::size_t spans)",文件内部,内核调用,solid/nurbs/elevation.md#cc35
+solid/nurbs/elevation.cc,68,XOS::TS::Solid::Reconcile,"void Reconcile(std::span<const double> knots, double start, double end, std::size_t cursor, std::size_t count, unsigned previous, unsigned degree, bool surface, Polygon& raised, Pole* out, std::size_t stride) noexcept",文件内部,按签名构造的调用片段,solid/nurbs/elevation.md#cc68
+solid/nurbs/elevation.cc,114,XOS::TS::Solid::ElevateLine,"void ElevateLine(const Basis& source, const Basis& target, const Detail::ElevationTable& table, const Pole* input, Pole* out, std::size_t stride, bool surface, bool polynomial) noexcept",文件内部,内核调用,solid/nurbs/elevation.md#cc114
 solid/nurbs/end-fit.cc,29,XOS::TS::Solid::Ordered,bool Ordered(std::span<const double> values) noexcept,文件内部,内核调用,solid/nurbs/end-fit.md#cc29
 solid/nurbs/end-fit.cc,46,XOS::TS::Solid::EndControls,"template <class Vector> std::vector<Pole> EndControls(std::span<const Vector> points, InterpolationAxis axis, const Vector* start, const Vector* end, bool automatic)",文件内部,内核调用,solid/nurbs/end-fit.md#cc46
 solid/nurbs/end-fit.cc,101,XOS::TS::Solid::PrescribedEnds,"template <class Vector> std::optional<Curve> PrescribedEnds(std::span<const Vector> points, InterpolationAxis axis, const Vector* start, const Vector* end)",文件内部,内核调用,solid/nurbs/end-fit.md#cc101
@@ -2351,11 +2488,13 @@ solid/nurbs/knot-removal.cc,112,XOS::TS::Solid::Trial::ValidWeights,bool ValidWe
 solid/nurbs/knot-removal.cc,127,XOS::TS::Solid::Trial::Commit,"void Commit(std::span<Pole> controls, std::size_t last) const noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc127
 solid/nurbs/knot-removal.cc,157,XOS::TS::Solid::Polygon::Polygon,"Polygon(const Curve& curve, bool polynomial)",文件内部,按签名构造的调用片段,solid/nurbs/knot-removal.md#cc157
 solid/nurbs/knot-removal.cc,170,XOS::TS::Solid::Polygon::Budget,double Budget(double tolerance) const noexcept,文件内部,内核调用,solid/nurbs/knot-removal.md#cc170
-solid/nurbs/knot-removal.cc,185,XOS::TS::Solid::Polygon::Remove,"unsigned Remove(std::size_t r, unsigned s, unsigned limit, double tolerance)",文件内部,内核调用,solid/nurbs/knot-removal.md#cc185
-solid/nurbs/knot-removal.cc,229,XOS::TS::Solid::Polygon::Finish,std::optional<Curve> Finish(),文件内部,内核调用,solid/nurbs/knot-removal.md#cc229
-solid/nurbs/knot-removal.cc,247,XOS::TS::Solid::Protected,"bool Protected(Knots u, unsigned p, std::size_t r, unsigned s, std::span<const KnotConstraint> constraints) noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc247
-solid/nurbs/knot-removal.cc,289,XOS::TS::Solid::Charge,"bool Charge(const Polygon& polygon, std::span<Candidate> candidates, std::size_t r, double budget, double& weight, bool& failed) noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc289
-solid/nurbs/knot-removal.cc,330,XOS::TS::Solid::SweepKnots,"std::optional<Curve> SweepKnots(const Curve& curve, std::span<const KnotConstraint> constraints, double tolerance)",文件内部,内核调用,solid/nurbs/knot-removal.md#cc330
+solid/nurbs/knot-removal.cc,185,XOS::TS::Solid::Polygon::TryRemoval,"bool TryRemoval(std::size_t r, unsigned s, unsigned pass, double budget) noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc185
+solid/nurbs/knot-removal.cc,219,XOS::TS::Solid::Polygon::Remove,"unsigned Remove(std::size_t r, unsigned s, unsigned limit, double tolerance)",文件内部,内核调用,solid/nurbs/knot-removal.md#cc219
+solid/nurbs/knot-removal.cc,246,XOS::TS::Solid::Polygon::Smooth,void Smooth(double tolerance),文件内部,内核调用,solid/nurbs/knot-removal.md#cc246
+solid/nurbs/knot-removal.cc,340,XOS::TS::Solid::Polygon::Finish,std::optional<Curve> Finish(),文件内部,内核调用,solid/nurbs/knot-removal.md#cc340
+solid/nurbs/knot-removal.cc,358,XOS::TS::Solid::Protected,"bool Protected(Knots u, unsigned p, std::size_t r, unsigned s, std::span<const KnotConstraint> constraints) noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc358
+solid/nurbs/knot-removal.cc,400,XOS::TS::Solid::Charge,"bool Charge(const Polygon& polygon, std::span<Candidate> candidates, std::size_t r, double budget, double& weight, bool& failed) noexcept",文件内部,内核调用,solid/nurbs/knot-removal.md#cc400
+solid/nurbs/knot-removal.cc,441,XOS::TS::Solid::SweepKnots,"std::optional<Curve> SweepKnots(const Curve& curve, std::span<const KnotConstraint> constraints, double tolerance)",文件内部,内核调用,solid/nurbs/knot-removal.md#cc441
 solid/nurbs/linear-fit.h,40,XOS::TS::Solid::Detail::FitLinear,"LinearFit FitLinear(std::span<const glm::dvec3> points, std::span<const double> parameters)",实现细节,测试调用,solid/nurbs/linear-fit.md#h40
 solid/nurbs/parameterization.cc,28,XOS::TS::Solid::ValidSamples,"template <class Point> bool ValidSamples(std::span<const Point> points, Parameterization method) noexcept",文件内部,内核调用,solid/nurbs/parameterization.md#cc28
 solid/nurbs/parameterization.cc,45,XOS::TS::Solid::Initialize,"void Initialize(std::span<double> values, Parameterization method) noexcept",文件内部,内核调用,solid/nurbs/parameterization.md#cc45
@@ -2387,6 +2526,7 @@ solid/nurbs/removal-stencil.h,140,XOS::TS::Solid::Detail::RemovalStencil::Store,
 solid/nurbs/reverse-knots.h,22,XOS::TS::Solid::Detail::ReverseKnots,inline std::vector<double> ReverseKnots(std::span<const double> knots),实现细节,内核调用,solid/nurbs/reverse-knots.md#h22
 solid/nurbs/reverse-knots.h,44,XOS::TS::Solid::Detail::ReverseBasis,"inline std::optional<Basis> ReverseBasis(const Basis& basis, bool checked)",实现细节,内核调用,solid/nurbs/reverse-knots.md#h44
 solid/nurbs/screw.h,19,XOS::TS::Solid::Detail::ScrewLiftError,inline double ScrewLiftError(double half),实现细节,内核调用,solid/nurbs/screw.md#h19
+solid/nurbs/solve-three.h,27,XOS::TS::Solid::Detail::SolveThree,"inline std::optional<glm::dvec3> SolveThree(std::array<glm::dvec3, 3> a, glm::dvec3 rhs, bool* adjusted = nullptr) noexcept",实现细节,测试调用,solid/nurbs/solve-three.md#h27
 solid/nurbs/tensor-budget.h,25,XOS::TS::Solid::Detail::TensorBudget,"inline double TensorBudget(const Tensor& net, bool polynomial, double tolerance) noexcept",实现细节,内核调用,solid/nurbs/tensor-budget.md#h25
 solid/nurbs/tensor-reduction.cc,58,XOS::TS::Solid::Junction::Prepare,"void Prepare(Knots knots, std::size_t a, std::size_t b, unsigned p, unsigned missing, unsigned pass, Knots prefix, double search) noexcept",文件内部,内核调用,solid/nurbs/tensor-reduction.md#cc58
 solid/nurbs/tensor-reduction.cc,122,XOS::TS::Solid::Junction::Restore,"bool Restore(Pole* line, std::size_t stride, Polygon& segment, Knots knots, std::size_t a, bool polynomial, Charges& charges, double budget, double& error) const noexcept",文件内部,内核调用,solid/nurbs/tensor-reduction.md#cc122
@@ -2420,75 +2560,95 @@ solid/offset/offset.cc,74,XOS::TS::Solid::Supports,std::vector<PlaneForm> Suppor
 solid/offset/offset.cc,91,XOS::TS::Solid::RoundOffset,"Body RoundOffset(const Detail::RoundProfile& profile, const Flags& flags, double distance, bool wall)",文件内部,内核调用,solid/offset/offset.md#cc91
 solid/offset/offset.cc,165,XOS::TS::Solid::Move,"Body Move(const Body& body, std::span<const std::size_t> faces, double distance, bool wall)",文件内部,内核调用,solid/offset/offset.md#cc165
 solid/offset/offset.cc,202,XOS::TS::Solid::RoundDraft,"Body RoundDraft(const Detail::RoundProfile& profile, const Flags& flags, Point origin, Point normal, Point pull, double angle)",文件内部,内核调用,solid/offset/offset.md#cc202
+solid/query/axial-piece.h,68,XOS::TS::Solid::AxialFaceSection,"std::optional<std::vector<AxialPiece>> AxialFaceSection(const Body& body, std::size_t face, const PlaneForm& plane)",头文件接口,测试调用,solid/query/axial-piece.md#h68
+solid/query/axial-piece.h,78,XOS::TS::Solid::RevolvedFaceSection,"std::optional<std::vector<AxialPiece>> RevolvedFaceSection(const Body& body, std::size_t face, const PlaneForm& plane)",头文件接口,测试调用,solid/query/axial-piece.md#h78
+solid/query/axial-piece.h,85,XOS::TS::Solid::WeldSectionEnds,"void WeldSectionEnds(std::span<AxialPiece> pieces, double recordTolerance = 2. * ZoneTolerance())",头文件接口,测试调用,solid/query/axial-piece.md#h85
+solid/query/axial-piece.cc,35,XOS::TS::Solid::At,"Point At(const Meridian& m, double t) noexcept",文件内部,内核调用,solid/query/axial-piece.md#cc35
+solid/query/axial-piece.cc,48,XOS::TS::Solid::Foot,"glm::dvec2 Foot(const Meridian& m, Point p) noexcept",文件内部,内核调用,solid/query/axial-piece.md#cc48
+solid/query/axial-piece.cc,75,XOS::TS::Solid::Inside,"std::optional<bool> Inside(const Body& body, const BodyQuery& query, std::size_t face, Point p, double tol)",文件内部,内核调用,solid/query/axial-piece.md#cc75
+solid/query/axial-piece.cc,105,XOS::TS::Solid::Trim,"template <class Classifier> bool Trim(const Meridian& m, std::span<const double> cuts, const Classifier& inside, Pieces& out)",文件内部,内核调用,solid/query/axial-piece.md#cc105
+solid/query/axial-piece.cc,159,XOS::TS::Solid::Section,"std::optional<Pieces> Section(const Body& body, std::size_t face, const PlaneForm& plane, bool caps)",文件内部,内核调用,solid/query/axial-piece.md#cc159
+solid/query/axis-match.h,79,XOS::TS::Solid::CommonAxis,"AxisMatch CommonAxis(std::span<const AxisFace> faces, double tolerance = ZoneTolerance())",头文件接口,测试调用,solid/query/axis-match.md#h79
+solid/query/axis-spread.h,42,XOS::TS::Solid::FacesAboutAxis,"std::optional<AxisSpread> FacesAboutAxis(const Body& body, std::span<const std::size_t> faces, const RotationAxis& axis)",头文件接口,测试调用,solid/query/axis-spread.md#h42
 solid/query/bezier-stack.h,29,XOS::TS::Solid::Detail::BezierStack::Begin,"[[nodiscard]] Tensor* Begin(glm::dvec2 u, glm::dvec2 v, unsigned width, unsigned height, std::span<const glm::dvec4> poles)",实现细节,内核调用,solid/query/bezier-stack.md#h29
 solid/query/bezier-stack.h,44,XOS::TS::Solid::Detail::BezierStack::Split,"[[nodiscard]] Tensor* Split(Tensor& patch, unsigned depth, unsigned axis, double cut)",实现细节,内核调用,solid/query/bezier-stack.md#h44
 solid/query/bezier-stack.h,57,XOS::TS::Solid::Detail::BezierStack::Prepare,"static Tensor& Prepare(std::optional<Tensor>& slot, glm::dvec2 u, glm::dvec2 v, unsigned width, unsigned height)",私有,内核调用,solid/query/bezier-stack.md#h57
 solid/query/bezier-strips.h,23,XOS::TS::Solid::Detail::BezierStrips,"template <class Source, class Emit> bool BezierStrips(const Basis& basis, std::size_t count, Source source, Emit emit)",实现细节,内核调用,solid/query/bezier-strips.md#h23
-solid/query/body-query.h,62,XOS::TS::Solid::BodyQuery::BodyQuery,explicit BodyQuery(const Body& body),头文件接口,测试调用,solid/query/body-query.md#h62
-solid/query/body-query.h,68,XOS::TS::Solid::BodyQuery::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/query/body-query.md#h68
-solid/query/body-query.h,76,XOS::TS::Solid::BodyQuery::Snapshot,[[nodiscard]] Body Snapshot() const noexcept,头文件接口,测试调用,solid/query/body-query.md#h76
-solid/query/body-query.h,83,XOS::TS::Solid::BodyQuery::EdgeCircle,[[nodiscard]] std::optional<CirclePick> EdgeCircle(std::size_t edge) const,头文件接口,测试调用,solid/query/body-query.md#h83
-solid/query/body-query.h,90,XOS::TS::Solid::BodyQuery::CylinderBetweenRims,[[nodiscard]] std::optional<CylinderFace> CylinderBetweenRims(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h90
-solid/query/body-query.h,98,XOS::TS::Solid::BodyQuery::MeshCylinder,"[[nodiscard]] std::optional<CylinderFace> MeshCylinder(const RenderMesh& mesh, std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h98
-solid/query/body-query.h,107,XOS::TS::Solid::BodyQuery::CylinderFaceAt,"[[nodiscard]] std::optional<CylinderFace> CylinderFaceAt(glm::dvec3 point, const RenderMesh* mesh = nullptr) const",头文件接口,测试调用,solid/query/body-query.md#h107
-solid/query/body-query.h,116,XOS::TS::Solid::BodyQuery::CylinderEndAt,[[nodiscard]] std::optional<CylinderFace> CylinderEndAt(glm::dvec3 point) const,头文件接口,测试调用,solid/query/body-query.md#h116
-solid/query/body-query.h,123,XOS::TS::Solid::BodyQuery::ConeFace,"[[nodiscard]] std::optional<std::pair<CylinderFace, double>> ConeFace(std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h123
-solid/query/body-query.h,133,XOS::TS::Solid::BodyQuery::MaterialInRing,"[[nodiscard]] std::optional<bool> MaterialInRing(const CylinderFace& wall, glm::dvec2 radii, glm::dvec2 along) const",头文件接口,测试调用,solid/query/body-query.md#h133
-solid/query/body-query.h,141,XOS::TS::Solid::BodyQuery::EdgeMiddleOffset,"[[nodiscard]] std::optional<double> EdgeMiddleOffset(std::size_t edge, const BodyQuery& other) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h141
-solid/query/body-query.h,149,XOS::TS::Solid::BodyQuery::PlanarFaceProperties,"[[nodiscard]] std::optional<std::pair<double, glm::dvec3>> PlanarFaceProperties(std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h149
-solid/query/body-query.h,157,XOS::TS::Solid::BodyQuery::FlushContactPoints,[[nodiscard]] std::optional<std::vector<glm::dvec3>> FlushContactPoints(const BodyQuery& tool) const,头文件接口,测试调用,solid/query/body-query.md#h157
-solid/query/body-query.h,166,XOS::TS::Solid::BodyQuery::MaterialSidesAt,"[[nodiscard]] std::optional<MaterialSides> MaterialSidesAt(glm::dvec3 point, glm::dvec3 normal) const",头文件接口,测试调用,solid/query/body-query.md#h166
-solid/query/body-query.h,174,XOS::TS::Solid::BodyQuery::FireRays,[[nodiscard]] std::vector<RayPick> FireRays(std::span<const PickRay> rays) const,头文件接口,测试调用,solid/query/body-query.md#h174
-solid/query/body-query.h,181,XOS::TS::Solid::BodyQuery::Classify,[[nodiscard]] std::optional<ClassifiedPoint> Classify(glm::dvec3 point) const,头文件接口,测试调用,solid/query/body-query.md#h181
-solid/query/body-query.h,188,XOS::TS::Solid::BodyQuery::PointClasses,[[nodiscard]] std::optional<std::vector<PointClass>> PointClasses(std::span<const glm::dvec3> points) const,头文件接口,测试调用,solid/query/body-query.md#h188
-solid/query/body-query.h,198,XOS::TS::Solid::BodyQuery::StoredFace,"[[nodiscard]] std::optional<bool> StoredFace(std::size_t face, glm::dvec3 point, double recordTolerance = 2. * Solid::ZoneTolerance()) const",头文件接口,测试调用,solid/query/body-query.md#h198
-solid/query/body-query.h,210,XOS::TS::Solid::BodyQuery::StoredEdge,"[[nodiscard]] std::optional<bool> StoredEdge(std::size_t edge, glm::dvec3 point, double recordTolerance = 2. * Solid::ZoneTolerance()) const",头文件接口,测试调用,solid/query/body-query.md#h210
-solid/query/body-query.h,221,XOS::TS::Solid::BodyQuery::TangentEdge,"[[nodiscard]] std::optional<bool> TangentEdge(std::size_t edge, double angle) const",头文件接口,测试调用,solid/query/body-query.md#h221
-solid/query/body-query.h,229,XOS::TS::Solid::BodyQuery::EdgesWithin,"[[nodiscard]] std::optional<std::vector<std::optional<bool>>> EdgesWithin(std::span<const std::size_t> edges, double angle) const",头文件接口,测试调用,solid/query/body-query.md#h229
-solid/query/body-query.h,241,XOS::TS::Solid::BodyQuery::PickEdgeEnd,"[[nodiscard]] std::optional<EdgeEnd> PickEdgeEnd(glm::dvec3 point, glm::dvec3 direction, double tolerance, double recordTolerance = 2. * Solid::ZoneTolerance(), std::span<const std::size_t> recordOrder = {}) const",头文件接口,测试调用,solid/query/body-query.md#h241
-solid/query/body-query.h,256,XOS::TS::Solid::BodyQuery::PointOnFace,"[[nodiscard]] std::optional<glm::dvec3> PointOnFace(std::size_t face, glm::dvec3 point, double tolerance, bool outlineOnly = false) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h256
-solid/query/body-query.h,270,XOS::TS::Solid::BodyQuery::FaceLineHits,"[[nodiscard]] std::optional<std::vector<LineHit>> FaceLineHits(std::size_t face, glm::dvec3 through, glm::dvec3 direction) const",头文件接口,测试调用,solid/query/body-query.md#h270
-solid/query/body-query.h,280,XOS::TS::Solid::BodyQuery::FaceLineHit,"[[nodiscard]] std::optional<glm::dvec3> FaceLineHit(std::size_t face, glm::dvec3 through, glm::dvec3 direction, double tie = 0.) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h280
-solid/query/body-query.h,294,XOS::TS::Solid::BodyQuery::FaceSquareLevel,"[[nodiscard]] std::optional<glm::dvec2> FaceSquareLevel(std::size_t face, glm::dvec3 direction, glm::dvec3 origin) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h294
-solid/query/body-query.h,302,XOS::TS::Solid::BodyQuery::FaceDistances,"[[nodiscard]] std::optional<std::vector<double>> FaceDistances(std::size_t face, std::span<const glm::dvec3> points) const",头文件接口,测试调用,solid/query/body-query.md#h302
-solid/query/body-query.h,313,XOS::TS::Solid::BodyQuery::ClosestToPoint,"[[nodiscard]] std::optional<std::pair<glm::dvec3, double>> ClosestToPoint(glm::dvec3 point, std::span<const std::size_t> faces, std::span<const std::size_t> edges = {}) const",头文件接口,测试调用,solid/query/body-query.md#h313
-solid/query/body-query.h,325,XOS::TS::Solid::BodyQuery::SweepDirection,"[[nodiscard]] std::optional<glm::dvec3> SweepDirection(std::span<const std::size_t> faces, std::span<const PlacedSegment> segments, std::optional<glm::dvec3> given = {}) const",头文件接口,测试调用,solid/query/body-query.md#h325
-solid/query/body-query.h,335,XOS::TS::Solid::BodyQuery::FaceInternalPoint,[[nodiscard]] std::optional<glm::dvec3> FaceInternalPoint(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h335
-solid/query/body-query.h,343,XOS::TS::Solid::BodyQuery::SplitPieceSides,"[[nodiscard]] std::optional<PieceSides> SplitPieceSides(std::span<const std::size_t> faces, const SplitTool& tool) const",头文件接口,测试调用,solid/query/body-query.md#h343
-solid/query/body-query.h,352,XOS::TS::Solid::BodyQuery::FacePlane,[[nodiscard]] std::optional<PlaneForm> FacePlane(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h352
-solid/query/body-query.h,359,XOS::TS::Solid::BodyQuery::SketchPlane,[[nodiscard]] std::optional<PlaneForm> SketchPlane(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h359
-solid/query/body-query.h,366,XOS::TS::Solid::BodyQuery::FaceSense,[[nodiscard]] std::optional<bool> FaceSense(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h366
-solid/query/body-query.h,373,XOS::TS::Solid::BodyQuery::VertexPoint,[[nodiscard]] std::optional<glm::dvec3> VertexPoint(std::size_t vertex) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h373
-solid/query/body-query.h,380,XOS::TS::Solid::BodyQuery::EdgeIsLine,[[nodiscard]] bool EdgeIsLine(std::size_t edge) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h380
-solid/query/body-query.h,386,XOS::TS::Solid::BodyQuery::ZoneTolerance,[[nodiscard]] double ZoneTolerance() const noexcept,头文件接口,测试调用,solid/query/body-query.md#h386
-solid/query/body-query.h,393,XOS::TS::Solid::BodyQuery::ScanWall,[[nodiscard]] std::optional<WallScan> ScanWall(const WallQuery& query) const,头文件接口,测试调用,solid/query/body-query.md#h393
-solid/query/body-query.h,400,XOS::TS::Solid::BodyQuery::EdgeInterval,[[nodiscard]] std::optional<glm::dvec2> EdgeInterval(std::size_t edge) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h400
-solid/query/body-query.h,408,XOS::TS::Solid::BodyQuery::EdgeAt,"[[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> EdgeAt(std::size_t edge, double t) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h408
-solid/query/body-query.h,418,XOS::TS::Solid::BodyQuery::EdgePoints,"[[nodiscard]] std::optional<std::vector<std::pair<double, glm::dvec3>>> EdgePoints(std::size_t edge, double sag) const",头文件接口,测试调用,solid/query/body-query.md#h418
-solid/query/body-query.h,428,XOS::TS::Solid::BodyQuery::EdgeDistance,"[[nodiscard]] std::optional<double> EdgeDistance(std::size_t edge, glm::dvec3 point) const",头文件接口,内核调用,solid/query/body-query.md#h428
-solid/query/body-query.h,436,XOS::TS::Solid::BodyQuery::SharpConvexEdges,"[[nodiscard]] std::vector<EdgeSpan> SharpConvexEdges(double angle, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h436
-solid/query/body-query.h,446,XOS::TS::Solid::BodyQuery::PointNearEdges,"[[nodiscard]] bool PointNearEdges(std::span<const EdgeSpan> spans, glm::dvec3 point, double margin) const",头文件接口,测试调用,solid/query/body-query.md#h446
-solid/query/body-query.h,453,XOS::TS::Solid::BodyQuery::FaceSurface,[[nodiscard]] Surface FaceSurface(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h453
-solid/query/body-query.h,460,XOS::TS::Solid::BodyQuery::PrepareProjection,[[nodiscard]] std::optional<FaceProjection> PrepareProjection(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h460
-solid/query/body-query.h,469,XOS::TS::Solid::BodyQuery::FaceSurfaceClosest,"[[nodiscard]] SurfacePoint FaceSurfaceClosest(std::size_t face, glm::dvec3 point, std::optional<glm::dvec2> guess = {}) const",头文件接口,测试调用,solid/query/body-query.md#h469
-solid/query/body-query.h,480,XOS::TS::Solid::BodyQuery::FaceSurfacePoints,"[[nodiscard]] std::optional<std::vector<std::optional<glm::dvec3>>> FaceSurfacePoints(std::size_t face, std::span<const glm::dvec3> points) const",头文件接口,测试调用,solid/query/body-query.md#h480
-solid/query/body-query.h,489,XOS::TS::Solid::BodyQuery::FaceFormTurns,[[nodiscard]] std::optional<bool> FaceFormTurns(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h489
-solid/query/body-query.h,499,XOS::TS::Solid::BodyQuery::FaceUV,"[[nodiscard]] std::optional<glm::dvec2> FaceUV(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h499
-solid/query/body-query.h,507,XOS::TS::Solid::BodyQuery::FaceNormal,"[[nodiscard]] std::optional<glm::dvec3> FaceNormal(std::size_t face, glm::dvec2 uv) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h507
-solid/query/body-query.h,517,XOS::TS::Solid::BodyQuery::Contains,"[[nodiscard]] std::optional<bool> Contains(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h517
-solid/query/body-query.h,528,XOS::TS::Solid::BodyQuery::OutwardNormal,"[[nodiscard]] std::optional<glm::dvec3> OutwardNormal(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h528
-solid/query/body-query.h,536,XOS::TS::Solid::BodyQuery::FacesAt,"[[nodiscard]] std::optional<std::vector<std::pair<double, std::size_t>>> FacesAt(glm::dvec3 point, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h536
-solid/query/body-query.h,547,XOS::TS::Solid::BodyQuery::FacesAgainst,"[[nodiscard]] std::optional<std::vector<std::size_t>> FacesAgainst(glm::dvec3 normal, std::span<const std::pair<glm::dvec3, glm::dvec3>> samples, double accept) const",头文件接口,按签名构造的调用片段,solid/query/body-query.md#h547
-solid/query/body-query.h,560,XOS::TS::Solid::BodyQuery::RayKnown,"[[nodiscard]] std::optional<KnownHits> RayKnown(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach = std::numeric_limits<double>::infinity()) const",头文件接口,测试调用,solid/query/body-query.md#h560
-solid/query/body-query.h,574,XOS::TS::Solid::BodyQuery::Ray,"[[nodiscard]] std::optional<std::vector<FaceHit>> Ray(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach = std::numeric_limits<double>::infinity()) const",头文件接口,测试调用,solid/query/body-query.md#h574
-solid/query/body-query.h,588,XOS::TS::Solid::BodyQuery::ClosestInBallKnown,"[[nodiscard]] std::optional<KnownClosest> ClosestInBallKnown(glm::dvec3 point, double radius, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h588
-solid/query/body-query.h,597,XOS::TS::Solid::BodyQuery::MaterialAt,"[[nodiscard]] std::optional<bool> MaterialAt(glm::dvec3 point, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h597
-solid/query/body-query.h,604,XOS::TS::Solid::BodyQuery::UVBounds,"[[nodiscard]] std::optional<std::array<glm::dvec2, 2>> UVBounds(std::size_t face) const noexcept",头文件接口,内核调用,solid/query/body-query.md#h604
-solid/query/body-query.h,613,XOS::TS::Solid::BodyQuery::VSpans,"[[nodiscard]] std::optional<std::vector<glm::dvec2>> VSpans(std::size_t face, double u) const",头文件接口,测试调用,solid/query/body-query.md#h613
-solid/query/body-query.h,621,XOS::TS::Solid::BodyQuery::Sample,"[[nodiscard]] std::optional<FaceSample> Sample(std::size_t face, glm::dvec2 uv) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h621
-solid/query/body-query.h,628,XOS::TS::Solid::BodyQuery::BoundarySamples,"[[nodiscard]] std::optional<std::vector<glm::dvec2>> BoundarySamples(std::size_t face, unsigned count) const",头文件接口,测试调用,solid/query/body-query.md#h628
-solid/query/body-query.h,644,XOS::TS::Solid::BodyQuery::Locate,"[[nodiscard]] std::optional<ClassifiedPoint> Locate(glm::dvec3 point, double accept, KnownHits& ray) const",私有,内核调用,solid/query/body-query.md#h644
-solid/query/body-query.h,656,XOS::TS::Solid::BodyQuery::TraceRay,"[[nodiscard]] bool TraceRay(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach, bool probe, KnownHits& result) const",私有,内核调用,solid/query/body-query.md#h656
+solid/query/body-query.h,65,XOS::TS::Solid::BodyQuery::BodyQuery,explicit BodyQuery(const Body& body),头文件接口,测试调用,solid/query/body-query.md#h65
+solid/query/body-query.h,71,XOS::TS::Solid::BodyQuery::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/query/body-query.md#h71
+solid/query/body-query.h,79,XOS::TS::Solid::BodyQuery::Snapshot,[[nodiscard]] Body Snapshot() const noexcept,头文件接口,测试调用,solid/query/body-query.md#h79
+solid/query/body-query.h,86,XOS::TS::Solid::BodyQuery::LevelsAlong,[[nodiscard]] std::optional<glm::dvec2> LevelsAlong(const PlaneForm& plane) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h86
+solid/query/body-query.h,94,XOS::TS::Solid::BodyQuery::PlanarFacesOn,"[[nodiscard]] std::optional<std::vector<PlanarFaceOn>> PlanarFacesOn(const PlaneForm& plane, double tolerance) const",头文件接口,测试调用,solid/query/body-query.md#h94
+solid/query/body-query.h,103,XOS::TS::Solid::BodyQuery::ParallelFaces,[[nodiscard]] std::optional<ParallelFaceSet> ParallelFaces(const PlaneForm& plane) const,头文件接口,测试调用,solid/query/body-query.md#h103
+solid/query/body-query.h,111,XOS::TS::Solid::BodyQuery::PlaneSectionRegions,"[[nodiscard]] std::optional<std::vector<Region>> PlaneSectionRegions(const PlaneForm& plane, double tolerance) const",头文件接口,测试调用,solid/query/body-query.md#h111
+solid/query/body-query.h,121,XOS::TS::Solid::BodyQuery::LevelsAlongDirection,"[[nodiscard]] std::optional<glm::dvec2> LevelsAlongDirection(glm::dvec3 origin, glm::dvec3 direction) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h121
+solid/query/body-query.h,130,XOS::TS::Solid::BodyQuery::BoxLevels,[[nodiscard]] std::optional<glm::dvec2> BoxLevels(const PlaneForm& plane) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h130
+solid/query/body-query.h,138,XOS::TS::Solid::BodyQuery::ReachesPastPlane,"[[nodiscard]] std::optional<bool> ReachesPastPlane(const PlaneForm& plane, double tolerance) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h138
+solid/query/body-query.h,147,XOS::TS::Solid::BodyQuery::ReachPast,"[[nodiscard]] std::optional<double> ReachPast(glm::dvec3 end, glm::dvec3 toward) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h147
+solid/query/body-query.h,157,XOS::TS::Solid::BodyQuery::PullSideFacts,"[[nodiscard]] std::optional<std::vector<PullFace>> PullSideFacts(glm::dvec3 origin, glm::dvec3 direction, double tolerance) const",头文件接口,测试调用,solid/query/body-query.md#h157
+solid/query/body-query.h,167,XOS::TS::Solid::BodyQuery::FacesOnPullPlane,"[[nodiscard]] std::optional<PullPlane> FacesOnPullPlane(glm::dvec3 origin, glm::dvec3 direction, double tolerance) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h167
+solid/query/body-query.h,174,XOS::TS::Solid::BodyQuery::EdgeCircle,[[nodiscard]] std::optional<CirclePick> EdgeCircle(std::size_t edge) const,头文件接口,测试调用,solid/query/body-query.md#h174
+solid/query/body-query.h,181,XOS::TS::Solid::BodyQuery::CylinderBetweenRims,[[nodiscard]] std::optional<CylinderFace> CylinderBetweenRims(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h181
+solid/query/body-query.h,189,XOS::TS::Solid::BodyQuery::MeshCylinder,"[[nodiscard]] std::optional<CylinderFace> MeshCylinder(const RenderMesh& mesh, std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h189
+solid/query/body-query.h,198,XOS::TS::Solid::BodyQuery::CylinderFaceAt,"[[nodiscard]] std::optional<CylinderFace> CylinderFaceAt(glm::dvec3 point, const RenderMesh* mesh = nullptr) const",头文件接口,测试调用,solid/query/body-query.md#h198
+solid/query/body-query.h,207,XOS::TS::Solid::BodyQuery::CylinderEndAt,[[nodiscard]] std::optional<CylinderFace> CylinderEndAt(glm::dvec3 point) const,头文件接口,测试调用,solid/query/body-query.md#h207
+solid/query/body-query.h,214,XOS::TS::Solid::BodyQuery::ConeFace,"[[nodiscard]] std::optional<std::pair<CylinderFace, double>> ConeFace(std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h214
+solid/query/body-query.h,224,XOS::TS::Solid::BodyQuery::MaterialInRing,"[[nodiscard]] std::optional<bool> MaterialInRing(const CylinderFace& wall, glm::dvec2 radii, glm::dvec2 along) const",头文件接口,测试调用,solid/query/body-query.md#h224
+solid/query/body-query.h,232,XOS::TS::Solid::BodyQuery::EdgeMiddleOffset,"[[nodiscard]] std::optional<double> EdgeMiddleOffset(std::size_t edge, const BodyQuery& other) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h232
+solid/query/body-query.h,240,XOS::TS::Solid::BodyQuery::PlanarFaceProperties,"[[nodiscard]] std::optional<std::pair<double, glm::dvec3>> PlanarFaceProperties(std::size_t face) const",头文件接口,测试调用,solid/query/body-query.md#h240
+solid/query/body-query.h,248,XOS::TS::Solid::BodyQuery::FlushContactPoints,[[nodiscard]] std::optional<std::vector<glm::dvec3>> FlushContactPoints(const BodyQuery& tool) const,头文件接口,测试调用,solid/query/body-query.md#h248
+solid/query/body-query.h,257,XOS::TS::Solid::BodyQuery::MaterialSidesAt,"[[nodiscard]] std::optional<MaterialSides> MaterialSidesAt(glm::dvec3 point, glm::dvec3 normal) const",头文件接口,测试调用,solid/query/body-query.md#h257
+solid/query/body-query.h,265,XOS::TS::Solid::BodyQuery::FireRays,[[nodiscard]] std::vector<RayPick> FireRays(std::span<const PickRay> rays) const,头文件接口,测试调用,solid/query/body-query.md#h265
+solid/query/body-query.h,272,XOS::TS::Solid::BodyQuery::Classify,[[nodiscard]] std::optional<ClassifiedPoint> Classify(glm::dvec3 point) const,头文件接口,测试调用,solid/query/body-query.md#h272
+solid/query/body-query.h,279,XOS::TS::Solid::BodyQuery::PointClasses,[[nodiscard]] std::optional<std::vector<PointClass>> PointClasses(std::span<const glm::dvec3> points) const,头文件接口,测试调用,solid/query/body-query.md#h279
+solid/query/body-query.h,289,XOS::TS::Solid::BodyQuery::StoredFace,"[[nodiscard]] std::optional<bool> StoredFace(std::size_t face, glm::dvec3 point, double recordTolerance = 2. * Solid::ZoneTolerance()) const",头文件接口,测试调用,solid/query/body-query.md#h289
+solid/query/body-query.h,301,XOS::TS::Solid::BodyQuery::StoredEdge,"[[nodiscard]] std::optional<bool> StoredEdge(std::size_t edge, glm::dvec3 point, double recordTolerance = 2. * Solid::ZoneTolerance()) const",头文件接口,测试调用,solid/query/body-query.md#h301
+solid/query/body-query.h,312,XOS::TS::Solid::BodyQuery::TangentEdge,"[[nodiscard]] std::optional<bool> TangentEdge(std::size_t edge, double angle) const",头文件接口,测试调用,solid/query/body-query.md#h312
+solid/query/body-query.h,320,XOS::TS::Solid::BodyQuery::EdgesWithin,"[[nodiscard]] std::optional<std::vector<std::optional<bool>>> EdgesWithin(std::span<const std::size_t> edges, double angle) const",头文件接口,测试调用,solid/query/body-query.md#h320
+solid/query/body-query.h,332,XOS::TS::Solid::BodyQuery::PickEdgeEnd,"[[nodiscard]] std::optional<EdgeEnd> PickEdgeEnd(glm::dvec3 point, glm::dvec3 direction, double tolerance, double recordTolerance = 2. * Solid::ZoneTolerance(), std::span<const std::size_t> recordOrder = {}) const",头文件接口,测试调用,solid/query/body-query.md#h332
+solid/query/body-query.h,347,XOS::TS::Solid::BodyQuery::PointOnFace,"[[nodiscard]] std::optional<glm::dvec3> PointOnFace(std::size_t face, glm::dvec3 point, double tolerance, bool outlineOnly = false) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h347
+solid/query/body-query.h,361,XOS::TS::Solid::BodyQuery::FaceLineHits,"[[nodiscard]] std::optional<std::vector<LineHit>> FaceLineHits(std::size_t face, glm::dvec3 through, glm::dvec3 direction) const",头文件接口,测试调用,solid/query/body-query.md#h361
+solid/query/body-query.h,371,XOS::TS::Solid::BodyQuery::FaceLineHit,"[[nodiscard]] std::optional<glm::dvec3> FaceLineHit(std::size_t face, glm::dvec3 through, glm::dvec3 direction, double tie = 0.) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h371
+solid/query/body-query.h,385,XOS::TS::Solid::BodyQuery::FaceSquareLevel,"[[nodiscard]] std::optional<glm::dvec2> FaceSquareLevel(std::size_t face, glm::dvec3 direction, glm::dvec3 origin) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h385
+solid/query/body-query.h,393,XOS::TS::Solid::BodyQuery::FaceDistances,"[[nodiscard]] std::optional<std::vector<double>> FaceDistances(std::size_t face, std::span<const glm::dvec3> points) const",头文件接口,测试调用,solid/query/body-query.md#h393
+solid/query/body-query.h,404,XOS::TS::Solid::BodyQuery::ClosestToPoint,"[[nodiscard]] std::optional<std::pair<glm::dvec3, double>> ClosestToPoint(glm::dvec3 point, std::span<const std::size_t> faces, std::span<const std::size_t> edges = {}) const",头文件接口,测试调用,solid/query/body-query.md#h404
+solid/query/body-query.h,416,XOS::TS::Solid::BodyQuery::SweepDirection,"[[nodiscard]] std::optional<glm::dvec3> SweepDirection(std::span<const std::size_t> faces, std::span<const PlacedSegment> segments, std::optional<glm::dvec3> given = {}) const",头文件接口,测试调用,solid/query/body-query.md#h416
+solid/query/body-query.h,426,XOS::TS::Solid::BodyQuery::FaceInternalPoint,[[nodiscard]] std::optional<glm::dvec3> FaceInternalPoint(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h426
+solid/query/body-query.h,434,XOS::TS::Solid::BodyQuery::SplitPieceSides,"[[nodiscard]] std::optional<PieceSides> SplitPieceSides(std::span<const std::size_t> faces, const SplitTool& tool) const",头文件接口,测试调用,solid/query/body-query.md#h434
+solid/query/body-query.h,443,XOS::TS::Solid::BodyQuery::FacePlane,[[nodiscard]] std::optional<PlaneForm> FacePlane(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h443
+solid/query/body-query.h,450,XOS::TS::Solid::BodyQuery::SketchPlane,[[nodiscard]] std::optional<PlaneForm> SketchPlane(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h450
+solid/query/body-query.h,457,XOS::TS::Solid::BodyQuery::FaceSense,[[nodiscard]] std::optional<bool> FaceSense(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h457
+solid/query/body-query.h,464,XOS::TS::Solid::BodyQuery::VertexPoint,[[nodiscard]] std::optional<glm::dvec3> VertexPoint(std::size_t vertex) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h464
+solid/query/body-query.h,471,XOS::TS::Solid::BodyQuery::EdgeIsLine,[[nodiscard]] bool EdgeIsLine(std::size_t edge) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h471
+solid/query/body-query.h,477,XOS::TS::Solid::BodyQuery::ZoneTolerance,[[nodiscard]] double ZoneTolerance() const noexcept,头文件接口,测试调用,solid/query/body-query.md#h477
+solid/query/body-query.h,484,XOS::TS::Solid::BodyQuery::ScanWall,[[nodiscard]] std::optional<WallScan> ScanWall(const WallQuery& query) const,头文件接口,测试调用,solid/query/body-query.md#h484
+solid/query/body-query.h,491,XOS::TS::Solid::BodyQuery::EdgeInterval,[[nodiscard]] std::optional<glm::dvec2> EdgeInterval(std::size_t edge) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h491
+solid/query/body-query.h,499,XOS::TS::Solid::BodyQuery::EdgeAt,"[[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> EdgeAt(std::size_t edge, double t) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h499
+solid/query/body-query.h,509,XOS::TS::Solid::BodyQuery::EdgePoints,"[[nodiscard]] std::optional<std::vector<std::pair<double, glm::dvec3>>> EdgePoints(std::size_t edge, double sag) const",头文件接口,测试调用,solid/query/body-query.md#h509
+solid/query/body-query.h,519,XOS::TS::Solid::BodyQuery::EdgeDistance,"[[nodiscard]] std::optional<double> EdgeDistance(std::size_t edge, glm::dvec3 point) const",头文件接口,内核调用,solid/query/body-query.md#h519
+solid/query/body-query.h,527,XOS::TS::Solid::BodyQuery::SharpConvexEdges,"[[nodiscard]] std::vector<EdgeSpan> SharpConvexEdges(double angle, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h527
+solid/query/body-query.h,537,XOS::TS::Solid::BodyQuery::PointNearEdges,"[[nodiscard]] bool PointNearEdges(std::span<const EdgeSpan> spans, glm::dvec3 point, double margin) const",头文件接口,测试调用,solid/query/body-query.md#h537
+solid/query/body-query.h,544,XOS::TS::Solid::BodyQuery::FaceSurface,[[nodiscard]] Surface FaceSurface(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h544
+solid/query/body-query.h,551,XOS::TS::Solid::BodyQuery::PrepareProjection,[[nodiscard]] std::optional<FaceProjection> PrepareProjection(std::size_t face) const,头文件接口,测试调用,solid/query/body-query.md#h551
+solid/query/body-query.h,560,XOS::TS::Solid::BodyQuery::FaceSurfaceClosest,"[[nodiscard]] SurfacePoint FaceSurfaceClosest(std::size_t face, glm::dvec3 point, std::optional<glm::dvec2> guess = {}) const",头文件接口,测试调用,solid/query/body-query.md#h560
+solid/query/body-query.h,571,XOS::TS::Solid::BodyQuery::FaceSurfacePoints,"[[nodiscard]] std::optional<std::vector<std::optional<glm::dvec3>>> FaceSurfacePoints(std::size_t face, std::span<const glm::dvec3> points) const",头文件接口,测试调用,solid/query/body-query.md#h571
+solid/query/body-query.h,580,XOS::TS::Solid::BodyQuery::FaceFormTurns,[[nodiscard]] std::optional<bool> FaceFormTurns(std::size_t face) const noexcept,头文件接口,测试调用,solid/query/body-query.md#h580
+solid/query/body-query.h,590,XOS::TS::Solid::BodyQuery::FaceUV,"[[nodiscard]] std::optional<glm::dvec2> FaceUV(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h590
+solid/query/body-query.h,598,XOS::TS::Solid::BodyQuery::FaceNormal,"[[nodiscard]] std::optional<glm::dvec3> FaceNormal(std::size_t face, glm::dvec2 uv) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h598
+solid/query/body-query.h,608,XOS::TS::Solid::BodyQuery::Contains,"[[nodiscard]] std::optional<bool> Contains(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h608
+solid/query/body-query.h,619,XOS::TS::Solid::BodyQuery::OutwardNormal,"[[nodiscard]] std::optional<glm::dvec3> OutwardNormal(std::size_t face, glm::dvec3 point, double accept) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h619
+solid/query/body-query.h,627,XOS::TS::Solid::BodyQuery::FacesAt,"[[nodiscard]] std::optional<std::vector<std::pair<double, std::size_t>>> FacesAt(glm::dvec3 point, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h627
+solid/query/body-query.h,638,XOS::TS::Solid::BodyQuery::FacesAgainst,"[[nodiscard]] std::optional<std::vector<std::size_t>> FacesAgainst(glm::dvec3 normal, std::span<const std::pair<glm::dvec3, glm::dvec3>> samples, double accept) const",头文件接口,按签名构造的调用片段,solid/query/body-query.md#h638
+solid/query/body-query.h,651,XOS::TS::Solid::BodyQuery::RayKnown,"[[nodiscard]] std::optional<KnownHits> RayKnown(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach = std::numeric_limits<double>::infinity()) const",头文件接口,测试调用,solid/query/body-query.md#h651
+solid/query/body-query.h,665,XOS::TS::Solid::BodyQuery::Ray,"[[nodiscard]] std::optional<std::vector<FaceHit>> Ray(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach = std::numeric_limits<double>::infinity()) const",头文件接口,测试调用,solid/query/body-query.md#h665
+solid/query/body-query.h,679,XOS::TS::Solid::BodyQuery::ClosestInBallKnown,"[[nodiscard]] std::optional<KnownClosest> ClosestInBallKnown(glm::dvec3 point, double radius, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h679
+solid/query/body-query.h,688,XOS::TS::Solid::BodyQuery::MaterialAt,"[[nodiscard]] std::optional<bool> MaterialAt(glm::dvec3 point, double accept) const",头文件接口,测试调用,solid/query/body-query.md#h688
+solid/query/body-query.h,695,XOS::TS::Solid::BodyQuery::UVBounds,"[[nodiscard]] std::optional<std::array<glm::dvec2, 2>> UVBounds(std::size_t face) const noexcept",头文件接口,内核调用,solid/query/body-query.md#h695
+solid/query/body-query.h,704,XOS::TS::Solid::BodyQuery::VSpans,"[[nodiscard]] std::optional<std::vector<glm::dvec2>> VSpans(std::size_t face, double u) const",头文件接口,测试调用,solid/query/body-query.md#h704
+solid/query/body-query.h,712,XOS::TS::Solid::BodyQuery::Sample,"[[nodiscard]] std::optional<FaceSample> Sample(std::size_t face, glm::dvec2 uv) const noexcept",头文件接口,测试调用,solid/query/body-query.md#h712
+solid/query/body-query.h,719,XOS::TS::Solid::BodyQuery::BoundarySamples,"[[nodiscard]] std::optional<std::vector<glm::dvec2>> BoundarySamples(std::size_t face, unsigned count) const",头文件接口,测试调用,solid/query/body-query.md#h719
+solid/query/body-query.h,735,XOS::TS::Solid::BodyQuery::Locate,"[[nodiscard]] std::optional<ClassifiedPoint> Locate(glm::dvec3 point, double accept, KnownHits& ray) const",私有,内核调用,solid/query/body-query.md#h735
+solid/query/body-query.h,747,XOS::TS::Solid::BodyQuery::TraceRay,"[[nodiscard]] bool TraceRay(glm::dvec3 origin, glm::dvec3 direction, double accept, double reach, bool probe, KnownHits& result) const",私有,内核调用,solid/query/body-query.md#h747
 solid/query/body-query.cc,91,XOS::TS::Solid::Valid,"bool Valid(Point point, double accept) noexcept",文件内部,内核调用,solid/query/body-query.md#cc91
 solid/query/body-query.cc,101,XOS::TS::Solid::UV,"glm::dvec2 UV(const PlaneForm& frame, Point point) noexcept",文件内部,内核调用,solid/query/body-query.md#cc101
 solid/query/body-query.cc,117,XOS::TS::Solid::RoundFoot,"Point RoundFoot(const Detail::RoundProfile& profile, std::size_t face, Point point, bool outlineOnly) noexcept",文件内部,内核调用,solid/query/body-query.md#cc117
@@ -2496,8 +2656,9 @@ solid/query/box-frame.h,28,XOS::TS::Solid::Detail::Box::Determinant,"inline doub
 solid/query/box-frame.h,38,XOS::TS::Solid::Detail::Box::Unit,inline Point Unit(Point p) noexcept,实现细节,内核调用,solid/query/box-frame.md#h38
 solid/query/box-frame.h,49,XOS::TS::Solid::Detail::Box::MakeFrame,"inline Frame MakeFrame(Point x, Point hint) noexcept",实现细节,内核调用,solid/query/box-frame.md#h49
 solid/query/box-frame.h,74,XOS::TS::Solid::Detail::Box::Bounds,"inline double Bounds(std::span<const Point> poles, const Frame& axes, Point& low, Point& high) noexcept",实现细节,内核调用,solid/query/box-frame.md#h74
-solid/query/box-trim.h,44,XOS::TS::Solid::Detail::BoxTrim::Read,[[nodiscard]] static std::optional<BoxTrim> Read(const ContactFace& face) noexcept,实现细节,测试调用,solid/query/box-trim.md#h44
-solid/query/box-trim.cc,28,XOS::TS::Solid::Detail::Dimensions,std::optional<glm::dvec3> Dimensions(const Body& body) noexcept,文件内部,内核调用,solid/query/box-trim.md#cc28
+solid/query/box-trim.h,46,XOS::TS::Solid::Detail::BoxTrim::Dimensions,[[nodiscard]] static std::optional<glm::dvec3> Dimensions(const Body& body) noexcept,实现细节,内核调用,solid/query/box-trim.md#h46
+solid/query/box-trim.h,57,XOS::TS::Solid::Detail::BoxTrim::Chart,"[[nodiscard]] static std::optional<bool> Chart(glm::dvec3 size, const FaceBox& box, glm::dvec3 outward, PlanarChart& chart, glm::dvec2& domain) noexcept",实现细节,内核调用,solid/query/box-trim.md#h57
+solid/query/box-trim.h,69,XOS::TS::Solid::Detail::BoxTrim::Read,[[nodiscard]] static std::optional<BoxTrim> Read(const ContactFace& face) noexcept,实现细节,测试调用,solid/query/box-trim.md#h69
 solid/query/box-trim.cc,54,XOS::TS::Solid::Detail::Clip,"double Clip(double length, double limit) noexcept",文件内部,内核调用,solid/query/box-trim.md#cc54
 solid/query/contact-face.h,45,XOS::TS::Solid::Detail::ContactFace::Read,"[[nodiscard]] static std::optional<ContactFace> Read(const BodyQuery& query, const FaceIndex& index, std::size_t face)",实现细节,测试调用,solid/query/contact-face.md#h45
 solid/query/contact-face.h,52,XOS::TS::Solid::Detail::ContactFace::UV,[[nodiscard]] glm::dvec2 UV(glm::dvec3 p) const noexcept,实现细节,内核调用,solid/query/contact-face.md#h52
@@ -2510,6 +2671,7 @@ solid/query/contour-index.h,54,XOS::TS::Solid::Detail::ContourIndex::Contains,"[
 solid/query/contour-index.h,65,XOS::TS::Solid::Detail::ContourIndex::VisitNear,"template <class Visitor> void VisitNear(const Boundary& shell, glm::dvec2 uv, double accept, const Visitor& visit) const",实现细节,内核调用,solid/query/contour-index.md#h65
 solid/query/contour-index.h,103,XOS::TS::Solid::Detail::ContourIndex::Padding,"[[nodiscard]] glm::dvec2 Padding(glm::dvec2 uv, double accept) const noexcept",私有,内核调用,solid/query/contour-index.md#h103
 solid/query/contour-index.h,114,XOS::TS::Solid::Detail::ContourIndex::Append,"void Append(const Boundary& shell, std::size_t first, std::size_t end)",私有,内核调用,solid/query/contour-index.md#h114
+solid/query/direction-plane.h,23,XOS::TS::Solid::Detail::DirectionPlane,"std::optional<PlaneForm> DirectionPlane(glm::dvec3 origin, glm::dvec3 direction) noexcept",实现细节,内核调用,solid/query/direction-plane.md#h23
 solid/query/edge-end.cc,31,XOS::TS::Solid::RunsAlong,"bool RunsAlong(const Detail::FaceIndex& index, unsigned face, glm::dvec3 direction)",文件内部,内核调用,solid/query/edge-end.md#cc31
 solid/query/face-centroid.cc,33,XOS::TS::Solid::Same,"bool Same(double a, double b) noexcept",文件内部,内核调用,solid/query/face-centroid.md#cc33
 solid/query/face-centroid.cc,47,XOS::TS::Solid::Integrate,"std::optional<Moments> Integrate(double a, double b, double divisor, Moments floor, const auto& sample)",文件内部,内核调用,solid/query/face-centroid.md#cc47
@@ -2523,8 +2685,8 @@ solid/query/face-index.h,91,XOS::TS::Solid::Detail::FaceIndex::Plane,[[nodiscard
 solid/query/face-index.h,102,XOS::TS::Solid::Detail::FaceIndex::Exact,[[nodiscard]] bool Exact(std::size_t face) const noexcept,实现细节,内核调用,solid/query/face-index.md#h102
 solid/query/face-index.h,111,XOS::TS::Solid::Detail::FaceIndex::Contour,[[nodiscard]] const ContourIndex* Contour(std::size_t face) const noexcept,实现细节,内核调用,solid/query/face-index.md#h111
 solid/query/face-index.h,119,XOS::TS::Solid::Detail::FaceIndex::Walk,"template <class Test, class Visit> void Walk(const Test& test, const Visit& visit) const",实现细节,按签名构造的调用片段,solid/query/face-index.md#h119
-solid/query/face-index.h,156,XOS::TS::Solid::Detail::FaceIndex::Foot,"[[nodiscard]] glm::dvec3 Foot(std::size_t face, glm::dvec3 point, bool outlineOnly = false) const noexcept",实现细节,内核调用,solid/query/face-index.md#h156
-solid/query/face-index.h,178,XOS::TS::Solid::Detail::FaceIndex::Build,void Build(std::span<FaceBox> leaves),私有,内核调用,solid/query/face-index.md#h178
+solid/query/face-index.h,161,XOS::TS::Solid::Detail::FaceIndex::Foot,"[[nodiscard]] glm::dvec3 Foot(std::size_t face, glm::dvec3 point, bool outlineOnly = false) const noexcept",实现细节,内核调用,solid/query/face-index.md#h161
+solid/query/face-index.h,183,XOS::TS::Solid::Detail::FaceIndex::Build,void Build(std::span<FaceBox> leaves),私有,内核调用,solid/query/face-index.md#h183
 solid/query/face-projection.h,69,XOS::TS::Solid::SurfacePoint::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/query/face-projection.md#h69
 solid/query/face-projection.h,88,XOS::TS::Solid::FaceProjection::Create,"[[nodiscard]] static std::optional<FaceProjection> Create(const Surface& surface, const std::array<glm::dvec2, 2>& bounds)",头文件接口,测试调用,solid/query/face-projection.md#h88
 solid/query/face-projection.h,98,XOS::TS::Solid::FaceProjection::Closest,"[[nodiscard]] SurfacePoint Closest(glm::dvec3 point, std::optional<glm::dvec2> guess = {}) const noexcept",头文件接口,测试调用,solid/query/face-projection.md#h98
@@ -2537,6 +2699,17 @@ solid/query/face-projection.cc,119,XOS::TS::Solid::FaceProjection::Solver::Solve
 solid/query/face-projection.cc,130,XOS::TS::Solid::FaceProjection::Solver::Jet,std::optional<SurfaceJet> Jet(glm::dvec2 uv) noexcept,文件内部,内核调用,solid/query/face-projection.md#cc130
 solid/query/face-projection.cc,141,XOS::TS::Solid::FaceProjection::Solver::Solve,"SurfacePoint Solve(glm::dvec3 point, glm::dvec2 guess, const SurfaceJet* first) noexcept",文件内部,内核调用,solid/query/face-projection.md#cc141
 solid/query/face-projection.cc,223,XOS::TS::Solid::FaceProjection::Solver::Batch,"static void Batch(const FaceProjection& chart, std::span<const glm::dvec3> points, std::span<const glm::dvec2> guesses, const auto& store)",文件内部,内核调用,solid/query/face-projection.md#cc223
+solid/query/face-surface.h,85,XOS::TS::Solid::AnalyticFace,"std::optional<FaceSurface> AnalyticFace(const Body& body, std::size_t face)",头文件接口,内核调用,solid/query/face-surface.md#h85
+solid/query/face-surface.h,96,XOS::TS::Solid::SameSurface,"bool SameSurface(const FaceSurface& a, const FaceSurface& b, double tolerance, glm::dvec3 low, glm::dvec3 high) noexcept",头文件接口,测试调用,solid/query/face-surface.md#h96
+solid/query/face-surface.h,111,XOS::TS::Solid::SameExactSurface,"bool SameExactSurface(const FaceExact& a, const FaceExact& b, double tolerance) noexcept",头文件接口,测试调用,solid/query/face-surface.md#h111
+solid/query/face-surface.h,122,XOS::TS::Solid::AreCoaxial,"bool AreCoaxial(const RotationAxis& a, const RotationAxis& b, double tolerance, double reach) noexcept",头文件接口,测试调用,solid/query/face-surface.md#h122
+solid/query/face-surface.h,132,XOS::TS::Solid::TurnsAbout,"bool TurnsAbout(const FaceExact& face, const RotationAxis& axis, double tolerance, double reach) noexcept",头文件接口,测试调用,solid/query/face-surface.md#h132
+solid/query/face-surface.h,145,XOS::TS::Solid::ExtendedLevels,"std::vector<double> ExtendedLevels(const FaceSurface& surface, const PlaneForm& plane, std::span<const glm::dvec3> points)",头文件接口,测试调用,solid/query/face-surface.md#h145
+solid/query/face-surface.h,157,XOS::TS::Solid::MeetingLevels,"std::vector<double> MeetingLevels(const FaceSurface& surface, const PlaneForm& plane, std::span<const glm::dvec3> points)",头文件接口,测试调用,solid/query/face-surface.md#h157
+solid/query/face-surface.h,168,XOS::TS::Solid::MeetingLevelsOnAxis,"std::optional<std::vector<double>> MeetingLevelsOnAxis(const FaceSurface& surface, const RotationAxis& axis)",头文件接口,测试调用,solid/query/face-surface.md#h168
+solid/query/face-surface.cc,31,XOS::TS::Solid::Describe,std::optional<FaceSurface> Describe(const AxialForm& form),文件内部,内核调用,solid/query/face-surface.md#cc31
+solid/query/face-surface.cc,58,XOS::TS::Solid::Label,const AxialForm* Label(const FaceExact& face),文件内部,内核调用,solid/query/face-surface.md#cc58
+solid/query/face-surface.cc,72,XOS::TS::Solid::NetsAgree,"bool NetsAgree(const Tensor& a, const Tensor& b, double tol)",文件内部,内核调用,solid/query/face-surface.md#cc72
 solid/query/flush-contact.cc,40,XOS::TS::Solid::ContactEdge::Range,[[nodiscard]] glm::dvec2 Range() const noexcept,文件内部,内核调用,solid/query/flush-contact.md#cc40
 solid/query/flush-contact.cc,52,XOS::TS::Solid::Near,"bool Near(const FaceBox& a, const FaceBox& b, double tolerance)",文件内部,内核调用,solid/query/flush-contact.md#cc52
 solid/query/flush-contact.cc,64,XOS::TS::Solid::Inside,"std::optional<bool> Inside(const ContactFace& face, Point center, Point point)",文件内部,内核调用,solid/query/flush-contact.md#cc64
@@ -2545,6 +2718,7 @@ solid/query/flush-contact.cc,118,XOS::TS::Solid::PrepareEdges,"bool PrepareEdges
 solid/query/flush-contact.cc,146,XOS::TS::Solid::AppendCuts,"bool AppendCuts(const ContactEdge& a, const ContactEdge& b, double tolerance, std::vector<double>& cuts)",文件内部,内核调用,solid/query/flush-contact.md#cc146
 solid/query/flush-contact.cc,195,XOS::TS::Solid::EdgesEnter,"std::optional<bool> EdgesEnter(std::span<const ContactEdge> source, std::span<const ContactEdge> destination, const ContactFace& face, Point center, double tolerance)",文件内部,内核调用,solid/query/flush-contact.md#cc195
 solid/query/flush-contact.cc,252,XOS::TS::Solid::Overlap,"std::optional<bool> Overlap(const ContactFace& a, Point p, const ContactFace& b, Point q, double tolerance)",文件内部,内核调用,solid/query/flush-contact.md#cc252
+solid/query/levels.cc,81,XOS::TS::Solid::TransformedLevels,"Span TransformedLevels(std::span<const Point> vertices, const PlaneForm& plane) noexcept",文件内部,内核调用,solid/query/levels.md#cc81
 solid/query/line-candidates.h,24,XOS::TS::Solid::Detail::AddLineCandidate,"void AddLineCandidate(std::vector<LineRange>& values, LineRange candidate)",实现细节,内核调用,solid/query/line-candidates.md#h24
 solid/query/line-candidates.cc,29,XOS::TS::Solid::Detail::Parameters,Point Parameters(const LineHit& h) noexcept,文件内部,内核调用,solid/query/line-candidates.md#cc29
 solid/query/line-candidates.cc,38,XOS::TS::Solid::Detail::Single,bool Single(const LineRange& r) noexcept,文件内部,内核调用,solid/query/line-candidates.md#cc38
@@ -2555,13 +2729,19 @@ solid/query/line-candidates.cc,135,XOS::TS::Solid::Detail::Merge,"bool Merge(Lin
 solid/query/line-solve.h,37,XOS::TS::Solid::Detail::LineSolve::Seeds,"[[nodiscard]] unsigned Seeds(std::array<glm::dvec3, 4>& values) const noexcept",实现细节,内核调用,solid/query/line-solve.md#h37
 solid/query/line-solve.h,43,XOS::TS::Solid::Detail::LineSolve::Intersect,[[nodiscard]] std::optional<LineHit> Intersect() const noexcept,实现细节,测试调用,solid/query/line-solve.md#h43
 solid/query/line-solve.h,50,XOS::TS::Solid::Detail::LineSolve::From,[[nodiscard]] std::optional<LineHit> From(glm::dvec3 seed) const noexcept,实现细节,测试调用,solid/query/line-solve.md#h50
-solid/query/line-solve.cc,37,XOS::TS::Solid::Detail::Sum,double Sum(Point f) noexcept,文件内部,内核调用,solid/query/line-solve.md#cc37
-solid/query/line-solve.cc,47,XOS::TS::Solid::Detail::Step,"std::optional<Point> Step(Matrix a, Point rhs) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc47
-solid/query/line-solve.cc,104,XOS::TS::Solid::Detail::Normal,std::optional<Point> Normal(const SurfaceJet& jet) noexcept,文件内部,内核调用,solid/query/line-solve.md#cc104
-solid/query/line-solve.cc,132,XOS::TS::Solid::Detail::Perpendicular,"bool Perpendicular(Point a, Point b, double degrees) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc132
-solid/query/line-solve.cc,152,XOS::TS::Solid::Detail::Equations::Equations,"Equations(const LineSolve& problem, bool normal) noexcept",文件内部,按签名构造的调用片段,solid/query/line-solve.md#cc152
-solid/query/line-solve.cc,166,XOS::TS::Solid::Detail::Equations::Evaluate,"bool Evaluate(Point x, Point& f, Matrix& rows) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc166
-solid/query/line-solve.cc,240,XOS::TS::Solid::Detail::Newton,"std::optional<Point> Newton(const LineSolve& problem, Point at, bool normal) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc240
+solid/query/line-solve.cc,38,XOS::TS::Solid::Detail::Sum,double Sum(Point f) noexcept,文件内部,内核调用,solid/query/line-solve.md#cc38
+solid/query/line-solve.cc,47,XOS::TS::Solid::Detail::Normal,std::optional<Point> Normal(const SurfaceJet& jet) noexcept,文件内部,内核调用,solid/query/line-solve.md#cc47
+solid/query/line-solve.cc,75,XOS::TS::Solid::Detail::Perpendicular,"bool Perpendicular(Point a, Point b, double degrees) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc75
+solid/query/line-solve.cc,95,XOS::TS::Solid::Detail::Equations::Equations,"Equations(const LineSolve& problem, bool normal) noexcept",文件内部,按签名构造的调用片段,solid/query/line-solve.md#cc95
+solid/query/line-solve.cc,109,XOS::TS::Solid::Detail::Equations::Evaluate,"bool Evaluate(Point x, Point& f, Matrix& rows) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc109
+solid/query/line-solve.cc,183,XOS::TS::Solid::Detail::Newton,"std::optional<Point> Newton(const LineSolve& problem, Point at, bool normal) noexcept",文件内部,内核调用,solid/query/line-solve.md#cc183
+solid/query/meeting-levels.cc,32,XOS::TS::Solid::Evaluate,"glm::dvec2 Evaluate(std::span<const double> c, double t) noexcept",文件内部,内核调用,solid/query/meeting-levels.md#cc32
+solid/query/meeting-levels.cc,47,XOS::TS::Solid::Merge,"std::size_t Merge(std::span<double> out, double eps)",文件内部,内核调用,solid/query/meeting-levels.md#cc47
+solid/query/meeting-levels.cc,71,XOS::TS::Solid::RealRoots,"std::size_t RealRoots(std::span<const double> c, Roots& out)",文件内部,内核调用,solid/query/meeting-levels.md#cc71
+solid/query/meeting-levels.cc,154,XOS::TS::Solid::Quadratic,"void Quadratic(double a, double b, double c, Values& out)",文件内部,内核调用,solid/query/meeting-levels.md#cc154
+solid/query/meeting-levels.cc,182,XOS::TS::Solid::Levels,"Values Levels(const FaceSurface& s, const PlaneForm& plane, std::span<const Point> points, bool exact)",文件内部,内核调用,solid/query/meeting-levels.md#cc182
+solid/query/meridian.h,45,XOS::TS::Solid::Detail::AxisCorners,std::optional<AxisExtent> AxisCorners(const Body& body),实现细节,内核调用,solid/query/meridian.md#h45
+solid/query/meridian.h,57,XOS::TS::Solid::Detail::Meridians,"unsigned Meridians(const FaceSurface& s, glm::dvec3 o, glm::dvec3 n, const AxisExtent& extent, double tol, std::array<Meridian, 2>& out) noexcept",实现细节,内核调用,solid/query/meridian.md#h57
 solid/query/mesh-cylinder.cc,35,XOS::TS::Solid::TriangleFoot,"Point TriangleFoot(Point p, Point a, Point b, Point c) noexcept",文件内部,内核调用,solid/query/mesh-cylinder.md#cc35
 solid/query/mesh-cylinder.cc,71,XOS::TS::Solid::Labeled,bool Labeled(const RenderMesh& mesh) noexcept,文件内部,内核调用,solid/query/mesh-cylinder.md#cc71
 solid/query/mesh-cylinder.cc,85,XOS::TS::Solid::Measure,"bool Measure(const RenderMesh& mesh, std::size_t face, CylinderFace& wall, bool readSide) noexcept",文件内部,内核调用,solid/query/mesh-cylinder.md#cc85
@@ -2574,6 +2754,11 @@ solid/query/plane-recognition.cc,25,XOS::TS::Solid::Magnitude,double Magnitude(g
 solid/query/plane-recognition.cc,35,XOS::TS::Solid::Orthogonal,"bool Orthogonal(const SurfaceJet& jet, double tolerance) noexcept",文件内部,内核调用,solid/query/plane-recognition.md#cc35
 solid/query/plane-recognition.cc,47,XOS::TS::Solid::Parallel,"bool Parallel(glm::dvec3 a, glm::dvec3 b, double tolerance) noexcept",文件内部,内核调用,solid/query/plane-recognition.md#cc47
 solid/query/plane-recognition.cc,60,XOS::TS::Solid::InteriorNormal,std::optional<glm::dvec3> InteriorNormal(const SurfaceJet& jet) noexcept,文件内部,内核调用,solid/query/plane-recognition.md#cc60
+solid/query/plane-regions.cc,37,XOS::TS::Solid::ValidFrame,bool ValidFrame(const PlaneForm& plane) noexcept,文件内部,内核调用,solid/query/plane-regions.md#cc37
+solid/query/plane-regions.cc,50,XOS::TS::Solid::PointKey,"Key PointKey(glm::dvec2 p, double tolerance) noexcept",文件内部,内核调用,solid/query/plane-regions.md#cc50
+solid/query/plane-regions.cc,60,XOS::TS::Solid::Canonical,"bool Canonical(Region& region, double tolerance)",文件内部,内核调用,solid/query/plane-regions.md#cc60
+solid/query/plane-regions.cc,100,XOS::TS::Solid::CoveredByFaces,"std::optional<bool> CoveredByFaces(const Region& cap, std::span<const Region> faces, double tolerance)",文件内部,内核调用,solid/query/plane-regions.md#cc100
+solid/query/plane-regions.cc,145,XOS::TS::Solid::Project,"std::optional<Region> Project(const Body& body, std::size_t face, const PlaneForm& plane, double tolerance)",文件内部,内核调用,solid/query/plane-regions.md#cc145
 solid/query/point-solve.h,28,XOS::TS::Solid::Detail::PolygonGuess,"glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept",实现细节,内核调用,solid/query/point-solve.md#h28
 solid/query/point-solve.h,40,XOS::TS::Solid::Detail::MinimizePoint,"std::optional<PointMinimum> MinimizePoint(TensorEvaluator& patch, glm::dvec3 target, glm::dvec2 seed, glm::dvec2 low, glm::dvec2 high, bool bilinear) noexcept",实现细节,测试调用,solid/query/point-solve.md#h40
 solid/query/point-solve.cc,48,XOS::TS::Solid::Detail::Sample::Converged,[[nodiscard]] bool Converged(double tolerance) const noexcept,文件内部,内核调用,solid/query/point-solve.md#cc48
@@ -2600,6 +2785,9 @@ solid/query/polar-box.cc,49,XOS::TS::Solid::Detail::Coordinate,"double Coordinat
 solid/query/polygon-guess.cc,32,XOS::TS::Solid::Detail::Segment,"UV Segment(Point start, Point end, Point point) noexcept",文件内部,内核调用,solid/query/polygon-guess.md#cc32
 solid/query/polygon-guess.cc,47,XOS::TS::Solid::Detail::Triangle,"Point Triangle(Point a, Point b, Point c, Point point) noexcept",文件内部,内核调用,solid/query/polygon-guess.md#cc47
 solid/query/polygon-guess.cc,73,XOS::TS::Solid::Detail::Greville,"double Greville(const Basis& basis, std::size_t index) noexcept",文件内部,内核调用,solid/query/polygon-guess.md#cc73
+solid/query/pull-side.cc,48,XOS::TS::Solid::ReadPlane,"Support ReadPlane(const Detail::FaceIndex& index, std::size_t face) noexcept",文件内部,内核调用,solid/query/pull-side.md#cc48
+solid/query/pull-side.cc,61,XOS::TS::Solid::PlanesAgree,"bool PlanesAgree(const Support& a, const Support& b, double tolerance, const std::array<Point, 2>& box) noexcept",文件内部,内核调用,solid/query/pull-side.md#cc61
+solid/query/pull-side.cc,93,XOS::TS::Solid::Overhang,"std::optional<bool> Overhang(const BodyQuery& query, const Detail::FaceIndex& index, std::size_t face, const Support& plane, double tolerance, double scale)",文件内部,内核调用,solid/query/pull-side.md#cc93
 solid/query/ray.cc,35,XOS::TS::Solid::IntersectWall,"template <class Emit> bool IntersectWall(const AxialForm& a, Point origin, Point d, const Emit& emit)",文件内部,内核调用,solid/query/ray.md#cc35
 solid/query/ray.cc,91,XOS::TS::Solid::AnalyticLine,"template <class Emit> bool AnalyticLine(const BodyQuery& query, const Detail::FaceIndex& index, std::size_t face, Point through, Point d, const Emit& emit)",文件内部,内核调用,solid/query/ray.md#cc91
 solid/query/round-trim.h,37,XOS::TS::Solid::Detail::RoundTrim::Read,[[nodiscard]] static std::optional<RoundTrim> Read(const ContactFace& face),实现细节,测试调用,solid/query/round-trim.md#h37
@@ -2613,6 +2801,10 @@ solid/query/round-trim.cc,263,XOS::TS::Solid::Detail::Parallel,bool Parallel(con
 solid/query/round-wall.h,22,XOS::TS::Solid::Detail::RoundWall,"std::optional<CylinderFace> RoundWall(const Boundary& shell, std::size_t face, bool canonical) noexcept",实现细节,内核调用,solid/query/round-wall.md#h22
 solid/query/round-wall.cc,34,XOS::TS::Solid::ReverseAxis,bool ReverseAxis(glm::dvec3 a) noexcept,文件内部,内核调用,solid/query/round-wall.md#cc34
 solid/query/round-wall.cc,46,XOS::TS::Solid::Inward,"std::optional<bool> Inward(const Boundary& shell, std::size_t face, const AxialForm& axis) noexcept",文件内部,内核调用,solid/query/round-wall.md#cc46
+solid/query/same-surface.cc,32,XOS::TS::Solid::Placement,bool Placement(Point& axis) noexcept,文件内部,内核调用,solid/query/same-surface.md#cc32
+solid/query/same-surface.cc,49,XOS::TS::Solid::Stations,"bool Stations(const RotationAxis& a, const RotationAxis& b, double tol, double reach) noexcept",文件内部,内核调用,solid/query/same-surface.md#cc49
+solid/query/same-surface.cc,66,XOS::TS::Solid::Prepare,"bool Prepare(FaceSurface& s, double tol) noexcept",文件内部,内核调用,solid/query/same-surface.md#cc66
+solid/query/same-surface.cc,122,XOS::TS::Solid::Cones,"bool Cones(FaceSurface a, FaceSurface b, double tol, Point middle, const std::array<Point, 8>& corners, double reach) noexcept",文件内部,内核调用,solid/query/same-surface.md#cc122
 solid/query/stored-pick.cc,42,XOS::TS::Solid::Allowance,"std::optional<double> Allowance(const Detail::FaceIndex& index, double tolerance)",文件内部,内核调用,solid/query/stored-pick.md#cc42
 solid/query/surface-cell.h,31,XOS::TS::Solid::Detail::SurfaceCell::Cached,[[nodiscard]] static std::span<const SurfaceCell> Cached(const Surface& surface),实现细节,内核调用,solid/query/surface-cell.md#h31
 solid/query/surface-cell.h,39,XOS::TS::Solid::Detail::SurfaceCell::Contains,"[[nodiscard]] bool Contains(glm::dvec3 point, double distance) const noexcept",实现细节,内核调用,solid/query/surface-cell.md#h39
@@ -2661,6 +2853,9 @@ solid/query/trim-mirror.h,20,XOS::TS::Solid::Detail::MirrorTrim,inline glm::dvec
 solid/query/trim.cc,26,XOS::TS::Solid::FullPatch,"bool FullPatch(const Body& body, std::size_t face) noexcept",文件内部,内核调用,solid/query/trim.md#cc26
 solid/query/trim.cc,51,XOS::TS::Solid::Crossings,"std::vector<double> Crossings(const Body& body, std::size_t face, double u, bool right)",文件内部,内核调用,solid/query/trim.md#cc51
 solid/query/vector-angle.h,25,XOS::TS::Solid::Detail::VectorAngle,"inline double VectorAngle(glm::dvec3 a, glm::dvec3 b) noexcept",实现细节,内核调用,solid/query/vector-angle.md#h25
+solid/query/wall-draft.h,35,XOS::TS::Solid::WallsDraftTo,"std::optional<WallDraft> WallsDraftTo(const Body& body, std::size_t face)",头文件接口,测试调用,solid/query/wall-draft.md#h35
+solid/query/wall-draft.cc,31,XOS::TS::Solid::RowsMove,"bool RowsMove(const Tensor& net, unsigned axis, Point n)",文件内部,内核调用,solid/query/wall-draft.md#cc31
+solid/query/wall-draft.cc,76,XOS::TS::Solid::Normalize,bool Normalize(Point& v),文件内部,内核调用,solid/query/wall-draft.md#cc76
 solid/query/wall-scanner.cc,41,XOS::TS::Solid::Detail::CrossDirection,"std::optional<Point> CrossDirection(Point a, Point b) noexcept",文件内部,内核调用,solid/query/wall-scanner.md#cc41
 solid/query/wall-scanner.cc,86,XOS::TS::Solid::Detail::WallScanner::WallScanner,"WallScanner(const BodyQuery& probe, const WallQuery& query, Point direction)",文件内部,内核调用,solid/query/wall-scanner.md#cc86
 solid/query/wall-scanner.cc,99,XOS::TS::Solid::Detail::WallScanner::Run,std::optional<WallScan> Run(),文件内部,内核调用,solid/query/wall-scanner.md#cc99
@@ -2677,6 +2872,8 @@ solid/query/wall-scanner.cc,432,XOS::TS::Solid::Detail::WallScanner::Enclosed,st
 solid/query/wall-scanner.cc,452,XOS::TS::Solid::Detail::WallScanner::Read,std::optional<Column> Read(UV at),文件内部,内核调用,solid/query/wall-scanner.md#cc452
 solid/query/wall-scanner.cc,533,XOS::TS::Solid::Detail::WallScanner::Samples,"std::vector<double> Samples(Point start, Point delta, double length) const",文件内部,内核调用,solid/query/wall-scanner.md#cc533
 solid/query/wall-scanner.cc,613,XOS::TS::Solid::Detail::WallScanner::ScanLine,"bool ScanLine(const WallLine& line, std::vector<WallRun>& runs)",文件内部,内核调用,solid/query/wall-scanner.md#cc613
+solid/query/weld-section.cc,28,XOS::TS::Solid::Meeting,"std::optional<Point> Meeting(const AxialPiece& a, const AxialPiece& b)",文件内部,内核调用,solid/query/weld-section.md#cc28
+solid/query/weld-section.cc,50,XOS::TS::Solid::Target,"Point Target(std::span<const AxialPiece> pieces, std::span<const std::size_t> run, Point seed, double gap)",文件内部,内核调用,solid/query/weld-section.md#cc50
 solid/sketch/arc.h,39,XOS::TS::Solid::SketchDistance,"double SketchDistance(glm::dvec2 a, glm::dvec2 b) noexcept",头文件接口,内核调用,solid/sketch/arc.md#h39
 solid/sketch/arc.h,47,XOS::TS::Solid::UnitBetween,"std::optional<glm::dvec2> UnitBetween(glm::dvec2 from, glm::dvec2 to) noexcept",头文件接口,测试调用,solid/sketch/arc.md#h47
 solid/sketch/arc.h,55,XOS::TS::Solid::LeftNormalBetween,"std::optional<glm::dvec2> LeftNormalBetween(glm::dvec2 from, glm::dvec2 to) noexcept",头文件接口,测试调用,solid/sketch/arc.md#h55
@@ -2729,16 +2926,41 @@ solid/sketch/frame.h,53,XOS::TS::Solid::CirclePoints,"CircleSamples CirclePoints
 solid/sketch/frame.h,63,XOS::TS::Solid::ArcCirclePoints,"CircleSamples ArcCirclePoints(glm::dvec2 center, glm::dvec2 start, const PlaneForm& plane) noexcept",头文件接口,测试调用,solid/sketch/frame.md#h63
 solid/sketch/line-split.h,41,XOS::TS::Solid::PointsAlongSegment,"std::vector<double> PointsAlongSegment(const PlanarLine& edge, std::span<const glm::dvec2> points, double tolerance)",头文件接口,按签名构造的调用片段,solid/sketch/line-split.md#h41
 solid/sketch/line-split.h,51,XOS::TS::Solid::OpposedSegmentSplits,"std::optional<OpposedSplits> OpposedSegmentSplits(const PlanarLine& support, const PlanarLine& mate, std::span<const double> existing, double tolerance) noexcept",头文件接口,按签名构造的调用片段,solid/sketch/line-split.md#h51
-solid/sketch/profile.h,20,XOS::TS::Solid::SegmentPoint,"std::optional<glm::dvec2> SegmentPoint(const SketchSegment& segment, double t) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h20
-solid/sketch/profile.h,31,XOS::TS::Solid::RegionExtentAlong,"std::optional<glm::dvec2> RegionExtentAlong(std::span<const SketchSegment> outer, glm::dvec2 direction, double epsilon) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h31
-solid/sketch/profile.h,42,XOS::TS::Solid::LoopHolds,"std::optional<bool> LoopHolds(std::span<const SketchSegment> loop, glm::dvec2 point) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h42
-solid/sketch/profile.cc,31,XOS::TS::Solid::Finite,bool Finite(UV p) noexcept,文件内部,内核调用,solid/sketch/profile.md#cc31
-solid/sketch/profile.cc,40,XOS::TS::Solid::Project,UV Project(H p) noexcept,文件内部,内核调用,solid/sketch/profile.md#cc40
-solid/sketch/profile.cc,50,XOS::TS::Solid::AtAngle,"UV AtAngle(const CircularArc& a, double angle) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc50
-solid/sketch/profile.cc,60,XOS::TS::Solid::Controls,"Span Controls(const SketchSegment& segment, Net& net) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc60
-solid/sketch/profile.cc,109,XOS::TS::Solid::VisitHull,"template <class Inspector> bool VisitHull(Span points, const Inspector& inspect, unsigned depth) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc109
-solid/sketch/profile.cc,135,XOS::TS::Solid::Maximum,"std::optional<double> Maximum(Span net, UV direction, double epsilon) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc135
-solid/sketch/profile.cc,169,XOS::TS::Solid::Accumulate,"bool Accumulate(Span net, UV point, bool& odd) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc169
+solid/sketch/offset-loop.cc,35,XOS::TS::Solid::Cross,"double Cross(Point a, Point b) noexcept",文件内部,内核调用,solid/sketch/offset-loop.md#cc35
+solid/sketch/offset-loop.cc,45,XOS::TS::Solid::Tangent,"Point Tangent(const SketchSegment& segment, bool end) noexcept",文件内部,内核调用,solid/sketch/offset-loop.md#cc45
+solid/sketch/offset-loop.cc,63,XOS::TS::Solid::Crossing,"std::optional<Point> Crossing(const CircularArc& a, const CircularArc& b, Point near) noexcept",文件内部,内核调用,solid/sketch/offset-loop.md#cc63
+solid/sketch/offset-loop.cc,87,XOS::TS::Solid::TrimArcs,"bool TrimArcs(ProfileLoop loop, Slots& slots)",文件内部,内核调用,solid/sketch/offset-loop.md#cc87
+solid/sketch/offset-loop.cc,130,XOS::TS::Solid::Meet,"Point Meet(const PlanarLine& a, const PlanarLine& b) noexcept",文件内部,内核调用,solid/sketch/offset-loop.md#cc130
+solid/sketch/offset-loop.cc,151,XOS::TS::Solid::AreaTerm,"double AreaTerm(const SketchSegment& segment, Point origin) noexcept",文件内部,内核调用,solid/sketch/offset-loop.md#cc151
+solid/sketch/overlap.cc,52,XOS::TS::Solid::UV,Point UV(glm::dvec3 p) noexcept,文件内部,内核调用,solid/sketch/overlap.md#cc52
+solid/sketch/overlap.cc,62,XOS::TS::Solid::Det,"double Det(Point a, Point b) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc62
+solid/sketch/overlap.cc,72,XOS::TS::Solid::Read,"Piece Read(Span net, double tolerance) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc72
+solid/sketch/overlap.cc,99,XOS::TS::Solid::Meet,"bool Meet(const PlanarLine& a, const PlanarLine& b, double r) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc99
+solid/sketch/overlap.cc,112,XOS::TS::Solid::Band,"Range Band(double a, double b, double lo, double hi) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc112
+solid/sketch/overlap.cc,128,XOS::TS::Solid::Hits,"bool Hits(const PlanarLine& line, const PlanarLine& box, double r) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc128
+solid/sketch/overlap.cc,142,XOS::TS::Solid::Capsule,"Range Capsule(const PlanarLine& line, const PlanarLine& edge, double r) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc142
+solid/sketch/overlap.cc,180,XOS::TS::Solid::Covered,bool Covered(std::vector<Range>& ranges),文件内部,内核调用,solid/sketch/overlap.md#cc180
+solid/sketch/overlap.cc,201,XOS::TS::Solid::Holds,"std::optional<bool> Holds(const ProfileRegion& region, Point point) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc201
+solid/sketch/overlap.cc,218,XOS::TS::Solid::Middle,Point Middle(Span net) noexcept,文件内部,内核调用,solid/sketch/overlap.md#cc218
+solid/sketch/overlap.cc,237,XOS::TS::Solid::Flatten,"bool Flatten(Span net, unsigned depth, double tolerance, std::vector<Piece>& pieces)",文件内部,内核调用,solid/sketch/overlap.md#cc237
+solid/sketch/overlap.cc,257,XOS::TS::Solid::Merge,"void Merge(std::vector<PlanarLine>& lines, double eps)",文件内部,内核调用,solid/sketch/overlap.md#cc257
+solid/sketch/overlap.cc,291,XOS::TS::Solid::Against,"std::optional<bool> Against(const Boundary& source, const ProfileRegion& other, const Boundary& boundary, double eps, std::vector<PlanarLine>& near)",文件内部,内核调用,solid/sketch/overlap.md#cc291
+solid/sketch/overlap.cc,358,XOS::TS::Solid::Witness,"std::optional<Point> Witness(const PlanarLine& a, const PlanarLine& b, double eps) noexcept",文件内部,内核调用,solid/sketch/overlap.md#cc358
+solid/sketch/profile-spans.h,23,XOS::TS::Solid::Detail::AppendSpans,"bool AppendSpans(std::span<const SketchSegment> loop, std::vector<std::vector<glm::dvec3>>& spans)",实现细节,内核调用,solid/sketch/profile-spans.md#h23
+solid/sketch/profile-spans.h,33,XOS::TS::Solid::Detail::SplitSpan,"void SplitSpan(std::span<const glm::dvec3> points, ProfileNet& left, ProfileNet& right) noexcept",实现细节,内核调用,solid/sketch/profile-spans.md#h33
+solid/sketch/profile.h,19,XOS::TS::Solid::SegmentSpans,std::optional<std::vector<std::vector<glm::dvec3>>> SegmentSpans(const SketchSegment& segment),头文件接口,测试调用,solid/sketch/profile.md#h19
+solid/sketch/profile.h,28,XOS::TS::Solid::SegmentPoint,"std::optional<glm::dvec2> SegmentPoint(const SketchSegment& segment, double t) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h28
+solid/sketch/profile.h,39,XOS::TS::Solid::RegionExtentAlong,"std::optional<glm::dvec2> RegionExtentAlong(std::span<const SketchSegment> outer, glm::dvec2 direction, double epsilon) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h39
+solid/sketch/profile.h,50,XOS::TS::Solid::LoopHolds,"std::optional<bool> LoopHolds(std::span<const SketchSegment> loop, glm::dvec2 point) noexcept",头文件接口,测试调用,solid/sketch/profile.md#h50
+solid/sketch/profile.cc,36,XOS::TS::Solid::Finite,bool Finite(UV p) noexcept,文件内部,内核调用,solid/sketch/profile.md#cc36
+solid/sketch/profile.cc,45,XOS::TS::Solid::Project,UV Project(H p) noexcept,文件内部,内核调用,solid/sketch/profile.md#cc45
+solid/sketch/profile.cc,55,XOS::TS::Solid::AtAngle,"UV AtAngle(const CircularArc& a, double angle) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc55
+solid/sketch/profile.cc,65,XOS::TS::Solid::Controls,"Span Controls(const SketchSegment& segment, Net& net) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc65
+solid/sketch/profile.cc,114,XOS::TS::Solid::VisitHull,"template <class Inspector> bool VisitHull(Span points, const Inspector& inspect, unsigned depth) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc114
+solid/sketch/profile.cc,133,XOS::TS::Solid::Maximum,"std::optional<double> Maximum(Span net, UV direction, double epsilon) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc133
+solid/sketch/profile.cc,167,XOS::TS::Solid::Accumulate,"bool Accumulate(Span net, UV point, bool& odd) noexcept",文件内部,内核调用,solid/sketch/profile.md#cc167
+solid/sketch/profile.cc,200,XOS::TS::Solid::VisitSegment,"template <class Visitor> bool VisitSegment(const SketchSegment& segment, const Visitor& append)",文件内部,内核调用,solid/sketch/profile.md#cc200
+solid/sketch/profile.cc,231,XOS::TS::Solid::VisitLoop,"template <class Visitor> bool VisitLoop(std::span<const SketchSegment> loop, const Visitor& visit)",文件内部,内核调用,solid/sketch/profile.md#cc231
 solid/sketch/proximity.h,38,XOS::TS::Solid::SegmentDistance,"std::optional<double> SegmentDistance(const SketchSegment& segment, glm::dvec2 point) noexcept",头文件接口,内核调用,solid/sketch/proximity.md#h38
 solid/sketch/proximity.h,48,XOS::TS::Solid::SegmentCrossings,"SupportHits SegmentCrossings(const SketchSegment& a, const SketchSegment& b) noexcept",头文件接口,测试调用,solid/sketch/proximity.md#h48
 solid/sketch/proximity.h,57,XOS::TS::Solid::LoopDistance,"std::optional<double> LoopDistance(std::span<const SketchSegment> a, std::span<const SketchSegment> b, double tolerance) noexcept",头文件接口,测试调用,solid/sketch/proximity.md#h57
@@ -2752,6 +2974,15 @@ solid/sketch/proximity.cc,95,XOS::TS::Solid::OnSegment,"bool OnSegment(const Ske
 solid/sketch/proximity.cc,116,XOS::TS::Solid::Contacts,"SupportHits Contacts(const SketchSegment& a, const SketchSegment& b, std::optional<UV> join, double tol) noexcept",文件内部,内核调用,solid/sketch/proximity.md#cc116
 solid/sketch/proximity.cc,178,XOS::TS::Solid::From,"double From(const SketchSegment& a, const SketchSegment& b, double tol) noexcept",文件内部,内核调用,solid/sketch/proximity.md#cc178
 solid/sketch/proximity.cc,219,XOS::TS::Solid::Covered,"bool Covered(const SketchSegment& a, Loop others, double tol, std::vector<UV>& scratch)",文件内部,内核调用,solid/sketch/proximity.md#cc219
+solid/sketch/region-query.h,59,XOS::TS::Solid::ClassifyRegion,"std::optional<RegionPlace> ClassifyRegion(const ProfileRegion& region, glm::dvec2 point) noexcept",头文件接口,测试调用,solid/sketch/region-query.md#h59
+solid/sketch/region-query.h,71,XOS::TS::Solid::RegionReachLower,"std::optional<double> RegionReachLower(const ProfileRegion& region, glm::dvec2 from, glm::dvec2 direction) noexcept",头文件接口,测试调用,solid/sketch/region-query.md#h71
+solid/sketch/region-query.h,81,XOS::TS::Solid::RegionReachLower,"std::optional<double> RegionReachLower(const ProfileRegion& region, glm::dvec2 from, const PlaneForm& plane, glm::dvec3 onto) noexcept",头文件接口,测试调用,solid/sketch/region-query.md#h81
+solid/sketch/region-query.h,95,XOS::TS::Solid::RegionsOverlap,"std::optional<bool> RegionsOverlap(const ProfileRegion& a, const ProfileRegion& b, double epsilon)",头文件接口,测试调用,solid/sketch/region-query.md#h95
+solid/sketch/region-query.h,104,XOS::TS::Solid::OffsetLoop,"std::optional<std::vector<std::optional<SketchSegment>>> OffsetLoop(std::span<const SketchSegment> loop, double distance)",头文件接口,测试调用,solid/sketch/region-query.md#h104
+solid/sketch/region-query.cc,34,XOS::TS::Solid::Enclose,"Bounds Enclose(double lo, double hi) noexcept",文件内部,内核调用,solid/sketch/region-query.md#cc34
+solid/sketch/region-query.cc,47,XOS::TS::Solid::Product,"Bounds Product(Bounds a, Bounds b) noexcept",文件内部,内核调用,solid/sketch/region-query.md#cc47
+solid/sketch/region-query.cc,61,XOS::TS::Solid::Sum,"Bounds Sum(Bounds a, Bounds b) noexcept",文件内部,内核调用,solid/sketch/region-query.md#cc61
+solid/sketch/region-query.cc,73,XOS::TS::Solid::Reach,"std::optional<double> Reach(ProfileLoop loop, Point from, Bounds dx, Bounds dy) noexcept",文件内部,内核调用,solid/sketch/region-query.md#cc73
 solid/sketch/section.h,43,XOS::TS::Solid::InsideCornerArcs,std::vector<bool> InsideCornerArcs(std::span<const SketchSegment> outline),头文件接口,测试调用,solid/sketch/section.md#h43
 solid/sketch/section.h,50,XOS::TS::Solid::IsOpenSection,bool IsOpenSection(std::span<const SketchSegment> outline) noexcept,头文件接口,测试调用,solid/sketch/section.md#h50
 solid/sketch/section.h,60,XOS::TS::Solid::ReachThroughBox,"std::optional<double> ReachThroughBox(glm::dvec3 end, glm::dvec3 toward, std::span<const SectionBox> sections, const SectionBox& box) noexcept",头文件接口,测试调用,solid/sketch/section.md#h60
@@ -2761,18 +2992,32 @@ solid/sketch/section.cc,45,XOS::TS::Solid::ChordMoment,double ChordMoment(const 
 solid/sketch/section.cc,72,XOS::TS::Solid::Winding,double Winding(std::span<const SketchSegment> outline) noexcept,文件内部,内核调用,solid/sketch/section.md#cc72
 solid/sketch/section.cc,86,XOS::TS::Solid::Inward,"bool Inward(const SketchSegment& segment, double winding) noexcept",文件内部,内核调用,solid/sketch/section.md#cc86
 solid/sketch/section.cc,96,XOS::TS::Solid::ValidSections,bool ValidSections(std::span<const SectionBox> sections) noexcept,文件内部,内核调用,solid/sketch/section.md#cc96
+solid/split/body-division.h,79,XOS::TS::Solid::BodyDivision::Separated,[[nodiscard]] bool Separated() const noexcept,头文件接口,测试调用,solid/split/body-division.md#h79
 solid/split/contours.h,28,XOS::TS::Solid::Detail::Contours::Contours,explicit Contours(std::span<const glm::dvec3> points),实现细节,内核调用,solid/split/contours.md#h28
 solid/split/contours.h,38,XOS::TS::Solid::Detail::Contours::Trace,"[[nodiscard]] bool Trace(std::span<const glm::uvec2> arcs, const PlaneForm& plane, const glm::dvec3& line, std::vector<PlanarFace>& faces)",实现细节,内核调用,solid/split/contours.md#h38
 solid/split/contours.cc,33,XOS::TS::Solid::Detail::Contains,"bool Contains(std::span<const Point> points, const Ring& ring, const PlaneForm& plane, const Point& probe) noexcept",文件内部,内核调用,solid/split/contours.md#cc33
+solid/split/division.h,42,XOS::TS::Solid::Detail::Divide,"std::optional<BodyParts> Divide(const Body& body, const PlaneForm& tool, const Section* sheet, BodyDivision* record)",实现细节,内核调用,solid/split/division.md#h42
+solid/split/division.h,53,XOS::TS::Solid::Detail::TraceDivision,"bool TraceDivision(BodyDivision& record, const BodyParts& parts, const PlaneCut& cut, const DivisionMap& back, const DivisionMap& front)",实现细节,内核调用,solid/split/division.md#h53
+solid/split/division.h,64,XOS::TS::Solid::Detail::KeepWhole,void KeepWhole(BodyDivision& record),实现细节,内核调用,solid/split/division.md#h64
+solid/split/division.h,73,XOS::TS::Solid::Detail::TraceRound,"bool TraceRound(BodyDivision& record, const BodyParts& parts, const PlaneForm& tool)",实现细节,内核调用,solid/split/division.md#h73
+solid/split/division.cc,24,XOS::TS::Solid::Detail::TagEdges,"bool TagEdges(const Boundary& shell, const PlaneCut& cut, ShellEdges& fragments)",文件内部,内核调用,solid/split/division.md#cc24
+solid/split/division.cc,56,XOS::TS::Solid::Detail::Append,"bool Append(BodyDivision& record, std::span<const Body> bodies, PieceSide side, const DivisionMap& map, const ShellEdges& fragments, std::span<unsigned char> seen)",文件内部,内核调用,solid/split/division.md#cc56
+solid/split/face-sheet.cc,28,XOS::TS::Solid::FaceSheet,"std::optional<Region> FaceSheet(const Body& sheet, std::size_t face, std::span<const std::size_t> faces)",文件内部,内核调用,solid/split/face-sheet.md#cc28
 solid/split/imprint.h,23,XOS::TS::Solid::Detail::Imprint,"std::optional<FaceParts> Imprint(const Body& body, std::span<const std::size_t> faces, std::span<const PlaneForm> tools, SplitRecord* record)",实现细节,内核调用,solid/split/imprint.md#h23
 solid/split/imprint.h,38,XOS::TS::Solid::Detail::TraceImprint,"bool TraceImprint(SplitRecord& record, const Boundary& before, const Boundary& after, std::span<const std::size_t> offsets, const PlaneCut& cut)",实现细节,内核调用,solid/split/imprint.md#h38
 solid/split/imprint.cc,22,XOS::TS::Solid::Detail::Key,"std::uint64_t Key(std::uint32_t a, std::uint32_t b) noexcept",文件内部,内核调用,solid/split/imprint.md#cc22
 solid/split/plane-cut.h,49,XOS::TS::Solid::Detail::PlaneCut::Prepare,"[[nodiscard]] bool Prepare(const Boundary& shell, const PlaneForm& tool, std::span<const unsigned char> selected = {})",实现细节,内核调用,solid/split/plane-cut.md#h49
-solid/split/plane-cut.h,64,XOS::TS::Solid::Detail::PlaneCut::Clip,"[[nodiscard]] bool Clip(const Boundary& shell, std::span<const EdgeUse> uses, const PlaneForm& plane, Contours& contours, std::vector<PlanarFace>& back, std::vector<PlanarFace>& front)",实现细节,内核调用,solid/split/plane-cut.md#h64
-solid/split/plane-cut.h,81,XOS::TS::Solid::Detail::PlaneCut::Partition,"[[nodiscard]] bool Partition(const Body& body, std::size_t id, Contours& contours, std::vector<PlanarFace>& back, std::vector<PlanarFace>* front)",实现细节,内核调用,solid/split/plane-cut.md#h81
-solid/split/plane-cut.h,94,XOS::TS::Solid::Detail::CutFrame,std::optional<PlaneForm> CutFrame(const PlaneForm& plane) noexcept,实现细节,内核调用,solid/split/plane-cut.md#h94
-solid/split/plane-cut.cc,32,XOS::TS::Solid::Detail::Refine,"PlanarFace Refine(const Body& body, std::size_t id, std::span<const Index> crossing)",文件内部,内核调用,solid/split/plane-cut.md#cc32
-solid/split/round.h,20,XOS::TS::Solid::Detail::SplitRound,"std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool)",实现细节,内核调用,solid/split/round.md#h20
+solid/split/plane-cut.h,60,XOS::TS::Solid::Detail::PlaneCut::SectionPoints,[[nodiscard]] std::vector<glm::dvec3> SectionPoints(const Body& body),实现细节,内核调用,solid/split/plane-cut.md#h60
+solid/split/plane-cut.h,68,XOS::TS::Solid::Detail::PlaneCut::AppendCaps,"[[nodiscard]] bool AppendCaps(Contours& contours, std::vector<PlanarFace>& back) const",实现细节,内核调用,solid/split/plane-cut.md#h68
+solid/split/plane-cut.h,80,XOS::TS::Solid::Detail::PlaneCut::Clip,"[[nodiscard]] bool Clip(const Boundary& shell, std::span<const EdgeUse> uses, const PlaneForm& plane, Contours& contours, std::vector<PlanarFace>& back, std::vector<PlanarFace>& front)",实现细节,内核调用,solid/split/plane-cut.md#h80
+solid/split/plane-cut.h,97,XOS::TS::Solid::Detail::PlaneCut::Partition,"[[nodiscard]] bool Partition(const Body& body, std::size_t id, Contours& contours, std::vector<PlanarFace>& back, std::vector<PlanarFace>* front)",实现细节,内核调用,solid/split/plane-cut.md#h97
+solid/split/plane-cut.h,110,XOS::TS::Solid::Detail::CutFrame,std::optional<PlaneForm> CutFrame(const PlaneForm& plane) noexcept,实现细节,内核调用,solid/split/plane-cut.md#h110
+solid/split/plane-cut.cc,36,XOS::TS::Solid::Detail::Refine,"PlanarFace Refine(const Body& body, std::size_t id, std::span<const Index> crossing)",文件内部,内核调用,solid/split/plane-cut.md#cc36
+solid/split/round.h,22,XOS::TS::Solid::Detail::SplitRound,"std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, bool& missed)",实现细节,内核调用,solid/split/round.md#h22
+solid/split/section-points.cc,41,XOS::TS::Solid::Detail::ClipRange,"std::optional<UV> ClipRange(UV a, UV b, UV low, UV high, double tolerance) noexcept",文件内部,内核调用,solid/split/section-points.md#cc41
+solid/split/section-points.cc,76,XOS::TS::Solid::Detail::SectionLine,"std::optional<SpatialLine> SectionLine(const PlanarChart& chart, UV low, UV high, Point origin, Point normal) noexcept",文件内部,内核调用,solid/split/section-points.md#cc76
+solid/split/section-points.cc,134,XOS::TS::Solid::Detail::OnEdge,"std::optional<Point> OnEdge(const SpatialLine& section, const SpatialLine& edge, Point nominal) noexcept",文件内部,内核调用,solid/split/section-points.md#cc134
+solid/split/section-points.cc,166,XOS::TS::Solid::Detail::FaceSections,"std::array<std::optional<SpatialLine>, 2> FaceSections(const Body& body, std::size_t id, const std::optional<Point>& boxSize, const PlaneCut& cut) noexcept",文件内部,内核调用,solid/split/section-points.md#cc166
 solid/split/sheet.h,22,XOS::TS::Solid::Detail::ProjectFace,"Region ProjectFace(std::span<const glm::dvec3> points, const PlanarFace& face, const PlaneForm& frame)",实现细节,内核调用,solid/split/sheet.md#h22
 solid/split/side-field.h,29,XOS::TS::Solid::Detail::SidePatch::SidePatch,"explicit SidePatch(Surface surface, bool flip = false, std::optional<glm::dvec2> strip = {})",实现细节,按签名构造的调用片段,solid/split/side-field.md#h29
 solid/split/side-field.h,36,XOS::TS::Solid::Detail::SidePatch::Measure,[[nodiscard]] std::optional<glm::dvec2> Measure(glm::dvec3 point) const noexcept,实现细节,内核调用,solid/split/side-field.md#h36
@@ -2783,19 +3028,21 @@ solid/split/sketch-fields.cc,41,XOS::TS::Solid::Detail::SweepFrame::Line,"bool L
 solid/split/sketch-fields.cc,62,XOS::TS::Solid::Detail::SweepFrame::Curved,"bool Curved(SideField& field, const SketchSegment& segment) const",文件内部,内核调用,solid/split/sketch-fields.md#cc62
 solid/split/sketch-fields.cc,131,XOS::TS::Solid::Detail::Extend,"std::optional<glm::dvec2> Extend(const SketchSegment& segment, bool start, double far)",文件内部,内核调用,solid/split/sketch-fields.md#cc131
 solid/split/sketch-fields.cc,166,XOS::TS::Solid::Detail::BuildChain,"bool BuildChain(const SweepFrame& frame, std::span<const SketchSegment> chain, SideField& field)",文件内部,内核调用,solid/split/sketch-fields.md#cc166
-solid/split/split-record.cc,23,XOS::TS::Solid::Planes,"std::optional<std::vector<PlaneForm>> Planes(const Body& body, const SplitTool& tool)",文件内部,内核调用,solid/split/split-record.md#cc23
-solid/split/split.h,23,XOS::TS::Solid::SplitBody,"std::optional<BodyParts> SplitBody(const Body& body, const PlaneForm& tool)",头文件接口,测试调用,solid/split/split.md#h23
-solid/split/split.h,31,XOS::TS::Solid::SplitBodyBySheet,"std::optional<BodyParts> SplitBodyBySheet(const Body& body, const Region& sheet)",头文件接口,测试调用,solid/split/split.md#h31
-solid/split/split.h,41,XOS::TS::Solid::TrimKeep,"std::optional<std::vector<Region>> TrimKeep(const Region& sheet, const PlaneForm& tool, const glm::dvec3& keep)",头文件接口,测试调用,solid/split/split.md#h41
-solid/split/split.h,51,XOS::TS::Solid::SplitFaces,"std::optional<FaceParts> SplitFaces(const Body& body, std::span<const std::size_t> faces, const PlaneForm& tool)",头文件接口,测试调用,solid/split/split.md#h51
-solid/split/split.h,61,XOS::TS::Solid::SplitFaces,"std::optional<FaceParts> SplitFaces(const Body& body, std::span<const std::size_t> faces, std::span<const PlaneForm> tools)",头文件接口,测试调用,solid/split/split.md#h61
-solid/split/split.h,71,XOS::TS::Solid::SplitAllFaces,"std::optional<SplitRecord> SplitAllFaces(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h71
-solid/split/split.h,81,XOS::TS::Solid::SplitFacesWhereCrossed,"std::optional<SplitRecord> SplitFacesWhereCrossed(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h81
-solid/split/split.h,89,XOS::TS::Solid::SplitBodyWithTool,"std::optional<BodyParts> SplitBodyWithTool(const Body& body, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h89
-solid/split/split.h,99,XOS::TS::Solid::SplitBodyByFaces,"std::optional<BodyParts> SplitBodyByFaces(const Body& body, const Body& sheet, std::size_t face, std::span<const std::size_t> faces = {})",头文件接口,测试调用,solid/split/split.md#h99
-solid/split/split.cc,33,XOS::TS::Solid::Close,"bool Close(const Detail::PlaneCut& cut, Detail::Contours& contours, const Detail::Section* sheet, Faces& back, Faces& front)",文件内部,内核调用,solid/split/split.md#cc33
-solid/split/split.cc,113,XOS::TS::Solid::Conserved,"bool Conserved(const Body& body, const BodyParts& parts) noexcept",文件内部,内核调用,solid/split/split.md#cc113
-solid/split/split.cc,135,XOS::TS::Solid::Divide,"std::optional<BodyParts> Divide(const Body& body, const PlaneForm& tool, const Detail::Section* sheet)",文件内部,内核调用,solid/split/split.md#cc135
+solid/split/split-record.cc,24,XOS::TS::Solid::Planes,"std::optional<std::vector<PlaneForm>> Planes(const Body& body, const SplitTool& tool)",文件内部,内核调用,solid/split/split-record.md#cc24
+solid/split/split.h,24,XOS::TS::Solid::SplitBody,"std::optional<BodyParts> SplitBody(const Body& body, const PlaneForm& tool)",头文件接口,测试调用,solid/split/split.md#h24
+solid/split/split.h,32,XOS::TS::Solid::SplitBodyBySheet,"std::optional<BodyParts> SplitBodyBySheet(const Body& body, const Region& sheet)",头文件接口,测试调用,solid/split/split.md#h32
+solid/split/split.h,42,XOS::TS::Solid::TrimKeep,"std::optional<std::vector<Region>> TrimKeep(const Region& sheet, const PlaneForm& tool, const glm::dvec3& keep)",头文件接口,测试调用,solid/split/split.md#h42
+solid/split/split.h,52,XOS::TS::Solid::SplitFaces,"std::optional<FaceParts> SplitFaces(const Body& body, std::span<const std::size_t> faces, const PlaneForm& tool)",头文件接口,测试调用,solid/split/split.md#h52
+solid/split/split.h,62,XOS::TS::Solid::SplitFaces,"std::optional<FaceParts> SplitFaces(const Body& body, std::span<const std::size_t> faces, std::span<const PlaneForm> tools)",头文件接口,测试调用,solid/split/split.md#h62
+solid/split/split.h,72,XOS::TS::Solid::SplitAllFaces,"std::optional<SplitRecord> SplitAllFaces(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h72
+solid/split/split.h,82,XOS::TS::Solid::SplitFacesWhereCrossed,"std::optional<SplitRecord> SplitFacesWhereCrossed(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h82
+solid/split/split.h,90,XOS::TS::Solid::SplitBodyWithTool,"std::optional<BodyParts> SplitBodyWithTool(const Body& body, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h90
+solid/split/split.h,100,XOS::TS::Solid::SplitBodyByFaces,"std::optional<BodyParts> SplitBodyByFaces(const Body& body, const Body& sheet, std::size_t face, std::span<const std::size_t> faces = {})",头文件接口,测试调用,solid/split/split.md#h100
+solid/split/split.h,112,XOS::TS::Solid::DivideBody,"std::optional<BodyDivision> DivideBody(const Body& body, const SplitTool& tool)",头文件接口,测试调用,solid/split/split.md#h112
+solid/split/split.h,122,XOS::TS::Solid::DivideBodyByFaces,"std::optional<BodyDivision> DivideBodyByFaces(const Body& body, const Body& sheet, std::size_t face, std::span<const std::size_t> faces = {})",头文件接口,测试调用,solid/split/split.md#h122
+solid/split/split.h,135,XOS::TS::Solid::DivideBodyBySheet,"std::optional<BodyDivision> DivideBodyBySheet(const Body& body, const Region& sheet)",头文件接口,测试调用,solid/split/split.md#h135
+solid/split/split.cc,88,XOS::TS::Solid::Close,"bool Close(const Detail::PlaneCut& cut, Detail::Contours& contours, const Detail::Section* sheet, Faces& back, Faces& front)",文件内部,内核调用,solid/split/split.md#cc88
+solid/split/split.cc,124,XOS::TS::Solid::Conserved,"bool Conserved(const Body& body, const BodyParts& parts) noexcept",文件内部,内核调用,solid/split/split.md#cc124
 solid/split/wire-fields.cc,34,XOS::TS::Solid::Detail::Direction,double Direction(Point& vector) noexcept,文件内部,内核调用,solid/split/wire-fields.md#cc34
 solid/split/wire-fields.cc,60,XOS::TS::Solid::Detail::WireSweep::Extend,"std::optional<Point> Extend(const PlacedSegment& span, bool end, double far) const noexcept",文件内部,内核调用,solid/split/wire-fields.md#cc60
 solid/split/wire-fields.cc,84,XOS::TS::Solid::Detail::WireSweep::Line,"bool Line(SideField& field, Point a, Point b) const",文件内部,内核调用,solid/split/wire-fields.md#cc84
@@ -2837,6 +3084,20 @@ solid/surface/projector.cc,29,XOS::TS::Solid::Angle,"double Angle(double y, doub
 solid/surface/projector.cc,41,XOS::TS::Solid::AxialProjection,"glm::dvec2 AxialProjection(const AxialForm& form, const glm::dvec3& point, std::optional<glm::dvec2> hint) noexcept",文件内部,内核调用,solid/surface/projector.md#cc41
 solid/surface/projector.cc,72,XOS::TS::Solid::Stations,"std::vector<double> Stations(const Surface& surface, int d)",文件内部,内核调用,solid/surface/projector.md#cc72
 solid/surface/projector.cc,109,XOS::TS::Solid::Refine,"std::optional<glm::dvec2> Refine(const Surface& surface, const glm::dvec3& target, glm::dvec2 seed, double tolerance) noexcept",文件内部,内核调用,solid/surface/projector.md#cc109
+solid/surface/record-surface.h,26,XOS::TS::Solid::RecordSurface::Read,[[nodiscard]] static std::optional<RecordSurface> Read(Surface surface),头文件接口,测试调用,solid/surface/record-surface.md#h26
+solid/surface/record-surface.h,36,XOS::TS::Solid::RecordSurface::PlaneThrough,"[[nodiscard]] static std::optional<RecordSurface> PlaneThrough(glm::dvec3 origin, glm::dvec3 uPoint, glm::dvec3 vPoint)",头文件接口,测试调用,solid/surface/record-surface.md#h36
+solid/surface/record-surface.h,43,XOS::TS::Solid::RecordSurface::Read,[[nodiscard]] static std::optional<RecordSurface> Read(const RecordAxis& axis),头文件接口,测试调用,solid/surface/record-surface.md#h43
+solid/surface/record-surface.h,51,XOS::TS::Solid::RecordSurface::ReadSpline,"[[nodiscard]] static std::optional<RecordSurface> ReadSpline(std::array<std::vector<double>, 2> knots, std::span<const std::vector<glm::dvec4>> rows)",头文件接口,测试调用,solid/surface/record-surface.md#h51
+solid/surface/record-surface.h,60,XOS::TS::Solid::RecordSurface::Point,[[nodiscard]] std::optional<glm::dvec3> Point(glm::dvec2 uv) const noexcept,头文件接口,测试调用,solid/surface/record-surface.md#h60
+solid/surface/record-surface.h,67,XOS::TS::Solid::RecordSurface::Derivs,[[nodiscard]] std::optional<SurfaceJet> Derivs(glm::dvec2 uv) const noexcept,头文件接口,测试调用,solid/surface/record-surface.md#h67
+solid/surface/record-surface.h,74,XOS::TS::Solid::RecordSurface::Partials,[[nodiscard]] std::optional<SurfacePartials> Partials(glm::dvec2 uv) const noexcept,头文件接口,测试调用,solid/surface/record-surface.md#h74
+solid/surface/record-surface.h,84,XOS::TS::Solid::RecordSurface::Project,"[[nodiscard]] std::optional<glm::dvec2> Project(glm::dvec3 point, double accept, std::optional<glm::dvec2> near = {}) const",头文件接口,测试调用,solid/surface/record-surface.md#h84
+solid/surface/record-surface.h,90,XOS::TS::Solid::RecordSurface::Domain,[[nodiscard]] ParameterDomain Domain() const noexcept,头文件接口,测试调用,solid/surface/record-surface.md#h90
+solid/surface/record-surface.h,98,XOS::TS::Solid::RecordSurface::Form,"[[nodiscard]] const std::variant<Surface, RecordAxis>& Form() const& noexcept",头文件接口,按签名构造的调用片段,solid/surface/record-surface.md#h98
+solid/surface/record-surface.h,105,XOS::TS::Solid::RecordSurface::Form,"const std::variant<Surface, RecordAxis>& Form() const&& = delete",头文件接口,编译期约束,solid/surface/record-surface.md#h105
+solid/surface/record-surface.h,112,XOS::TS::Solid::RecordSurface::RecordSurface,RecordSurface() = default,私有,按签名构造的调用片段,solid/surface/record-surface.md#h112
+solid/surface/record-surface.cc,48,XOS::TS::Solid::Harmonics,"std::array<UV, 4> Harmonics(double t) noexcept",文件内部,内核调用,solid/surface/record-surface.md#cc48
+solid/surface/record-surface.cc,58,XOS::TS::Solid::FiniteUV,bool FiniteUV(UV uv) noexcept,文件内部,内核调用,solid/surface/record-surface.md#cc58
 solid/surface/refinement.cc,23,XOS::TS::Solid::Refine,"Surface Refine(const Tensor& source, unsigned axis, const Detail::Refinement& edit, Basis&& basis)",文件内部,内核调用,solid/surface/refinement.md#cc23
 solid/surface/reversal.cc,25,XOS::TS::Solid::ReverseControls,"std::vector<glm::dvec4> ReverseControls(const Tensor& net, unsigned axis)",文件内部,内核调用,solid/surface/reversal.md#cc25
 solid/surface/revolved-patch.h,44,XOS::TS::Solid::RecognizeRevolution,std::optional<RevolvedPatch> RecognizeRevolution(const Surface& surface),头文件接口,测试调用,solid/surface/revolved-patch.md#h44
@@ -2929,8 +3190,9 @@ solid/tessellation/adaptive-grid.cc,26,XOS::TS::Solid::Detail::Initial,"std::vec
 solid/tessellation/adaptive-grid.cc,72,XOS::TS::Solid::Detail::Split,"bool Split(std::vector<double>& lines, std::span<const unsigned char> marked)",文件内部,内核调用,solid/tessellation/adaptive-grid.md#cc72
 solid/tessellation/adaptive-grid.cc,100,XOS::TS::Solid::Detail::IsPole,"bool IsPole(std::span<const SurfaceJet> jets, const Grid& grid, int side)",文件内部,内核调用,solid/tessellation/adaptive-grid.md#cc100
 solid/tessellation/adaptive-grid.cc,126,XOS::TS::Solid::Detail::FindNormal,"std::optional<glm::dvec3> FindNormal(const Surface& surface, const Grid& grid, glm::dvec2 uv, const SurfaceJet& jet)",文件内部,内核调用,solid/tessellation/adaptive-grid.md#cc126
+solid/tessellation/ball-mesh.cc,30,XOS::TS::Solid::Detail::Parameter,"float Parameter(double fraction, unsigned arcs) noexcept",文件内部,内核调用,solid/tessellation/ball-mesh.md#cc30
 solid/tessellation/band-grid.cc,23,XOS::TS::Solid::Detail::Stations,"bool Stations(std::vector<double>& line, double count)",文件内部,内核调用,solid/tessellation/band-grid.md#cc23
-solid/tessellation/body-mesh.cc,23,XOS::TS::Solid::Failure,RenderMesh Failure(MeshStatus status),文件内部,内核调用,solid/tessellation/body-mesh.md#cc23
+solid/tessellation/body-mesh.cc,24,XOS::TS::Solid::Failure,RenderMesh Failure(MeshStatus status),文件内部,内核调用,solid/tessellation/body-mesh.md#cc24
 solid/tessellation/chord.h,25,XOS::TS::Solid::Detail::Intervals,"inline std::size_t Intervals(double radius, double sweep, double error) noexcept",实现细节,内核调用,solid/tessellation/chord.md#h25
 solid/tessellation/chord.h,40,XOS::TS::Solid::Detail::Sag,"inline double Sag(double radius, double step) noexcept",实现细节,内核调用,solid/tessellation/chord.md#h40
 solid/tessellation/circular-mesh.cc,23,XOS::TS::Solid::Failure,RenderMesh Failure(MeshStatus reason),文件内部,内核调用,solid/tessellation/circular-mesh.md#cc23
@@ -2977,6 +3239,10 @@ solid/topo/axial-separation.cc,208,XOS::TS::Solid::Detail::Extent,"std::optional
 solid/topo/axial-separation.cc,273,XOS::TS::Solid::Detail::SeparateRims,"bool SeparateRims(const Boundary& shell, unsigned a, unsigned b, double epsilon, std::size_t& work)",文件内部,内核调用,solid/topo/axial-separation.md#cc273
 solid/topo/axial-separation.cc,313,XOS::TS::Solid::Detail::Shoulder,"bool Shoulder(const Boundary& shell, unsigned deck, unsigned cap, double epsilon, std::size_t& work)",文件内部,内核调用,solid/topo/axial-separation.md#cc313
 solid/topo/axial-separation.cc,400,XOS::TS::Solid::Detail::ThroughHole,"bool ThroughHole(const Boundary& shell, unsigned face, const Surface& surface, const AxialForm& wall, double epsilon, std::size_t& work)",文件内部,内核调用,solid/topo/axial-separation.md#cc400
+solid/topo/ball-form.h,41,XOS::TS::Solid::Detail::BallForm::Patch,[[nodiscard]] Surface Patch() const,实现细节,内核调用,solid/topo/ball-form.md#h41
+solid/topo/ball-form.h,47,XOS::TS::Solid::Detail::BallForm::Support,[[nodiscard]] std::optional<AxialForm> Support() const noexcept,实现细节,内核调用,solid/topo/ball-form.md#h47
+solid/topo/ball-form.h,54,XOS::TS::Solid::Detail::BallForm::Closed,[[nodiscard]] bool Closed(const Boundary& shell) const,实现细节,内核调用,solid/topo/ball-form.md#h54
+solid/topo/ball-form.h,62,XOS::TS::Solid::Detail::BallForm::Mesh,"[[nodiscard]] RenderMesh Mesh(double tolerance, const glm::dvec3& origin) const",实现细节,内核调用,solid/topo/ball-form.md#h62
 solid/topo/body-compound.h,27,XOS::TS::Solid::BodyCompound::JoinPieces,[[nodiscard]] static std::optional<BodyCompound> JoinPieces(std::span<const Body> bodies),头文件接口,测试调用,solid/topo/body-compound.md#h27
 solid/topo/body-compound.h,34,XOS::TS::Solid::BodyCompound::Parts,[[nodiscard]] std::optional<std::vector<BodyCompound>> Parts(std::span<const std::vector<std::size_t>> groups) const,头文件接口,测试调用,solid/topo/body-compound.md#h34
 solid/topo/body-compound.h,41,XOS::TS::Solid::BodyCompound::Pieces,[[nodiscard]] std::span<const Body> Pieces() const noexcept,头文件接口,测试调用,solid/topo/body-compound.md#h41
@@ -2986,73 +3252,74 @@ solid/topo/body-compound.h,65,XOS::TS::Solid::BodyCompound::BodyCompound,BodyCom
 solid/topo/body-data.h,57,XOS::TS::Solid::Detail::PackShell,"RenderMesh PackShell(const BodyData& data, double tolerance, const glm::dvec3& origin)",实现细节,内核调用,solid/topo/body-data.md#h57
 solid/topo/body-data.h,65,XOS::TS::Solid::Detail::RecognizePrism,"void RecognizePrism(BodyData& data, std::span<const PlanarFace> faces, double tolerance)",实现细节,内核调用,solid/topo/body-data.md#h65
 solid/topo/body-data.h,73,XOS::TS::Solid::Detail::SweepSection,"BodyStatus SweepSection(BodyData& data, double height)",实现细节,内核调用,solid/topo/body-data.md#h73
-solid/topo/body.h,91,XOS::TS::Solid::Body::Body,Body() noexcept = default,头文件接口,按签名构造的调用片段,solid/topo/body.md#h91
-solid/topo/body.h,99,XOS::TS::Solid::Body::FromFaces,"[[nodiscard]] static Body FromFaces(std::span<const glm::dvec3> vertices, std::span<const PlanarFace> faces)",头文件接口,测试调用,solid/topo/body.md#h99
-solid/topo/body.h,110,XOS::TS::Solid::Body::FromPatches,"[[nodiscard]] static Body FromPatches(std::span<const glm::dvec3> vertices, std::span<const TrimmedFace> faces, std::span<const CurveEdge> curves = {})",头文件接口,测试调用,solid/topo/body.md#h110
-solid/topo/body.h,121,XOS::TS::Solid::Body::WithSurface,"[[nodiscard]] Body WithSurface(std::size_t face, const Surface& surface) const",头文件接口,测试调用,solid/topo/body.md#h121
-solid/topo/body.h,127,XOS::TS::Solid::Body::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/topo/body.md#h127
-solid/topo/body.h,135,XOS::TS::Solid::Body::Status,[[nodiscard]] BodyStatus Status() const noexcept,头文件接口,测试调用,solid/topo/body.md#h135
-solid/topo/body.h,143,XOS::TS::Solid::Body::Shell,[[nodiscard]] const Boundary& Shell() const noexcept,头文件接口,测试调用,solid/topo/body.md#h143
-solid/topo/body.h,149,XOS::TS::Solid::Body::Counts,[[nodiscard]] TopologyCounts Counts() const noexcept,头文件接口,测试调用,solid/topo/body.md#h149
-solid/topo/body.h,156,XOS::TS::Solid::Body::FaceLoops,[[nodiscard]] std::span<const Loop> FaceLoops(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h156
-solid/topo/body.h,163,XOS::TS::Solid::Body::EdgeVertices,[[nodiscard]] std::optional<glm::uvec2> EdgeVertices(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h163
-solid/topo/body.h,170,XOS::TS::Solid::Body::ExactFace,[[nodiscard]] std::optional<FaceExact> ExactFace(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h170
-solid/topo/body.h,177,XOS::TS::Solid::Body::EdgeTolerance,[[nodiscard]] std::optional<double> EdgeTolerance(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h177
-solid/topo/body.h,183,XOS::TS::Solid::Body::PlanarEdgesTolerance,[[nodiscard]] std::optional<double> PlanarEdgesTolerance() const noexcept,头文件接口,测试调用,solid/topo/body.md#h183
-solid/topo/body.h,190,XOS::TS::Solid::Body::EdgeCurve,[[nodiscard]] std::optional<HeldCurve> EdgeCurve(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h190
-solid/topo/body.h,197,XOS::TS::Solid::Body::DatumOfEdge,[[nodiscard]] std::optional<EdgeDatum> DatumOfEdge(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h197
-solid/topo/body.h,204,XOS::TS::Solid::Body::EdgeFaces,[[nodiscard]] std::optional<glm::uvec2> EdgeFaces(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h204
-solid/topo/body.h,211,XOS::TS::Solid::Body::LoopEdges,[[nodiscard]] std::span<const EdgeUse> LoopEdges(std::size_t loop) const noexcept,头文件接口,测试调用,solid/topo/body.md#h211
-solid/topo/body.h,218,XOS::TS::Solid::Body::FaceEdges,[[nodiscard]] std::span<const EdgeUse> FaceEdges(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h218
-solid/topo/body.h,225,XOS::TS::Solid::Body::FaceEdgeIndices,[[nodiscard]] std::vector<std::uint32_t> FaceEdgeIndices(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h225
-solid/topo/body.h,232,XOS::TS::Solid::Body::FaceNeighbours,[[nodiscard]] std::vector<std::uint32_t> FaceNeighbours(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h232
-solid/topo/body.h,239,XOS::TS::Solid::Body::CylinderAngleInV,[[nodiscard]] std::optional<bool> CylinderAngleInV(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h239
-solid/topo/body.h,247,XOS::TS::Solid::Body::CylinderAxialExtent,"[[nodiscard]] std::optional<AxialExtent> CylinderAxialExtent(std::size_t face, double tolerance = 1e-9) const",头文件接口,测试调用,solid/topo/body.md#h247
-solid/topo/body.h,257,XOS::TS::Solid::Body::ExactCylinderFace,"[[nodiscard]] std::optional<CylinderFace> ExactCylinderFace(std::size_t face, double tolerance = 1e-9) const",头文件接口,测试调用,solid/topo/body.md#h257
-solid/topo/body.h,268,XOS::TS::Solid::Body::Check,"[[nodiscard]] Inspection Check(CheckLevel level = CheckLevel::ALL, double shortEdge = 0., std::optional<double> tolerance = std::nullopt) const",头文件接口,测试调用,solid/topo/body.md#h268
-solid/topo/body.h,279,XOS::TS::Solid::Body::IsExtrusion,[[nodiscard]] bool IsExtrusion() const noexcept,头文件接口,测试调用,solid/topo/body.md#h279
-solid/topo/body.h,285,XOS::TS::Solid::Body::SketchFace,[[nodiscard]] std::optional<std::uint32_t> SketchFace() const noexcept,头文件接口,测试调用,solid/topo/body.md#h285
-solid/topo/body.h,291,XOS::TS::Solid::Body::Height,[[nodiscard]] double Height() const noexcept,头文件接口,测试调用,solid/topo/body.md#h291
-solid/topo/body.h,297,XOS::TS::Solid::Body::Volume,[[nodiscard]] double Volume() const noexcept,头文件接口,测试调用,solid/topo/body.md#h297
-solid/topo/body.h,303,XOS::TS::Solid::Body::Area,[[nodiscard]] double Area() const noexcept,头文件接口,测试调用,solid/topo/body.md#h303
-solid/topo/body.h,310,XOS::TS::Solid::Body::FaceArea,[[nodiscard]] std::optional<double> FaceArea(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h310
-solid/topo/body.h,316,XOS::TS::Solid::Body::CentralMoments,[[nodiscard]] std::optional<glm::dmat3> CentralMoments() const noexcept,头文件接口,内核调用,solid/topo/body.md#h316
-solid/topo/body.h,323,XOS::TS::Solid::Body::Inertia,[[nodiscard]] std::optional<glm::dmat3> Inertia() const noexcept,头文件接口,测试调用,solid/topo/body.md#h323
-solid/topo/body.h,329,XOS::TS::Solid::Body::Centroid,[[nodiscard]] glm::dvec3 Centroid() const noexcept,头文件接口,测试调用,solid/topo/body.md#h329
-solid/topo/body.h,338,XOS::TS::Solid::Body::Bounds,"[[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> Bounds(double tolerance = 1e-9, bool includeSupports = true) const",头文件接口,测试调用,solid/topo/body.md#h338
-solid/topo/body.h,346,XOS::TS::Solid::Body::Profile,[[nodiscard]] Region Profile() const,头文件接口,测试调用,solid/topo/body.md#h346
-solid/topo/body.h,353,XOS::TS::Solid::Body::WithHeight,[[nodiscard]] Body WithHeight(double height) const,头文件接口,测试调用,solid/topo/body.md#h353
-solid/topo/body.h,359,XOS::TS::Solid::Body::Triangles,[[nodiscard]] std::span<const glm::uvec3> Triangles() const noexcept,头文件接口,测试调用,solid/topo/body.md#h359
-solid/topo/body.h,365,XOS::TS::Solid::Body::TriangleFaces,[[nodiscard]] std::span<const std::uint32_t> TriangleFaces() const noexcept,头文件接口,测试调用,solid/topo/body.md#h365
-solid/topo/body.h,371,XOS::TS::Solid::Body::Triangulate,[[nodiscard]] RenderMesh Triangulate() const,头文件接口,测试调用,solid/topo/body.md#h371
-solid/topo/body.h,379,XOS::TS::Solid::Body::Triangulate,"[[nodiscard]] RenderMesh Triangulate(double tolerance, const glm::dvec3& origin = {}) const",头文件接口,测试调用,solid/topo/body.md#h379
-solid/topo/body.h,387,XOS::TS::Solid::Body::Body,explicit Body(BodyStatus failure) noexcept,私有,内核调用,solid/topo/body.md#h387
-solid/topo/body.h,394,XOS::TS::Solid::Body::Body,explicit Body(std::shared_ptr<const Detail::BodyData>&& data) noexcept,私有,内核调用,solid/topo/body.md#h394
-solid/topo/body.h,419,XOS::TS::Solid::Extrude,"Body Extrude(const Region& region, double height)",头文件接口,测试调用,solid/topo/body.md#h419
-solid/topo/body.h,427,XOS::TS::Solid::Box,"Body Box(const glm::dvec3& size, const glm::dvec3& origin = {})",头文件接口,测试调用,solid/topo/body.md#h427
-solid/topo/body.h,436,XOS::TS::Solid::Cylinder,"Body Cylinder(double radius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h436
-solid/topo/body.h,447,XOS::TS::Solid::Frustum,"Body Frustum(double radius, double topRadius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h447
-solid/topo/body.h,458,XOS::TS::Solid::Tube,"Body Tube(double outerRadius, double innerRadius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h458
+solid/topo/body.h,92,XOS::TS::Solid::Body::Body,Body() noexcept = default,头文件接口,按签名构造的调用片段,solid/topo/body.md#h92
+solid/topo/body.h,100,XOS::TS::Solid::Body::FromFaces,"[[nodiscard]] static Body FromFaces(std::span<const glm::dvec3> vertices, std::span<const PlanarFace> faces)",头文件接口,测试调用,solid/topo/body.md#h100
+solid/topo/body.h,111,XOS::TS::Solid::Body::FromPatches,"[[nodiscard]] static Body FromPatches(std::span<const glm::dvec3> vertices, std::span<const TrimmedFace> faces, std::span<const CurveEdge> curves = {})",头文件接口,测试调用,solid/topo/body.md#h111
+solid/topo/body.h,122,XOS::TS::Solid::Body::WithSurface,"[[nodiscard]] Body WithSurface(std::size_t face, const Surface& surface) const",头文件接口,测试调用,solid/topo/body.md#h122
+solid/topo/body.h,128,XOS::TS::Solid::Body::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/topo/body.md#h128
+solid/topo/body.h,136,XOS::TS::Solid::Body::Status,[[nodiscard]] BodyStatus Status() const noexcept,头文件接口,测试调用,solid/topo/body.md#h136
+solid/topo/body.h,144,XOS::TS::Solid::Body::Shell,[[nodiscard]] const Boundary& Shell() const noexcept,头文件接口,测试调用,solid/topo/body.md#h144
+solid/topo/body.h,150,XOS::TS::Solid::Body::Counts,[[nodiscard]] TopologyCounts Counts() const noexcept,头文件接口,测试调用,solid/topo/body.md#h150
+solid/topo/body.h,157,XOS::TS::Solid::Body::FaceLoops,[[nodiscard]] std::span<const Loop> FaceLoops(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h157
+solid/topo/body.h,164,XOS::TS::Solid::Body::EdgeVertices,[[nodiscard]] std::optional<glm::uvec2> EdgeVertices(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h164
+solid/topo/body.h,171,XOS::TS::Solid::Body::ExactFace,[[nodiscard]] std::optional<FaceExact> ExactFace(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h171
+solid/topo/body.h,178,XOS::TS::Solid::Body::EdgeTolerance,[[nodiscard]] std::optional<double> EdgeTolerance(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h178
+solid/topo/body.h,184,XOS::TS::Solid::Body::PlanarEdgesTolerance,[[nodiscard]] std::optional<double> PlanarEdgesTolerance() const noexcept,头文件接口,测试调用,solid/topo/body.md#h184
+solid/topo/body.h,191,XOS::TS::Solid::Body::EdgeCurve,[[nodiscard]] std::optional<HeldCurve> EdgeCurve(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h191
+solid/topo/body.h,198,XOS::TS::Solid::Body::DatumOfEdge,[[nodiscard]] std::optional<EdgeDatum> DatumOfEdge(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h198
+solid/topo/body.h,205,XOS::TS::Solid::Body::EdgeFaces,[[nodiscard]] std::optional<glm::uvec2> EdgeFaces(std::size_t edge) const noexcept,头文件接口,测试调用,solid/topo/body.md#h205
+solid/topo/body.h,212,XOS::TS::Solid::Body::LoopEdges,[[nodiscard]] std::span<const EdgeUse> LoopEdges(std::size_t loop) const noexcept,头文件接口,测试调用,solid/topo/body.md#h212
+solid/topo/body.h,219,XOS::TS::Solid::Body::FaceEdges,[[nodiscard]] std::span<const EdgeUse> FaceEdges(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h219
+solid/topo/body.h,226,XOS::TS::Solid::Body::FaceEdgeIndices,[[nodiscard]] std::vector<std::uint32_t> FaceEdgeIndices(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h226
+solid/topo/body.h,233,XOS::TS::Solid::Body::FaceNeighbours,[[nodiscard]] std::vector<std::uint32_t> FaceNeighbours(std::size_t face) const,头文件接口,测试调用,solid/topo/body.md#h233
+solid/topo/body.h,240,XOS::TS::Solid::Body::CylinderAngleInV,[[nodiscard]] std::optional<bool> CylinderAngleInV(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h240
+solid/topo/body.h,248,XOS::TS::Solid::Body::CylinderAxialExtent,"[[nodiscard]] std::optional<AxialExtent> CylinderAxialExtent(std::size_t face, double tolerance = 1e-9) const",头文件接口,测试调用,solid/topo/body.md#h248
+solid/topo/body.h,258,XOS::TS::Solid::Body::ExactCylinderFace,"[[nodiscard]] std::optional<CylinderFace> ExactCylinderFace(std::size_t face, double tolerance = 1e-9) const",头文件接口,测试调用,solid/topo/body.md#h258
+solid/topo/body.h,269,XOS::TS::Solid::Body::Check,"[[nodiscard]] Inspection Check(CheckLevel level = CheckLevel::ALL, double shortEdge = 0., std::optional<double> tolerance = std::nullopt) const",头文件接口,测试调用,solid/topo/body.md#h269
+solid/topo/body.h,280,XOS::TS::Solid::Body::IsExtrusion,[[nodiscard]] bool IsExtrusion() const noexcept,头文件接口,测试调用,solid/topo/body.md#h280
+solid/topo/body.h,286,XOS::TS::Solid::Body::SketchFace,[[nodiscard]] std::optional<std::uint32_t> SketchFace() const noexcept,头文件接口,测试调用,solid/topo/body.md#h286
+solid/topo/body.h,292,XOS::TS::Solid::Body::Height,[[nodiscard]] double Height() const noexcept,头文件接口,测试调用,solid/topo/body.md#h292
+solid/topo/body.h,298,XOS::TS::Solid::Body::Volume,[[nodiscard]] double Volume() const noexcept,头文件接口,测试调用,solid/topo/body.md#h298
+solid/topo/body.h,304,XOS::TS::Solid::Body::Area,[[nodiscard]] double Area() const noexcept,头文件接口,测试调用,solid/topo/body.md#h304
+solid/topo/body.h,311,XOS::TS::Solid::Body::FaceArea,[[nodiscard]] std::optional<double> FaceArea(std::size_t face) const noexcept,头文件接口,测试调用,solid/topo/body.md#h311
+solid/topo/body.h,317,XOS::TS::Solid::Body::CentralMoments,[[nodiscard]] std::optional<glm::dmat3> CentralMoments() const noexcept,头文件接口,测试调用,solid/topo/body.md#h317
+solid/topo/body.h,324,XOS::TS::Solid::Body::Inertia,[[nodiscard]] std::optional<glm::dmat3> Inertia() const noexcept,头文件接口,测试调用,solid/topo/body.md#h324
+solid/topo/body.h,330,XOS::TS::Solid::Body::Centroid,[[nodiscard]] glm::dvec3 Centroid() const noexcept,头文件接口,测试调用,solid/topo/body.md#h330
+solid/topo/body.h,339,XOS::TS::Solid::Body::Bounds,"[[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> Bounds(double tolerance = 1e-9, bool includeSupports = true) const",头文件接口,测试调用,solid/topo/body.md#h339
+solid/topo/body.h,347,XOS::TS::Solid::Body::Profile,[[nodiscard]] Region Profile() const,头文件接口,测试调用,solid/topo/body.md#h347
+solid/topo/body.h,354,XOS::TS::Solid::Body::WithHeight,[[nodiscard]] Body WithHeight(double height) const,头文件接口,测试调用,solid/topo/body.md#h354
+solid/topo/body.h,360,XOS::TS::Solid::Body::Triangles,[[nodiscard]] std::span<const glm::uvec3> Triangles() const noexcept,头文件接口,测试调用,solid/topo/body.md#h360
+solid/topo/body.h,366,XOS::TS::Solid::Body::TriangleFaces,[[nodiscard]] std::span<const std::uint32_t> TriangleFaces() const noexcept,头文件接口,测试调用,solid/topo/body.md#h366
+solid/topo/body.h,372,XOS::TS::Solid::Body::Triangulate,[[nodiscard]] RenderMesh Triangulate() const,头文件接口,测试调用,solid/topo/body.md#h372
+solid/topo/body.h,380,XOS::TS::Solid::Body::Triangulate,"[[nodiscard]] RenderMesh Triangulate(double tolerance, const glm::dvec3& origin = {}) const",头文件接口,测试调用,solid/topo/body.md#h380
+solid/topo/body.h,388,XOS::TS::Solid::Body::Body,explicit Body(BodyStatus failure) noexcept,私有,内核调用,solid/topo/body.md#h388
+solid/topo/body.h,395,XOS::TS::Solid::Body::Body,explicit Body(std::shared_ptr<const Detail::BodyData>&& data) noexcept,私有,内核调用,solid/topo/body.md#h395
+solid/topo/body.h,429,XOS::TS::Solid::Extrude,"Body Extrude(const Region& region, double height)",头文件接口,测试调用,solid/topo/body.md#h429
+solid/topo/body.h,437,XOS::TS::Solid::Box,"Body Box(const glm::dvec3& size, const glm::dvec3& origin = {})",头文件接口,测试调用,solid/topo/body.md#h437
+solid/topo/body.h,447,XOS::TS::Solid::Ball,"Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place = glm::dmat4(1.))",头文件接口,测试调用,solid/topo/body.md#h447
+solid/topo/body.h,456,XOS::TS::Solid::Cylinder,"Body Cylinder(double radius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h456
+solid/topo/body.h,467,XOS::TS::Solid::Frustum,"Body Frustum(double radius, double topRadius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h467
+solid/topo/body.h,478,XOS::TS::Solid::Tube,"Body Tube(double outerRadius, double innerRadius, double height, const PlaneForm& base = {})",头文件接口,测试调用,solid/topo/body.md#h478
 solid/topo/boundary.h,51,XOS::TS::Solid::Boundary::EdgePoint,"[[nodiscard]] std::optional<glm::dvec3> EdgePoint(std::size_t edge, double fraction) const noexcept",头文件接口,测试调用,solid/topo/boundary.md#h51
 solid/topo/boundary.h,60,XOS::TS::Solid::Boundary::TrimPoint,"[[nodiscard]] std::optional<glm::dvec2> TrimPoint(std::size_t use, double fraction) const noexcept",头文件接口,测试调用,solid/topo/boundary.md#h60
 solid/topo/boundary.h,69,XOS::TS::Solid::Boundary::FacePoint,"[[nodiscard]] std::optional<glm::dvec3> FacePoint(std::size_t face, glm::dvec2 uv) const noexcept",头文件接口,测试调用,solid/topo/boundary.md#h69
 solid/topo/boundary.h,76,XOS::TS::Solid::Boundary::IsClosedManifold,[[nodiscard]] bool IsClosedManifold() const,头文件接口,测试调用,solid/topo/boundary.md#h76
 solid/topo/boundary.h,85,XOS::TS::Solid::Boundary::Check,"[[nodiscard]] Inspection Check(CheckLevel level = CheckLevel::ALL, double shortEdge = 0., std::optional<double> tolerance = std::nullopt) const",头文件接口,测试调用,solid/topo/boundary.md#h85
-solid/topo/bounds.cc,33,XOS::TS::Solid::Enclosure::Enclosure,"Enclosure(std::span<const Point> vertices, double tolerance)",文件内部,按签名构造的调用片段,solid/topo/bounds.md#cc33
-solid/topo/bounds.cc,45,XOS::TS::Solid::Enclosure::Result,[[nodiscard]] Extents Result() const noexcept,文件内部,内核调用,solid/topo/bounds.md#cc45
-solid/topo/bounds.cc,53,XOS::TS::Solid::Enclosure::Include,void Include(const AxialForm& wall) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc53
-solid/topo/bounds.cc,73,XOS::TS::Solid::Enclosure::Visit,"bool Visit(const Curve& curve, unsigned depth = 0)",文件内部,内核调用,solid/topo/bounds.md#cc73
-solid/topo/bounds.cc,91,XOS::TS::Solid::Enclosure::Visit,"bool Visit(const Surface& surface, unsigned depth = 0)",文件内部,内核调用,solid/topo/bounds.md#cc91
-solid/topo/bounds.cc,138,XOS::TS::Solid::Enclosure::Charge,"bool Charge(std::size_t count, unsigned depth) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc138
-solid/topo/bounds.cc,151,XOS::TS::Solid::Enclosure::Add,"static void Add(Extents& box, const Point& p) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc151
-solid/topo/bounds.cc,161,XOS::TS::Solid::Enclosure::Cartesian,static Point Cartesian(const glm::dvec4& p) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc161
-solid/topo/bounds.cc,170,XOS::TS::Solid::Enclosure::Cut,static double Cut(const Basis& space) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc170
-solid/topo/bounds.cc,182,XOS::TS::Solid::Enclosure::Accept,"bool Accept(std::span<const glm::dvec4> p, std::size_t width) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc182
+solid/topo/bounds.cc,34,XOS::TS::Solid::Enclosure::Enclosure,"Enclosure(std::span<const Point> vertices, double tolerance)",文件内部,按签名构造的调用片段,solid/topo/bounds.md#cc34
+solid/topo/bounds.cc,46,XOS::TS::Solid::Enclosure::Result,[[nodiscard]] Extents Result() const noexcept,文件内部,内核调用,solid/topo/bounds.md#cc46
+solid/topo/bounds.cc,54,XOS::TS::Solid::Enclosure::Include,void Include(const AxialForm& wall) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc54
+solid/topo/bounds.cc,74,XOS::TS::Solid::Enclosure::Visit,"bool Visit(const Curve& curve, unsigned depth = 0)",文件内部,内核调用,solid/topo/bounds.md#cc74
+solid/topo/bounds.cc,92,XOS::TS::Solid::Enclosure::Visit,"bool Visit(const Surface& surface, unsigned depth = 0)",文件内部,内核调用,solid/topo/bounds.md#cc92
+solid/topo/bounds.cc,139,XOS::TS::Solid::Enclosure::Charge,"bool Charge(std::size_t count, unsigned depth) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc139
+solid/topo/bounds.cc,152,XOS::TS::Solid::Enclosure::Add,"static void Add(Extents& box, const Point& p) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc152
+solid/topo/bounds.cc,162,XOS::TS::Solid::Enclosure::Cartesian,static Point Cartesian(const glm::dvec4& p) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc162
+solid/topo/bounds.cc,171,XOS::TS::Solid::Enclosure::Cut,static double Cut(const Basis& space) noexcept,文件内部,内核调用,solid/topo/bounds.md#cc171
+solid/topo/bounds.cc,183,XOS::TS::Solid::Enclosure::Accept,"bool Accept(std::span<const glm::dvec4> p, std::size_t width) noexcept",文件内部,内核调用,solid/topo/bounds.md#cc183
 solid/topo/circular-sheet.h,42,XOS::TS::Solid::CircularSheet::operator bool,[[nodiscard]] explicit operator bool() const noexcept,头文件接口,按签名构造的调用片段,solid/topo/circular-sheet.md#h42
 solid/topo/circular-sheet.h,48,XOS::TS::Solid::CircularSheet::Area,[[nodiscard]] double Area() const noexcept,头文件接口,测试调用,solid/topo/circular-sheet.md#h48
 solid/topo/circular-sheet.h,55,XOS::TS::Solid::CircularSheet::Rim,[[nodiscard]] std::optional<Curve> Rim(bool inner = false) const,头文件接口,测试调用,solid/topo/circular-sheet.md#h55
 solid/topo/circular-sheet.h,63,XOS::TS::Solid::CircularSheet::Triangulate,"[[nodiscard]] RenderMesh Triangulate(double tolerance = .01, const glm::dvec3& origin = {}) const",头文件接口,测试调用,solid/topo/circular-sheet.md#h63
-solid/topo/components.h,21,XOS::TS::Solid::Detail::BuildComponents,"bool BuildComponents(std::span<const glm::dvec3> points, std::vector<PlanarFace>& faces, std::vector<Body>& output)",实现细节,内核调用,solid/topo/components.md#h21
+solid/topo/components.h,23,XOS::TS::Solid::Detail::BuildComponents,"bool BuildComponents(std::span<const glm::dvec3> points, std::vector<PlanarFace>& faces, std::vector<Body>& output, std::vector<ComponentMap>* maps = nullptr)",实现细节,内核调用,solid/topo/components.md#h23
 solid/topo/cylinder-face.h,43,XOS::TS::Solid::CylinderFace::Off,[[nodiscard]] double Off(glm::dvec3 point) const noexcept,头文件接口,测试调用,solid/topo/cylinder-face.md#h43
 solid/topo/cylinder-query.cc,30,XOS::TS::Solid::CylinderOf,std::optional<AxialForm> CylinderOf(const Surface& surface) noexcept,文件内部,内核调用,solid/topo/cylinder-query.md#cc30
 solid/topo/cylinder-query.cc,42,XOS::TS::Solid::Midpoint,std::optional<SurfaceJet> Midpoint(const Surface& surface) noexcept,文件内部,内核调用,solid/topo/cylinder-query.md#cc42
@@ -3098,36 +3365,37 @@ solid/topo/patch-audit.cc,323,XOS::TS::Solid::Detail::InwardSector,"bool InwardS
 solid/topo/patch-audit.cc,390,XOS::TS::Solid::Detail::InsideProfile,"bool InsideProfile(const Boundary& shell, unsigned face, unsigned other, double epsilon, std::size_t& work)",文件内部,内核调用,solid/topo/patch-audit.md#cc390
 solid/topo/patch-audit.cc,467,XOS::TS::Solid::Detail::SeparateCorners,"bool SeparateCorners(const Boundary& shell, const FaceHull& a, const FaceHull& b, double epsilon)",文件内部,内核调用,solid/topo/patch-audit.md#cc467
 solid/topo/patch-audit.cc,563,XOS::TS::Solid::Detail::Separate,"bool Separate(const Boundary& shell, const FaceHull& a, const FaceHull& b, double epsilon, std::size_t& work)",文件内部,内核调用,solid/topo/patch-audit.md#cc563
-solid/topo/patch-mass.cc,36,XOS::TS::Solid::Detail::Accumulate,"void Accumulate(Values& sum, const Values& value, double factor = 1.) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc36
-solid/topo/patch-mass.cc,54,XOS::TS::Solid::Detail::Integrate,"template <class Evaluate> bool Integrate(double a, double b, const Evaluate& eval, Values& total, std::size_t& work, const Values& noise = {}, unsigned depth = 0)",文件内部,内核调用,solid/topo/patch-mass.md#cc54
-solid/topo/patch-mass.cc,104,XOS::TS::Solid::Detail::Spans,"bool Spans(const Basis& space, const auto& eval, Values& total, std::size_t& work, const Values& noise = {}, std::optional<glm::dvec2> limits = {})",文件内部,内核调用,solid/topo/patch-mass.md#cc104
-solid/topo/patch-mass.cc,129,XOS::TS::Solid::Detail::Flux,"Values Flux(const Point& p, const Point& n, double area) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc129
-solid/topo/patch-mass.cc,162,XOS::TS::Solid::Detail::MassLine::Prepare,"bool Prepare(const Tensor& net, unsigned outer, double t, const Point& origin) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc162
-solid/topo/patch-mass.cc,199,XOS::TS::Solid::Detail::MassLine::Evaluate,"bool Evaluate(double v, double orientation, Values& sample) const noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc199
-solid/topo/patch-mass.cc,226,XOS::TS::Solid::Detail::MassLine::Polynomial,bool Polynomial() const noexcept,文件内部,内核调用,solid/topo/patch-mass.md#cc226
-solid/topo/patch-mass.cc,264,XOS::TS::Solid::Detail::Column,"void Column(const std::array<Point, 2>& first, const std::array<Point, 2>& last, double orientation, const Point* normal, Values& result) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc264
-solid/topo/patch-mass.cc,290,XOS::TS::Solid::Detail::MomentNoise,"Values MomentNoise(double area, double volume, double arm) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc290
-solid/topo/patch-mass.cc,309,XOS::TS::Solid::Detail::ArcFlux,"void ArcFlux(const AxialForm& wall, double r, glm::dvec2 uv, const Point& origin, glm::dvec2 tangent, double rate, double orientation, Values& values) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc309
-solid/topo/patch-mass.cc,365,XOS::TS::Solid::Detail::BandMass,"bool BandMass(const Boundary& shell, unsigned face, const TrimBand& band, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc365
-solid/topo/patch-mass.cc,481,XOS::TS::Solid::Detail::WallMass,"bool WallMass(const Boundary& shell, unsigned face, const AxialForm& wall, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc481
-solid/topo/patch-mass.cc,550,XOS::TS::Solid::Detail::PlaneMass,"bool PlaneMass(const Boundary& shell, unsigned face, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc550
-solid/topo/patch-mass.cc,637,XOS::TS::Solid::Detail::CloseTrim,"bool CloseTrim(const Boundary& shell, unsigned index, const Tensor& net, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc637
-solid/topo/patch-shell.h,20,XOS::TS::Solid::Detail::ValidatePatches,bool ValidatePatches(const Boundary& shell),实现细节,内核调用,solid/topo/patch-shell.md#h20
-solid/topo/patch-shell.h,27,XOS::TS::Solid::Detail::RecheckPatches,bool RecheckPatches(const Boundary& shell),实现细节,内核调用,solid/topo/patch-shell.md#h27
-solid/topo/patch-shell.h,35,XOS::TS::Solid::Detail::JoinExteriorTrim,"bool JoinExteriorTrim(Boundary& shell, TrimGeometry& geometry)",实现细节,内核调用,solid/topo/patch-shell.md#h35
-solid/topo/patch-shell.h,42,XOS::TS::Solid::Detail::MeasurePatches,bool MeasurePatches(BodyData& data),实现细节,内核调用,solid/topo/patch-shell.md#h42
-solid/topo/patch-shell.h,52,XOS::TS::Solid::Detail::MeshPatches,"RenderMesh MeshPatches(const Boundary& shell, double tolerance, const glm::dvec3& origin)",实现细节,内核调用,solid/topo/patch-shell.md#h52
-solid/topo/patch-shell.h,59,XOS::TS::Solid::Detail::CurveLength,double CurveLength(const Curve& curve),实现细节,内核调用,solid/topo/patch-shell.md#h59
-solid/topo/patch-shell.h,69,XOS::TS::Solid::Detail::SideUV,"inline glm::dvec2 SideUV(const Tensor& net, unsigned side, double parameter) noexcept",实现细节,内核调用,solid/topo/patch-shell.md#h69
-solid/topo/patch-shell.h,81,XOS::TS::Solid::Detail::Transverse,"inline double Transverse(glm::dvec2 range, glm::dvec2 ends, double s) noexcept",实现细节,内核调用,solid/topo/patch-shell.md#h81
-solid/topo/patch-shell.cc,31,XOS::TS::Solid::Clamped,bool Clamped(const Tensor& net) noexcept,文件内部,内核调用,solid/topo/patch-shell.md#cc31
-solid/topo/patch-shell.cc,56,XOS::TS::Solid::Attach,"BodyStatus Attach(Boundary& shell, TrimGeometry& geometry, Detail::ShellEdges& edges, const TrimmedFace& input)",文件内部,内核调用,solid/topo/patch-shell.md#cc56
-solid/topo/patch-shell.cc,143,XOS::TS::Solid::BindEdges,"bool BindEdges(Boundary& shell, TrimGeometry& geometry, const Detail::ShellEdges& edges, std::span<const CurveEdge> curves, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc143
-solid/topo/patch-shell.cc,221,XOS::TS::Solid::Collapsed,"bool Collapsed(const Curve& curve, double resolution) noexcept",文件内部,内核调用,solid/topo/patch-shell.md#cc221
-solid/topo/patch-shell.cc,241,XOS::TS::Solid::FitPole,"void FitPole(const Surface& surface, const Curve& curve, unsigned side, const ParameterMap& map, glm::dvec2& uv)",文件内部,内核调用,solid/topo/patch-shell.md#cc241
-solid/topo/patch-shell.cc,300,XOS::TS::Solid::BindPatch,"bool BindPatch(Boundary& shell, TrimGeometry& g, unsigned face, const Tensor& net, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc300
-solid/topo/patch-shell.cc,383,XOS::TS::Solid::BindPlane,"bool BindPlane(Boundary& shell, const TrimGeometry& geometry, unsigned face, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc383
-solid/topo/patch-shell.cc,501,XOS::TS::Solid::Rebuild,"Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface)",文件内部,内核调用,solid/topo/patch-shell.md#cc501
+solid/topo/patch-mass.cc,37,XOS::TS::Solid::Detail::Accumulate,"void Accumulate(Values& sum, const Values& value, double factor = 1.) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc37
+solid/topo/patch-mass.cc,55,XOS::TS::Solid::Detail::Integrate,"template <class Evaluate> bool Integrate(double a, double b, const Evaluate& eval, Values& total, std::size_t& work, const Values& noise = {}, unsigned depth = 0)",文件内部,内核调用,solid/topo/patch-mass.md#cc55
+solid/topo/patch-mass.cc,105,XOS::TS::Solid::Detail::Spans,"bool Spans(const Basis& space, const auto& eval, Values& total, std::size_t& work, const Values& noise = {}, std::optional<glm::dvec2> limits = {})",文件内部,内核调用,solid/topo/patch-mass.md#cc105
+solid/topo/patch-mass.cc,130,XOS::TS::Solid::Detail::Flux,"Values Flux(const Point& p, const Point& n, double area) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc130
+solid/topo/patch-mass.cc,165,XOS::TS::Solid::Detail::MassLine::Prepare,"bool Prepare(const Tensor& net, unsigned outer, double t, const Point& origin, bool polar) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc165
+solid/topo/patch-mass.cc,213,XOS::TS::Solid::Detail::MassLine::Evaluate,"bool Evaluate(double v, double orientation, Values& sample) const noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc213
+solid/topo/patch-mass.cc,243,XOS::TS::Solid::Detail::MassLine::Polynomial,bool Polynomial() const noexcept,文件内部,内核调用,solid/topo/patch-mass.md#cc243
+solid/topo/patch-mass.cc,281,XOS::TS::Solid::Detail::Column,"void Column(const std::array<Point, 2>& first, const std::array<Point, 2>& last, double orientation, const Point* normal, Values& result) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc281
+solid/topo/patch-mass.cc,307,XOS::TS::Solid::Detail::MomentNoise,"Values MomentNoise(double area, double volume, double arm) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc307
+solid/topo/patch-mass.cc,326,XOS::TS::Solid::Detail::ArcFlux,"void ArcFlux(const AxialForm& wall, double r, glm::dvec2 uv, const Point& origin, glm::dvec2 tangent, double rate, double orientation, Values& values) noexcept",文件内部,内核调用,solid/topo/patch-mass.md#cc326
+solid/topo/patch-mass.cc,382,XOS::TS::Solid::Detail::BandMass,"bool BandMass(const Boundary& shell, unsigned face, const TrimBand& band, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc382
+solid/topo/patch-mass.cc,498,XOS::TS::Solid::Detail::WallMass,"bool WallMass(const Boundary& shell, unsigned face, const AxialForm& wall, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc498
+solid/topo/patch-mass.cc,567,XOS::TS::Solid::Detail::PlaneMass,"bool PlaneMass(const Boundary& shell, unsigned face, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc567
+solid/topo/patch-mass.cc,654,XOS::TS::Solid::Detail::CloseTrim,"bool CloseTrim(const Boundary& shell, unsigned index, const Tensor& net, const Point& origin, Values& total, std::size_t& work)",文件内部,内核调用,solid/topo/patch-mass.md#cc654
+solid/topo/patch-shell.h,23,XOS::TS::Solid::Detail::ReplayPatches,"Body ReplayPatches(const Boundary& shell, std::span<const Surface* const> surfaces, std::span<const Curve* const> curves)",实现细节,内核调用,solid/topo/patch-shell.md#h23
+solid/topo/patch-shell.h,33,XOS::TS::Solid::Detail::ValidatePatches,bool ValidatePatches(const Boundary& shell),实现细节,内核调用,solid/topo/patch-shell.md#h33
+solid/topo/patch-shell.h,40,XOS::TS::Solid::Detail::RecheckPatches,bool RecheckPatches(const Boundary& shell),实现细节,内核调用,solid/topo/patch-shell.md#h40
+solid/topo/patch-shell.h,48,XOS::TS::Solid::Detail::JoinExteriorTrim,"bool JoinExteriorTrim(Boundary& shell, TrimGeometry& geometry)",实现细节,内核调用,solid/topo/patch-shell.md#h48
+solid/topo/patch-shell.h,55,XOS::TS::Solid::Detail::MeasurePatches,bool MeasurePatches(BodyData& data),实现细节,内核调用,solid/topo/patch-shell.md#h55
+solid/topo/patch-shell.h,65,XOS::TS::Solid::Detail::MeshPatches,"RenderMesh MeshPatches(const Boundary& shell, double tolerance, const glm::dvec3& origin)",实现细节,内核调用,solid/topo/patch-shell.md#h65
+solid/topo/patch-shell.h,72,XOS::TS::Solid::Detail::CurveLength,double CurveLength(const Curve& curve),实现细节,内核调用,solid/topo/patch-shell.md#h72
+solid/topo/patch-shell.h,82,XOS::TS::Solid::Detail::SideUV,"inline glm::dvec2 SideUV(const Tensor& net, unsigned side, double parameter) noexcept",实现细节,内核调用,solid/topo/patch-shell.md#h82
+solid/topo/patch-shell.h,94,XOS::TS::Solid::Detail::Transverse,"inline double Transverse(glm::dvec2 range, glm::dvec2 ends, double s) noexcept",实现细节,内核调用,solid/topo/patch-shell.md#h94
+solid/topo/patch-shell.cc,32,XOS::TS::Solid::Clamped,bool Clamped(const Tensor& net) noexcept,文件内部,内核调用,solid/topo/patch-shell.md#cc32
+solid/topo/patch-shell.cc,57,XOS::TS::Solid::Attach,"BodyStatus Attach(Boundary& shell, TrimGeometry& geometry, Detail::ShellEdges& edges, const TrimmedFace& input)",文件内部,内核调用,solid/topo/patch-shell.md#cc57
+solid/topo/patch-shell.cc,144,XOS::TS::Solid::BindEdges,"bool BindEdges(Boundary& shell, TrimGeometry& geometry, const Detail::ShellEdges& edges, std::span<const CurveEdge> curves, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc144
+solid/topo/patch-shell.cc,222,XOS::TS::Solid::Collapsed,"bool Collapsed(const Curve& curve, double resolution) noexcept",文件内部,内核调用,solid/topo/patch-shell.md#cc222
+solid/topo/patch-shell.cc,242,XOS::TS::Solid::FitPole,"void FitPole(const Surface& surface, const Curve& curve, unsigned side, const ParameterMap& map, glm::dvec2& uv)",文件内部,内核调用,solid/topo/patch-shell.md#cc242
+solid/topo/patch-shell.cc,301,XOS::TS::Solid::BindPatch,"bool BindPatch(Boundary& shell, TrimGeometry& g, unsigned face, const Tensor& net, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc301
+solid/topo/patch-shell.cc,384,XOS::TS::Solid::BindPlane,"bool BindPlane(Boundary& shell, const TrimGeometry& geometry, unsigned face, double resolution)",文件内部,内核调用,solid/topo/patch-shell.md#cc384
+solid/topo/patch-shell.cc,504,XOS::TS::Solid::Rebuild,"Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface, std::span<const Surface* const> surfaces = {}, std::span<const Curve* const> curves = {})",文件内部,内核调用,solid/topo/patch-shell.md#cc504
 solid/topo/planar-shell.cc,31,XOS::TS::Solid::Frame,"bool Frame(std::span<const Point> vertices, const PlanarFace& face, PlaneForm& plane) noexcept",文件内部,内核调用,solid/topo/planar-shell.md#cc31
 solid/topo/planar-shell.cc,87,XOS::TS::Solid::Project,"bool Project(std::span<const Point> vertices, std::span<const Index> ring, const PlaneForm& plane, bool hole, double tolerance, std::vector<glm::dvec2>& uv)",文件内部,内核调用,solid/topo/planar-shell.md#cc87
 solid/topo/planar-shell.cc,119,XOS::TS::Solid::AddFace,"BodyStatus AddFace(Detail::BodyData& data, const PlanarFace& face, Edges& edges, double tolerance)",文件内部,内核调用,solid/topo/planar-shell.md#cc119
@@ -3139,8 +3407,8 @@ solid/topo/region-contact.cc,46,XOS::TS::Solid::KeyOf,"Edge KeyOf(const glm::dve
 solid/topo/region-contact.cc,67,XOS::TS::Solid::Merge,"template <class Key, class Match> void Merge(Occurrences<Key>& records, ContactKind kind, Match same, Pairs& pairs)",文件内部,内核调用,solid/topo/region-contact.md#cc67
 solid/topo/region-contact.cc,124,XOS::TS::Solid::Collect,"template <class Match> std::vector<RegionContact> Collect(Occurrences<Index>& faces, Occurrences<Edge>& edges, Occurrences<Point>& vertices, Match same)",文件内部,内核调用,solid/topo/region-contact.md#cc124
 solid/topo/region-contact.cc,148,XOS::TS::Solid::Spline,"const Curve* Spline(const Boundary& shell, Index edge)",文件内部,内核调用,solid/topo/region-contact.md#cc148
-solid/topo/rotation-axis.h,29,XOS::TS::Solid::RevolutionAxis,std::optional<RotationAxis> RevolutionAxis(const Body& body),头文件接口,测试调用,solid/topo/rotation-axis.md#h29
-solid/topo/rotation-axis.h,40,XOS::TS::Solid::PointsRoundAxis,"std::optional<std::vector<glm::dvec3>> PointsRoundAxis(const RotationAxis& axis, double level, double radius, std::size_t count)",头文件接口,测试调用,solid/topo/rotation-axis.md#h40
+solid/topo/rotation-axis.h,30,XOS::TS::Solid::RevolutionAxis,std::optional<RotationAxis> RevolutionAxis(const Body& body),头文件接口,测试调用,solid/topo/rotation-axis.md#h30
+solid/topo/rotation-axis.h,41,XOS::TS::Solid::PointsRoundAxis,"std::optional<std::vector<glm::dvec3>> PointsRoundAxis(const RotationAxis& axis, double level, double radius, std::size_t count)",头文件接口,测试调用,solid/topo/rotation-axis.md#h41
 solid/topo/round-profile.h,31,XOS::TS::Solid::Detail::ReadRoundProfile,std::optional<RoundProfile> ReadRoundProfile(const Body& body) noexcept,实现细节,内核调用,solid/topo/round-profile.md#h31
 solid/topo/ruled-separation.h,23,XOS::TS::Solid::Detail::SeparateRuled,"bool SeparateRuled(const Surface& first, const Surface& second, double margin, std::size_t& work)",实现细节,内核调用,solid/topo/ruled-separation.md#h23
 solid/topo/ruled-separation.cc,25,XOS::TS::Solid::Detail::QuadraticWall,const Tensor* QuadraticWall(const Surface& surface) noexcept,文件内部,内核调用,solid/topo/ruled-separation.md#cc25
@@ -3198,7 +3466,7 @@ solid/topo/trim-band.h,64,XOS::TS::Solid::Detail::BandCorner,"bool BandCorner(co
 solid/topo/trim-band.h,74,XOS::TS::Solid::Detail::PrepareBand,"bool PrepareBand(Boundary& shell, TrimGeometry& g, unsigned face, double resolution)",实现细节,内核调用,solid/topo/trim-band.md#h74
 solid/topo/trim-band.cc,91,XOS::TS::Solid::Detail::Quarter,"bool Quarter(const Surface& surface, const Tensor& net, TrimBand& band, double epsilon)",文件内部,内核调用,solid/topo/trim-band.md#cc91
 solid/topo/trim-band.cc,122,XOS::TS::Solid::Detail::Ordered,"bool Ordered(const TrimCurve& curve, bool forward, glm::dvec2 u, bool left)",文件内部,内核调用,solid/topo/trim-band.md#cc122
-solid/topo/trim-geometry.h,40,XOS::TS::Solid::TrimGeometry::Band,[[nodiscard]] const Detail::TrimBand* Band(std::size_t face) const noexcept,头文件接口,内核调用,solid/topo/trim-geometry.md#h40
+solid/topo/trim-geometry.h,49,XOS::TS::Solid::TrimGeometry::Band,[[nodiscard]] const Detail::TrimBand* Band(std::size_t face) const noexcept,头文件接口,内核调用,solid/topo/trim-geometry.md#h49
 solid/topo/trim-join.cc,36,XOS::TS::Solid::Detail::WorkingTolerance,double WorkingTolerance(const Boundary& shell) noexcept,文件内部,内核调用,solid/topo/trim-join.md#cc36
 solid/topo/trim-join.cc,72,XOS::TS::Solid::Detail::IsCloseCorner,"bool IsCloseCorner(const Boundary& shell, unsigned use, double zone) noexcept",文件内部,内核调用,solid/topo/trim-join.md#cc72
 solid/topo/trim-join.cc,94,XOS::TS::Solid::Detail::IsClose,"bool IsClose(const Boundary& shell, unsigned use, double zone)",文件内部,内核调用,solid/topo/trim-join.md#cc94
@@ -3711,14 +3979,15 @@ soup/tess/corner-normals.cc,100,XOS::TS::Detail::Root,"Index Root(FanCorner* fan
 soup/tess/corner-normals.cc,116,XOS::TS::Detail::Partition,"Index Partition(FanCorner* fan, Index size, std::span<const Vec> directions, float cosine, Index* labels)",文件内部,内核调用,soup/tess/corner-normals.md#cc116
 soup/tess/direct-triangulation.cc,31,XOS::TS::Diagonals,"glm::bvec4 Diagonals(std::span<const glm::vec3> points, const uint32_t* ids) noexcept",文件内部,内核调用,soup/tess/direct-triangulation.md#cc31
 soup/tess/direct-triangulation.cc,92,XOS::TS::Finite,bool Finite(std::span<const Span::Vec3F32> points) noexcept,文件内部,内核调用,soup/tess/direct-triangulation.md#cc92
-soup/tess/face-triangles.h,33,XOS::TS::Detail::FaceTriangles::Prepare,"[[nodiscard]] bool Prepare(std::span<const glm::vec3> points, std::span<const uint32_t> loop, bool checkBoundary = true)",实现细节,内核调用,soup/tess/face-triangles.md#h33
-soup/tess/face-triangles.h,42,XOS::TS::Detail::FaceTriangles::Clockwise,[[nodiscard]] bool Clockwise() const noexcept,实现细节,内核调用,soup/tess/face-triangles.md#h42
-soup/tess/face-triangles.h,54,XOS::TS::Detail::FaceTriangles::Append,"void Append(std::span<const glm::vec3> points, std::span<const uint32_t> loop, std::vector<uint32_t>& triangles, std::vector<glm::vec3>& normals, bool checkBoundary = true)",实现细节,内核调用,soup/tess/face-triangles.md#h54
-soup/tess/face-triangles.h,82,XOS::TS::Detail::FaceTriangles::Corner::operator[],[[nodiscard]] double operator[](int axis) const noexcept,私有,按签名构造的调用片段,soup/tess/face-triangles.md#h82
-soup/tess/face-triangles.h,96,XOS::TS::Detail::FaceTriangles::IsSimple,[[nodiscard]] bool IsSimple() const,私有,内核调用,soup/tess/face-triangles.md#h96
-soup/tess/face-triangles.h,103,XOS::TS::Detail::FaceTriangles::Clip,bool Clip(std::vector<uint32_t>& triangles),私有,内核调用,soup/tess/face-triangles.md#h103
-soup/tess/face-triangles.h,112,XOS::TS::Detail::FaceTriangles::Emit,"void Emit(std::vector<uint32_t>& triangles, size_t a, size_t b, size_t c) const",私有,内核调用,soup/tess/face-triangles.md#h112
-soup/tess/face-triangles.cc,24,XOS::TS::Detail::Turn,"double Turn(glm::dvec2 a, glm::dvec2 b, glm::dvec2 c)",文件内部,内核调用,soup/tess/face-triangles.md#cc24
+soup/tess/face-triangles.h,34,XOS::TS::Detail::FaceTriangles::Prepare,"[[nodiscard]] bool Prepare(std::span<const glm::vec3> points, std::span<const uint32_t> loop, bool checkBoundary = true)",实现细节,内核调用,soup/tess/face-triangles.md#h34
+soup/tess/face-triangles.h,44,XOS::TS::Detail::FaceTriangles::Stabilize,"void Stabilize(std::span<const glm::vec3> points, std::span<std::array<unsigned, 3>> triangles) const",实现细节,内核调用,soup/tess/face-triangles.md#h44
+soup/tess/face-triangles.h,51,XOS::TS::Detail::FaceTriangles::Clockwise,[[nodiscard]] bool Clockwise() const noexcept,实现细节,内核调用,soup/tess/face-triangles.md#h51
+soup/tess/face-triangles.h,63,XOS::TS::Detail::FaceTriangles::Append,"void Append(std::span<const glm::vec3> points, std::span<const uint32_t> loop, std::vector<uint32_t>& triangles, std::vector<glm::vec3>& normals, bool checkBoundary = true)",实现细节,内核调用,soup/tess/face-triangles.md#h63
+soup/tess/face-triangles.h,91,XOS::TS::Detail::FaceTriangles::Corner::operator[],[[nodiscard]] double operator[](int axis) const noexcept,私有,按签名构造的调用片段,soup/tess/face-triangles.md#h91
+soup/tess/face-triangles.h,105,XOS::TS::Detail::FaceTriangles::IsSimple,[[nodiscard]] bool IsSimple() const,私有,内核调用,soup/tess/face-triangles.md#h105
+soup/tess/face-triangles.h,112,XOS::TS::Detail::FaceTriangles::Clip,bool Clip(std::vector<uint32_t>& triangles),私有,内核调用,soup/tess/face-triangles.md#h112
+soup/tess/face-triangles.h,121,XOS::TS::Detail::FaceTriangles::Emit,"void Emit(std::vector<uint32_t>& triangles, size_t a, size_t b, size_t c) const",私有,内核调用,soup/tess/face-triangles.md#h121
+soup/tess/face-triangles.cc,26,XOS::TS::Detail::Turn,"double Turn(glm::dvec2 a, glm::dvec2 b, glm::dvec2 c)",文件内部,内核调用,soup/tess/face-triangles.md#cc26
 soup/tess/indices.h,33,XOS::TS::SoupTrianglesIndicesContainer::SoupTrianglesIndicesContainer,SoupTrianglesIndicesContainer(),头文件接口,按签名构造的调用片段,soup/tess/indices.md#h33
 soup/tess/indices.h,39,XOS::TS::SoupTrianglesIndicesContainer::SoupTrianglesIndicesContainer,SoupTrianglesIndicesContainer(SoupTrianglesIndicesContainer&& other),头文件接口,按签名构造的调用片段,soup/tess/indices.md#h39
 soup/tess/indices.h,46,XOS::TS::SoupTrianglesIndicesContainer::operator=,SoupTrianglesIndicesContainer& operator=(SoupTrianglesIndicesContainer&& other),头文件接口,按签名构造的调用片段,soup/tess/indices.md#h46

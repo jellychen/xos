@@ -12,6 +12,17 @@ HERE = Path(__file__).resolve().parent
 KERNEL = HERE.parents[2] / 'components/turbo-shape'
 RESULTS = HERE / 'results/release'
 SOURCES = {
+    'Detail::RefitNet': ('NL_CrvFit.cpp', 'N_FitCrvApproxKnots', 'two polynomial passes after N_SrfEvalPt, supplied uniform knots, all output controls, no whole-shell or RebuildSurface claim'),
+    'PlanarFaces': ('SmBrep.cpp', 'SmBrep::CreatePlanarFacesWith3DCurves', 'accepted sheets only, bilinear support coordinates and ordered oriented source IDs per face and loop, no UV or tolerance equality claim'),
+    'Ball': ('SmPrimitiveCreation.cpp', 'SmPrimitiveCreation::CreateSphere', 'full positive sphere, one oriented meridian, both pole vertices, homogeneous patch and edge, zone tolerance after right-handed orthogonal placement'),
+    'ControlNets::Read': ('SmBSplineSurface.cpp', 'SmBSplineSurface::GetControlPointNet', 'U/V counts, rational flag, Euclidean coordinates and stored weights on tensor patches only'),
+    'RecordCurve::CurvePieces': ('SmEllipse.cpp', 'SmEllipse::CreateCanonical', 'homogeneous poles and knot vectors for accepted axis-aligned ellipse trims, with SolidCore conic guard'),
+    'BodyQuery::PlaneSectionRegions': ('SmBrep.cpp', 'SmBrep::CreatePlanarSectionCurves', 'unordered UV endpoints of 5760 curves on 1728 boxes without flush faces'),
+    'BodyQuery::LevelsAlong': ('SmBrep.cpp', 'SmBrep::Transform + SmBrep::CalculateTightBoundingBox', 'Z limits of 4096 rigidly transformed boxes in supplied sketch frames'),
+    'BodyQuery::LevelsAlongDirection': ('SmBrep.cpp', 'SmBrep::Transform + SmBrep::CalculateTightBoundingBox', 'Z limits on the same boxes with sketch axes supplied by cad-geom to the reference only'),
+    'BodyQuery::ReachPast': ('SmBrep.cpp', 'SmBrep::Transform + SmBrep::CalculateTightBoundingBox', 'nonnegative upper Z extent of 4096 boxes using MakeUnitOrthoVectors'),
+    'Detail::SolveThree': ('SmMatrix.cpp', 'SmMatrix::SolveLinearSystem', 'three equations with scaled pivoting, warnings and signed zero'),
+    'DivideBody': ('SmMerge.cpp', 'SmMerge::NonManifoldBoolean', 'SM_BO_SLICE, oriented planar cuts on boxes, source tags and all incident vertex coordinates'),
     'BodyQuery::FaceInternalPoint': ('SmFace.cpp', 'SmFace::CalculateAnInternalPoint', 'all six native chart witnesses for unshifted axis-aligned boxes only'),
     'Detail::ConeAxis': ('SmCone.cpp', 'SmCone::GetApex + SmCone::GetCanonical', 'regular tilted frustums, apex coordinates, oriented axis and absolute semi-angle'),
     'SurfaceAxis': ('SmCone.cpp', 'SmCone::GetApex + SmCone::GetCanonical', 'only tagged conical charts, apex and direction toward the wider end'),
@@ -1084,6 +1095,32 @@ def check_extrema(reference):
                                 ('Detail::FindBasisExtrema', 'different_spans'))}
 
 
+def check_joint_sweep(reference):
+    """Check the current sweep, previous implementation and independent shape checks."""
+    name = 'smlib-joint-sweep.json'
+    report = json.loads((RESULTS/name).read_text())
+    records = {key: {k: v for k, v in row.items() if k not in ('milliseconds', 'median_ms')}
+               for key, row in report.items() if isinstance(row, dict)}
+    if (report['reference'] != reference or report['seed'] != 952781 or
+            hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest() !=
+            '40d30a16f86876cca6b70cc3aa852d050f4494feaa0b0ae2f5818af4cb990e14'):
+        raise ValueError('changed joint sweep evidence')
+    for key, row in records.items():
+        raw = row['output_sha256']
+        checked = row['checked_sha256']
+        if (len(set(raw.values())) != 1 or len(set(checked.values())) != 1 or
+                row['checks']['guard_over_budget'] or
+                (key.isdigit() and row['checks']['sample_over_budget'])):
+            raise ValueError(f'joint sweep regression in {key}')
+        if key in ('regular', 'irregular'):
+            baseline = json.loads((RESULTS/f'smlib-knots-{key}.json').read_text())
+            if (row['input_sha256'] != baseline['input_sha256'] or
+                    raw['reference'] != baseline['reference_sha256'] or
+                    checked['native'] != baseline['checked_sha256']):
+                raise ValueError(f'inconsistent joint baseline in {key}')
+    return name
+
+
 def check_knots(reference):
     """Keep reference comparisons separate from geometry and derivative checks."""
     methods = {'error': 'KnotRemovalError', 'single': 'RemoveKnot', 'global': 'RemoveKnots',
@@ -1149,6 +1186,7 @@ def check_knots(reference):
                 record['checked_sha256'] != checked or totals['threshold_failed'] or
                 bool(totals['different']) != (record['native_sha256'] != output)):
             raise ValueError(f'changed knot evidence in {name}')
+    files['joints'].append(check_joint_sweep(reference))
     result = {method: ('composed' if key == 'joints' else 'reviewed-branch',
                        'bit-equal-samples' if passed[key] else 'different', ' + '.join(files[key]))
               for key, method in methods.items()}
@@ -1186,8 +1224,143 @@ def check_spans(reference):
     return passed
 
 
+def check_division():
+    """Check the two ordered slices including coordinates before grid normalization."""
+    hashes = {
+        'emit': '491333125d32cf483fbe5e0bcc10d83fad8f56df5bc7981ac5c35178b51793c1',
+        'holdout': '8d29b5b883c5a7dfb7e391055db4020b3ecebd2c9a4e5b4cf919d028897c6ceb',
+        'oblique': '2369bd52c68552a07b1600dcd7e6db2a42003bc9549af9113dc054f86ed32287',
+        'diagonal': '2800ada65837ee136c0943ab88884cd46338d76a10341e5d8eff74be620676a6',
+        'translated': 'fef0ed50034005c7ca7b7d1f25df03f458b926200dc16464e4f68623721eb082',
+    }
+    division = json.loads((RESULTS / 'division.json').read_text())
+    suites = division['suites']
+    if set(suites) != set(hashes) or not division['serial_parallel_bit_equal']:
+        raise ValueError('unexpected division suites or threading difference')
+    for key, count in (('boxes', 9216), ('halves', 18432), ('faces', 110603), ('edges', 221217)):
+        if division[key] != count or sum(s[key] for s in suites.values()) != count:
+            raise ValueError(f'unexpected division coverage for {key}')
+    for mode, digest in hashes.items():
+        suite = suites[mode]
+        changed = suite['native_sha256'] != digest
+        if (suite['reference_sha256'] != digest or suite['label_or_grid_mismatches'] or
+                suite['boxes'] != (1024 if mode == 'emit' else 2048) or
+                bool(suite['boxes_with_bit_differences']) != changed or
+                bool(suite['differing_coordinate_occurrences']) != changed):
+            raise ValueError(f'unexpected division results for {mode}')
+    changed = sum(s['boxes_with_bit_differences'] for s in suites.values())
+    if changed != division['boxes_with_bit_differences'] or division['label_or_grid_mismatches']:
+        raise ValueError('inconsistent division totals')
+    return ('partial', 'different' if changed else 'bit-equal-samples', 'division.json')
+
+
+def check_levels():
+    """Only three level queries have a direct SMLib reference on boxes."""
+    name = 'levels.json'
+    raw = (RESULTS / name).read_bytes()
+    report = json.loads(raw)
+    counts = report['counts']
+    if (hashlib.sha256(raw).hexdigest() !=
+            '80a4c0c5a872ebba3a3a301b15a2d9d063c812d65c30ef40824a87a8bf590761' or
+            counts['native_boxes'] != 4096 or counts['bodies'] != 8192 or
+            counts['exact_native_past_errors'] or counts['rust_past'] != 24 or
+            not report['parallel'] or not report['sanitized'] or
+            report['max_error']['geometry'] > 1.e-10):
+        raise ValueError('changed directional measurement evidence')
+    keys = {'LevelsAlong': 'smlib_levels', 'LevelsAlongDirection': 'smlib_direction',
+            'ReachPast': 'smlib_reach'}
+    return {'BodyQuery::' + method: ('partial', 'different' if counts.get(key) else
+                                    'bit-equal-samples', name) for method, key in keys.items()}
+
+
 def measured():
-    result = {}
+    result = {'DivideBody': check_division()}
+    raw = (RESULTS / 'refit.json').read_bytes()
+    fit = json.loads(raw)
+    if (hashlib.sha256(raw).hexdigest() !=
+            '5e8f99c180ef9b887ce34b5b45800feeb23ae03d01e1d9a5aa885365de5de721' or
+            fit['count'] != 4096 or fit['smlib_equal'] != fit['count'] or
+            fit['poles'] != 199329 or fit['replays'] != 2 or
+            fit['rust_equal'] != fit['count'] - fit['two_pole'] or
+            fit['rust_bounds_equal'] != fit['rust_equal']):
+        raise ValueError('changed polynomial fitting evidence')
+    result['Detail::RefitNet'] = ('composed', 'bit-equal-samples', 'refit.json')
+    for filename, digest, count, faces, edges in (
+        ("planar.json", "2f9168aa75466a72c9c18332059c824a6457aa30c3a019b0f07e4b08bd8add9a", 4096, 5326, 34030),
+        ("planar-stress.json", "6e33e515a40300e5a1ff55c25ee5b75c1b4f24cc294f0fb5bced4bd4906989f2", 10000, 13000, 83102),
+    ):
+        data = (RESULTS / filename).read_bytes()
+        report = json.loads(data)
+        stats = report["stats"]
+        if (hashlib.sha256(data).hexdigest() != digest or report["count"] != count or
+                report["identical_replays"] != 2 or report["rejected_invalid"] != 12 or
+                stats["faces"] != faces or stats["edges"] != edges or
+                stats["smlib_raw_equal"] != count or stats["smlib_support_bits_equal"] != count or
+                stats["rust_cycles_equal"] != count or report["errors"]["smlib_support"] != 0):
+            raise ValueError("changed planar sheet evidence")
+    result["PlanarFaces"] = ("reviewed-branch", "bit-equal-samples", "planar.json")
+    for filename, digest, count, replays in (
+        ("balls.json", "f055075fe2f8ab1ef47325ff3186c2686407ebbd6bdfccae37541532ef51a2bb", 4096, 2),
+        ("balls-stress.json", "e51ffcc3ab66952886185d45af6d7b2b04b2dfad40e02cd129a5f868721c048e", 10000, 1),
+    ):
+        data = (RESULTS / filename).read_bytes()
+        report = json.loads(data)
+        fields = {"topology", "poles", "knots", "surface", "edge", "tolerance"}
+        if (hashlib.sha256(data).hexdigest() != digest or report["count"] != count or
+                report["mesh_cases"] != count or report["positions"] != 81 * count or
+                report["seam_checks"] != 18 * count or report["identical_replays"] != replays or
+                report["bit_equal"]["smlib"] != dict.fromkeys(fields, count) or
+                report["bit_equal"]["rust"] != dict(dict.fromkeys(fields, count), tolerance=0) or
+                set(report["first_difference"]) != {"rust_tolerance"}):
+            raise ValueError("changed ball primitive evidence")
+    result["Ball"] = ("reviewed-branch", "bit-equal-samples", "balls.json")
+    for filename, digest, count, controls, replays in (
+        ("nets.json", "4a401092f3a241166b924008c2540373f6692fd1bef991b7a68c2b03daa7b741", 8192, 643710, 2),
+        ("nets-holdout.json", "bb40fc33aea9b848701e97eca2d9b885484c6933f902a7daef1bcae6f08d8e2a", 2048, 159866, 2),
+        ("nets-stress.json", "b2a4ffaadc9b2c37a3739f21051f3eeaac2b51d63532ad0a7f565e483cccf906", 100000, 7857202, 1),
+    ):
+        data = (RESULTS / filename).read_bytes()
+        report = json.loads(data)
+        fields = report["comparisons"]
+        if (hashlib.sha256(data).hexdigest() != digest or report["count"] != count or
+                report["independent"]["euclidean_controls"] != controls or
+                report["identical_replays"] != replays or
+                set(fields) != {"points", "metadata", "near", "creases", "knots", "smlib"} or
+                any(s["tested"] != count or s["bit_equal"] != count or s["errors"]
+                    for s in fields.values())):
+            raise ValueError("changed surface control net evidence")
+    result["ControlNets::Read"] = ("reviewed-branch", "bit-equal-samples", "nets.json")
+    for filename, digest, count in (
+        ("records.json", "d5fd66ea54fbea91efa53f3aa12b1b17e627f26d1334e4d081d98510cac85ca7", 467),
+        ("records-stress.json", "80c3e5a035e4af04bef5027d7a55198c0c260b74704a3a51ae35b9b7f7d9db85", 4561),
+    ):
+        data = (RESULTS / filename).read_bytes()
+        report = json.loads(data)
+        net = report["comparisons"]["smlib_net"]
+        if (hashlib.sha256(data).hexdigest() != digest or net["tested"] != count or
+                net["bit_equal"] != count or report["identical_replays"] != 1 or
+                report["sanitized"]["native"]["value_errors"]):
+            raise ValueError("changed ellipse evidence")
+    result["RecordCurve::CurvePieces"] = ("partial", "bit-equal-samples", "records-stress.json")
+    result.update(check_levels())
+    section = (RESULTS / "regions.json").read_bytes()
+    report = json.loads(section)
+    edges = report["comparisons"]["smlib_edges"]
+    if (hashlib.sha256(section).hexdigest() !=
+            "885dcf5e81a0a625f210760b4fb43f9fc676c067f01c6a0eb66f60c61c618c58" or
+            edges["tested"] != 1728 or edges["bit_equal"] != 294 or
+            edges["max_absolute"] > 1.e-10 or report["identical_replays"] != 2 or
+            report["independent"]["smlib_curves"] != 5760):
+        raise ValueError("changed plane section evidence")
+    result["BodyQuery::PlaneSectionRegions"] = ("partial", "different", "regions.json")
+    systems = json.loads((RESULTS / 'three-equations.json').read_text())
+    digest = 'd6ee5fb592e1d38baf64062fd13468e992d58bde218a98458162bf35bbcc0002'
+    if (systems['method'] != 'SmMatrix::SolveLinearSystem' or systems['seed'] != 219419 or
+            systems['count'] != 100000 or
+            systems['statuses'] != dict(regular=63334, warning=20000, rejected=16666) or
+            systems['sha256'] != dict(reference=digest, serial=digest, parallel=digest)):
+        raise ValueError('unexpected three-equation results')
+    result['Detail::SolveThree'] = ('reviewed-branch', 'bit-equal-samples', 'three-equations.json')
     tensor = json.loads((RESULTS / 'smlib-tensors.json').read_text())
     jets = json.loads((RESULTS / 'line-jets.json').read_text())
     lines = json.loads((RESULTS / 'surface-lines.json').read_text())
@@ -1365,11 +1538,21 @@ def main():
     if 'SmEdge::GetFaces' not in (args.smlib/'src/SmEdge.cpp').read_text():
         raise ValueError('missing reference for face neighbours')
     for source, symbol in (('src/SmPrimitiveCreation.cpp', 'SmPrimitiveCreation::CreateBox'),
+                           ('src/SmAxis2Placement.cpp', 'SmAxis2Placement::TransformPoint'),
+                           ('src/SmFace.cpp', 'SmFace::CalculateTightBoundingBox'),
+                           ('src/SmPlane.cpp', 'SmPlane::IntersectWithPlane'),
+                           ('src/SmPlane.cpp', 'SmPlane::TrimPlaneLineToPlaneDomain'),
+                           ('src/SmExtent2d.cpp', 'SmExtent2d::IntersectWithInfiniteLine'),
+                           ('src/SmExtent3d.cpp', 'SmExtent3d::ComputeSphereBound'),
+                           ('src/SmAxis2Placement.cpp', 'SmAxis2Placement::SetCanonical'),
+                           ('src/SmMatrix.cpp', 'SmMatrix::SolveLinearSystem'),
+                           ('src/SmLine.cpp', 'SmLine::IntersectWithLine'),
                            ('src/SmPlane.cpp', 'SmPlane::RebuildSTEPFromNURBParameters'),
                            ('src/SmLine.cpp', 'SmLine::Evaluate'),
                            ('src/SmAxis2Placement.cpp', 'SmAxis2Placement::GetMirrorMatrix'),
                            ('src/SmBSplineSurface.cpp', 'SmBSplineSurface::CalculateBoundingBox'),
                            ('src/SmPseudoBox.cpp', 'SmPseudoBox::IsPlanar'),
+                           ('src/NL_CrvFit.cpp', 'N_FitCrvApproxKnots'),
                            ('src/SmCurve.cpp', 'SmCurve::IsArc'),
                            ('src/SmEdge.cpp', 'SmEdge::IsTangentEdge'),
                            ('../SM_API/src/SmApiQueries.cpp', 'SmApiEdgeTangent'),

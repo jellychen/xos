@@ -42,7 +42,7 @@ Verifies all control rows of a rational quadratic sweep in either tensor directi
 - **参数**　`surface` Original bounded NURBS chart.
 - **返回**　Exact profile and support or no value for an uncertified or folded sweep.
 
-**测试调用**　[solid-patch-test.cc L5543](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5543)
+**测试调用**　[solid-patch-test.cc L5548](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5548)
 
 ```cpp
 RecognizeRevolution(original);

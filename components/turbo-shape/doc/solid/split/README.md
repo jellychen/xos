@@ -10,20 +10,24 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
+| [body-division](body-division.md) | `PieceSide`、`BodyPiece`、`BodyDivision` | 1 |
 | [body-parts](body-parts.md) | `BodyParts` | 0 |
 | [contours](contours.md) | `Contours` | 3 |
+| [division](division.md) | `DivisionMap` | 6 |
 | [face-parts](face-parts.md) | `FaceParts` | 0 |
+| [face-sheet](face-sheet.md) | `FaceSheet` | 1 |
 | [imprint](imprint.md) | `Imprint`、`TraceImprint`、`Key` | 3 |
 | [piece-sides](piece-sides.md) | `FieldKind`、`PieceSides` | 0 |
-| [plane-cut](plane-cut.md) | `PlaneCut` | 5 |
+| [plane-cut](plane-cut.md) | `PlaneCut` | 7 |
 | [round](round.md) | `SplitRound` | 1 |
+| [section-points](section-points.md) | `ClipRange`、`SectionLine`、`OnEdge`、`FaceSections` | 4 |
 | [sheet](sheet.md) | `ProjectFace` | 1 |
 | [side-field](side-field.md) | `SidePatch`、`SideField` | 5 |
 | [sketch-cuts](sketch-cuts.md) | `SketchCuts` | 0 |
 | [sketch-fields](sketch-fields.md) | `SweepFrame` | 4 |
 | [split-record](split-record.md) | `FaceTrace`、`SplitRecord` | 1 |
 | [split-tool](split-tool.md) | `SplitFaceTool` | 0 |
-| [split](split.md) | `SplitBody`、`SplitBodyBySheet`、`TrimKeep`、`SplitFaces` | 12 |
+| [split](split.md) | `SplitBody`、`SplitBodyBySheet`、`TrimKeep`、`SplitFaces` | 14 |
 | [swept-curve](swept-curve.md) | `SweptCurve` | 0 |
 | [wire-fields](wire-fields.md) | `WireSweep` | 6 |
 | [wire-turn](wire-turn.md) | `Side`、`OnSegment` | 2 |

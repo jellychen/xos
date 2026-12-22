@@ -8,15 +8,15 @@
 
 ## 函数索引
 
-- [`Failure`](#cc23)
+- [`Failure`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc23"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Solid::Failure`
 
-文件内部 · [body-mesh.cc L23](../../../solid/tessellation/body-mesh.cc#L23)
+文件内部 · [body-mesh.cc L24](../../../solid/tessellation/body-mesh.cc#L24)
 
 ```cpp
 RenderMesh Failure(MeshStatus status);
@@ -26,7 +26,7 @@ Reports a rejected body mesh without exposing incomplete streams.
 - **参数**　`status` Failure reason.
 - **返回**　Empty result with the supplied status.
 
-**内核调用**　[body-mesh.cc L72](../../../solid/tessellation/body-mesh.cc#L72)
+**内核调用**　[body-mesh.cc L76](../../../solid/tessellation/body-mesh.cc#L76)
 
 ```cpp
 Failure(MeshStatus::PRECISION);

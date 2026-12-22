@@ -136,6 +136,11 @@ public:
     std::optional<RoundProfile> round_;
 
     /**
+     * @brief Unpadded world limits, present only when vertices give every extremum.
+     */
+    std::optional<std::array<glm::dvec3, 2>> polygon_bounds_;
+
+    /**
      * @brief Outward planar unit normals and projector starts for freeform faces.
      */
     std::vector<glm::dvec3>                        normals_;

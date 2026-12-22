@@ -124,6 +124,20 @@ FaceIndex::FaceIndex(const Body& body) : body_(body), round_(ReadRoundProfile(bo
         }
 
         /*
+         * Retain tight limits before adding traversal padding. Once a curved
+         * face or edge is found, no later polygon can restore this guarantee.
+         */
+        if (!polygon_[f]) {
+            polygon_bounds_.reset();
+        } else if (!f) {
+            polygon_bounds_ = std::array{box.low_, box.high_};
+        } else if (polygon_bounds_) {
+            auto& [low, high] = *polygon_bounds_;
+            low               = glm::min(low, box.low_);
+            high              = glm::max(high, box.high_);
+        }
+
+        /*
          * Keep unknown supports in every traversal. Positive-weight hulls are
          * expanded for rounding at large translations and for sewn trim gaps.
          */

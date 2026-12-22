@@ -19,12 +19,13 @@
 | [binomial](binomial.md) | 类型、依赖与常量 | 0 |
 | [degree-span](degree-span.md) | `DegreeSpanCount`、`SeparateDegreeSpan`、`DegreeWeights` | 3 |
 | [elevation-check](elevation-check.md) | `Blend`、`Extract`、`RaisedCoefficient`、`WithinBound` | 9 |
-| [elevation](elevation.md) | `Coefficients`、`RaisedSpace`、`Reconcile`、`ElevateLine` | 4 |
+| [elevation-weights](elevation-weights.md) | `ElevationWeights` | 1 |
+| [elevation](elevation.md) | `RaisedSpace`、`Reconcile`、`ElevateLine` | 3 |
 | [end-fit](end-fit.md) | `Ordered`、`EndControls`、`PrescribedEnds`、`EstimateEnd` | 6 |
 | [homogeneous](homogeneous.md) | `Finite`、`ValidControls`、`CanDivide`、`SameEnd` | 5 |
 | [interpolate](interpolate.md) | `Parameterization`、`InterpolationAxis`、`CurveEnds` | 26 |
 | [interpolation-system](interpolation-system.md) | `Collocate`、`SolveAxis` | 2 |
-| [knot-removal](knot-removal.md) | `Trial`、`Polygon`、`Candidate` | 12 |
+| [knot-removal](knot-removal.md) | `Trial`、`Polygon`、`Candidate` | 14 |
 | [linear-fit](linear-fit.md) | `LinearFit` | 1 |
 | [parameterization](parameterization.md) | `ValidSamples`、`Initialize`、`Chords`、`SpaceCurve` | 5 |
 | [quadrature](quadrature.md) | 类型、依赖与常量 | 0 |
@@ -35,6 +36,7 @@
 | [removal-stencil](removal-stencil.md) | `RemovalStencil` | 6 |
 | [reverse-knots](reverse-knots.md) | `ReverseKnots`、`ReverseBasis` | 2 |
 | [screw](screw.md) | `ScrewLiftError` | 1 |
+| [solve-three](solve-three.md) | `SolveThree` | 1 |
 | [tensor-budget](tensor-budget.md) | `TensorBudget` | 1 |
 | [tensor-reduction](tensor-reduction.md) | `Junction` | 4 |
 | [tensor-removal](tensor-removal.md) | `Rank`、`Sweep` | 11 |

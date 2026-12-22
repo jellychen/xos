@@ -122,8 +122,11 @@ std::vector<std::uint32_t> Body::FaceNeighbours(std::size_t face) const {
     std::vector<std::uint32_t> result;
     result.reserve(edges.size());
     for (const auto& edge : edges) {
-        const auto loop = shell.uses_[edge.twin_].loop_;
-        result.push_back(shell.loops_[loop].face_);
+        const auto loop     = shell.uses_[edge.twin_].loop_;
+        const auto adjacent = shell.loops_[loop].face_;
+        if (adjacent != face) {
+            result.push_back(adjacent);
+        }
     }
     std::sort(result.begin(), result.end());
     result.erase(std::unique(result.begin(), result.end()), result.end());

@@ -8,6 +8,7 @@
 #define TS_SOLID_TOPO_COMPONENTS_H
 
 #include "body.h"
+#include "component-map.h"
 
 namespace XOS::TS::Solid::Detail {
 
@@ -16,12 +17,14 @@ namespace XOS::TS::Solid::Detail {
  * @param points Shared original and section vertices.
  * @param faces Consumed candidate faces.
  * @param output Independently owned shells, discarded together on failure.
+ * @param maps Optional source indices, one map per output shell.
  * @return True only for a nonempty family of closed solids.
  */
 [[nodiscard]] bool BuildComponents(
     std::span<const glm::dvec3> points,
     std::vector<PlanarFace>&    faces,
-    std::vector<Body>&          output);
+    std::vector<Body>&          output,
+    std::vector<ComponentMap>*  maps = nullptr);
 
 }
 

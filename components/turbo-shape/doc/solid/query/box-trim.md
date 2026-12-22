@@ -24,15 +24,63 @@ A rectangular plane and its four oriented degree-one UV splines in fixed storage
 
 ## 函数索引
 
-- [`Read`](#h44) · [`Dimensions`](#cc28) · [`Clip`](#cc54)
+- [`Dimensions`](#h46) · [`Chart`](#h57) · [`Read`](#h69) · [`Clip`](#cc54)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h44"></a>
+<a id="h46"></a>
+
+### `XOS::TS::Solid::Detail::BoxTrim::Dimensions`
+
+实现细节 · [box-trim.cc L27](../../../solid/query/box-trim.cc#L27) · [box-trim.h L46](../../../solid/query/box-trim.h#L46)
+
+```cpp
+[[nodiscard]] static std::optional<glm::dvec3> Dimensions(const Body& body) noexcept;
+```
+
+Checks for an unrotated four-corner extrusion with preserved sketch dimensions.
+- **参数**　`body` Immutable extrusion or another supported body type.
+- **返回**　The original dimensions before translation, absent for general profiles.
+
+**内核调用**　[section-points.cc L222](../../../solid/split/section-points.cc#L222)
+
+```cpp
+decltype(auto) result = BoxTrim::Dimensions(body);
+```
+
+<a id="h57"></a>
+
+### `XOS::TS::Solid::Detail::BoxTrim::Chart`
+
+实现细节 · [box-trim.cc L70](../../../solid/query/box-trim.cc#L70) · [box-trim.h L57](../../../solid/query/box-trim.h#L57)
+
+```cpp
+[[nodiscard]] static std::optional<bool> Chart(glm::dvec3 size,
+    const FaceBox& box,
+    glm::dvec3 outward,
+    PlanarChart& chart,
+    glm::dvec2& domain) noexcept;
+```
+
+Reconstructs a plane without allocating an index or building UV trims.
+- **参数**　`size` Original extrusion dimensions.
+- **参数**　`box` Exact world bounds of this face.
+- **参数**　`outward` Exterior normal.
+- **参数**　`chart` Reconstructed support and expanded bounds.
+- **参数**　`domain` Upper limit of the zero-based UV rectangle.
+- **返回**　Whether the UV axes were exchanged, absent for an invalid rectangle.
+
+**内核调用**　[section-points.cc L194](../../../solid/split/section-points.cc#L194)
+
+```cpp
+decltype(auto) result = BoxTrim::Chart(*boxSize, box, glm::cross(frame->du_, frame->dv_), chart, high);
+```
+
+<a id="h69"></a>
 
 ### `XOS::TS::Solid::Detail::BoxTrim::Read`
 
-实现细节 · [box-trim.cc L66](../../../solid/query/box-trim.cc#L66) · [box-trim.h L44](../../../solid/query/box-trim.h#L44)
+实现细节 · [box-trim.cc L109](../../../solid/query/box-trim.cc#L109) · [box-trim.h L69](../../../solid/query/box-trim.h#L69)
 
 ```cpp
 [[nodiscard]] static std::optional<BoxTrim> Read(const ContactFace& face) noexcept;
@@ -46,26 +94,6 @@ Recovers the six box charts from the original extrusion dimensions.
 
 ```cpp
 decltype(auto) result = Detail::BoxTrim::Read(*face);
-```
-
-<a id="cc28"></a>
-
-### `XOS::TS::Solid::Detail::Dimensions`
-
-文件内部 · [box-trim.cc L28](../../../solid/query/box-trim.cc#L28)
-
-```cpp
-std::optional<glm::dvec3> Dimensions(const Body& body) noexcept;
-```
-
-Checks for an unrotated four-corner extrusion with preserved sketch dimensions.
-- **参数**　`body` Immutable extrusion or another supported body type.
-- **返回**　The original dimensions before translation, absent for general profiles.
-
-**内核调用**　[box-trim.cc L67](../../../solid/query/box-trim.cc#L67)
-
-```cpp
-Dimensions(face.index_.body_);
 ```
 
 <a id="cc54"></a>
@@ -83,7 +111,7 @@ Clips only the moving coordinate of a projected line to its natural interval.
 - **参数**　`limit` Maximum coordinate of the original plane.
 - **返回**　Upper projected endpoint after the unit-interval tolerance test.
 
-**内核调用**　[box-trim.cc L114](../../../solid/query/box-trim.cc#L114)
+**内核调用**　[box-trim.cc L140](../../../solid/query/box-trim.cc#L140)
 
 ```cpp
 Clip(extent[axis], domain[axis]);

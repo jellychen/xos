@@ -1,0 +1,31 @@
+{
+  "seed": 65539,
+  "count": 4096,
+  "input_sha256": "fe5dd9d106acfd1cc4268731692f88f4e7eb51debd61a76a62c1cddec0b71996",
+  "result_sha256": "a5fdbd4dff5a1bef428a726e177201d75698265733d9cc9d7b247b84695a7742",
+  "identical_replays": 2,
+  "rejected_invalid": 12,
+  "stats": {
+    "faces": 5326,
+    "edges": 34030,
+    "smlib_cycles_equal": 4096,
+    "smlib_raw_equal": 4096,
+    "smlib_support_bits_equal": 4096,
+    "rust_cycles_equal": 4096,
+    "rust_raw_equal": 2601,
+    "rust_support_bits_equal": 3621
+  },
+  "errors": {
+    "relative_area": 6.213540792998629e-11,
+    "scaled_centroid": 2.1442745429295158e-11,
+    "relative_mesh_area": 1.52587890625e-05,
+    "smlib_support": 0,
+    "rust_support": 6.394884621840902e-14
+  },
+  "timing_rounds": 9,
+  "mean_ns_median": {
+    "native": 6749.26171875,
+    "smlib": 93276.208984375,
+    "rust": 155204.03125
+  }
+}

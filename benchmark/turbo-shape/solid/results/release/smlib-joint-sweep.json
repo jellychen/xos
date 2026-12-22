@@ -1,0 +1,478 @@
+{
+  "reference": "NVIDIA USD BRep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "seed": 952781,
+  "regular": {
+    "input_sha256": "5cdb520f9516c4518edd9108a21125ce4d43e3d7f4738697acdd40870c7cbf50",
+    "output_sha256": {
+      "reference": "40b62b893bc5e9c5aa35b478f36feb212474867a86563aa47dfe22a15808c788",
+      "previous": "40b62b893bc5e9c5aa35b478f36feb212474867a86563aa47dfe22a15808c788",
+      "native": "40b62b893bc5e9c5aa35b478f36feb212474867a86563aa47dfe22a15808c788",
+      "parallel": "40b62b893bc5e9c5aa35b478f36feb212474867a86563aa47dfe22a15808c788",
+      "sanitized": "40b62b893bc5e9c5aa35b478f36feb212474867a86563aa47dfe22a15808c788"
+    },
+    "checked_sha256": {
+      "previous": "b90771ad0dcfaa37ac451a734115f19cb74caad23b1253d9a8698e93ce7a29ab",
+      "native": "b90771ad0dcfaa37ac451a734115f19cb74caad23b1253d9a8698e93ce7a29ab",
+      "parallel": "b90771ad0dcfaa37ac451a734115f19cb74caad23b1253d9a8698e93ce7a29ab",
+      "sanitized": "b90771ad0dcfaa37ac451a734115f19cb74caad23b1253d9a8698e93ce7a29ab"
+    },
+    "checks": {
+      "guard_different": 78,
+      "certified": 8151,
+      "curves": 8192,
+      "controls": 104204,
+      "removed": 24483,
+      "changed": 3177,
+      "samples": 44677,
+      "sample_over_budget": 34,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.02460988600258232,
+      "worst": {
+        "index": 7636,
+        "tolerance": 0.01,
+        "guarded_gap": 0.005777795947791193
+      }
+    },
+    "milliseconds": {
+      "reference": [
+        218.438888,
+        241.779045,
+        207.36131,
+        232.241365,
+        162.514867
+      ],
+      "previous": [
+        27.297818,
+        26.324945,
+        33.401729,
+        26.387581,
+        29.49177
+      ],
+      "native": [
+        23.564407,
+        27.72966,
+        31.39684,
+        29.632908,
+        30.209477
+      ],
+      "parallel": [
+        22.927265,
+        32.200247,
+        30.73361,
+        27.317845,
+        24.143028
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 218.438888,
+      "previous": 27.297818,
+      "native": 29.632908,
+      "parallel": 27.317845
+    }
+  },
+  "irregular": {
+    "input_sha256": "f6f83c9ca3a0f33c65d20487598e112e0bf388fc0cef9e9854a4e110df039a85",
+    "output_sha256": {
+      "reference": "917137a6a12c0c7660b7006ba8f5990525c5bd9755f1921b8a5f58d156167c3b",
+      "previous": "917137a6a12c0c7660b7006ba8f5990525c5bd9755f1921b8a5f58d156167c3b",
+      "native": "917137a6a12c0c7660b7006ba8f5990525c5bd9755f1921b8a5f58d156167c3b",
+      "parallel": "917137a6a12c0c7660b7006ba8f5990525c5bd9755f1921b8a5f58d156167c3b",
+      "sanitized": "917137a6a12c0c7660b7006ba8f5990525c5bd9755f1921b8a5f58d156167c3b"
+    },
+    "checked_sha256": {
+      "previous": "24bf80670f3e68d86d6b04e679c4d9a604aac08123bbe7e4e1c60f022ff27c32",
+      "native": "24bf80670f3e68d86d6b04e679c4d9a604aac08123bbe7e4e1c60f022ff27c32",
+      "parallel": "24bf80670f3e68d86d6b04e679c4d9a604aac08123bbe7e4e1c60f022ff27c32",
+      "sanitized": "24bf80670f3e68d86d6b04e679c4d9a604aac08123bbe7e4e1c60f022ff27c32"
+    },
+    "checks": {
+      "guard_different": 80,
+      "certified": 8158,
+      "curves": 8192,
+      "controls": 104902,
+      "removed": 22828,
+      "changed": 2665,
+      "samples": 37125,
+      "sample_over_budget": 30,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.019792806017072655,
+      "worst": {
+        "index": 3556,
+        "tolerance": 0.01,
+        "guarded_gap": 0.006283248356026646
+      }
+    },
+    "milliseconds": {
+      "reference": [
+        179.470748,
+        166.697315,
+        211.1682,
+        188.597738,
+        196.622988
+      ],
+      "previous": [
+        29.728855,
+        32.190047,
+        26.428193,
+        18.41239,
+        22.743249
+      ],
+      "native": [
+        24.288573,
+        22.856409,
+        27.472645,
+        31.480161,
+        22.943459
+      ],
+      "parallel": [
+        32.142574,
+        25.995545,
+        28.553829,
+        25.401643,
+        26.378863
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 188.597738,
+      "previous": 26.428193,
+      "native": 24.288573,
+      "parallel": 26.378863
+    }
+  },
+  "mixed": {
+    "input_sha256": "91c49a590b30e0af3db26edd7dcb5a886a2168c24590babbb9a099989be9c022",
+    "output_sha256": {
+      "reference": "f09b1cf35f6a920d59dc23ef2c612b250a848bfcd1b61ab5cfffb730136038b0",
+      "previous": "f09b1cf35f6a920d59dc23ef2c612b250a848bfcd1b61ab5cfffb730136038b0",
+      "native": "f09b1cf35f6a920d59dc23ef2c612b250a848bfcd1b61ab5cfffb730136038b0",
+      "parallel": "f09b1cf35f6a920d59dc23ef2c612b250a848bfcd1b61ab5cfffb730136038b0",
+      "sanitized": "f09b1cf35f6a920d59dc23ef2c612b250a848bfcd1b61ab5cfffb730136038b0"
+    },
+    "checked_sha256": {
+      "previous": "d858b93f21f3d874692ba80129f2f08e908610db7e85b9a7143907c9b192bd19",
+      "native": "d858b93f21f3d874692ba80129f2f08e908610db7e85b9a7143907c9b192bd19",
+      "parallel": "d858b93f21f3d874692ba80129f2f08e908610db7e85b9a7143907c9b192bd19",
+      "sanitized": "d858b93f21f3d874692ba80129f2f08e908610db7e85b9a7143907c9b192bd19"
+    },
+    "checks": {
+      "guard_different": 2182,
+      "certified": 3096,
+      "curves": 4096,
+      "controls": 519722,
+      "removed": 115240,
+      "changed": 2723,
+      "samples": 213584,
+      "sample_over_budget": 184,
+      "guard_over_budget": 0,
+      "max_sample_gap": 13.926518813203398,
+      "worst": {
+        "index": 2404,
+        "tolerance": 10.0,
+        "guarded_gap": 3.104341008607784
+      }
+    },
+    "milliseconds": {
+      "reference": [
+        3142.239669,
+        3193.023982,
+        3215.199536,
+        3049.372023,
+        3094.199443
+      ],
+      "previous": [
+        1026.535877,
+        901.860713,
+        938.599697,
+        970.664664,
+        924.641516
+      ],
+      "native": [
+        890.796727,
+        917.915645,
+        871.917122,
+        859.251501,
+        859.182421
+      ],
+      "parallel": [
+        902.775927,
+        1041.527597,
+        907.180411,
+        814.192012,
+        919.682542
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 3142.239669,
+      "previous": 938.599697,
+      "native": 871.917122,
+      "parallel": 907.180411
+    }
+  },
+  "256": {
+    "input_sha256": "380b784b186cbe3eb3b3cbdf95b94468a937bbb330e2bbaccc829a1ff42c6d86",
+    "output_sha256": {
+      "reference": "1082912fb73f2cec187fcd26a0b34328dba68e74881c4ef40a33fb0465542e24",
+      "previous": "1082912fb73f2cec187fcd26a0b34328dba68e74881c4ef40a33fb0465542e24",
+      "native": "1082912fb73f2cec187fcd26a0b34328dba68e74881c4ef40a33fb0465542e24",
+      "parallel": "1082912fb73f2cec187fcd26a0b34328dba68e74881c4ef40a33fb0465542e24",
+      "sanitized": "1082912fb73f2cec187fcd26a0b34328dba68e74881c4ef40a33fb0465542e24"
+    },
+    "checked_sha256": {
+      "previous": "7e1cfe1ed5c4a7482a65ace77621606df9cdb53154ec240239b11cae8192552a",
+      "native": "7e1cfe1ed5c4a7482a65ace77621606df9cdb53154ec240239b11cae8192552a",
+      "parallel": "7e1cfe1ed5c4a7482a65ace77621606df9cdb53154ec240239b11cae8192552a",
+      "sanitized": "7e1cfe1ed5c4a7482a65ace77621606df9cdb53154ec240239b11cae8192552a"
+    },
+    "checks": {
+      "guard_different": 0,
+      "certified": 2,
+      "curves": 2,
+      "controls": 1538,
+      "removed": 510,
+      "changed": 2,
+      "samples": 2050,
+      "sample_over_budget": 0,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.0,
+      "worst": {}
+    },
+    "milliseconds": {
+      "reference": [
+        12.166374,
+        5.232417,
+        9.719625,
+        5.590792,
+        11.691083
+      ],
+      "previous": [
+        1.319959,
+        0.834042,
+        1.3295,
+        1.444208,
+        0.834166
+      ],
+      "native": [
+        0.326208,
+        0.325917,
+        0.166042,
+        0.326041,
+        0.326167
+      ],
+      "parallel": [
+        0.325625,
+        0.168334,
+        0.330875,
+        0.338292,
+        0.166001
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 9.719625,
+      "previous": 1.319959,
+      "native": 0.326041,
+      "parallel": 0.325625
+    }
+  },
+  "1024": {
+    "input_sha256": "e4dcd24cf2133881d5037078997c0e92af4f438e5535eeb85c5e98d98e2918ab",
+    "output_sha256": {
+      "reference": "a38df9214834872217f07a8f94b48fc64ba9884dd0af73d65f75cc531dec3065",
+      "previous": "a38df9214834872217f07a8f94b48fc64ba9884dd0af73d65f75cc531dec3065",
+      "native": "a38df9214834872217f07a8f94b48fc64ba9884dd0af73d65f75cc531dec3065",
+      "parallel": "a38df9214834872217f07a8f94b48fc64ba9884dd0af73d65f75cc531dec3065",
+      "sanitized": "a38df9214834872217f07a8f94b48fc64ba9884dd0af73d65f75cc531dec3065"
+    },
+    "checked_sha256": {
+      "previous": "da8ebc4fc57011e3d8bb76f883e1cc2c4e554d0874010df1fc9b97eea7bb6e2e",
+      "native": "da8ebc4fc57011e3d8bb76f883e1cc2c4e554d0874010df1fc9b97eea7bb6e2e",
+      "parallel": "da8ebc4fc57011e3d8bb76f883e1cc2c4e554d0874010df1fc9b97eea7bb6e2e",
+      "sanitized": "da8ebc4fc57011e3d8bb76f883e1cc2c4e554d0874010df1fc9b97eea7bb6e2e"
+    },
+    "checks": {
+      "guard_different": 0,
+      "certified": 2,
+      "curves": 2,
+      "controls": 6146,
+      "removed": 2046,
+      "changed": 2,
+      "samples": 8194,
+      "sample_over_budget": 0,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.0,
+      "worst": {}
+    },
+    "milliseconds": {
+      "reference": [
+        74.595959,
+        74.244542,
+        67.97375,
+        76.319166,
+        71.345667
+      ],
+      "previous": [
+        17.300376,
+        14.746834,
+        12.307041,
+        11.623126,
+        12.708542
+      ],
+      "native": [
+        1.271624,
+        1.306958,
+        1.022292,
+        0.620375,
+        0.629708
+      ],
+      "parallel": [
+        1.277375,
+        1.094166,
+        1.278416,
+        1.3055,
+        1.270084
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 74.244542,
+      "previous": 12.708542,
+      "native": 1.022292,
+      "parallel": 1.277375
+    }
+  },
+  "4096": {
+    "input_sha256": "9e33669c7fb1da01d9ea611e864bb210b56d8e91b53e16b0a7692a2f48d71df9",
+    "output_sha256": {
+      "reference": "1f70789d79167111b908cdf4d4e1ad616a71621d36470089af6d751b7cc4f6ab",
+      "previous": "1f70789d79167111b908cdf4d4e1ad616a71621d36470089af6d751b7cc4f6ab",
+      "native": "1f70789d79167111b908cdf4d4e1ad616a71621d36470089af6d751b7cc4f6ab",
+      "parallel": "1f70789d79167111b908cdf4d4e1ad616a71621d36470089af6d751b7cc4f6ab",
+      "sanitized": "1f70789d79167111b908cdf4d4e1ad616a71621d36470089af6d751b7cc4f6ab"
+    },
+    "checked_sha256": {
+      "previous": "8be76509f9d7591bc70807a26b0ff30c35b886432198e26944c449de0ee02bf2",
+      "native": "8be76509f9d7591bc70807a26b0ff30c35b886432198e26944c449de0ee02bf2",
+      "parallel": "8be76509f9d7591bc70807a26b0ff30c35b886432198e26944c449de0ee02bf2",
+      "sanitized": "8be76509f9d7591bc70807a26b0ff30c35b886432198e26944c449de0ee02bf2"
+    },
+    "checks": {
+      "guard_different": 0,
+      "certified": 2,
+      "curves": 2,
+      "controls": 24578,
+      "removed": 8190,
+      "changed": 2,
+      "samples": 32770,
+      "sample_over_budget": 0,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.0,
+      "worst": {}
+    },
+    "milliseconds": {
+      "reference": [
+        1001.884708,
+        1032.594125,
+        1002.985917,
+        980.117542,
+        1012.314793
+      ],
+      "previous": [
+        235.727209,
+        231.11075,
+        240.1435,
+        242.405792,
+        232.205001
+      ],
+      "native": [
+        5.206418,
+        5.123459,
+        5.121626,
+        5.364334,
+        2.511416
+      ],
+      "parallel": [
+        5.20925,
+        3.88125,
+        5.116499,
+        5.148625,
+        2.510251
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 1002.985917,
+      "previous": 235.727209,
+      "native": 5.123459,
+      "parallel": 5.116499
+    }
+  },
+  "8192": {
+    "input_sha256": "05886459eac66561d7eae966b6d01afe7b241047d964495d59a1fcc551db9a66",
+    "output_sha256": {
+      "reference": "ca5d4526f7d072465cd9933663c3c190b8fd0fd5b9f76ee1f9c6fb7cf523e359",
+      "previous": "ca5d4526f7d072465cd9933663c3c190b8fd0fd5b9f76ee1f9c6fb7cf523e359",
+      "native": "ca5d4526f7d072465cd9933663c3c190b8fd0fd5b9f76ee1f9c6fb7cf523e359",
+      "parallel": "ca5d4526f7d072465cd9933663c3c190b8fd0fd5b9f76ee1f9c6fb7cf523e359",
+      "sanitized": "ca5d4526f7d072465cd9933663c3c190b8fd0fd5b9f76ee1f9c6fb7cf523e359"
+    },
+    "checked_sha256": {
+      "previous": "123b84e70a481e538ef51e684247ae984d1f7c44f84d9de99db6d3fc7611c441",
+      "native": "123b84e70a481e538ef51e684247ae984d1f7c44f84d9de99db6d3fc7611c441",
+      "parallel": "123b84e70a481e538ef51e684247ae984d1f7c44f84d9de99db6d3fc7611c441",
+      "sanitized": "123b84e70a481e538ef51e684247ae984d1f7c44f84d9de99db6d3fc7611c441"
+    },
+    "checks": {
+      "guard_different": 0,
+      "certified": 2,
+      "curves": 2,
+      "controls": 49154,
+      "removed": 16382,
+      "changed": 2,
+      "samples": 65538,
+      "sample_over_budget": 0,
+      "guard_over_budget": 0,
+      "max_sample_gap": 0.0,
+      "worst": {}
+    },
+    "milliseconds": {
+      "reference": [
+        4086.494667,
+        4082.019083,
+        4068.356833,
+        4136.690917,
+        3721.808708
+      ],
+      "previous": [
+        985.881957,
+        1032.062959,
+        1234.911666,
+        966.5535,
+        971.039542
+      ],
+      "native": [
+        5.104542,
+        5.149875,
+        5.041,
+        12.590459,
+        9.654667
+      ],
+      "parallel": [
+        9.1345,
+        5.030708,
+        5.1145,
+        10.437875,
+        5.058042
+      ],
+      "sanitized": []
+    },
+    "median_ms": {
+      "reference": 4082.019083,
+      "previous": 985.881957,
+      "native": 5.149875,
+      "parallel": 5.1145
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "boxes": 9216,
+  "halves": 18432,
+  "faces": 110603,
+  "edges": 221217,
+  "label_or_grid_mismatches": 0,
+  "boxes_with_bit_differences": 0,
+  "differing_coordinate_occurrences": 0,
+  "maximum_absolute_error": 0.0,
+  "serial_parallel_bit_equal": true,
+  "suites": {
+    "emit": {
+      "boxes": 1024,
+      "halves": 2048,
+      "faces": 12288,
+      "edges": 24576,
+      "section_sizes": {
+        "4": 1024
+      },
+      "label_or_grid_mismatches": 0,
+      "boxes_with_bit_differences": 0,
+      "differing_coordinate_occurrences": 0,
+      "maximum_absolute_error": 0.0,
+      "first_difference": null,
+      "reference_sha256": "491333125d32cf483fbe5e0bcc10d83fad8f56df5bc7981ac5c35178b51793c1",
+      "native_sha256": "491333125d32cf483fbe5e0bcc10d83fad8f56df5bc7981ac5c35178b51793c1"
+    },
+    "holdout": {
+      "boxes": 2048,
+      "halves": 4096,
+      "faces": 24576,
+      "edges": 49152,
+      "section_sizes": {
+        "4": 2048
+      },
+      "label_or_grid_mismatches": 0,
+      "boxes_with_bit_differences": 0,
+      "differing_coordinate_occurrences": 0,
+      "maximum_absolute_error": 0.0,
+      "first_difference": null,
+      "reference_sha256": "8d29b5b883c5a7dfb7e391055db4020b3ecebd2c9a4e5b4cf919d028897c6ceb",
+      "native_sha256": "8d29b5b883c5a7dfb7e391055db4020b3ecebd2c9a4e5b4cf919d028897c6ceb"
+    },
+    "oblique": {
+      "boxes": 2048,
+      "halves": 4096,
+      "faces": 24576,
+      "edges": 49152,
+      "section_sizes": {
+        "4": 2048
+      },
+      "label_or_grid_mismatches": 0,
+      "boxes_with_bit_differences": 0,
+      "differing_coordinate_occurrences": 0,
+      "maximum_absolute_error": 0.0,
+      "first_difference": null,
+      "reference_sha256": "2369bd52c68552a07b1600dcd7e6db2a42003bc9549af9113dc054f86ed32287",
+      "native_sha256": "2369bd52c68552a07b1600dcd7e6db2a42003bc9549af9113dc054f86ed32287"
+    },
+    "diagonal": {
+      "boxes": 2048,
+      "halves": 4096,
+      "faces": 24587,
+      "edges": 49185,
+      "section_sizes": {
+        "3": 1096,
+        "4": 241,
+        "5": 315,
+        "6": 396
+      },
+      "label_or_grid_mismatches": 0,
+      "boxes_with_bit_differences": 0,
+      "differing_coordinate_occurrences": 0,
+      "maximum_absolute_error": 0.0,
+      "first_difference": null,
+      "reference_sha256": "2800ada65837ee136c0943ab88884cd46338d76a10341e5d8eff74be620676a6",
+      "native_sha256": "2800ada65837ee136c0943ab88884cd46338d76a10341e5d8eff74be620676a6"
+    },
+    "translated": {
+      "boxes": 2048,
+      "halves": 4096,
+      "faces": 24576,
+      "edges": 49152,
+      "section_sizes": {
+        "4": 2048
+      },
+      "label_or_grid_mismatches": 0,
+      "boxes_with_bit_differences": 0,
+      "differing_coordinate_occurrences": 0,
+      "maximum_absolute_error": 0.0,
+      "first_difference": null,
+      "reference_sha256": "fef0ed50034005c7ca7b7d1f25df03f458b926200dc16464e4f68623721eb082",
+      "native_sha256": "fef0ed50034005c7ca7b7d1f25df03f458b926200dc16464e4f68623721eb082"
+    }
+  }
+}

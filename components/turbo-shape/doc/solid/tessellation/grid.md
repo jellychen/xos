@@ -81,7 +81,7 @@ Creates canonical position indices, winding and pole fans.
 - **参数**　`mesh` Populated display streams.
 - **返回**　Success or the reason connectivity cannot be published.
 
-**内核调用**　[grid.cc L158](../../../solid/tessellation/grid.cc#L158)
+**内核调用**　[ball-mesh.cc L111](../../../solid/tessellation/ball-mesh.cc#L111)
 
 ```cpp
 decltype(auto) result = grid.Connect(mesh);

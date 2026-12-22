@@ -62,7 +62,7 @@ Builds a polynomial trim with degree inferred from the full knot vector.
 - **参数**　`points` Cartesian UV poles.
 - **返回**　Owned spline or no value for an invalid record.
 
-**测试调用**　[solid-patch-test.cc L5725](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5725)
+**测试调用**　[solid-patch-test.cc L5730](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5730)
 
 ```cpp
 decltype(auto) result = UVSpline::Create(knots, {});
@@ -103,10 +103,10 @@ decltype(auto) result = UVSpline::Rational(knots, trim);
 Borrows the validated polynomial space.
 - **返回**　Degree, full knots and active interval.
 
-**测试调用**　[solid-flush-compare.cc L196](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L196)
+**测试调用**　[solid-planar-compare.cc L195](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L195)
 
 ```cpp
-decltype(auto) result = curve.Space();
+decltype(auto) result = trim.Space();
 ```
 
 <a id="h62"></a>
@@ -164,7 +164,7 @@ Computes position and first derivative in a single basis evaluation.
 - **参数**　`left` Select the preceding span at an interior knot.
 - **返回**　Position and tangent, or no value if either is undefined.
 
-**测试调用**　[solid-patch-test.cc L5704](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5704)
+**测试调用**　[solid-patch-test.cc L5709](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5709)
 
 ```cpp
 decltype(auto) result = spline.Jet(t);

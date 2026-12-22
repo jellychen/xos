@@ -32,7 +32,6 @@ Maps analytic surface parameters to a plane at a signed normal offset.
 | `SheetChart` | `glm::dmat2 linear_{1.}` | 私有　 |
 | `SheetChart` | `glm::dvec3 normal_{}` | 私有　 |
 | `SheetChart` | `double depth_ = 0., radius_ = 0., angle_ = 0., sine_ = 0., cosine_ = 1., slope_ = 0.` | 私有　 |
-| `Solid` | `using XYZ = glm::dvec3` |  |
 
 ## 函数索引
 

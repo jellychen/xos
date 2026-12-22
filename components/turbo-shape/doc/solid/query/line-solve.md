@@ -34,8 +34,8 @@ Tracks the transition from intersection to distance equations near tangency.
 
 ## 函数索引
 
-- [`Seeds`](#h37) · [`Intersect`](#h43) · [`From`](#h50) · [`Sum`](#cc37) · [`Step`](#cc47) · [`Normal`](#cc104)
-- [`Perpendicular`](#cc132) · [`Equations`](#cc152) · [`Evaluate`](#cc166) · [`Newton`](#cc240)
+- [`Seeds`](#h37) · [`Intersect`](#h43) · [`From`](#h50) · [`Sum`](#cc38) · [`Normal`](#cc47) · [`Perpendicular`](#cc75)
+- [`Equations`](#cc95) · [`Evaluate`](#cc109) · [`Newton`](#cc183)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -43,7 +43,7 @@ Tracks the transition from intersection to distance equations near tangency.
 
 ### `XOS::TS::Solid::Detail::LineSolve::Seeds`
 
-实现细节 · [line-solve.cc L407](../../../solid/query/line-solve.cc#L407) · [line-solve.h L37](../../../solid/query/line-solve.h#L37)
+实现细节 · [line-solve.cc L350](../../../solid/query/line-solve.cc#L350) · [line-solve.h L37](../../../solid/query/line-solve.h#L37)
 
 ```cpp
 [[nodiscard]] unsigned Seeds(std::array<glm::dvec3, 4>& values) const noexcept;
@@ -63,7 +63,7 @@ decltype(auto) result = local.Seeds(seeds);
 
 ### `XOS::TS::Solid::Detail::LineSolve::Intersect`
 
-实现细节 · [line-solve.cc L391](../../../solid/query/line-solve.cc#L391) · [line-solve.h L43](../../../solid/query/line-solve.h#L43)
+实现细节 · [line-solve.cc L334](../../../solid/query/line-solve.cc#L334) · [line-solve.h L43](../../../solid/query/line-solve.h#L43)
 
 ```cpp
 [[nodiscard]] std::optional<LineHit> Intersect() const noexcept;
@@ -72,7 +72,7 @@ decltype(auto) result = local.Seeds(seeds);
 Projects seeds onto the tangent plane and solves the bounded three-variable system.
 - **返回**　A meeting within tolerance or no value when the local search fails.
 
-**测试调用**　[solid-patch-test.cc L5925](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5925)
+**测试调用**　[solid-patch-test.cc L5930](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5930)
 
 ```cpp
 decltype(auto) result = solver.Intersect();
@@ -82,7 +82,7 @@ decltype(auto) result = solver.Intersect();
 
 ### `XOS::TS::Solid::Detail::LineSolve::From`
 
-实现细节 · [line-solve.cc L349](../../../solid/query/line-solve.cc#L349) · [line-solve.h L50](../../../solid/query/line-solve.h#L50)
+实现细节 · [line-solve.cc L292](../../../solid/query/line-solve.cc#L292) · [line-solve.h L50](../../../solid/query/line-solve.h#L50)
 
 ```cpp
 [[nodiscard]] std::optional<LineHit> From(glm::dvec3 seed) const noexcept;
@@ -92,17 +92,17 @@ Starts a local intersection at a specific parameter triple.
 - **参数**　`seed` Signed line distance and native surface parameters.
 - **返回**　Best verified local meeting or no value.
 
-**测试调用**　[solid-patch-test.cc L5925](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5925)
+**测试调用**　[solid-patch-test.cc L5930](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5930)
 
 ```cpp
 decltype(auto) result = solver.From(seed);
 ```
 
-<a id="cc37"></a>
+<a id="cc38"></a>
 
 ### `XOS::TS::Solid::Detail::Sum`
 
-文件内部 · [line-solve.cc L37](../../../solid/query/line-solve.cc#L37)
+文件内部 · [line-solve.cc L38](../../../solid/query/line-solve.cc#L38)
 
 ```cpp
 double Sum(Point f) noexcept;
@@ -112,7 +112,7 @@ Measures the sum of absolute equation values used by SmLocalSolveNd.
 - **参数**　`f` Equation residuals or step components.
 - **返回**　One-norm.
 
-**内核调用**　[line-solve.cc L251](../../../solid/query/line-solve.cc#L251)
+**内核调用**　[line-solve.cc L194](../../../solid/query/line-solve.cc#L194)
 
 ```cpp
 Sum(f);
@@ -120,30 +120,9 @@ Sum(f);
 
 <a id="cc47"></a>
 
-### `XOS::TS::Solid::Detail::Step`
-
-文件内部 · [line-solve.cc L47](../../../solid/query/line-solve.cc#L47)
-
-```cpp
-std::optional<Point> Step(Matrix a, Point rhs) noexcept;
-```
-
-Applies the scaled row pivots of SmMatrix to a fixed three-by-three system.
-- **参数**　`a` Row-major Jacobian, factored locally.
-- **参数**　`rhs` Negated residual.
-- **返回**　Newton displacement or no value on a missing equation or overflow.
-
-**内核调用**　[line-solve.cc L254](../../../solid/query/line-solve.cc#L254)
-
-```cpp
-Step(jacobian, -f);
-```
-
-<a id="cc104"></a>
-
 ### `XOS::TS::Solid::Detail::Normal`
 
-文件内部 · [line-solve.cc L104](../../../solid/query/line-solve.cc#L104)
+文件内部 · [line-solve.cc L47](../../../solid/query/line-solve.cc#L47)
 
 ```cpp
 std::optional<Point> Normal(const SurfaceJet& jet) noexcept;
@@ -153,17 +132,17 @@ Evaluates the regular branches of SmSurface::EvaluateNormal.
 - **参数**　`jet` Position and first derivatives.
 - **返回**　Native cross-product normal or no value at a singularity.
 
-**内核调用**　[line-solve.cc L369](../../../solid/query/line-solve.cc#L369)
+**内核调用**　[line-solve.cc L312](../../../solid/query/line-solve.cc#L312)
 
 ```cpp
 Normal(*j);
 ```
 
-<a id="cc132"></a>
+<a id="cc75"></a>
 
 ### `XOS::TS::Solid::Detail::Perpendicular`
 
-文件内部 · [line-solve.cc L132](../../../solid/query/line-solve.cc#L132)
+文件内部 · [line-solve.cc L75](../../../solid/query/line-solve.cc#L75)
 
 ```cpp
 bool Perpendicular(Point a, Point b, double degrees) noexcept;
@@ -175,17 +154,17 @@ Applies the angular tests of SmVector3d::IsPerpendicularTo.
 - **参数**　`degrees` Angular tolerance in degrees.
 - **返回**　True within the specified open angular interval.
 
-**内核调用**　[line-solve.cc L189](../../../solid/query/line-solve.cc#L189)
+**内核调用**　[line-solve.cc L132](../../../solid/query/line-solve.cc#L132)
 
 ```cpp
 Perpendicular(*n, d, .5);
 ```
 
-<a id="cc152"></a>
+<a id="cc95"></a>
 
 ### `XOS::TS::Solid::Detail::Equations::Equations`
 
-文件内部 · [line-solve.cc L152](../../../solid/query/line-solve.cc#L152)
+文件内部 · [line-solve.cc L95](../../../solid/query/line-solve.cc#L95)
 
 ```cpp
 Equations(const LineSolve& problem, bool normal) noexcept;
@@ -201,11 +180,11 @@ Sets up the line-specific SmCSIntersectENFO or SmCSNormalizeENFO equations.
 Equations instance(problem, normal);
 ```
 
-<a id="cc166"></a>
+<a id="cc109"></a>
 
 ### `XOS::TS::Solid::Detail::Equations::Evaluate`
 
-文件内部 · [line-solve.cc L166](../../../solid/query/line-solve.cc#L166)
+文件内部 · [line-solve.cc L109](../../../solid/query/line-solve.cc#L109)
 
 ```cpp
 bool Evaluate(Point x, Point& f, Matrix& rows) noexcept;
@@ -217,17 +196,17 @@ Evaluates three residuals and the corresponding Jacobian.
 - **参数**　`rows` Derivatives by equation.
 - **返回**　False for failed evaluations or singular input tangents.
 
-**内核调用**　[line-solve.cc L247](../../../solid/query/line-solve.cc#L247)
+**内核调用**　[line-solve.cc L190](../../../solid/query/line-solve.cc#L190)
 
 ```cpp
 equations.Evaluate(at, f, jacobian);
 ```
 
-<a id="cc240"></a>
+<a id="cc183"></a>
 
 ### `XOS::TS::Solid::Detail::Newton`
 
-文件内部 · [line-solve.cc L240](../../../solid/query/line-solve.cc#L240)
+文件内部 · [line-solve.cc L183](../../../solid/query/line-solve.cc#L183)
 
 ```cpp
 std::optional<Point> Newton(const LineSolve& problem, Point at, bool normal) noexcept;
@@ -239,7 +218,7 @@ Runs bounded Newton iterations and restores the best acceptable iterate.
 - **参数**　`normal` Enable the unit-tangent distance equations.
 - **返回**　A converged or sufficiently close triple.
 
-**内核调用**　[line-solve.cc L371](../../../solid/query/line-solve.cc#L371)
+**内核调用**　[line-solve.cc L314](../../../solid/query/line-solve.cc#L314)
 
 ```cpp
 Newton(*this, x, true);

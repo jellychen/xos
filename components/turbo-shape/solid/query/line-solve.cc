@@ -13,6 +13,7 @@
 #include "vector-angle.h"
 
 #include "solid/nurbs/homogeneous.h"
+#include "solid/nurbs/solve-three.h"
 
 #include <algorithm>
 #include <array>
@@ -36,64 +37,6 @@ constexpr double kSmall   = kZero * kZero;
  */
 double Sum(Point f) noexcept {
     return std::abs(f.x) + std::abs(f.y) + std::abs(f.z);
-}
-
-/**
- * @brief Applies the scaled row pivots of SmMatrix to a fixed three-by-three system.
- * @param a Row-major Jacobian, factored locally.
- * @param rhs Negated residual.
- * @return Newton displacement or no value on a missing equation or overflow.
- */
-std::optional<Point> Step(Matrix a, Point rhs) noexcept {
-    Point              scale;
-    std::array<int, 3> pivot;
-    for (int i = 0; i < 3; ++i) {
-        const auto row     = glm::abs(a[i]);
-        const auto largest = std::max({row.x, row.y, row.z});
-        if (!(largest >= kZero)) {
-            return {};
-        }
-        scale[i] = 1. / largest;
-    }
-    for (int j = 0; j < 3; ++j) {
-        double best   = 0.;
-        int    chosen = j;
-        for (int i = 0; i < 3; ++i) {
-            for (int k = 0; k < std::min(i, j); ++k) {
-                a[i][j] -= a[i][k] * a[k][j];
-            }
-            const double score = scale[i] * std::abs(a[i][j]);
-            if (i >= j && score >= best) {
-                best   = score;
-                chosen = i;
-            }
-        }
-        pivot[j] = chosen;
-        if (chosen != j) {
-            std::swap(a[j], a[chosen]);
-            scale[chosen] = scale[j];
-        }
-        if (std::abs(a[j][j]) < kZero) {
-            a[j][j] = a[j][j] > 0. ? kZero : -kZero;
-        }
-        const auto inverse = 1. / a[j][j];
-        for (int i = j + 1; i < 3; ++i) {
-            a[i][j] *= inverse;
-        }
-    }
-    for (int i = 0; i < 3; ++i) {
-        std::swap(rhs[i], rhs[pivot[i]]);
-        for (int j = 0; j < i; ++j) {
-            rhs[i] -= a[i][j] * rhs[j];
-        }
-    }
-    for (int i = 2; i >= 0; --i) {
-        for (int j = i + 1; j < 3; ++j) {
-            rhs[i] -= a[i][j] * rhs[j];
-        }
-        rhs[i] /= a[i][i];
-    }
-    return Finite(rhs) ? std::optional(rhs) : std::nullopt;
 }
 
 /**
@@ -251,7 +194,7 @@ std::optional<Point> Newton(const LineSolve& problem, Point at, bool normal) noe
     double   value = Sum(f), smallest = value;
     unsigned crossings = 0;
     for (unsigned i = 0; i < iterations && value >= kDesired; ++i) {
-        const auto delta = Step(jacobian, -f);
+        const auto delta = SolveThree(jacobian, -f);
         if (!delta) {
             break;
         }

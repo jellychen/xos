@@ -371,3 +371,109 @@ kernel-solidcore/src/splitface.rs, solidcore-kernel/src/geom/curve_sweep.rs
 and cad-geom/src/{path,bezier,vector}.rs. Split history and finite face tools
 in split/{imprint,split-record,face-sheet}.cc and historical/body-history.cc
 follow kernel-api/src/held.rs and cad-values/src/history.rs.
+
+Body division in split/{division,round,split}.cc and topo/components.cc
+adapts the split result and provenance conventions of kernel-solidcore/src/
+splitface.rs and solidcore-ops/src/split.rs to compact local shell indices.
+
+Oriented section points in split/section-points.cc, frame normalization in
+split/plane-cut.cc, box charts in query/box-trim.cc and the shared factorization
+in nurbs/solve-three.h adapt NVIDIA USD BRep v1.0.1 SmPlane.cpp, SmExtent2d.cpp,
+SmExtent3d.cpp, SmAxis2Placement.cpp, SmAxis2Placement.h, SmVector3d.h,
+SmLine.cpp, SmGeomUtility.cpp and SmMatrix.cpp. See the NVIDIA notice above.
+
+Polyhedral measurement in query/levels.cc follows the rigid transformation
+in NVIDIA USD BRep SmBrep.cpp and SmAxis2Placement.cpp, and the planar
+branches of SmBrep::CalculateTightBoundingBox and SmFace::CalculateTightBoundingBox.
+Its sketch, section and box entry points adapt SolidCraft kernel-solidcore
+measure.rs, cad-geom plane_geom.rs and SolidCore section_corners.rs.
+Classification in query/pull-side.cc adapts SolidCore query/pull_side.rs,
+query/same_surface.rs and surface/normal_cone.rs for planar supports.
+
+Region classification, rational overlap and reach in sketch/ adapt SolidCore
+prism/profile.rs, prism/reach.rs and cad-geom interval/rounded.rs. Sketch
+wall offsets follow the line and circle branches of SolidCraft kernel-solidcore
+build.rs and cad-geom loop_corner.rs. Planar queries in query/plane-regions.cc
+adapt solidcore-ops prism.rs and solidcore-kernel prism/sheet.rs and section.rs
+to indexed polygonal contours. The cut reuses the local plane partitioner.
+
+RecordCurve, RecordSurface and SegmentSpans adapt SolidCore eval/curve.rs,
+eval/surface.rs, curve/from_parameters.rs, surface/implicit.rs and the
+solidcore-ops sweep/record.rs and profile.rs interfaces. Elliptical arcs
+follow the NVIDIA SMLib SmEllipse.cpp, NL_CrvBasic.cpp, NL_CrvCommon.cpp
+and NL_Geom.cpp construction with local homogeneous control storage.
+
+DxfGeometry in io/ adapts the SolidCore DXF import and export operations
+and solidcore-sweep prism/arc_conversion.rs, bounds.rs and transform.rs.
+The C++ port uses spans for point ranges and fixed storage for arc extrema.
+
+ControlNets in net/ follows SmBSplineSurface::GetControlPointNet and the
+bulk knot insertion and Bezier decomposition algorithms in NL_SrfTool.cpp.
+Diagnostics adapt solidcore-ops surface_cvs.rs and solidcore-kernel
+nurbs/b_spline_surface/net_ties.rs, nurbs/net_check.rs and
+nurbs/srf_deviation.rs. The C++ implementation stores linked candidate
+indices, restricts the per-slip update and streams columns for comparison.
+
+The one-face ball primitive and placement follow NVIDIA USD BRep v1.0.1
+SmPrimitiveCreation.cpp, SmSphere.cpp, SmBSplineSurface.cpp, NL_CrvCommon.cpp,
+NL_Geom.cpp, NL_Math.cpp and SmBrep.cpp. The C++20 representation uses
+SolidCore record order, immutable geometry and explicit polar seam checks.
+
+Planar sheet construction adapts NVIDIA USD BRep v1.0.1 SmBrep.cpp,
+SmSurface.cpp, SmTrimmingTools.cpp, SmPointSet.cpp, SmCurve.cpp,
+SmBSplineCurve.cpp, SmExtent3d.cpp and SmPlane.cpp. The C++ port keeps
+directed source edge IDs, rejects ambiguous endpoint matches and checks
+the resulting loop nesting against projected Bezier control hulls.
+
+ControlNets::EditNets adapts solidcore-ops surface_cvs/edit.rs and
+solidcore-kernel nurbs/srf_rebuild.rs, nurbs/srf_deviation.rs,
+query/continuity.rs and eval/normal_section.rs. The polynomial row
+solver follows N_FitCrvApproxKnots in NVIDIA USD BRep v1.0.1 SMLib
+NL_CrvFit.cpp, including the two-control branch. Axis plans and band
+factors are shared across rows. Topology is rebuilt with the local
+checked patch constructor. STEP label encoding follows solidcore-step
+src/write.rs. Single-body exchange follows kernel-solidcore
+src/step_crossing.rs within the supported STEP subset.
+
+Axis and surface queries follow NVIDIA SMLib SmAxis2Placement.cpp and
+SmGeomUtility.cpp and SolidCore surface_kind.rs, axial_section.rs,
+same_surface.rs, extended_levels.rs and walls_square.rs.
+
+ConeCosine in query/meeting-levels.cc follows the Sun msun polynomials
+and quadrant reduction used by cad-geom via rust-lang/libm 0.2.16
+(k_cos, k_sin and rem_pio2).
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+rust-lang/libm
+Copyright (c) 2018 Jorge Aparicio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

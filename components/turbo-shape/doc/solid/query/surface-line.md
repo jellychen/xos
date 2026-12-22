@@ -68,7 +68,7 @@ Intersects a tensor over a UV rectangle, optionally bounding the line or firing 
 - **参数**　`query` Domain and line constraints, applied during the solve.
 - **返回**　Ordered hits, empty on a miss or absent on an invalid query.
 
-**测试调用**　[solid-patch-test.cc L6007](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6007)
+**测试调用**　[solid-patch-test.cc L6012](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6012)
 
 ```cpp
 IntersectSurfaceLine(s, request);
@@ -92,7 +92,7 @@ Reuses storage across constrained line queries.
 - **参数**　`result` Cleared before validating the request.
 - **返回**　True for a resolved query, including a miss.
 
-**测试调用**　[solid-patch-test.cc L6012](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6012)
+**测试调用**　[solid-patch-test.cc L6017](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6017)
 
 ```cpp
 IntersectSurfaceLine(s, request, result);
@@ -118,7 +118,7 @@ Intersects a positive-weight tensor surface over its full natural domain.
 - **参数**　`tolerance` Positive model tolerance for near tangencies and coincident intervals.
 - **返回**　Ordered points and intervals, empty on a miss, absent on ambiguity or invalid input.
 
-**测试调用**　[solid-patch-test.cc L5087](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5087)
+**测试调用**　[solid-patch-test.cc L5092](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5092)
 
 ```cpp
 IntersectSurfaceLine({}, o, x);
@@ -146,7 +146,7 @@ Reuses both result buffers across repeated intersections with tensor surfaces.
 - **参数**　`tolerance` Positive model tolerance for near tangencies and coincident intervals.
 - **返回**　True for a resolved query, including a miss.
 
-**测试调用**　[solid-patch-test.cc L4965](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4965)
+**测试调用**　[solid-patch-test.cc L4970](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4970)
 
 ```cpp
 IntersectSurfaceLine(flat, {3., 5., 0.}, z, buffer);

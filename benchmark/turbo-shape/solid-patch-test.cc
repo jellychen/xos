@@ -4645,12 +4645,17 @@ void CheckFrustum(unsigned i, bool samples) {
     const double large = small + .1 + .015 * (i % 79);
     const double a = i % 2 ? small : large, b = i % 2 ? large : small;
     const double h    = .75 + .059 * (i % 101);
-    const auto   body = Frustum(a, b, h, frame);
-    const auto   line = RevolutionAxis(body);
+    const auto   body   = Frustum(a, b, h, frame);
+    const auto   line   = RevolutionAxis(body);
+    const auto   normal = glm::normalize(glm::cross(frame.du_, frame.dv_));
+    const auto   apex   = frame.origin_ - normal * (a * h / (b - a));
     Require(
-        line && glm::distance(line->origin_, frame.origin_) < 1e-9 &&
-            glm::length(glm::cross(line->direction_, glm::cross(frame.du_, frame.dv_))) < 1e-10,
-        "coaxial frustum");
+        line && glm::distance(line->origin_, apex) < 1e-9 &&
+            glm::distance(
+                line->origin_ + line->direction_ * (a * h / std::abs(b - a)), frame.origin_) <
+                1e-9 &&
+            glm::distance(line->direction_, b > a ? normal : -normal) < 1e-10,
+        "coaxial frustum with apex origin and recovered base centre");
     Require(
         body && body.Check() && body.Counts().faces_ == 4 && body.Counts().edges_ == 6 &&
             body.Counts().vertices_ == 4,

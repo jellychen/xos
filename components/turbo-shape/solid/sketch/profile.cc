@@ -4,7 +4,12 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "profile.h"
+#include "profile-spans.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +23,7 @@ namespace {
 
 using UV   = glm::dvec2;
 using H    = glm::dvec3;
-using Net  = std::array<H, 10>;
+using Net  = Detail::ProfileNet;
 using Span = std::span<const H>;
 
 constexpr double kTurn = 2. * std::numbers::pi;
@@ -112,15 +117,8 @@ bool VisitHull(Span points, const Inspector& inspect, unsigned depth) noexcept {
         return visit == Visit::DONE;
     }
     Net left, right;
-    std::copy(points.begin(), points.end(), left.begin());
+    Detail::SplitSpan(points, left, right);
     const auto n = points.size();
-    right[n - 1] = left[n - 1];
-    for (std::size_t i = 1; i < n; ++i) {
-        for (std::size_t j = n - 1; j >= i; --j) {
-            left[j] = .5 * (left[j] + left[j - 1]);
-        }
-        right[n - 1 - i] = left[n - 1];
-    }
     return VisitHull(Span(right.data(), n), inspect, depth - 1) &&
            VisitHull(Span(left.data(), n), inspect, depth - 1);
 }
@@ -192,6 +190,129 @@ bool Accumulate(Span net, UV point, bool& odd) noexcept {
     return VisitHull(net, inspect, 48);
 }
 
+/**
+ * @brief Visits a primitive without closing its endpoints or inserting joins.
+ * @param segment Single input piece.
+ * @param append Consumer of each contiguous homogeneous span.
+ * @return True when all spans are valid and accepted.
+ */
+template <class Visitor>
+bool VisitSegment(const SketchSegment& segment, const Visitor& append) {
+    const auto* arc = std::get_if<CircularArc>(&segment);
+    if (!arc) {
+        Net        net;
+        const auto controls = Controls(segment, net);
+        return !controls.empty() && append(controls);
+    }
+    if (!(std::abs(arc->sweep_) <= 2. * kTurn)) {
+        return false;
+    }
+    const int n = std::max(1, static_cast<int>(std::ceil(std::abs(arc->sweep_) / (.25 * kTurn))));
+    const double step = arc->sweep_ / n, w = std::cos(.5 * step);
+    for (int i = 0; i < n; ++i) {
+        const double a    = arc->start_ + i * step;
+        const auto   mid  = a + .5 * step;
+        const auto   apex = arc->center_ + UV(std::cos(mid), std::sin(mid)) * (arc->radius_ / w);
+        if (!append(std::array{
+                H(AtAngle(*arc, a), 1.), H(w * apex, w), H(AtAngle(*arc, a + step), 1.)})) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Visits each rational span and any chords needed to close gaps.
+ * @param loop Ordered sketch segments.
+ * @param visit Consumer called synchronously for each span.
+ * @return True when every span was read and accepted.
+ */
+template <class Visitor>
+bool VisitLoop(std::span<const SketchSegment> loop, const Visitor& visit) {
+    std::optional<H> first;
+    H                end{};
+    const auto       append = [&](Span hull) {
+        if (hull.empty()) {
+            return false;
+        }
+        if (!first) {
+            first = hull.front();
+        } else if (end != hull.front() && !visit(std::array{end, hull.front()})) {
+            return false;
+        }
+        end = hull.back();
+        return visit(hull);
+    };
+    for (const auto& segment : loop) {
+        if (!VisitSegment(segment, append)) {
+            return false;
+        }
+    }
+    if (first && end != *first && !visit(std::array{end, *first})) {
+        return false;
+    }
+    return true;
+}
+
+}
+
+/**
+ * @brief Returns the homogeneous Bezier spans of a single open segment.
+ * @param segment Analytic or polynomial sketch primitive.
+ * @return Control nets in travel order or no value for invalid input.
+ */
+std::optional<std::vector<std::vector<glm::dvec3>>> SegmentSpans(const SketchSegment& segment) {
+    std::vector<std::vector<H>> result;
+    if (!VisitSegment(segment, [&](Span net) {
+            for (const auto& p : net) {
+                if (!Finite(UV(p)) || !std::isfinite(p.z)) {
+                    return false;
+                }
+            }
+            result.emplace_back(net.begin(), net.end());
+            return true;
+        })) {
+        return {};
+    }
+    return result;
+}
+
+/**
+ * @brief Reads rational spans and explicit joins in contour order.
+ * @param loop Ordered sketch segments.
+ * @param spans Destination, valid only on success.
+ * @return False for invalid controls or an unrepresentable arc.
+ */
+bool Detail::AppendSpans(
+    std::span<const SketchSegment>        loop,
+    std::vector<std::vector<glm::dvec3>>& spans) {
+    return VisitLoop(loop, [&](Span net) {
+        for (auto p : net) {
+            if (!(p.z > 0. && std::isfinite(p.z) && Finite(Project(p)))) {
+                return false;
+            }
+        }
+        spans.emplace_back(net.begin(), net.end());
+        return true;
+    });
+}
+
+/**
+ * @brief Splits a rational span at its parameter midpoint.
+ * @param points Two to ten homogeneous controls.
+ * @param left First half.
+ * @param right Second half.
+ */
+void Detail::SplitSpan(Span points, ProfileNet& left, ProfileNet& right) noexcept {
+    std::copy(points.begin(), points.end(), left.begin());
+    const auto n = points.size();
+    right[n - 1] = left[n - 1];
+    for (std::size_t i = 1; i < n; ++i) {
+        for (std::size_t j = n - 1; j >= i; --j) {
+            left[j] = .5 * (left[j] + left[j - 1]);
+        }
+        right[n - 1 - i] = left[n - 1];
+    }
 }
 
 /**
@@ -295,47 +416,8 @@ std::optional<bool> LoopHolds(std::span<const SketchSegment> loop, glm::dvec2 po
     if (!Finite(point)) {
         return {};
     }
-    bool             odd = false;
-    std::optional<H> first;
-    H                end{};
-    const auto       append = [&](Span hull) {
-        if (hull.empty()) {
-            return false;
-        }
-        if (!first) {
-            first = hull.front();
-        } else if (end != hull.front() && !Accumulate(std::array{end, hull.front()}, point, odd)) {
-            return false;
-        }
-        end = hull.back();
-        return Accumulate(hull, point, odd);
-    };
-    for (const auto& segment : loop) {
-        const auto* arc = std::get_if<CircularArc>(&segment);
-        if (!arc) {
-            Net net;
-            if (!append(Controls(segment, net))) {
-                return {};
-            }
-            continue;
-        }
-        if (!(std::abs(arc->sweep_) <= 2. * kTurn)) {
-            return {};
-        }
-        const int n =
-            std::max(1, static_cast<int>(std::ceil(std::abs(arc->sweep_) / (.25 * kTurn))));
-        const double step = arc->sweep_ / n, w = std::cos(.5 * step);
-        for (int i = 0; i < n; ++i) {
-            const double a   = arc->start_ + i * step;
-            const auto   mid = a + .5 * step;
-            const auto apex  = arc->center_ + UV(std::cos(mid), std::sin(mid)) * (arc->radius_ / w);
-            if (!append(std::array{
-                    H(AtAngle(*arc, a), 1.), H(w * apex, w), H(AtAngle(*arc, a + step), 1.)})) {
-                return {};
-            }
-        }
-    }
-    if (first && end != *first && !Accumulate(std::array{end, *first}, point, odd)) {
+    bool odd = false;
+    if (!VisitLoop(loop, [&](Span net) { return Accumulate(net, point, odd); })) {
         return {};
     }
     return odd;

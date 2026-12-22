@@ -82,7 +82,7 @@ Constructs an unbounded parameter plane.
 - **参数**　`plane` Origin and two linearly independent directions.
 - **返回**　Valid plane or empty handle.
 
-**测试调用**　[solid-patch-test.cc L5551](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5551)
+**测试调用**　[solid-patch-test.cc L5556](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5556)
 
 ```cpp
 decltype(auto) result = Surface::Plane();
@@ -124,10 +124,10 @@ Adopts an owned tensor without another control-net copy.
 - **参数**　`net` Basis pair and controls to transfer.
 - **返回**　Validated surface or empty handle.
 
-**测试调用**　[solid-patch-test.cc L3650](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3650)
+**测试调用**　[solid-net-compare.cc L260](../../../../../benchmark/turbo-shape/solid-net-compare.cc#L260)
 
 ```cpp
-decltype(auto) result = Surface::Nurbs(std::move(broken));
+decltype(auto) result = Surface::Nurbs(Tensor(net));
 ```
 
 <a id="h91"></a>
@@ -164,7 +164,7 @@ Creates an analytic sphere, ring torus, cylinder or conical sheet.
 - **参数**　`form` Local frame and dimensions in model units.
 - **返回**　Validated surface or empty handle.
 
-**测试调用**　[solid-patch-test.cc L5610](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5610)
+**测试调用**　[solid-patch-test.cc L5615](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5615)
 
 ```cpp
 decltype(auto) result = Surface::Axial(form);
@@ -257,7 +257,7 @@ decltype(auto) result = Surface::FrustumPatch({}, 2., 1., 4., {0., 2.});
 Borrows the analytic support of a cylindrical or tapered chart.
 - **返回**　Frame, radii and height, or null for a general surface.
 
-**测试调用**　[solid-patch-test.cc L4695](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4695)
+**测试调用**　[solid-patch-test.cc L4700](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4700)
 
 ```cpp
 decltype(auto) result = wall.LinearSupport();
@@ -276,7 +276,7 @@ decltype(auto) result = wall.LinearSupport();
 Borrows the analytic support of a cylinder chart.
 - **返回**　Frame at axial coordinate zero and radius, or null for an untagged surface.
 
-**测试调用**　[solid-patch-test.cc L4698](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4698)
+**测试调用**　[solid-patch-test.cc L4703](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4703)
 
 ```cpp
 decltype(auto) result = wall.CylinderSupport();
@@ -618,7 +618,7 @@ decltype(auto) result = base.IsKnotRemovalWithin(full, 100.);
 
 ### `XOS::TS::Solid::Surface::ElevateDegree`
 
-头文件接口 · [elevation.cc L249](../../../solid/nurbs/elevation.cc#L249) · [surface.h L296](../../../solid/surface/surface.h#L296)
+头文件接口 · [elevation.cc L224](../../../solid/nurbs/elevation.cc#L224) · [surface.h L296](../../../solid/surface/surface.h#L296)
 
 ```cpp
 [[nodiscard]] Surface ElevateDegree(unsigned axis, unsigned degree) const;

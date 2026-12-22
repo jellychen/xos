@@ -5,6 +5,7 @@
  */
 
 #include "body.h"
+#include "ball-form.h"
 #include "edge-bounds.h"
 
 #include <algorithm>
@@ -232,7 +233,21 @@ std::optional<Extents> Body::Bounds(double tolerance, bool includeSupports) cons
         return {};
     }
     const auto& shell = Shell();
-    Enclosure   box(shell.vertices_, tolerance);
+    if (shell.geometry_ && shell.geometry_->ball_) {
+        /*
+         * An affine image of a sphere reaches the two extrema of each
+         * coordinate at the corresponding normalized matrix row.
+         */
+        const auto&      form = *shell.geometry_->ball_;
+        const auto&      map  = form.place_;
+        const glm::dvec3 center(map * glm::dvec4(form.center_, 1.));
+        glm::dvec3       span;
+        for (int i = 0; i < 3; ++i) {
+            span[i] = form.radius_ * glm::length(glm::dvec3(map[0][i], map[1][i], map[2][i]));
+        }
+        return Extents{center - span, center + span};
+    }
+    Enclosure box(shell.vertices_, tolerance);
     if (const auto& g = shell.geometry_) {
         for (const auto& curve : g->curves_) {
             if (curve && !box.Visit(*curve)) {

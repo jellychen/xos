@@ -43,7 +43,6 @@ Numbering checks references. Geometric validity and manifold checks remain separ
 | `Topology` | `std::size_t material_ = 0, face_shells_ = 0, places_ = 0` | 私有　Cached region, shell and loop counts. |
 | `Solid` | `using Id = HeldTopology::Id` |  |
 | `Solid` | `using Error = TopologyError` |  |
-| `Solid` | `using Key = std::pair<std::size_t, std::optional<Id>>` |  |
 | `` | `using Loops = std::vector<HeldTopology::Loop>` |  |
 
 ## 函数索引

@@ -16,11 +16,20 @@
 
 namespace XOS::TS::Solid {
 
+namespace Detail {
+struct BallForm;
+}
+
 /**
  * @brief Immutable geometry tables accompanying the incidence of a curved shell.
  * @details The tables follow the indices of Boundary. Planar-only bodies retain no tables.
  */
 struct TrimGeometry {
+    /**
+     * @brief Original primitive retained for exact seam checks on a two-pole shell.
+     */
+    std::shared_ptr<const Detail::BallForm> ball_;
+
     /**
      * @brief One support per face. The orientation flag reverses its native normal.
      */

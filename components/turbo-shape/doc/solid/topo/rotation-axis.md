@@ -21,15 +21,15 @@ A point on a line and its directed axis in model coordinates.
 
 ## 函数索引
 
-- [`RevolutionAxis`](#h29) · [`PointsRoundAxis`](#h40)
+- [`RevolutionAxis`](#h30) · [`PointsRoundAxis`](#h41)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h29"></a>
+<a id="h30"></a>
 
 ### `XOS::TS::Solid::RevolutionAxis`
 
-头文件接口 · [rotation-axis.cc L23](../../../solid/topo/rotation-axis.cc#L23) · [rotation-axis.h L29](../../../solid/topo/rotation-axis.h#L29)
+头文件接口 · [rotation-axis.cc L23](../../../solid/topo/rotation-axis.cc#L23) · [rotation-axis.h L30](../../../solid/topo/rotation-axis.h#L30)
 
 ```cpp
 std::optional<RotationAxis> RevolutionAxis(const Body& body);
@@ -37,19 +37,19 @@ std::optional<RotationAxis> RevolutionAxis(const Body& body);
 
 Finds the shared line of a closed solid with coaxial analytic faces and square caps.
 - **参数**　`body` Immutable solid to inspect.
-- **返回**　Unit axis or no value for an unsupported, partial or indeterminate revolution.
+- **返回**　Unit axis based at the first verified cylinder origin, cone apex or torus centre. Returns no value for an unsupported, partial or indeterminate revolution.
 
-**测试调用**　[solid-patch-test.cc L4649](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4649)
+**测试调用**　[solid-axis-test.cc L47](../../../../../benchmark/turbo-shape/solid-axis-test.cc#L47)
 
 ```cpp
 RevolutionAxis(body);
 ```
 
-<a id="h40"></a>
+<a id="h41"></a>
 
 ### `XOS::TS::Solid::PointsRoundAxis`
 
-头文件接口 · [rotation-axis.cc L91](../../../solid/topo/rotation-axis.cc#L91) · [rotation-axis.h L40](../../../solid/topo/rotation-axis.h#L40)
+头文件接口 · [rotation-axis.cc L45](../../../solid/topo/rotation-axis.cc#L45) · [rotation-axis.h L41](../../../solid/topo/rotation-axis.h#L41)
 
 ```cpp
 std::optional<std::vector<glm::dvec3>> PointsRoundAxis(const RotationAxis& axis,
@@ -65,7 +65,7 @@ Samples one positive turn without duplicating the first point.
 - **参数**　`count` Number of evenly spaced points.
 - **返回**　Ordered points, possibly empty, or no value for an invalid frame or numeric overflow.
 
-**测试调用**　[solid-patch-test.cc L5529](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5529)
+**测试调用**　[solid-patch-test.cc L5534](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5534)
 
 ```cpp
 PointsRoundAxis({}, 0., 1., 0);

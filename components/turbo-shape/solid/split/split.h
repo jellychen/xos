@@ -7,6 +7,7 @@
 #ifndef TS_SOLID_SPLIT_SPLIT_H
 #define TS_SOLID_SPLIT_SPLIT_H
 
+#include "body-division.h"
 #include "body-parts.h"
 #include "face-parts.h"
 #include "split-record.h"
@@ -101,6 +102,37 @@ SplitFacesWhereCrossed(const Body& body, std::span<const std::size_t> faces, con
     const Body&                  sheet,
     std::size_t                  face,
     std::span<const std::size_t> faces = {});
+
+/**
+ * @brief Separates material with one extended support, retaining original entity ids.
+ * @param body Source planar solid or supported axial primitive.
+ * @param tool Plane, planar face or a single extended straight line.
+ * @return Ordered components, the unchanged snapshot on a miss, or no value for failure.
+ */
+[[nodiscard]] std::optional<BodyDivision> DivideBody(const Body& body, const SplitTool& tool);
+
+/**
+ * @brief Divides by a bounded union of coplanar tool faces without extending them.
+ * @param body Planar target.
+ * @param sheet Body carrying the selected faces.
+ * @param face Required face defining the orientation.
+ * @param faces Additional face numbers in the same tool snapshot.
+ * @return Closed parts with ancestry or no value unless the tool cuts through.
+ */
+[[nodiscard]] std::optional<BodyDivision> DivideBodyByFaces(
+    const Body&                  body,
+    const Body&                  sheet,
+    std::size_t                  face,
+    std::span<const std::size_t> faces = {});
+
+/**
+ * @brief Divides a planar solid with a bounded sheet in an orthonormal frame.
+ * @param body Target snapshot.
+ * @param sheet Outer boundary and optional holes.
+ * @return Ordered pieces or a whole snapshot on a supporting-plane miss. Invalid or
+ *         insufficient coverage returns no value.
+ */
+[[nodiscard]] std::optional<BodyDivision> DivideBodyBySheet(const Body& body, const Region& sheet);
 
 }
 

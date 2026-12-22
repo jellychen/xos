@@ -35,7 +35,7 @@ Requires clamped, continuous, positive-weight splines and exact closure where a 
 - **参数**　`tolerance` Requested maximum distance in model units.
 - **返回**　Conservative upper gap, or no value for unsupported, over-budget or unresolved inputs.
 
-**测试调用**　[solid-patch-test.cc L5657](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5657)
+**测试调用**　[solid-patch-test.cc L5662](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5662)
 
 ```cpp
 BoundTrimGap(flat, needle, *sampled, .001);

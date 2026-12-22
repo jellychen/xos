@@ -91,7 +91,7 @@ Runs the bounded minimum branch of LocalPointSolve_1.
 - **参数**　`bilinear` True for a two by two control net.
 - **返回**　Last local candidate or no value on evaluation failure.
 
-**测试调用**　[solid-patch-test.cc L5905](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5905)
+**测试调用**　[solid-patch-test.cc L5910](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5910)
 
 ```cpp
 Detail::MinimizePoint(patch, origin, seed, low, high, false);

@@ -22,6 +22,7 @@ TURBO_SHAPE_COMPONENTS = {
 }
 
 TURBO_SHAPE_OPTIONS = {
+    soup_assist = true, -- Optional interactive repair sessions, requires soup
     threads    = true, -- Use C++ workers, otherwise execute serially
     tests      = true, -- Register regression tests for enabled components
     benchmarks = true, -- Register performance and extended reference targets

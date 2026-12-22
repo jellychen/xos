@@ -13,12 +13,14 @@
 | [affine-audit](affine-audit.md) | `IsSeparatedSkin`、`Position`、`Walls`、`Ordered` | 4 |
 | [axial-extent](axial-extent.md) | `AxialExtent` | 0 |
 | [axial-separation](axial-separation.md) | `AxialSeparation`、`Wall`、`Center`、`Ordered` | 9 |
+| [ball-form](ball-form.md) | `BallForm` | 4 |
 | [body-compound](body-compound.md) | `BodyCompound` | 6 |
 | [body-data](body-data.md) | `BodyData` | 3 |
-| [body](body.md) | `BodyStatus`、`Body` | 47 |
+| [body](body.md) | `BodyStatus`、`Body` | 48 |
 | [boundary](boundary.md) | `Boundary` | 5 |
 | [bounds](bounds.md) | `Enclosure` | 10 |
 | [circular-sheet](circular-sheet.md) | `CircularSheet` | 4 |
+| [component-map](component-map.md) | `ComponentMap` | 0 |
 | [components](components.md) | `BuildComponents` | 1 |
 | [counts](counts.md) | `TopologyCounts` | 0 |
 | [curve-edge](curve-edge.md) | `CurveEdge` | 0 |
@@ -41,7 +43,7 @@
 | [moments](moments.md) | `InertiaTensor` | 1 |
 | [patch-audit](patch-audit.md) | `FaceHull` | 8 |
 | [patch-mass](patch-mass.md) | `PatchMass`、`MassLine` | 14 |
-| [patch-shell](patch-shell.md) | `ValidatePatches`、`RecheckPatches`、`JoinExteriorTrim`、`MeasurePatches` | 16 |
+| [patch-shell](patch-shell.md) | `ReplayPatches`、`ValidatePatches`、`RecheckPatches`、`JoinExteriorTrim` | 17 |
 | [planar-face](planar-face.md) | `PlanarFace` | 0 |
 | [planar-shell](planar-shell.md) | `Frame`、`Project`、`AddFace`、`Measure` | 4 |
 | [region-contact](region-contact.md) | `ContactKind`、`RegionContact` | 7 |

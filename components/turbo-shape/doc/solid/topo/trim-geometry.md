@@ -17,6 +17,7 @@ The tables follow the indices of Boundary. Planar-only bodies retain no tables.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
+| `TrimGeometry` | `std::shared_ptr<const Detail::BallForm> ball_` | Original primitive retained for exact seam checks on a two-pole shell. |
 | `TrimGeometry` | `std::vector<Surface> surfaces_` | One support per face. The orientation flag reverses its native normal. |
 | `TrimGeometry` | `std::vector<unsigned char> reversed_` |  |
 | `TrimGeometry` | `std::vector<std::shared_ptr<const Detail::TrimBand>> bands_` | Optional per-face circular bands with fitted rails. Empty for ordinary shells. |
@@ -30,15 +31,15 @@ The tables follow the indices of Boundary. Planar-only bodies retain no tables.
 
 ## 函数索引
 
-- [`Band`](#h40)
+- [`Band`](#h49)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h40"></a>
+<a id="h49"></a>
 
 ### `XOS::TS::Solid::TrimGeometry::Band`
 
-头文件接口 · [trim-geometry.h L40](../../../solid/topo/trim-geometry.h#L40)
+头文件接口 · [trim-geometry.h L49](../../../solid/topo/trim-geometry.h#L49)
 
 ```cpp
 [[nodiscard]] const Detail::TrimBand* Band(std::size_t face) const noexcept;

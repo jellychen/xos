@@ -61,6 +61,20 @@ struct Section {
 [[nodiscard]] BodyStatus PrepareSection(const Region& region, Section& section);
 
 /**
+ * @brief Finds the smallest enclosing ring after rejecting intersections and near contacts.
+ * @param rings Unordered cycles without repeated endpoints.
+ * @param margin Minimum separation in model units.
+ * @param parent Enclosing index or the ring count for exterior cycles.
+ * @param areas Signed polygon areas in input order.
+ * @return True for a strictly nested forest.
+ */
+[[nodiscard]] bool NestLoops(
+    std::span<const std::vector<glm::dvec2>> rings,
+    double                                   margin,
+    std::vector<unsigned>&                   parent,
+    std::vector<double>&                     areas);
+
+/**
  * @brief Checks strict material coverage between validated regions in the same coordinates.
  * @param sheet Finite cutting tool.
  * @param patch Complete region needed to close a cut.

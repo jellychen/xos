@@ -83,6 +83,26 @@ const auto checked = CubicPiecesChecked(points);
 
 `LocalCurveMinimum` 用于有理样条，`LocalCubicMinimum` 用于单位参数域的三次 Bézier 曲线。可选目标为速度平方和曲率半径。读取 `value_` 获取候选参数处的值。`solver_value_` 仅用于复现原版求解记录。单次求解可能停在边界，也可能错过更小值。见[双原版对照和已知误差](../../../../benchmark/turbo-shape/solid/smlib-properties.md)。
 
+## 读取几何记录并截取轮廓
+
+记录可以在构造实体前直接求值。圆弧用弧度，折线的整数参数对应顶点。圆柱和圆锥的轴向参数没有高度限制。投影容差使用模型单位。
+
+```cpp
+using namespace XOS::TS::Solid;
+
+auto circle = RecordCurve::Circle(PlaneForm{}, 3.);
+auto cylinder = RecordSurface::Read(RecordAxis{RecordKind::CYLINDER, {}, 3.});
+if (circle && cylinder) {
+    auto pieces = circle->CurvePieces({0., 1.5});
+    auto uv = cylinder->Project({3., 0., 25.}, 1.e-8);
+    if (uv) {
+        auto jet = cylinder->Derivs(*uv);
+    }
+}
+```
+
+`SegmentSpans` 仅展开输入段，不自动补闭合边。`RecordSurface::ReadSpline` 接收按 U、V 排列的齐次控制网，控制点写作 `(x*w, y*w, z*w, w)`。椭圆截取返回有理二次曲线，节点以度计，内部参数与极角并非线性关系。极短椭圆弧可能被原生构造器展开为整圈，详见[边界对照](../../../../benchmark/turbo-shape/solid/records.md)。
+
 ## 反转曲线和构造直线
 
 `Curve::Line(a, b)` 以两个端点构造一次样条，`Curve::LineFromVector(a, v)` 以起点和位移构造，终点为 `a + v`。两者按 SMLib 保留重合端点。建模使用 `LineChecked`，遇到重合端点返回空值。
@@ -109,6 +129,97 @@ if (edge) {
 - `UVSpline::MaxDegree()` 和 `Basis::MaxDegree()` 返回当前支持的最高次数 16。
 
 [反转与直线对照](../../../../benchmark/turbo-shape/solid/smlib-orientation.md)记录数值边界和与旧参数约定的差异。
+
+## 从空间曲线生成带孔平面
+
+```cpp
+using namespace XOS::TS::Solid;
+const auto circle = [](double radius) {
+    return SpatialArc{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.},
+                      radius, 0., 2. * std::numbers::pi};
+};
+const std::array<PlacedSegment, 2> contours{circle(3.), circle(1.)};
+if (const auto sheet = PlanarFaces(contours)) {
+    const auto properties = sheet->Properties(0);
+    const auto mesh = sheet->Triangulate(.01);
+}
+```
+
+使用 C++20 的 `<numbers>`。轮廓可以乱序、反向，支持直线、圆弧和两端夹紧的正权样条。每层孔内的岛形成独立面。片体有开放边界，不能当作闭合实体使用。构造、测量和三角化各自返回状态，检查成功后再读取结果。
+
+`Incidence().FaceLoops(i)` 给出第 i 个面的外环和孔环。用 `Incidence().Edges().Ids()[edge]` 将环中的边号转换为 `Edges()` 的输入序号。`Trims(i)` 按该面的遍历顺序提供有向 UV 曲线，参数对应 `Support()` 的单位矩形。详见[平面片体对照](../../../../benchmark/turbo-shape/solid/planar.md)。
+
+## 构造球体和椭球
+
+```cpp
+#include "solid/solid.h"
+
+namespace Solid = XOS::TS::Solid;
+
+auto ball = Solid::Ball({1., 2., 3.}, 4.);
+glm::dmat4 place(1.);
+place[2].z = 2.;
+auto ellipsoid = Solid::Ball({}, 4., place);
+if (ball && ball.Check() && ellipsoid && ellipsoid.Check()) {
+    auto mesh = ball.Triangulate(.01, ball.Centroid());
+    auto edge = ball.Shell().EdgePoint(0, .5);
+    auto face = ball.ExactFace(0);
+    if (face) {
+        auto net = Solid::ControlNets::Read(face->Parameters());
+    }
+}
+```
+
+`Sphere` 返回以弧度求值的独立曲面。`Ball` 创建闭合实体，球心和正半径在放置前指定。矩阵用 GLM 列序，支持平移、旋转、各轴正缩放及其正交右手组合。变换后失去球面特性的椭球保留有理样条。剪切和镜像尚未接入。
+
+实体的唯一面用 `[0,1] × [0,1]` 参数域。唯一的空间边从南极指向北极，两次使用的方向相反。面不会把自己列为邻面。渲染时根据 `weld_` 识别两端和接缝处的共点，保留每个角自己的 UV。球体的控制网属于解析面的附属样条，可通过 `ExactFace(0)->Parameters()` 读取。`FaceNet` 按 SolidCore 规则只接受独立样条面。
+
+## 检查曲面控制网
+
+`ControlNets::FaceNet(body, face)` 读取实体中的张量曲面，返回独立的欧氏控制点副本。`Point(u, v)` 用两个索引取点，展开后 V 方向连续。解析平面不自动转为张量面。检查独立曲面可用 `ControlNets::Check(surface, tolerance)`。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+std::optional<glm::dvec3> FirstSlip(const Body& body, std::size_t face) {
+    const auto check = ControlNets::CheckNet(body, face, 1.e-6);
+    if (!check.net_) {
+        return {};
+    }
+    for (const auto& crease : check.creases_) {
+        if (!crease.outliers_.empty()) {
+            const auto& id = crease.outliers_.front().point_;
+            return check.net_.Point(id[0], id[1]);
+        }
+    }
+    return {};
+}
+```
+
+读取失败原因见 `status_`，面是否满足未裁剪、夹持和非周期要求见 `editable_`。`ties_` 记录完整闭合接缝或退化到极点的边界上应一起移动的控制点。`near_truncated_` 表示近邻结果超过 1,000 对。`knots_.status_` 为 `KnotStatus::REMOVABLE` 时，`bound_` 给出联合删节点的位移上界。检查不会改动实体。替换已有支持面需调用 `Body::WithSurface` 并检查返回值。
+
+## 联合重建与单实体交换
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+std::optional<std::string> RefitAndExport(const Body& body, std::size_t face) {
+    const std::array edits{FaceEdit{face, {3, 3}, {4, 4}}};
+    const auto result = ControlNets::EditNets(body, edits, {1.e-5});
+    if (!result) {
+        return {};
+    }
+    return StepCrossing::Write(result.body_);
+}
+```
+
+每项依次指定面编号、U/V 次数与跨度。可以一次选择多个面。相邻面的共边方向可以相反，但沿边的次数与跨度必须相同。仅支持闭合实体中的非有理完整张量面。默认 `NetContinuity::KEEP` 比较编辑前后每条共边的 33 个采样点，显式指定 `NetContinuity::G0` 允许降低连续性。两种模式都检查整面偏差上界、拓扑与流形。失败时检查 `status_`、`face_` 和 `edge_`，原实体不变。成功时 `faces_` 按输入顺序记录每面误差上界，`edges_` 按原边号记录边界处理方式和最大法向夹角。
+
+`StepCrossing::Read(bytes)` 要求恰好一个支持的实体且放置为单位变换。用 `StepCrossing::Marks(body)` 获取原实体各面内部点和边参数中点，跨内核匹配时不要假定导入前后编号相同。`StepString(text)` 将有效 UTF-8 编成带引号的 STEP 字符串，非法字节返回空串。详见[对照结果](../../../../benchmark/turbo-shape/solid/refit.md)。
 
 ## 反转曲面方向
 
@@ -212,6 +323,51 @@ if (const auto face = body.ExactFace(2)) {
 - `FaceSurfaceClosest(face, point, guess)` 在面的 UV 框内做局部投影，省略初始参数时从中心开始。`FaceSurfacePoints(face, points)` 按输入顺序返回可空位置。多次使用同一面时先调用 `PrepareProjection(face)`，再调用 `Closest` 或 `Points` 写入已有缓冲区。结果可落入裁剪孔，不能直接当作实体最近点。见[投影测试](../../../../benchmark/turbo-shape/solid/face-projection.md)。
 - `FaceFormTurns` 返回参数法线相对于解析标签的反转标记，独立于内壁或外壁的壳方向。无独立标签时返回 false，无法判断时返回空值。
 - `FacePlane` 对显式平面和通过全控制网检查的样条返回朝外坐标架。`SketchPlane` 也可检查旋转曲面的有理形式。退化导数、非正权、控制网超差均返回空值。详见[三方对照](../../../../benchmark/turbo-shape/solid/smlib-planes.md)。
+
+## 读取带孔截面和草图区域
+
+```cpp
+const Solid::BodyQuery query(Solid::Extrude(plate, 3.));
+Solid::PlaneForm frame;
+frame.origin_.z = 1.5;
+const auto section = query.PlaneSectionRegions(frame, 1.e-6);
+const auto parallel = query.ParallelFaces(frame);
+const auto bottom = query.PlanarFacesOn({}, 1.e-6);
+
+const std::array<Solid::SketchSegment, 1> circle{
+    Solid::CircularArc{{0., 0.}, 5., 0., 2. * std::numbers::pi}
+};
+const Solid::ProfileRegion disk{circle};
+const auto place = Solid::ClassifyRegion(disk, {1., 0.});
+const auto reach = Solid::RegionReachLower(disk, {}, {1., 0.});
+const auto larger = Solid::OffsetLoop(circle, 1.);
+```
+
+示例沿用首节的 `plate`。圆弧示例还需要包含 `<array>` 和 `<numbers>`。截面返回草图平面内的坐标，外环逆时针，孔顺时针。空列表表示未切中，空可选值表示无法确认结果。查询目前要求直边多面体。面号只对当前快照有效。
+
+`ProfileRegion` 借用线段、孔列表和控制点，查询期间应保持原数据有效。重叠查询 `RegionsOverlap(a, b, eps)` 的空值表示无法判定。偏移量向右为正，消失的线段保留空槽位。见[对照结果及限制](../../../../benchmark/turbo-shape/solid/regions.md)。
+
+## 沿方向测量实体与检查脱模方向
+
+```cpp
+const BodyQuery query(body);
+const glm::dvec3 origin(0.), up(0., 0., 1.);
+const PlaneForm sketch{origin, {1., 0., 0.}, {0., 1., 0.}};
+const auto levels = query.LevelsAlong(sketch);
+const auto along = query.LevelsAlongDirection(origin, up);
+const auto box = query.BoxLevels(sketch);
+const auto past = query.ReachesPastPlane(sketch, 1.e-7);
+const auto extra = query.ReachPast(origin, up);
+const auto on = query.FacesOnPullPlane(origin, up, 1.e-7);
+const auto facts = query.PullSideFacts(origin, up, 1.e-7);
+const bool extends = past && *past;
+```
+
+- 七个入口共用只读快照，当前要求全部面均为直边平面。空值表示参数无效、实体类型不支持或计算失败。`ReachesPastPlane` 返回的 `optional<bool>` 要同时检查有值和内部布尔值。
+- `levels` 和 `along` 给出实体相对指定原点的最低和最高位置。`box` 对世界包围盒的八个角求高度，可能比实体范围大。`BoxLevels` 和 `ReachesPastPlane` 使用正交单位草图轴。越界判定采用严格大于。`extra` 是端点外伸距离，最小为零。
+- `on` 按朝向统计分型面上的面。`facts` 按快照面编号排列，`plane_` 指向共面组的首面，`normal_angles_` 是外法线与脱模方向的夹角范围，单位为弧度。`overhang_` 表示反向射线在起始面和分型面之间遇到朝上的材料面。此项检查无法替代完整的模具干涉分析。
+
+详见[方向测量和拉伸选面对照](../../../../benchmark/turbo-shape/solid/levels.md)。
 
 ## 保留实体边曲线
 
@@ -526,6 +682,8 @@ void ImprintExample() {
 - `missed_` 按原始选面顺序记录未切开的面。`faces_[i]` 说明输出面 i 来自哪张原面，`split_` 表示原面是否分裂。`edges_[j]` 是输出边 j 的原边编号，新切缝的编号为空。撤销和重做同步恢复 `CurrentSplit()`。普通 `Commit` 没有关联的切割记录。
 - `SweepDirection(faces, segments)` 可从目标面法向推导扫掠方向。空间线链通过视图决定闭环绕向，自交或近零投影面积返回未知。`SweptCurve` 借用线段数组，使用工具时保留其存储。圆弧和有理 Bézier 段支持判侧，当前实体压印要求每条线链都是单条开放直线。
 - `SplitBodyWithTool` 可以延伸单个平面支撑。要严格限制工具范围，使用 `SplitBodyByFaces(target, sheet, face, more)`。必选面决定正向，附加面与它组成一个连续的共面区域。工具面不覆盖截面时拒绝切开。参见[空间线链和有限片体对照](../../../../benchmark/turbo-shape/solid/wires.md)。
+- 需要追踪选中的面或边时，调用 `DivideBody(target, plane)`、`DivideBodyByFaces` 或 `DivideBodyBySheet`。先检查返回值，再用 `Separated()` 判断是否切开。对每个 `pieces_` 元素，按局部编号读 `faces_` 和 `edges_`，空值表示新截面或新截线。平面未穿过实体时保留原快照，选面工具要求实际切开。参见[实体切割对照](../../../../benchmark/turbo-shape/solid/division.md)。
+- 平面切割时，同一分块内相邻面共享截线顶点。两个独立半体按各自的刀面方向求交，截面坐标的末位可能不同。需要重新拼合时，请按建模容差匹配跨实体顶点。
 
 ## 两个实体求并、切除或求交
 
@@ -848,6 +1006,8 @@ std::optional<Curve> Simplify(const Curve& curve, double t, double tolerance) {
 ```
 
 `t` 使用曲线自身的参数域。约束类型还可用 `POINT` 或 `DERIVATIVE`。整体移除用 `RemoveKnots(curve, tolerance)`，只尝试原满重数接头用 `RemoveSmoothJoints`。指定节点时可先用 `KnotRemovalError(curve, t)` 读一次移除的齐次残差，再用 `RemoveKnot(curve, t, copies, tolerance, &removed)` 读取实际移除次数。未移除时可返回原曲线。
+
+`RemoveSmoothJoints` 按 SMLib 的单次公差依次处理各接头，适合复现原始计算。多次移除可能使整体位移超过这个数值。需要保留原始结果时，用 `IsKnotRemovalWithin(curve, *candidate, tolerance)` 验收成功返回的候选。若允许少删节点并需要位移上界，用 `WithoutSmoothJoints`。两种方式都需要在编辑实体后检查边界和拓扑。详见[长曲线与混合接头实测](../../../../benchmark/turbo-shape/solid/smlib-knots.md#长曲线与混合接头)。
 
 这些入口保留 SMLib 原始结果。操作前后用 `IsKnotRemovalWithin` 验证模型单位下的位移上界和指定的约束。无法证明合格时返回假，公差临界处也可能发生。该检查只覆盖曲线，编辑实体还需检查壳体、方向与自交。见[节点移除报告](../../../../benchmark/turbo-shape/solid/smlib-knots.md)。
 

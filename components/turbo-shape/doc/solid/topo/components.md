@@ -18,26 +18,28 @@
 
 ## 函数索引
 
-- [`BuildComponents`](#h21)
+- [`BuildComponents`](#h23)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h21"></a>
+<a id="h23"></a>
 
 ### `XOS::TS::Solid::Detail::BuildComponents`
 
-实现细节 · [components.cc L22](../../../solid/topo/components.cc#L22) · [components.h L21](../../../solid/topo/components.h#L21)
+实现细节 · [components.cc L23](../../../solid/topo/components.cc#L23) · [components.h L23](../../../solid/topo/components.h#L23)
 
 ```cpp
 bool BuildComponents(std::span<const glm::dvec3> points,
     std::vector<PlanarFace>& faces,
-    std::vector<Body>& output);
+    std::vector<Body>& output,
+    std::vector<ComponentMap>* maps = nullptr);
 ```
 
 Separates disconnected components and validates each compacted shell.
 - **参数**　`points` Shared original and section vertices.
 - **参数**　`faces` Consumed candidate faces.
 - **参数**　`output` Independently owned shells, discarded together on failure.
+- **参数**　`maps` Optional source indices, one map per output shell.
 - **返回**　True only for a nonempty family of closed solids.
 
 **内核调用**　[boolean.cc L256](../../../solid/boolean/boolean.cc#L256)

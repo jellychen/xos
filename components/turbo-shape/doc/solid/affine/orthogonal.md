@@ -50,8 +50,8 @@ Builds a right-handed frame with the reference fallback axes.
 - **参数**　`z` Resulting oriented normal.
 - **返回**　True when all directions are usable.
 
-**内核调用**　[round-trim.cc L223](../../../solid/query/round-trim.cc#L223)
+**内核调用**　[meridian.cc L66](../../../solid/query/meridian.cc#L66)
 
 ```cpp
-OrthogonalFrame(z, x, y);
+OrthogonalFrame(n, x, y);
 ```

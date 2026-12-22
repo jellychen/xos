@@ -37,10 +37,10 @@ Packs two unordered vertex indices for identity-based pairing.
 - **参数**　`id` Explicit identity or zero to use the endpoint pair.
 - **返回**　Unique key. The upper word of an endpoint pair cannot be the invalid index.
 
-**内核调用**　[split.cc L60](../../../solid/split/split.cc#L60)
+**内核调用**　[division.cc L34](../../../solid/split/division.cc#L34)
 
 ```cpp
-Detail::EdgeKey(e.x, e.y);
+EdgeKey(a, b);
 ```
 
 <a id="h48"></a>
@@ -65,7 +65,7 @@ Appends a loop and pairs each oriented edge with at most one opposite use.
 - **参数**　`ids` Optional explicit outgoing identities in ring order.
 - **返回**　False for repeated or inconsistently oriented edges.
 
-**内核调用**　[patch-shell.cc L123](../../../solid/topo/patch-shell.cc#L123)
+**内核调用**　[patch-shell.cc L124](../../../solid/topo/patch-shell.cc#L124)
 
 ```cpp
 Detail::AddLoop(shell, ring, {}, edges, ids);

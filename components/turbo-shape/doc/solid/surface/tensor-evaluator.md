@@ -45,7 +45,7 @@ explicit TensorEvaluator(const Tensor& tensor) noexcept;
 Borrows an immutable weighted control net for the duration of the search.
 - **参数**　`tensor` Source tensor.
 
-**测试调用**　[solid-patch-test.cc L6053](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6053)
+**测试调用**　[solid-patch-test.cc L6058](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6058)
 
 ```cpp
 auto instance = Detail::TensorEvaluator(*surface.ControlNet());
@@ -158,7 +158,7 @@ Evaluates only the point and derivatives along an isoparametric curve.
 - **参数**　`uv` Native surface coordinates, clamped to the support.
 - **返回**　Position, first and second derivatives or no value on numerical failure.
 
-**测试调用**　[solid-patch-test.cc L6056](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6056)
+**测试调用**　[solid-patch-test.cc L6061](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6061)
 
 ```cpp
 decltype(auto) result = evaluator.IsoJet(fixed, {u, v});

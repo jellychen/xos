@@ -12,6 +12,8 @@
 
 [空间曲线与切割历史](wires.md)核对投影绕向、空间有理曲线、有限片体和选面来源。
 
+[实体切割来源](division.md)按输出面和边对照 SMLib 标记，同时核对格点与浮点原值。
+
 [平面填充和 STEP 实体验收](step.md) 逐项比较原版三角索引、定向环、间隙、体积和可编辑性。有意将[原版 STEP 文件](results/release/step-corpus.csv)和[生成的圆形面片](results/release/sheets.json)分开记录。
 
 [曲面实体对照](patches.md) 逐项核对精确曲面、边参数、质量属性、焊接网格与回退。两份上游完整 STEP 文件的每个方向都由两个内核独立构造。[闭合样条圆柱](cylinders.md)另测跨接缝、共用端点的曲边、解析圆柱面和不同编码。[原语测试](cylinders.py)直接调用两个内核的构造器，单独核对几何与分片差异。文件交换测试逐面验证 1,024 个实心圆柱与 1,024 个空心轴的轴向范围、半径与内外壁。
@@ -45,6 +47,22 @@
 [曲面移除节点](smlib-tensor-removal.md)核对 U、V 和双向移除、部分写回、极短区间的超时输入与独立位移验收。
 
 [移除节点和光顺接头](smlib-knots.md)核对单点、多重、全局和约束移除，以及已有累计位移保护与逐次调用的差别。
+
+[平面片体](planar.md)核对支撑平面、有向环、孔洞与嵌套岛，另测面积、形心和渲染边界。
+
+[球体构造](balls.md)核对单面实体、极点、经线、完整控制网和变换后的曲面。
+
+[多面联合重建与 STEP 单实体交换](refit.md)核对拟合、整面误差、共边连续性、跨内核往返和 Unicode 字符。
+
+[曲面控制网](nets.md)对比控制点、闭合接缝、塌缩边界、近邻点、折痕异常与可删除节点。
+
+[DXF 几何](dxf.md)逐项核对单位换算、轴向、角度、凸度弧和支撑包围盒。
+
+[记录求值与轮廓分段](records.md)核对开口草图、裁剪结果、两曲面交线、四阶偏导与点投影，另从原生 SMLib 读取椭圆控制网。
+
+[区域查询与偏移](regions.md)核对孔洞、共边、相切圆弧、消失的偏移边及平面截面，附 Rust 和 NVIDIA 对照步骤。
+
+[方向测量与拉伸选面](levels.md)对照实体和世界包围盒的投影、严格越界、端部伸出量、拉伸方向与分型面计数。
 
 [曲线降阶](smlib-reduction.md)核对平面、空间单次和连续降阶的公差、残差、返回状态与控制点，另列保形失败和额外验收的限制。
 
@@ -208,7 +226,7 @@ for mode in serial pool tbb; do
         --turbo_shape_tests=y --turbo_shape_benchmarks=y -- bash -ec '
         xmake build -j 6 ts-solid-test ts-solid-io-test ts-solid-scan-test ts-solid-mesh-io-test \
             ts-solid-segment-compare ts-solid-flush-compare ts-solid-round-compare \
-            ts-solid-piece-compare ts-solid-split-test ts-solid-wire-test \
+            ts-solid-piece-compare ts-solid-split-test ts-solid-wire-test ts-solid-division-test ts-solid-system-test ts-solid-level-compare ts-solid-region-compare ts-solid-record-compare ts-solid-dxf-compare ts-solid-net-compare ts-solid-refit-compare ts-solid-edit-test ts-solid-crossing-compare ts-solid-ball-compare ts-solid-planar-compare \
             ts-solid-allocations ts-solid-pick-compare ts-solid-compare ts-solid-curve-compare ts-solid-topology-compare ts-solid-edge-compare ts-solid-plane-compare ts-solid-closest-compare ts-solid-point-set-compare ts-solid-cubic-compare ts-solid-property-compare ts-solid-length-compare ts-solid-projection-compare ts-solid-interpolation-compare ts-solid-end-fit-compare ts-solid-elevation-compare ts-solid-knot-compare ts-solid-io-stress ts-solid-body-test ts-solid-step-test ts-solid-patch-test ts-solid-body-compare ts-solid-fit-time ts-solid-region-stress ts-solid-query-scale
         bin="$NXR_TEST_RUN_DIR/build/macosx/arm64/release"
         leaks --atExit -- "$bin/ts-solid-test"
@@ -223,6 +241,19 @@ for mode in serial pool tbb; do
         cp "$bin/ts-solid-piece-compare" "$OUT/piece-$MODE"
         cp "$bin/ts-solid-split-test" "$OUT/split-$MODE"
         cp "$bin/ts-solid-wire-test" "$OUT/wire-$MODE"
+        cp "$bin/ts-solid-division-test" "$OUT/division-$MODE"
+        cp "$bin/ts-solid-system-test" "$OUT/system-$MODE"
+        cp "$bin/ts-solid-level-compare" "$OUT/levels-$MODE"
+        cp "$bin/ts-solid-region-compare" "$OUT/regions-$MODE"
+        cp "$bin/ts-solid-record-compare" "$OUT/records-$MODE"
+        cp "$bin/ts-solid-dxf-compare" "$OUT/dxf-$MODE"
+        cp "$bin/ts-solid-planar-compare" "$OUT/planar-$MODE"
+        cp "$bin/ts-solid-ball-compare" "$OUT/balls-$MODE"
+        "$bin/ts-solid-edit-test"
+        cp "$bin/ts-solid-edit-test" "$OUT/edit-$MODE"
+        cp "$bin/ts-solid-crossing-compare" "$OUT/crossing-$MODE"
+        cp "$bin/ts-solid-refit-compare" "$OUT/refit-$MODE"
+        cp "$bin/ts-solid-net-compare" "$OUT/nets-$MODE"
         cp "$bin/ts-solid-segment-compare" "$OUT/segment-$MODE"
         cp "$bin/ts-solid-flush-compare" "$OUT/flush-$MODE"
         cp "$bin/ts-solid-patch-test" "$OUT/generator-$MODE"

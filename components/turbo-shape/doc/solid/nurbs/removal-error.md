@@ -89,7 +89,7 @@ Computes the unscaled per-span error factors used by both global sweeps.
 - **参数**　`maximum` Receives factors beginning at the first affected span.
 - **返回**　Number of active factors, including entries for empty spans.
 
-**内核调用**　[knot-removal.cc L300](../../../solid/nurbs/knot-removal.cc#L300)
+**内核调用**　[knot-removal.cc L411](../../../solid/nurbs/knot-removal.cc#L411)
 
 ```cpp
 Detail::RemovalCosts(u, p, r, s, polygon.search_, weight, failed, maximum);

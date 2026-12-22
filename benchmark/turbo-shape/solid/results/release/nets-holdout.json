@@ -1,0 +1,65 @@
+{
+  "comparisons": {
+    "creases": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    },
+    "knots": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    },
+    "metadata": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    },
+    "near": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    },
+    "points": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    },
+    "smlib": {
+      "bit_equal": 2048,
+      "errors": 0,
+      "max_absolute": 0.0,
+      "tested": 2048
+    }
+  },
+  "count": 2048,
+  "identical_replays": 2,
+  "independent": {
+    "certificates": 715,
+    "collapsed_sides": 128,
+    "euclidean_controls": 159866,
+    "irregular_runs": 384,
+    "isolated_pair": 128,
+    "knot_skips": 512,
+    "metadata": 2048,
+    "near_count": 2048,
+    "periodic": 128,
+    "planar_reductions": 256,
+    "regular_fade": 128,
+    "seams": 256,
+    "shape": 2048,
+    "surface_samples": 35035,
+    "thresholds": 2048,
+    "tie_groups": 1913,
+    "truncations": 128,
+    "unclamped": 128
+  },
+  "input_sha256": "15eca00f5a0f10334962294cba1dde4d12be0d69bdc0745db1881b1e087f30a7",
+  "native_sha256": "32285298266f6d1a0bef8fa18b19119b605f66b4b7bf3185e8cb6f04868771ac",
+  "seed": 623319
+}

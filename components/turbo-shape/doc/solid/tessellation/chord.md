@@ -30,10 +30,10 @@ Computes a stable maximum angular step from the chord sag.
 - **参数**　`error` Allowed sag for this factor.
 - **返回**　Sufficient interval count, or the index limit if not representable.
 
-**内核调用**　[axial-mesh.cc L54](../../../solid/tessellation/axial-mesh.cc#L54)
+**内核调用**　[ball-mesh.cc L64](../../../solid/tessellation/ball-mesh.cc#L64)
 
 ```cpp
-Intervals(outer, u.y - u.x, error);
+Intervals(r, kPi, error);
 ```
 
 <a id="h40"></a>
@@ -51,8 +51,8 @@ Computes circular sag without subtracting two nearly equal lengths.
 - **参数**　`step` Angular width in radians.
 - **返回**　Maximum distance to the chord.
 
-**内核调用**　[profile-mesh.cc L170](../../../solid/tessellation/profile-mesh.cc#L170)
+**内核调用**　[ball-mesh.cc L77](../../../solid/tessellation/ball-mesh.cc#L77)
 
 ```cpp
-Sag(wall.radius_, v - u);
+Sag(r, kPi / ny);
 ```

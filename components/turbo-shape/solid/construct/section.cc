@@ -167,6 +167,78 @@ BodyStatus Append(Section& out, std::span<const Point> ring, bool hole) {
 }
 
 /**
+ * @brief Finds the smallest enclosing ring after rejecting intersections and near contacts.
+ * @param rings Unordered cycles without repeated endpoints.
+ * @param margin Minimum separation in model units.
+ * @param parent Enclosing index or the ring count for exterior cycles.
+ * @param areas Signed polygon areas in input order.
+ * @return True for a strictly nested forest.
+ */
+bool NestLoops(
+    std::span<const std::vector<glm::dvec2>> rings,
+    double                                   margin,
+    std::vector<unsigned>&                   parent,
+    std::vector<double>&                     areas) {
+    if (rings.empty() || !(margin >= 0.)) {
+        return false;
+    }
+    Section all;
+    all.low_         = Point(std::numeric_limits<double>::infinity());
+    all.high_        = -all.low_;
+    all.clearance_   = all.low_.x;
+    all.epsilon_     = margin;
+    const auto count = unsigned(rings.size());
+    areas.resize(count);
+    parent.assign(count, count);
+    std::vector<std::pair<Point, Point>> bounds(count);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto& ring = rings[i];
+        if (ring.size() < 3 || ring.front() == ring.back() ||
+            ring.size() > UINT32_MAX - all.points_.size() ||
+            Append(all, ring, false) != BodyStatus::SUCCESS) {
+            return false;
+        }
+        auto& [lo, hi] = bounds[i];
+        lo = hi    = ring.front();
+        double sum = 0.;
+        for (std::size_t j = 1; j < ring.size(); ++j) {
+            lo = glm::min(lo, ring[j]);
+            hi = glm::max(hi, ring[j]);
+            sum += Cross(ring[j - 1] - ring.front(), ring[j] - ring.front());
+        }
+        if (!(std::abs(sum) > margin * margin)) {
+            return false;
+        }
+        areas[i] = .5 * sum;
+    }
+    all.offsets_.push_back(unsigned(all.points_.size()));
+    if (!Separated(all)) {
+        return false;
+    }
+
+    /*
+     * Once cycles are disjoint a single witness fixes containment. Compare
+     * bounds first to avoid point-in-polygon walks for disjoint profiles.
+     */
+    for (unsigned i = 0; i < count; ++i) {
+        auto best = std::numeric_limits<double>::infinity();
+        for (unsigned j = 0; j < count; ++j) {
+            const auto size = std::abs(areas[j]);
+            if (size >= best || size <= std::abs(areas[i]) ||
+                glm::any(glm::lessThan(bounds[i].first, bounds[j].first)) ||
+                glm::any(glm::greaterThan(bounds[i].second, bounds[j].second))) {
+                continue;
+            }
+            if (Inside(all, j, rings[i].front())) {
+                best      = size;
+                parent[i] = j;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Checks strict material coverage between validated regions in the same coordinates.
  * @param sheet Finite cutting tool.
  * @param patch Complete region needed to close a cut.

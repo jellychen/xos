@@ -8,36 +8,15 @@
 
 ## 函数索引
 
-- [`Coefficients`](#cc35) · [`RaisedSpace`](#cc60) · [`Reconcile`](#cc93) · [`ElevateLine`](#cc139)
+- [`RaisedSpace`](#cc35) · [`Reconcile`](#cc68) · [`ElevateLine`](#cc114)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
 <a id="cc35"></a>
 
-### `XOS::TS::Solid::Coefficients`
-
-文件内部 · [elevation.cc L35](../../../solid/nurbs/elevation.cc#L35)
-
-```cpp
-Matrix Coefficients(unsigned p, unsigned q) noexcept;
-```
-
-Computes the lower half and mirrors its coefficients in both indices.
-- **参数**　`p` Original degree.
-- **参数**　`q` Raised degree.
-- **返回**　Bezier elevation coefficients indexed by output and input pole.
-
-**内核调用**　[elevation.cc L236](../../../solid/nurbs/elevation.cc#L236)
-
-```cpp
-Coefficients(source.Degree(), degree);
-```
-
-<a id="cc60"></a>
-
 ### `XOS::TS::Solid::RaisedSpace`
 
-文件内部 · [elevation.cc L60](../../../solid/nurbs/elevation.cc#L60)
+文件内部 · [elevation.cc L35](../../../solid/nurbs/elevation.cc#L35)
 
 ```cpp
 std::optional<Basis> RaisedSpace(const Basis& source, unsigned degree, std::size_t spans);
@@ -49,17 +28,17 @@ Raises each knot multiplicity by the degree increment.
 - **参数**　`spans` Nonempty span count.
 - **返回**　Enlarged knot space within the kernel storage limit.
 
-**内核调用**　[elevation.cc L232](../../../solid/nurbs/elevation.cc#L232)
+**内核调用**　[elevation.cc L207](../../../solid/nurbs/elevation.cc#L207)
 
 ```cpp
 RaisedSpace(source, degree, spans);
 ```
 
-<a id="cc93"></a>
+<a id="cc68"></a>
 
 ### `XOS::TS::Solid::Reconcile`
 
-文件内部 · [elevation.cc L93](../../../solid/nurbs/elevation.cc#L93)
+文件内部 · [elevation.cc L68](../../../solid/nurbs/elevation.cc#L68)
 
 ```cpp
 void Reconcile(std::span<const double> knots,
@@ -94,16 +73,16 @@ Removes the extra knot copies introduced by extraction on the previous interval.
 XOS::TS::Solid::Reconcile(knots, start, end, cursor, count, previous, degree, surface, raised, out, stride);
 ```
 
-<a id="cc139"></a>
+<a id="cc114"></a>
 
 ### `XOS::TS::Solid::ElevateLine`
 
-文件内部 · [elevation.cc L139](../../../solid/nurbs/elevation.cc#L139)
+文件内部 · [elevation.cc L114](../../../solid/nurbs/elevation.cc#L114)
 
 ```cpp
 void ElevateLine(const Basis& source,
     const Basis& target,
-    const Matrix& table,
+    const Detail::ElevationTable& table,
     const Pole* input,
     Pole* out,
     std::size_t stride,
@@ -121,7 +100,7 @@ Runs the curve or tensor degree elevation recurrence on one control line.
 - **参数**　`surface` Use the surface knot removal rule.
 - **参数**　`polynomial` Preserve implicit unit weights throughout the net.
 
-**内核调用**　[elevation.cc L238](../../../solid/nurbs/elevation.cc#L238)
+**内核调用**　[elevation.cc L213](../../../solid/nurbs/elevation.cc#L213)
 
 ```cpp
 ElevateLine( source, *target, table, curve.Controls().data(), result.data(), 1, false, polynomial);

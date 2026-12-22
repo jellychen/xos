@@ -73,10 +73,10 @@ Extracts consecutive Bezier polygons with shared inserted controls.
 - **参数**　`divisor` Ratio of the five-chord length to the chord height limit.
 - **返回**　False for a discontinuous interior knot.
 
-**内核调用**　[arc-length.cc L169](../../../solid/curve/arc-length.cc#L169)
+**内核调用**　[sheet-boundary.cc L95](../../../solid/construct/sheet-boundary.cc#L95)
 
 ```cpp
-decltype(auto) result = Detail::CurvePartition(90., append).Build(curve, limits, 10.);
+decltype(auto) result = split.Build(edge, range, 5. * diameter / limit);
 ```
 
 <a id="h169"></a>

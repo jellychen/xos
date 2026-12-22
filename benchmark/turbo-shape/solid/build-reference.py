@@ -44,6 +44,16 @@ def topology_reference(root, output):
     return path
 
 
+def offset_reference(root, output):
+    """Compile the pinned wall offset implementation with its original geometry dependencies."""
+    source = (root.parent / "crates/kernel-solidcore/src/build.rs").read_text()
+    start = source.index("pub fn offset_loop(")
+    end = source.index("const MEET_SAMPLES: usize = 48;", start) + len("const MEET_SAMPLES: usize = 48;")
+    path = output / "wall-offset.rs"
+    path.write_text(source[start:end] + "\n")
+    return path
+
+
 def build_rust(root, output, offline):
     """Resolve the actual release artifacts from Cargo, including dependency build directories."""
     command = ["cargo", "build", "--release", "--locked", "--target-dir", output / "target",
@@ -68,6 +78,52 @@ def build_rust(root, output, offline):
         flags.extend(("-L", f"dependency={directory}"))
     subprocess.run([*flags, "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
                     HERE / "plane-reference.rs", "-o", output / "plane-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    "--extern", f"cad_geom={crates['cad_geom']}",
+                    HERE / "levels-reference.rs", "-o", output / "levels-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    "--extern", f"cad_geom={crates['cad_geom']}",
+                    HERE / "axis-reference.rs", "-o", output / "axis-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "records-reference.rs", "-o", output / "records-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "dxf-reference.rs", "-o", output / "dxf-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "nets-reference.rs", "-o", output / "nets-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "balls-reference.rs", "-o", output / "balls-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "planar-reference.rs", "-o", output / "planar-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    HERE / "refit-reference.rs", "-o", output / "refit-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_step={crates['solidcore_step']}",
+                    HERE / "crossing-reference.rs", "-o", output / "crossing-reference"], check=True)
+    subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_step={crates['solidcore_step']}",
+                    HERE / "edit-reference.rs", "-o", output / "edit-reference"], check=True)
+    region_flags = ["rustc", "--edition", "2024", *flags[3:]]
+    subprocess.run([*region_flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                    "--extern", f"solidcore_record={crates['solidcore_record']}",
+                    "--extern", f"cad_geom={crates['cad_geom']}",
+                    HERE / "regions-reference.rs", "-o", output / "regions-reference"], check=True,
+                   env={**os.environ, "TS_WALL_OFFSET": str(offset_reference(root, output))})
     subprocess.run([*flags, "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
                     HERE / "closest-reference.rs", "-o", output / "closest-reference"], check=True)
     subprocess.run([*flags, "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
@@ -157,6 +213,26 @@ def build_smlib(root, output, jobs):
                         library, "-o", output / "smlib-closest"], check=True)
         subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-point-set-compare.cc",
                         library, "-o", output / "smlib-point-set"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-division-test.cc",
+                        library, "-o", output / "smlib-division"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-system-test.cc",
+                        library, "-o", output / "smlib-system"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-ball-compare.cc",
+                        library, "-o", output / "smlib-balls"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-planar-compare.cc",
+                        library, "-o", output / "smlib-planar"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-axis-compare.cc",
+                        library, "-o", output / "smlib-axis"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-refit-compare.cc",
+                        library, "-o", output / "smlib-refit"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-net-compare.cc",
+                        library, "-o", output / "smlib-nets"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-record-compare.cc",
+                        library, "-o", output / "smlib-records"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-section-box-compare.cc",
+                        library, "-o", output / "smlib-section-box"], check=True)
+        subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-level-compare.cc",
+                        library, "-o", output / "smlib-levels"], check=True)
         subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-property-compare.cc",
                         library, "-o", output / "smlib-properties"], check=True)
         subprocess.run([*cxx, "-DTS_REFERENCE_SMLIB", HERE.parent / "solid-length-compare.cc",

@@ -22,16 +22,16 @@ Tightens a model box from sampled corners and conservative projective hulls.
 
 ## 函数索引
 
-- [`Enclosure`](#cc33) · [`Result`](#cc45) · [`Include`](#cc53) · [`Visit` 1](#cc73) · [`Visit` 2](#cc91) · [`Charge`](#cc138)
-- [`Add`](#cc151) · [`Cartesian`](#cc161) · [`Cut`](#cc170) · [`Accept`](#cc182)
+- [`Enclosure`](#cc34) · [`Result`](#cc46) · [`Include`](#cc54) · [`Visit` 1](#cc74) · [`Visit` 2](#cc92) · [`Charge`](#cc139)
+- [`Add`](#cc152) · [`Cartesian`](#cc162) · [`Cut`](#cc171) · [`Accept`](#cc183)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc33"></a>
+<a id="cc34"></a>
 
 ### `XOS::TS::Solid::Enclosure::Enclosure`
 
-文件内部 · [bounds.cc L33](../../../solid/topo/bounds.cc#L33)
+文件内部 · [bounds.cc L34](../../../solid/topo/bounds.cc#L34)
 
 ```cpp
 Enclosure(std::span<const Point> vertices, double tolerance);
@@ -47,11 +47,11 @@ Starts with the exact topological vertex box.
 Enclosure instance(vertices, tolerance);
 ```
 
-<a id="cc45"></a>
+<a id="cc46"></a>
 
 ### `XOS::TS::Solid::Enclosure::Result`
 
-文件内部 · [bounds.cc L45](../../../solid/topo/bounds.cc#L45)
+文件内部 · [bounds.cc L46](../../../solid/topo/bounds.cc#L46)
 
 ```cpp
 [[nodiscard]] Extents Result() const noexcept;
@@ -60,17 +60,17 @@ Enclosure instance(vertices, tolerance);
 Reads bounds after all active spans have converged.
 - **返回**　Exterior box including the hulls of all terminal pieces.
 
-**内核调用**　[bounds.cc L221](../../../solid/topo/bounds.cc#L221)
+**内核调用**　[bounds.cc L222](../../../solid/topo/bounds.cc#L222)
 
 ```cpp
 decltype(auto) result = box.Result();
 ```
 
-<a id="cc53"></a>
+<a id="cc54"></a>
 
 ### `XOS::TS::Solid::Enclosure::Include`
 
-文件内部 · [bounds.cc L53](../../../solid/topo/bounds.cc#L53)
+文件内部 · [bounds.cc L54](../../../solid/topo/bounds.cc#L54)
 
 ```cpp
 void Include(const AxialForm& wall) noexcept;
@@ -79,17 +79,17 @@ void Include(const AxialForm& wall) noexcept;
 Includes both full circles of an analytic wall when supports are requested.
 - **参数**　`wall` Positive linear radius law on an orthonormal frame.
 
-**内核调用**　[bounds.cc L246](../../../solid/topo/bounds.cc#L246)
+**内核调用**　[bounds.cc L261](../../../solid/topo/bounds.cc#L261)
 
 ```cpp
 box.Include(*surface.LinearSupport());
 ```
 
-<a id="cc73"></a>
+<a id="cc74"></a>
 
 ### `XOS::TS::Solid::Enclosure::Visit`
 
-文件内部 · [bounds.cc L73](../../../solid/topo/bounds.cc#L73)
+文件内部 · [bounds.cc L74](../../../solid/topo/bounds.cc#L74)
 
 ```cpp
 bool Visit(const Curve& curve, unsigned depth = 0);
@@ -100,17 +100,17 @@ Visits one curve without relying on parameter samples to find its extrema.
 - **参数**　`depth` Subdivision depth.
 - **返回**　True if all active hulls have been enclosed to the requested resolution.
 
-**内核调用**　[bounds.cc L238](../../../solid/topo/bounds.cc#L238)
+**内核调用**　[bounds.cc L253](../../../solid/topo/bounds.cc#L253)
 
 ```cpp
 box.Visit(*curve);
 ```
 
-<a id="cc91"></a>
+<a id="cc92"></a>
 
 ### `XOS::TS::Solid::Enclosure::Visit`
 
-文件内部 · [bounds.cc L91](../../../solid/topo/bounds.cc#L91)
+文件内部 · [bounds.cc L92](../../../solid/topo/bounds.cc#L92)
 
 ```cpp
 bool Visit(const Surface& surface, unsigned depth = 0);
@@ -121,17 +121,17 @@ Splits the most curved unresolved tensor direction, including interior extrema.
 - **参数**　`depth` Subdivision depth.
 - **返回**　False if the remaining hull cannot be resolved within the bounded work.
 
-**内核调用**　[bounds.cc L259](../../../solid/topo/bounds.cc#L259)
+**内核调用**　[bounds.cc L274](../../../solid/topo/bounds.cc#L274)
 
 ```cpp
 box.Visit(surface);
 ```
 
-<a id="cc138"></a>
+<a id="cc139"></a>
 
 ### `XOS::TS::Solid::Enclosure::Charge`
 
-文件内部 · [bounds.cc L138](../../../solid/topo/bounds.cc#L138)
+文件内部 · [bounds.cc L139](../../../solid/topo/bounds.cc#L139)
 
 ```cpp
 bool Charge(std::size_t count, unsigned depth) noexcept;
@@ -142,17 +142,17 @@ Accounts for the total control count of the traversal.
 - **参数**　`depth` Active stack depth.
 - **返回**　Whether processing the next piece is safe.
 
-**内核调用**　[bounds.cc L75](../../../solid/topo/bounds.cc#L75)
+**内核调用**　[bounds.cc L76](../../../solid/topo/bounds.cc#L76)
 
 ```cpp
 Charge(controls.size(), depth);
 ```
 
-<a id="cc151"></a>
+<a id="cc152"></a>
 
 ### `XOS::TS::Solid::Enclosure::Add`
 
-文件内部 · [bounds.cc L151](../../../solid/topo/bounds.cc#L151)
+文件内部 · [bounds.cc L152](../../../solid/topo/bounds.cc#L152)
 
 ```cpp
 static void Add(Extents& box, const Point& p) noexcept;
@@ -162,17 +162,17 @@ Inserts a finite point into a three-dimensional box.
 - **参数**　`box` Destination.
 - **参数**　`p` New position.
 
-**内核调用**　[bounds.cc L36](../../../solid/topo/bounds.cc#L36)
+**内核调用**　[bounds.cc L37](../../../solid/topo/bounds.cc#L37)
 
 ```cpp
 Add(inner_, p);
 ```
 
-<a id="cc161"></a>
+<a id="cc162"></a>
 
 ### `XOS::TS::Solid::Enclosure::Cartesian`
 
-文件内部 · [bounds.cc L161](../../../solid/topo/bounds.cc#L161)
+文件内部 · [bounds.cc L162](../../../solid/topo/bounds.cc#L162)
 
 ```cpp
 static Point Cartesian(const glm::dvec4& p) noexcept;
@@ -182,17 +182,17 @@ Converts a positive-weight homogeneous control to Cartesian coordinates.
 - **参数**　`p` Weighted control.
 - **返回**　Position.
 
-**内核调用**　[bounds.cc L109](../../../solid/topo/bounds.cc#L109)
+**内核调用**　[bounds.cc L110](../../../solid/topo/bounds.cc#L110)
 
 ```cpp
 Cartesian(p[i]);
 ```
 
-<a id="cc170"></a>
+<a id="cc171"></a>
 
 ### `XOS::TS::Solid::Enclosure::Cut`
 
-文件内部 · [bounds.cc L170](../../../solid/topo/bounds.cc#L170)
+文件内部 · [bounds.cc L171](../../../solid/topo/bounds.cc#L171)
 
 ```cpp
 static double Cut(const Basis& space) noexcept;
@@ -202,17 +202,17 @@ Prefers existing interior knots to arithmetic subdivision.
 - **参数**　`space` Native clamped knot space.
 - **返回**　Parameter at which to divide the piece.
 
-**内核调用**　[bounds.cc L81](../../../solid/topo/bounds.cc#L81)
+**内核调用**　[bounds.cc L82](../../../solid/topo/bounds.cc#L82)
 
 ```cpp
 Cut(curve.Space());
 ```
 
-<a id="cc182"></a>
+<a id="cc183"></a>
 
 ### `XOS::TS::Solid::Enclosure::Accept`
 
-文件内部 · [bounds.cc L182](../../../solid/topo/bounds.cc#L182)
+文件内部 · [bounds.cc L183](../../../solid/topo/bounds.cc#L183)
 
 ```cpp
 bool Accept(std::span<const glm::dvec4> p, std::size_t width) noexcept;
@@ -223,7 +223,7 @@ Prunes a hull only if its entire box is within the attained extrema plus toleran
 - **参数**　`width` Number of entries in a control row.
 - **返回**　True if no further subdivision is necessary.
 
-**内核调用**　[bounds.cc L98](../../../solid/topo/bounds.cc#L98)
+**内核调用**　[bounds.cc L99](../../../solid/topo/bounds.cc#L99)
 
 ```cpp
 Accept(p, nx);

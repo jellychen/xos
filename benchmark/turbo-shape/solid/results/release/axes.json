@@ -1,0 +1,34 @@
+{
+  "bit_equal": [
+    240646,
+    221752,
+    96927
+  ],
+  "bodies": 512,
+  "bodies_sha256": "8efcb9dcdb42a3cc16abbb36d06d90e80a9b867e0f86b2020b3565990371c554",
+  "body_replays": 2,
+  "coaxial_true": 66362,
+  "count": 100000,
+  "different_by_kind": [
+    0,
+    0,
+    3278,
+    0,
+    0
+  ],
+  "input_sha256": "75344576dd57a880b4d5adbd171f47174fdcc242aa25b4192aea72db028048bc",
+  "max_scaled_error": [
+    8.748773854357056e-14,
+    8.748773854357056e-14,
+    1.5244310418118522e-13
+  ],
+  "replays": 2,
+  "result_sha256": "d9c7ff43b56d5acfc7869c08df3eba4d7e9d6db8126bd3099181c98732c74c9d",
+  "same_true": 49381,
+  "seed": 74373,
+  "values": [
+    241827,
+    222933,
+    97843
+  ]
+}

@@ -223,6 +223,7 @@ bool SoupTriangulator::PerformReadOnly(
             if (clipped.size() != loop.size() - 2) {
                 return false;
             }
+            validator.Stabilize(points, clipped);
             const bool flip = validator.Clockwise();
             for (const auto& tri : clipped) {
                 *result++ = tri[0];

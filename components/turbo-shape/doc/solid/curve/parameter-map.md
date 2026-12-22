@@ -71,7 +71,7 @@ Maps an edge parameter to the native coordinate along the patch.
 - **参数**　`t` Parameter in the closed edge interval.
 - **返回**　Interpolated value or no value outside the domain.
 
-**测试调用**　[solid-patch-test.cc L5513](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5513)
+**测试调用**　[solid-patch-test.cc L5518](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5518)
 
 ```cpp
 decltype(auto) result = map.Value(t);
@@ -91,7 +91,7 @@ Maps a patch coordinate back to the shared edge for welding.
 - **参数**　`s` Parameter in the boundary range.
 - **返回**　Edge coordinate or no value outside the domain.
 
-**测试调用**　[solid-patch-test.cc L5509](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5509)
+**测试调用**　[solid-patch-test.cc L5514](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5514)
 
 ```cpp
 decltype(auto) result = map.Inverse(1.);
@@ -114,7 +114,7 @@ Matches an entire edge against a clamped isoparametric boundary.
 - **参数**　`tolerance` Maximum spatial separation, capped at 0.001 model units.
 - **返回**　A checked map or an empty result when the correspondence cannot be proved.
 
-**测试调用**　[solid-patch-test.cc L5495](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5495)
+**测试调用**　[solid-patch-test.cc L5500](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5500)
 
 ```cpp
 MatchBoundary(arc, damaged, false);

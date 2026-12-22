@@ -67,7 +67,7 @@ Checks a reconstructed chart including every interior fit control.
 - **参数**　`other` Chart rebuilt from the same incidence.
 - **返回**　Whether both describe the same native paths.
 
-**内核调用**　[patch-shell.cc L560](../../../solid/topo/patch-shell.cc#L560)
+**内核调用**　[patch-shell.cc L593](../../../solid/topo/patch-shell.cc#L593)
 
 ```cpp
 decltype(auto) result = first->Matches(*second);
@@ -90,7 +90,7 @@ Verifies that a small endpoint mismatch belongs to a shared fillet corner.
 - **参数**　`gap` Distance from the trimmed arc.
 - **返回**　True only at a plane, band and cylindrical profile junction.
 
-**内核调用**　[patch-shell.cc L197](../../../solid/topo/patch-shell.cc#L197)
+**内核调用**　[patch-shell.cc L198](../../../solid/topo/patch-shell.cc#L198)
 
 ```cpp
 Detail::BandCorner(shell, pair, vertex, gap);
@@ -113,7 +113,7 @@ Certifies supported circular trims before their neighboring cylinders are bound.
 - **参数**　`resolution` Positional rounding allowance.
 - **返回**　True for an ordinary patch or a fully bound band.
 
-**内核调用**　[patch-shell.cc L173](../../../solid/topo/patch-shell.cc#L173)
+**内核调用**　[patch-shell.cc L174](../../../solid/topo/patch-shell.cc#L174)
 
 ```cpp
 Detail::PrepareBand(shell, geometry, i, resolution);

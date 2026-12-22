@@ -63,10 +63,10 @@ Normalizes and orients an axis.
 - **参数**　`minimum` Exclusive lower length bound.
 - **返回**　Canonical unit vector or no value for an invalid length.
 
-**内核调用**　[map.cc L251](../../../solid/affine/map.cc#L251)
+**内核调用**　[same-surface.cc L174](../../../solid/query/same-surface.cc#L174)
 
 ```cpp
-UnitAxisDirection(world->direction_, 1.e-9);
+UnitAxisDirection(a.direction_, 0.);
 ```
 
 <a id="h59"></a>

@@ -1,0 +1,132 @@
+{
+  "comparisons": {
+    "arc_fields_finite": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "axis_nonzero": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "bulge_arc": {
+      "bit_equal": 89491,
+      "errors": 0,
+      "max_scaled": 5.684341886080802e-14,
+      "tested": 100000
+    },
+    "bulged_edge_points": {
+      "bit_equal": 95577,
+      "errors": 0,
+      "max_scaled": 4.684782229947029e-13,
+      "tested": 100000
+    },
+    "collapsed_coordinate": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "distinct_degrees": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "ellipse_bounds": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "ellipse_support": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "finite_degrees": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "finite_span": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "point_bounds": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "scale_point": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "scale_value": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "scaled_axis": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "scaled_positive": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "supporting_circle": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "transform_anchor": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "transformed_point": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    },
+    "union_bounds": {
+      "bit_equal": 100000,
+      "errors": 0,
+      "max_scaled": 0.0,
+      "tested": 100000
+    }
+  },
+  "count": 100000,
+  "identical_replays": 2,
+  "independent": {
+    "bulge_endpoints": 141666,
+    "circle": 91666,
+    "edge_points": 75000,
+    "ellipse": 79166,
+    "fused": 4166,
+    "orientation": 70833,
+    "points": 91934
+  },
+  "input_sha256": "d425614d72d05a24cf72e8b851b527275663e746094b5b146cdc79cca4dc07f0",
+  "native_sha256": "6f8cf02d0db23441739ebe5fa8b7919008319a87a791739d6eb8e8a163ca0592",
+  "seed": 621779
+}

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
@@ -157,12 +158,21 @@ public:
      * @param outer Parameter of the current quadrature column.
      * @param t Fixed column coordinate.
      * @param origin Reference for the volume integrals.
-     * @return True when the inner direction is one supported Bezier span.
+     * @param polar True for a full two-pole primitive with a quadratic meridian.
+     * @return True for a line, a quadratic span or two joined quadratic spans.
      */
-    bool Prepare(const Tensor& net, unsigned outer, double t, const Point& origin) noexcept {
+    bool
+    Prepare(const Tensor& net, unsigned outer, double t, const Point& origin, bool polar) noexcept {
         const auto& inner = net.basis_[1 - outer];
         const auto  count = inner.Count();
-        if (count > 3 || inner.Degree() + 1 != count) {
+        /*
+         * The polar generator has two quadratic pieces sharing the middle
+         * control. Contract the outer basis just once per integration column.
+         */
+        paired_ = polar && count == 5 && inner.Degree() == 2 && inner.IsClamped() &&
+                  inner.Knots()[3] == inner.Knots()[4] &&
+                  inner.Knots()[3] == std::midpoint(inner.Range().x, inner.Range().y);
+        if (!paired_ && (count > 3 || inner.Degree() + 1 != count)) {
             return false;
         }
         const auto row = net.basis_[outer].Evaluate(t, 1);
@@ -184,8 +194,12 @@ public:
         }
         const auto range = inner.Range();
         start_           = range.x;
-        inverse_         = 1. / (range.y - range.x);
-        quadratic_       = count == 3;
+        inverse_         = paired_ ? 1. / (inner.Knots()[3] - range.x) : 1. / (range.y - range.x);
+        quadratic_       = count >= 3;
+        middle_          = paired_ ? inner.Knots()[3] : range.y;
+        if (paired_ && middle_ - range.x != range.y - middle_) {
+            return false;
+        }
         return std::isfinite(inverse_);
     }
 
@@ -197,15 +211,18 @@ public:
      * @return True when the projective divisor is nonzero.
      */
     bool Evaluate(double v, double orientation, Values& sample) const noexcept {
-        const double t = (v - start_) * inverse_, s = 1. - t;
-        auto         p = s * points_[0] + t * points_[1];
-        auto         u = s * tangents_[0] + t * tangents_[1];
-        auto         d = points_[1] - points_[0];
+        const bool   upper       = paired_ && v > middle_;
+        const auto*  positions   = points_.data() + (upper ? 2 : 0);
+        const auto*  derivatives = tangents_.data() + (upper ? 2 : 0);
+        const double t = (v - (upper ? middle_ : start_)) * inverse_, s = 1. - t;
+        auto         p = s * positions[0] + t * positions[1];
+        auto         u = s * derivatives[0] + t * derivatives[1];
+        auto         d = positions[1] - positions[0];
         if (quadratic_) {
-            const auto q = s * points_[1] + t * points_[2];
+            const auto q = s * positions[1] + t * positions[2];
             d            = 2. * (q - p);
             p            = s * p + t * q;
-            u            = s * u + t * (s * tangents_[1] + t * tangents_[2]);
+            u            = s * u + t * (s * derivatives[1] + t * derivatives[2]);
         }
         if (!(p.w > 1e-300 && std::isfinite(p.w))) {
             return false;
@@ -244,13 +261,13 @@ private:
     /**
      * @brief Homogeneous controls and their derivatives with respect to the outer parameter.
      */
-    std::array<glm::dvec4, 3> points_, tangents_;
+    std::array<glm::dvec4, 5> points_, tangents_;
 
     /**
      * @brief Affine native-to-unit parameter transformation and degree selection.
      */
-    double start_, inverse_;
-    bool   quadratic_;
+    double start_, middle_, inverse_;
+    bool   quadratic_, paired_;
 };
 
 /**
@@ -839,7 +856,7 @@ bool MeasurePatches(BodyData& data) {
          */
         Values      innerNoise{}, outerNoise{};
         const auto* cylinder = surface.CylinderSupport();
-        if (cylinder || loop.size_ == 3 || basis[1 - outer].Count() == 2) {
+        if (g.ball_ || cylinder || loop.size_ == 3 || basis[1 - outer].Count() == 2) {
             double arm = 0.;
             if (cylinder) {
                 arm =
@@ -857,7 +874,7 @@ bool MeasurePatches(BodyData& data) {
         }
         const auto column = [&](double u, Values& values) {
             MassLine   line;
-            const bool prepared = line.Prepare(*net, outer, u, origin);
+            const bool prepared = line.Prepare(*net, outer, u, origin, bool(g.ball_));
             const auto density  = [&](double v, Values& sample) {
                 if (prepared) {
                     return line.Evaluate(v, outer ? -orientation : orientation, sample);

@@ -40,7 +40,7 @@ Selects an unused seam and verifies a conical or cylindrical trim.
 - **参数**　`resolution` Geometric roundoff allowance.
 - **返回**　True for a four-sided wall or a verified cylindrical profile.
 
-**内核调用**　[patch-shell.cc L478](../../../solid/topo/patch-shell.cc#L478)
+**内核调用**　[patch-shell.cc L479](../../../solid/topo/patch-shell.cc#L479)
 
 ```cpp
 Detail::BindWall(shell, *geometry, i, resolution);
@@ -86,7 +86,7 @@ Projects a spatial boundary point to a verified wall.
 - **参数**　`side` Lower or upper rim, then left or right rail.
 - **返回**　Longitude in radians and height in model units.
 
-**内核调用**　[patch-mass.cc L504](../../../solid/topo/patch-mass.cc#L504)
+**内核调用**　[patch-mass.cc L521](../../../solid/topo/patch-mass.cc#L521)
 
 ```cpp
 WallUV(wall, p, side);

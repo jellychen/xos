@@ -175,6 +175,40 @@ struct Polygon {
     }
 
     /**
+     * @brief Tests the native peak and weights before updating the two affected runs.
+     * @param r Original last copy of the knot.
+     * @param s Multiplicity at the start of this native call.
+     * @param pass Copies already accepted in the same call.
+     * @param budget Homogeneous tolerance for this call.
+     * @return True when the controls can be compacted.
+     */
+    bool TryRemoval(std::size_t r, unsigned s, unsigned pass, double budget) noexcept {
+        const auto p    = degree_;
+        const auto peak = [&](std::size_t index) {
+            return Detail::BasisMaximum(knots_, unsigned(index), p, search_);
+        };
+        Trial      trial(knots_, controls_, p, r, s, pass, polynomial_);
+        const auto i = trial.i_;
+        if (trial.j_ < i + pass) {
+            const double w = trial.alpha_ / (trial.alpha_ + trial.beta_);
+            const double a = w * trial.alpha_ * peak(i - 1);
+            const double b = (1. - w) * (1. - trial.fraction_) * peak(i);
+            if (std::max(a, b) * trial.error_ > budget) {
+                return false;
+            }
+            trial.Merge(w, polynomial_);
+        } else if (peak(i) * trial.error_ > budget) {
+            return false;
+        }
+        const auto last = r - s + pass;
+        if (!polynomial_ && !trial.ValidWeights(last)) {
+            return false;
+        }
+        trial.Commit(controls_, last);
+        return true;
+    }
+
+    /**
      * @brief Applies the single-knot native peak test and defers control compaction.
      * @param r Final copy of the knot.
      * @param s Multiplicity.
@@ -185,29 +219,12 @@ struct Polygon {
     unsigned Remove(std::size_t r, unsigned s, unsigned limit, double tolerance) {
         const auto   p      = degree_;
         const double budget = Budget(tolerance);
-        const auto   peak   = [&](std::size_t index) {
-            return Detail::BasisMaximum(knots_, unsigned(index), p, search_);
-        };
-        unsigned pass = 0;
+        unsigned     pass   = 0;
         for (; pass < std::min(limit, s); ++pass) {
-            Trial      trial(knots_, controls_, p, r, s, pass, polynomial_);
-            const auto i = trial.i_;
-            if (trial.j_ < i + pass) {
-                const double w = trial.alpha_ / (trial.alpha_ + trial.beta_);
-                const double a = w * trial.alpha_ * peak(i - 1);
-                const double b = (1. - w) * (1. - trial.fraction_) * peak(i);
-                if (std::max(a, b) * trial.error_ > budget) {
-                    break;
-                }
-                trial.Merge(w, polynomial_);
-            } else if (peak(i) * trial.error_ > budget) {
+            if (!TryRemoval(r, s, pass, budget)) {
                 break;
             }
-            const auto last = r - s + pass;
-            if (!polynomial_ && !trial.ValidWeights(last)) {
-                break;
-            }
-            trial.Commit(controls_, last);
+
             /*
              * Keep the original logical length for the next peak search.
              */
@@ -220,6 +237,100 @@ struct Polygon {
             knots_.resize(knots_.size() - pass);
         }
         return pass;
+    }
+
+    /**
+     * @brief Removes original full breaks while keeping each unedited suffix in place.
+     * @param tolerance Unscaled tolerance restored before every single-copy call.
+     */
+    void Smooth(double tolerance) {
+        /*
+         * At a full break ending at r, no trial changes controls at or beyond r.
+         * Store one suffix minimum per break in reverse order for rational input.
+         */
+        const auto          p = degree_;
+        const auto          n = controls_.size();
+        std::vector<double> suffix;
+        if (!polynomial_) {
+            double minimum = std::numeric_limits<double>::infinity();
+            for (auto r = n; r-- > 2 * p;) {
+                minimum = std::min(minimum, controls_[r].w);
+                if (knots_[r] == knots_[r - p + 1]) {
+                    suffix.push_back(minimum);
+                }
+            }
+        }
+
+        /*
+         * The gap of removed entries ends at cursor. Only the range before the
+         * gap is final. The last 2p controls before r can still be needed when
+         * successive calls each lose one copy and shift their left support.
+         */
+        std::size_t cursor = 0, removed = 0;
+        double      prefix = std::numeric_limits<double>::infinity();
+        for (std::size_t r = 2 * p; r < n; ++r) {
+            if (knots_[r] != knots_[r - p + 1]) {
+                continue;
+            }
+
+            const auto begin   = r - 2 * p;
+            double     outside = 1.;
+            if (!polynomial_) {
+                for (auto i = cursor; i < begin; ++i) {
+                    prefix = std::min(prefix, controls_[i].w);
+                }
+                outside = std::min(prefix, suffix.back());
+                suffix.pop_back();
+            }
+            if (removed && cursor < begin) {
+                std::move(
+                    controls_.begin() + cursor,
+                    controls_.begin() + begin,
+                    controls_.begin() + cursor - removed);
+                std::move(
+                    knots_.begin() + cursor,
+                    knots_.begin() + begin,
+                    knots_.begin() + cursor - removed);
+            }
+            cursor = begin;
+
+            /*
+             * Keep r fixed by shifting only the left side of the local window.
+             * All native peak searches see the original distance to the end.
+             */
+            for (auto copies = p; copies; --copies) {
+                double budget = tolerance;
+                if (!polynomial_) {
+                    double minimum = outside;
+                    for (auto i = cursor; i < r; ++i) {
+                        minimum = std::min(minimum, controls_[i].w);
+                    }
+                    budget *= minimum;
+                }
+                if (!TryRemoval(r, copies, 0, budget)) {
+                    break;
+                }
+
+                const auto drop = (2 * r - copies - p) / 2;
+                std::move_backward(
+                    controls_.begin() + cursor,
+                    controls_.begin() + drop,
+                    controls_.begin() + drop + 1);
+                std::move_backward(
+                    knots_.begin() + cursor, knots_.begin() + r, knots_.begin() + r + 1);
+                ++cursor;
+                ++removed;
+            }
+            r += p - 1;
+        }
+
+        /*
+         * Close the last gap once, including the clamped end knots.
+         */
+        if (removed) {
+            controls_.erase(controls_.begin() + cursor - removed, controls_.begin() + cursor);
+            knots_.erase(knots_.begin() + cursor - removed, knots_.begin() + cursor);
+        }
     }
 
     /**
@@ -540,24 +651,8 @@ std::optional<Curve> RemoveSmoothJoints(const Curve& curve, double tolerance) {
         !Detail::DegreeWeights(curve.Controls(), polynomial)) {
         return {};
     }
-    Polygon    polygon(curve, polynomial);
-    const auto p = polygon.degree_;
-    const auto u = curve.Space().Knots();
-    for (std::size_t i = p + 1; i < curve.Controls().size();) {
-        const auto first = i++;
-        while (u[i] == u[first]) {
-            ++i;
-        }
-        if (i - first == p) {
-            auto r = i - 1 - (curve.Controls().size() - polygon.controls_.size());
-            for (auto left = p; left > 0; --left) {
-                if (!polygon.Remove(r, left, 1, tolerance)) {
-                    break;
-                }
-                --r;
-            }
-        }
-    }
+    Polygon polygon(curve, polynomial);
+    polygon.Smooth(tolerance);
     return polygon.Finish();
 }
 

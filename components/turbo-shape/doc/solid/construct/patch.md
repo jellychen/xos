@@ -117,10 +117,10 @@ Builds a polynomial Bezier patch from unweighted positions.
 - **参数**　`points` Rows of positions, U varying fastest.
 - **返回**　Tensor surface with both parameter domains from zero to one.
 
-**测试调用**　[solid-test.cc L1021](../../../../../benchmark/turbo-shape/solid-test.cc#L1021)
+**测试调用**　[solid-edit-test.cc L259](../../../../../benchmark/turbo-shape/solid-edit-test.cc#L259)
 
 ```cpp
-Bezier(2, 2, points);
+Bezier(5, 3, poles);
 ```
 
 <a id="h63"></a>

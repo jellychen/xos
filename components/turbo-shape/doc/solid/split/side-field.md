@@ -88,7 +88,7 @@ decltype(auto) result = patch.Measure(*point);
 Reads an affine strip support after the caller verifies that its ends extend.
 - **返回**　Borrowed plane or null for a curved surface.
 
-**内核调用**　[split-record.cc L68](../../../solid/split/split-record.cc#L68)
+**内核调用**　[split-record.cc L69](../../../solid/split/split-record.cc#L69)
 
 ```cpp
 decltype(auto) result = field.patches_.front().Plane();
@@ -132,7 +132,7 @@ Prepares one oriented field per wire using its own direction.
 - **参数**　`bounds` Target bounds before expansion.
 - **返回**　Fields in input order or no value if a strip cannot be constructed.
 
-**内核调用**　[split-record.cc L59](../../../solid/split/split-record.cc#L59)
+**内核调用**　[split-record.cc L60](../../../solid/split/split-record.cc#L60)
 
 ```cpp
 Detail::WireFields(wires, *bounds);

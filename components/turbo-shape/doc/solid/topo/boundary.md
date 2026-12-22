@@ -45,10 +45,10 @@ Evaluates the shared spatial edge in its stored positive direction.
 - **参数**　`fraction` Normalized parameter in [0,1], independent of face winding.
 - **返回**　World position, empty on invalid input.
 
-**测试调用**　[solid-patch-test.cc L2795](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2795)
+**测试调用**　[solid-ball-compare.cc L272](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L272)
 
 ```cpp
-decltype(auto) result = shell.EdgePoint(i, .25);
+decltype(auto) result = shell.EdgePoint(0, t);
 ```
 
 <a id="h60"></a>
@@ -66,7 +66,7 @@ Evaluates an oriented trim in its supporting surface's own parameters.
 - **参数**　`fraction` Fraction of the native edge parameter along this use.
 - **返回**　Native UV on success. Two sides at a collapsed pole can have different UVs.
 
-**测试调用**　[solid-patch-test.cc L5357](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5357)
+**测试调用**　[solid-patch-test.cc L5362](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5362)
 
 ```cpp
 decltype(auto) result = shell.TrimPoint(0, -1.);
@@ -87,17 +87,17 @@ Lifts surface coordinates to the exact native support.
 - **参数**　`uv` Parameter pair, without clipping to the face loops.
 - **返回**　World position on success.
 
-**测试调用**　[solid-patch-test.cc L1210](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1210)
+**测试调用**　[solid-ball-compare.cc L284](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L284)
 
 ```cpp
-decltype(auto) result = base.Shell().FacePoint(h.face_, *uv);
+decltype(auto) result = shell.FacePoint(0, *uv);
 ```
 
 <a id="h76"></a>
 
 ### `XOS::TS::Solid::Boundary::IsClosedManifold`
 
-头文件接口 · [boundary.cc L18](../../../solid/topo/boundary.cc#L18) · [boundary.h L76](../../../solid/topo/boundary.h#L76)
+头文件接口 · [boundary.cc L19](../../../solid/topo/boundary.cc#L19) · [boundary.h L76](../../../solid/topo/boundary.h#L76)
 
 ```cpp
 [[nodiscard]] bool IsClosedManifold() const;
@@ -106,7 +106,7 @@ decltype(auto) result = base.Shell().FacePoint(h.face_, *uv);
 Checks closed cycles, reciprocal edge pairs, one vertex fan and shell connectivity.
 - **返回**　True for a connected oriented topological two-manifold. Does not test geometry.
 
-**测试调用**　[solid-body-test.cc L552](../../../../../benchmark/turbo-shape/solid-body-test.cc#L552)
+**测试调用**　[solid-ball-compare.cc L198](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L198)
 
 ```cpp
 decltype(auto) result = shell.IsClosedManifold();
@@ -130,7 +130,7 @@ Locates short edges and measures the three-dimensional residual of face trims.
 - **参数**　`tolerance` Maximum trim gap. Defaults to the stored edge tolerance or 1e-7.
 - **返回**　Report whose indices refer to this boundary.
 
-**测试调用**　[solid-patch-test.cc L5352](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5352)
+**测试调用**　[solid-patch-test.cc L5357](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5357)
 
 ```cpp
 decltype(auto) result = copy.Check();

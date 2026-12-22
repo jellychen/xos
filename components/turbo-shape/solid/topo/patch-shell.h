@@ -12,6 +12,19 @@
 namespace XOS::TS::Solid {
 
 namespace Detail {
+
+/**
+ * @brief Replays a joint surface and edge edit using the original incidence and orientations.
+ * @param shell Original checked boundary.
+ * @param surfaces New supports by face or null to retain the originals.
+ * @param curves New oriented curves by edge or null to retain the originals.
+ * @return Snapshot after full patch and shell validation.
+ */
+[[nodiscard]] Body ReplayPatches(
+    const Boundary&                 shell,
+    std::span<const Surface* const> surfaces,
+    std::span<const Curve* const>   curves);
+
 /**
  * @brief Validates every support and the embedded shell before publishing an edit.
  * @param shell Complete shell with edge maps.

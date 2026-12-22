@@ -1,0 +1,97 @@
+{
+  "smlib": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "seed": 297151,
+  "counts": {
+    "bodies": 8192,
+    "rust_levels": 1005,
+    "different_vertices": 716,
+    "levels_with_changed_vertices": 372,
+    "faces": 54272,
+    "on_plane": 1503,
+    "overhangs": 274,
+    "shared_planar_faces": 2048,
+    "native_boxes": 4096,
+    "rust_box_signed_zero": 410,
+    "exact_native_past_errors": 0,
+    "exact_rust_past_errors": 24,
+    "loose_world_box": 1872,
+    "box_past_body_behind": 250,
+    "rust_box": 367,
+    "rust_reach": 132,
+    "rust_angles": 1817,
+    "slot_pulls": 205,
+    "slot_overhangs": 205,
+    "rust_past": 24,
+    "past_with_changed_vertices": 24,
+    "past_at_threshold": 24
+  },
+  "max_error": {
+    "rust_levels": 2.842170943040401e-14,
+    "source_vertices": 4.14314051144892e-14,
+    "geometry": 8.526512829121202e-14,
+    "rust_box": 2.842170943040401e-14,
+    "rust_reach": 2.842170943040401e-14,
+    "rust_angles": 1.028066520802895e-13,
+    "rust_past": 1.0
+  },
+  "first_difference": {
+    "rust_levels": [
+      0,
+      [
+        -6.5,
+        0.0
+      ],
+      [
+        -6.5,
+        -0.0
+      ]
+    ],
+    "rust_box": [
+      12,
+      [
+        0.0,
+        46.31549416771887
+      ],
+      [
+        -2.5121479338940403e-15,
+        46.315494167718875
+      ]
+    ],
+    "rust_reach": [
+      12,
+      [
+        31.55464011044969
+      ],
+      [
+        31.554640110449697
+      ]
+    ],
+    "rust_angles": [
+      12,
+      [
+        1.5707963267948934,
+        1.5707963267948997
+      ],
+      [
+        1.5707963267948932,
+        1.5707963267948994
+      ]
+    ],
+    "rust_past": [
+      244,
+      [
+        0.0
+      ],
+      [
+        1.0
+      ]
+    ]
+  },
+  "input_sha256": "893c6a520f3617b6a27757febcfe7799f3620bb4b89cf23d433690725d8ef480",
+  "native_sha256": "9c8374b08bf5513673a52cbf36605e3469fe5749ff39189660c04aaa7a042874",
+  "rust_sha256": "c334ca8df57b168214746deae8e8f66f1f9161d9882e9136db29509d315faf91",
+  "reference_sha256": "8b0eea227a7a48c59c3f1555f9923dd655d0e337bfcda1050112eba6f16c03d3",
+  "parallel": true,
+  "sanitized": true
+}

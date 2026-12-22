@@ -11,6 +11,7 @@
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
 | [adaptive-grid](adaptive-grid.md) | `Initial`、`Split`、`IsPole`、`FindNormal` | 4 |
+| [ball-mesh](ball-mesh.md) | `Parameter` | 1 |
 | [band-grid](band-grid.md) | `Stations` | 1 |
 | [body-mesh](body-mesh.md) | `Failure` | 1 |
 | [chord](chord.md) | `Intervals`、`Sag` | 2 |

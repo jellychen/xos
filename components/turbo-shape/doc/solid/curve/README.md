@@ -10,6 +10,7 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
+| [arc-corner](arc-corner.md) | `ArcCorner` | 1 |
 | [arc-length](arc-length.md) | `Coincident`、`Integrate` | 2 |
 | [arc-parameter](arc-parameter.md) | `RefineDistance` | 1 |
 | [arc-projection](arc-projection.md) | `Frame`、`Arc` | 7 |
@@ -45,6 +46,8 @@
 | [ray](ray.md) | `CurveRayPoint` | 1 |
 | [rebuild](rebuild.md) | `FitBounds`、`Row` | 8 |
 | [recognition](recognition.md) | `RecognizeCircle`、`EdgeTangent`、`Magnitude`、`Dot` | 7 |
+| [record-curve](record-curve.md) | `RecordCurve` | 10 |
+| [record-pieces](record-pieces.md) | `Orthonormal`、`Degrees`、`Polar`、`Unit` | 8 |
 | [rim-gap](rim-gap.md) | `RimStatus`、`RimProof` | 9 |
 | [rim-interval](rim-interval.md) | `RimInterval` | 10 |
 | [rim-span](rim-span.md) | `RimSpan`、`RimWork` | 13 |

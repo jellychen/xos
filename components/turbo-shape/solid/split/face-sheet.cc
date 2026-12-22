@@ -15,21 +15,18 @@
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
+namespace {
 
 /**
  * @brief Cancels internal uses and keeps every remaining boundary, including holes.
- * @param body Target solid.
  * @param sheet Tool snapshot.
  * @param face Mandatory oriented face.
  * @param faces Additional bounded tool faces.
- * @return Two groups of closed parts or no result for incomplete coverage or invalid input.
+ * @return Bounded planar region or no value if the selection does not form one sheet.
  */
-std::optional<BodyParts> SplitBodyByFaces(
-    const Body&                  body,
-    const Body&                  sheet,
-    std::size_t                  face,
-    std::span<const std::size_t> faces) {
-    if (!body || !sheet || face >= sheet.Counts().faces_) {
+std::optional<Region>
+FaceSheet(const Body& sheet, std::size_t face, std::span<const std::size_t> faces) {
+    if (!sheet || face >= sheet.Counts().faces_) {
         return {};
     }
     const BodyQuery query(sheet);
@@ -95,7 +92,47 @@ std::optional<BodyParts> SplitBodyByFaces(
     if (!contours.Trace(boundary, *frame, glm::dvec3(0.), regions) || regions.size() != 1) {
         return {};
     }
-    return SplitBodyBySheet(body, Detail::ProjectFace(shell.vertices_, regions.front(), *frame));
+    return Detail::ProjectFace(shell.vertices_, regions.front(), *frame);
+}
+
+}
+
+/**
+ * @brief Separates a solid only where the selected finite faces cover the section.
+ * @param body Target solid.
+ * @param sheet Tool snapshot.
+ * @param face Mandatory oriented face.
+ * @param faces Additional bounded tool faces.
+ * @return Two groups of closed parts or no value on incomplete coverage or invalid input.
+ */
+std::optional<BodyParts> SplitBodyByFaces(
+    const Body&                  body,
+    const Body&                  sheet,
+    std::size_t                  face,
+    std::span<const std::size_t> faces) {
+    const auto region = FaceSheet(sheet, face, faces);
+    return region ? SplitBodyBySheet(body, *region) : std::nullopt;
+}
+
+/**
+ * @brief Retains the operand numbering for cuts by selected finite faces.
+ * @param body Target solid.
+ * @param sheet Tool snapshot.
+ * @param face Required oriented face.
+ * @param faces Additional coplanar faces.
+ * @return Checked components with history or no value unless the sheet separates material.
+ */
+std::optional<BodyDivision> DivideBodyByFaces(
+    const Body&                  body,
+    const Body&                  sheet,
+    std::size_t                  face,
+    std::span<const std::size_t> faces) {
+    const auto region = FaceSheet(sheet, face, faces);
+    auto       result = region ? DivideBodyBySheet(body, *region) : std::nullopt;
+    if (result && !result->Separated()) {
+        return {};
+    }
+    return result;
 }
 
 }

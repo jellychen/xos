@@ -41,7 +41,7 @@ explicit SurfaceProjector(const Surface& surface);
 Keeps analytic supports directly and prepares knot-aware starts for numerical searches.
 - **参数**　`surface` Geometry retained by value through its immutable handle.
 
-**测试调用**　[solid-patch-test.cc L5656](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5656)
+**测试调用**　[solid-patch-test.cc L5661](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5661)
 
 ```cpp
 auto instance = SurfaceProjector(flat);
@@ -90,7 +90,7 @@ The previous projection selects the periodic branch. Checks sample distances at 
 - **参数**　`ends` Optional native endpoints shared with adjacent trims, checked like all samples.
 - **返回**　Fitted parameter curve or no value for an unresolved projection or fit.
 
-**测试调用**　[solid-patch-test.cc L5693](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5693)
+**测试调用**　[solid-patch-test.cc L5698](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5698)
 
 ```cpp
 decltype(auto) result = projector.Fit(edge, -1.);

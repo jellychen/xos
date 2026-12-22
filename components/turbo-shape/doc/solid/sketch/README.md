@@ -17,6 +17,10 @@
 | [footprint](footprint.md) | `PathRunsInside`、`Contains`、`Held`、`Clear` | 5 |
 | [frame](frame.md) | `PlaneNormal`、`PlanePoint`、`SamePlane`、`CirclePoints` | 5 |
 | [line-split](line-split.md) | `OpposedSplits` | 2 |
-| [profile](profile.md) | `Visit` | 10 |
+| [offset-loop](offset-loop.md) | `Cross`、`Tangent`、`Crossing`、`TrimArcs` | 6 |
+| [overlap](overlap.md) | `Piece` | 14 |
+| [profile-spans](profile-spans.md) | `AppendSpans`、`SplitSpan` | 2 |
+| [profile](profile.md) | `Visit` | 13 |
 | [proximity](proximity.md) | `SupportHits`、`LoopRelation` | 13 |
+| [region-query](region-query.md) | `ProfileRegion`、`RegionPlace` | 9 |
 | [section](section.md) | `RoundBar` | 9 |

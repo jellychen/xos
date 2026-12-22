@@ -27,7 +27,8 @@ Scratch for an immutable planar boundary cut. Prepare once before partitioning.
 
 ## 函数索引
 
-- [`Prepare`](#h49) · [`Clip`](#h64) · [`Partition`](#h81) · [`CutFrame`](#h94) · [`Refine`](#cc32)
+- [`Prepare`](#h49) · [`SectionPoints`](#h60) · [`AppendCaps`](#h68) · [`Clip`](#h80) · [`Partition`](#h97) · [`CutFrame`](#h110)
+- [`Refine`](#cc36)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -35,7 +36,7 @@ Scratch for an immutable planar boundary cut. Prepare once before partitioning.
 
 ### `XOS::TS::Solid::Detail::PlaneCut::Prepare`
 
-实现细节 · [plane-cut.cc L75](../../../solid/split/plane-cut.cc#L75) · [plane-cut.h L49](../../../solid/split/plane-cut.h#L49)
+实现细节 · [plane-cut.cc L94](../../../solid/split/plane-cut.cc#L94) · [plane-cut.h L49](../../../solid/split/plane-cut.h#L49)
 
 ```cpp
 [[nodiscard]] bool Prepare(const Boundary& shell,
@@ -55,11 +56,52 @@ Classifies vertices and intersects selected edges just once.
 decltype(auto) result = cut.Prepare(boundary, tool);
 ```
 
-<a id="h64"></a>
+<a id="h60"></a>
+
+### `XOS::TS::Solid::Detail::PlaneCut::SectionPoints`
+
+实现细节 · [plane-cut.h L60](../../../solid/split/plane-cut.h#L60) · [section-points.cc L214](../../../solid/split/section-points.cc#L214)
+
+```cpp
+[[nodiscard]] std::vector<glm::dvec3> SectionPoints(const Body& body);
+```
+
+Refines strict crossings in face order after the common cap loops have closed.
+- **参数**　`body` Original operand.
+- **返回**　Positive-side positions indexed relative to the first crossing. Negative-side positions replace the corresponding points in the shared table.
+
+**内核调用**　[split.cc L200](../../../solid/split/split.cc#L200)
+
+```cpp
+decltype(auto) result = cut.SectionPoints(body);
+```
+
+<a id="h68"></a>
+
+### `XOS::TS::Solid::Detail::PlaneCut::AppendCaps`
+
+实现细节 · [plane-cut.h L68](../../../solid/split/plane-cut.h#L68) · [split.cc L27](../../../solid/split/split.cc#L27)
+
+```cpp
+[[nodiscard]] bool AppendCaps(Contours& contours, std::vector<PlanarFace>& back) const;
+```
+
+Cancels paired internal edges and appends the closed section contours.
+- **参数**　`contours` Reusable assembly workspace.
+- **参数**　`back` Negative faces followed by the output caps.
+- **返回**　False for branching or open boundaries. An empty section appends nothing.
+
+**内核调用**　[plane-regions.cc L272](../../../solid/query/plane-regions.cc#L272)
+
+```cpp
+decltype(auto) result = cut.AppendCaps(contours, back);
+```
+
+<a id="h80"></a>
 
 ### `XOS::TS::Solid::Detail::PlaneCut::Clip`
 
-实现细节 · [plane-cut.cc L235](../../../solid/split/plane-cut.cc#L235) · [plane-cut.h L64](../../../solid/split/plane-cut.h#L64)
+实现细节 · [plane-cut.cc L255](../../../solid/split/plane-cut.cc#L255) · [plane-cut.h L80](../../../solid/split/plane-cut.h#L80)
 
 ```cpp
 [[nodiscard]] bool Clip(const Boundary& shell,
@@ -85,11 +127,11 @@ Clips one straddling face, including any interior loops.
 decltype(auto) result = cut.Clip(boundary, boundary.uses_, plane, contours, back, front);
 ```
 
-<a id="h81"></a>
+<a id="h97"></a>
 
 ### `XOS::TS::Solid::Detail::PlaneCut::Partition`
 
-实现细节 · [plane-cut.cc L194](../../../solid/split/plane-cut.cc#L194) · [plane-cut.h L81](../../../solid/split/plane-cut.h#L81)
+实现细节 · [plane-cut.cc L214](../../../solid/split/plane-cut.cc#L214) · [plane-cut.h L97](../../../solid/split/plane-cut.h#L97)
 
 ```cpp
 [[nodiscard]] bool Partition(const Body& body,
@@ -107,17 +149,17 @@ Partitions a face and its holes or refines the edges of an unselected face.
 - **参数**　`front` Receives positive-side pieces, null for an unselected face.
 - **返回**　True when all resulting boundaries closed.
 
-**内核调用**　[split.cc L157](../../../solid/split/split.cc#L157)
+**内核调用**　[plane-regions.cc L267](../../../solid/query/plane-regions.cc#L267)
 
 ```cpp
 decltype(auto) result = cut.Partition(body, i, contours, back, &front);
 ```
 
-<a id="h94"></a>
+<a id="h110"></a>
 
 ### `XOS::TS::Solid::Detail::CutFrame`
 
-实现细节 · [plane-cut.cc L58](../../../solid/split/plane-cut.cc#L58) · [plane-cut.h L94](../../../solid/split/plane-cut.h#L94)
+实现细节 · [plane-cut.cc L62](../../../solid/split/plane-cut.cc#L62) · [plane-cut.h L110](../../../solid/split/plane-cut.h#L110)
 
 ```cpp
 std::optional<PlaneForm> CutFrame(const PlaneForm& plane) noexcept;
@@ -127,17 +169,17 @@ Returns a normalized oriented frame on a finite nondegenerate plane.
 - **参数**　`plane` Borrowed input frame with arbitrary axis lengths.
 - **返回**　Orthonormal frame or no value for a degenerate tool.
 
-**内核调用**　[plane-cut.cc L79](../../../solid/split/plane-cut.cc#L79)
+**内核调用**　[plane-cut.cc L98](../../../solid/split/plane-cut.cc#L98)
 
 ```cpp
 CutFrame(tool);
 ```
 
-<a id="cc32"></a>
+<a id="cc36"></a>
 
 ### `XOS::TS::Solid::Detail::Refine`
 
-文件内部 · [plane-cut.cc L32](../../../solid/split/plane-cut.cc#L32)
+文件内部 · [plane-cut.cc L36](../../../solid/split/plane-cut.cc#L36)
 
 ```cpp
 PlanarFace Refine(const Body& body, std::size_t id, std::span<const Index> crossing);
@@ -149,7 +191,7 @@ Copies one complete face and shares any refinement forced by its neighbors.
 - **参数**　`crossing` Intersection indices by edge.
 - **返回**　Original outward rings with any new edge vertices inserted.
 
-**内核调用**　[plane-cut.cc L201](../../../solid/split/plane-cut.cc#L201)
+**内核调用**　[plane-cut.cc L221](../../../solid/split/plane-cut.cc#L221)
 
 ```cpp
 Refine(body, id, crossing_);

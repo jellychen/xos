@@ -1,0 +1,214 @@
+{
+  "comparisons": {
+    "arc2": {
+      "bit_equal": 3756,
+      "length_errors": 0,
+      "max_absolute": 3.552713678800501e-15,
+      "max_scaled": 2.1094237467877974e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "bezier": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "circle": {
+      "bit_equal": 4634,
+      "length_errors": 0,
+      "max_absolute": 3.552713678800501e-15,
+      "max_scaled": 1.7763568394002505e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "cone": {
+      "bit_equal": 2918,
+      "length_errors": 0,
+      "max_absolute": 3.552713678800501e-15,
+      "max_scaled": 1.1102230246251565e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "conic": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "cubic": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "cylinder": {
+      "bit_equal": 4596,
+      "length_errors": 0,
+      "max_absolute": 3.552713678800501e-15,
+      "max_scaled": 1.7763568394002505e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "cylinder_plane": {
+      "bit_equal": 4270,
+      "length_errors": 0,
+      "max_absolute": 2.6645352591003757e-14,
+      "max_scaled": 6.58615645569007e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "ellipse": {
+      "bit_equal": 2925,
+      "length_errors": 0,
+      "max_absolute": 1.2434497875801753e-14,
+      "max_scaled": 1.2434497875801753e-14,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "line": {
+      "bit_equal": 1787,
+      "length_errors": 0,
+      "max_absolute": 1.4210854715202004e-14,
+      "max_scaled": 1.7763568394002505e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "line2": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "nurbs": {
+      "bit_equal": 1383,
+      "length_errors": 0,
+      "max_absolute": 7.105427357601002e-15,
+      "max_scaled": 2.41504722623042e-16,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "plane": {
+      "bit_equal": 211,
+      "length_errors": 0,
+      "max_absolute": 2.3314683517128287e-15,
+      "max_scaled": 2.3314683517128287e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "planes": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "polyline": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "reverse": {
+      "bit_equal": 2309,
+      "length_errors": 0,
+      "max_absolute": 4.547473508864641e-13,
+      "max_scaled": 9.354767277846529e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "revolve": {
+      "bit_equal": 2360,
+      "length_errors": 0,
+      "max_absolute": 9.094947017729282e-13,
+      "max_scaled": 1.0193858612537324e-14,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "smlib_net": {
+      "bit_equal": 4561,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 4561,
+      "value_errors": 0
+    },
+    "sphere": {
+      "bit_equal": 3923,
+      "length_errors": 0,
+      "max_absolute": 3.552713678800501e-15,
+      "max_scaled": 1.4917150724867268e-15,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "tensor": {
+      "bit_equal": 5000,
+      "length_errors": 0,
+      "max_absolute": 0.0,
+      "max_scaled": 0.0,
+      "tested": 5000,
+      "value_errors": 0
+    },
+    "torus": {
+      "bit_equal": 3895,
+      "length_errors": 0,
+      "max_absolute": 5.329070518200751e-15,
+      "max_scaled": 2.886579864025407e-15,
+      "tested": 5000,
+      "value_errors": 0
+    }
+  },
+  "count": 100000,
+  "identical_replays": 1,
+  "independent": {
+    "arc_endpoints": 12546,
+    "arc_joins": 7546,
+    "curve_jets": 25000,
+    "ellipse_endpoints": 8764,
+    "ellipse_points": 56325,
+    "intersection_points": 9485,
+    "intersection_status": 9485,
+    "off_conic_refusals": 179,
+    "open_spans": 25000,
+    "projection_roundtrips": 40000,
+    "quadratic_ellipses": 4561,
+    "reversed_refusals": 1800,
+    "singular_leaders": 515,
+    "smlib_before_conic_guard": 179,
+    "surface_jets": 40000,
+    "tiny_intervals_expanded_to_turn": 179,
+    "trim_counts": 18460
+  },
+  "input_sha256": "9ebd7ac995c0396b9e894ac93b5dd37de93e7ca7043bbc8509a008ebe3034ea7",
+  "native_sha256": "75273c608476a800ea9d0961afe6e15f4c50a976a41d16686f7b3322ec188e60",
+  "sanitized": {
+    "native": {
+      "bit_equal": 99978,
+      "length_errors": 0,
+      "max_absolute": 1.7763568394002505e-15,
+      "max_scaled": 6.106226635438361e-16,
+      "tested": 100000,
+      "value_errors": 0
+    },
+    "rust": {
+      "bit_equal": 73957,
+      "length_errors": 0,
+      "max_absolute": 9.094947017729282e-13,
+      "max_scaled": 1.2434497875801753e-14,
+      "tested": 100000,
+      "value_errors": 0
+    }
+  },
+  "seed": 518910
+}

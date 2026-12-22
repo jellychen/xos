@@ -36,6 +36,8 @@
 
 - [solid/construct/patch.h](../../solid/construct/patch.h)
 
+- [solid/construct/planar-sheet.h](../../solid/construct/planar-sheet.h)
+
 - [solid/construct/point-sweep.h](../../solid/construct/point-sweep.h)
 
 - [solid/construct/revolve.h](../../solid/construct/revolve.h)
@@ -78,6 +80,8 @@
 
 - [solid/curve/recognition.h](../../solid/curve/recognition.h)
 
+- [solid/curve/record-curve.h](../../solid/curve/record-curve.h)
+
 - [solid/curve/rim-gap.h](../../solid/curve/rim-gap.h)
 
 - [solid/curve/segment-intersection.h](../../solid/curve/segment-intersection.h)
@@ -106,9 +110,15 @@
 
 - [solid/historical/body-history.h](../../solid/historical/body-history.h)
 
+- [solid/io/dxf-geometry.h](../../solid/io/dxf-geometry.h)
+
 - [solid/io/geometry.h](../../solid/io/geometry.h)
 
+- [solid/io/step-crossing.h](../../solid/io/step-crossing.h)
+
 - [solid/io/tagged-body.h](../../solid/io/tagged-body.h)
+
+- [solid/net/control-nets.h](../../solid/net/control-nets.h)
 
 - [solid/nurbs/banded.h](../../solid/nurbs/banded.h)
 
@@ -116,13 +126,23 @@
 
 - [solid/offset/offset.h](../../solid/offset/offset.h)
 
+- [solid/query/axial-piece.h](../../solid/query/axial-piece.h)
+
+- [solid/query/axis-match.h](../../solid/query/axis-match.h)
+
+- [solid/query/axis-spread.h](../../solid/query/axis-spread.h)
+
 - [solid/query/body-query.h](../../solid/query/body-query.h)
+
+- [solid/query/face-surface.h](../../solid/query/face-surface.h)
 
 - [solid/query/planar-chart.h](../../solid/query/planar-chart.h)
 
 - [solid/query/planarity.h](../../solid/query/planarity.h)
 
 - [solid/query/plane-recognition.h](../../solid/query/plane-recognition.h)
+
+- [solid/query/wall-draft.h](../../solid/query/wall-draft.h)
 
 - [solid/sketch/arc.h](../../solid/sketch/arc.h)
 
@@ -136,6 +156,8 @@
 
 - [solid/sketch/profile.h](../../solid/sketch/profile.h)
 
+- [solid/sketch/region-query.h](../../solid/sketch/region-query.h)
+
 - [solid/sketch/proximity.h](../../solid/sketch/proximity.h)
 
 - [solid/sketch/footprint.h](../../solid/sketch/footprint.h)
@@ -147,6 +169,8 @@
 - [solid/split/split.h](../../solid/split/split.h)
 
 - [solid/surface/projector.h](../../solid/surface/projector.h)
+
+- [solid/surface/record-surface.h](../../solid/surface/record-surface.h)
 
 - [solid/surface/revolved-patch.h](../../solid/surface/revolved-patch.h)
 

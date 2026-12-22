@@ -30,15 +30,15 @@ Stores the checked result and its one-step history independently of the undo sta
 
 ## 函数索引
 
-- [`Planes`](#cc23)
+- [`Planes`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc23"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Solid::Planes`
 
-文件内部 · [split-record.cc L23](../../../solid/split/split-record.cc#L23)
+文件内部 · [split-record.cc L24](../../../solid/split/split-record.cc#L24)
 
 ```cpp
 std::optional<std::vector<PlaneForm>> Planes(const Body& body, const SplitTool& tool);
@@ -49,7 +49,7 @@ Resolves full supporting planes without extending a bounded curved or bent wire.
 - **参数**　`tool` Original splitting tool.
 - **返回**　Ordered affine supports or no value for unsupported bounded strips.
 
-**内核调用**　[split-record.cc L89](../../../solid/split/split-record.cc#L89)
+**内核调用**　[split-record.cc L90](../../../solid/split/split-record.cc#L90)
 
 ```cpp
 Planes(body, tool);

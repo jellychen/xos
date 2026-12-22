@@ -17,6 +17,8 @@
 | [jet](jet.md) | `SurfaceJet` | 2 |
 | [plane](plane.md) | `PlaneForm` | 0 |
 | [projector](projector.md) | `SurfaceProjector` | 7 |
+| [record-axis](record-axis.md) | `RecordKind`、`RecordAxis` | 0 |
+| [record-surface](record-surface.md) | `RecordSurface`、`Starts` | 14 |
 | [refinement](refinement.md) | `Refine` | 1 |
 | [reversal](reversal.md) | `ReverseControls` | 1 |
 | [revolution](revolution.md) | `Revolution` | 0 |

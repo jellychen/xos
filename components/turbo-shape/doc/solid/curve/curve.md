@@ -229,7 +229,7 @@ decltype(auto) result = a.Space();
 Reads the homogeneous coordinates.
 - **返回**　Borrow valid until this curve is modified or destroyed.
 
-**测试调用**　[solid-patch-test.cc L5542](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5542)
+**测试调用**　[solid-patch-test.cc L5547](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5547)
 
 ```cpp
 decltype(auto) result = rim.Controls();
@@ -393,7 +393,7 @@ Relocates a closed curve's seam while retaining its native period and shape.
 - **参数**　`start` Interior parameter at which to begin the new turn.
 - **返回**　One clamped turn or failure if the seam is open or cannot be represented.
 
-**测试调用**　[solid-patch-test.cc L4870](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4870)
+**测试调用**　[solid-patch-test.cc L4875](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4875)
 
 ```cpp
 decltype(auto) result = line.Restart(.5);

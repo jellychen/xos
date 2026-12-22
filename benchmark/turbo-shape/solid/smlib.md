@@ -2,7 +2,7 @@
 
 已有实现和新代码均以 [NVIDIA USD BRep v1.0.1，3fd5b954](https://github.com/NVIDIA-Omniverse/usd-brep/tree/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib) 为计算基准。对照原函数的分支、求和顺序、迭代、容差、失败返回和边界行为。内存布局、分配、缓存和独立样本的并发可以调整，必须保留计算顺序与输出。SolidCore 数据和独立几何误差分别记录。流形、方向、退化和自交检查继续执行。
 
-[声明清单](smlib-audit.csv)由 [smlib-audit.py](smlib-audit.py) 读取 [Clang 索引](../../../components/turbo-shape/doc/functions.csv) 并核对外部仓库中的源文件与符号。清单包含重载、私有函数和内部辅助函数，合计 1,858 条声明。另有 [605 项 SolidCore 接口清单](../solid-api.csv)，两张表的统计单位不同。
+[声明清单](smlib-audit.csv)由 [smlib-audit.py](smlib-audit.py) 读取 [Clang 索引](../../../components/turbo-shape/doc/functions.csv) 并核对外部仓库中的源文件与符号。清单包含重载、私有函数和内部辅助函数，合计 2,089 条声明。另有 [605 项 SolidCore 接口清单](../solid-api.csv)，两张表的统计单位不同。
 
 | 结果 | 声明数 | 范围 |
 | --- | ---: | --- |
@@ -39,7 +39,9 @@
 | [有界直线求交](surface-lines.md)样本逐位相同，算法部分迁移 | 2 | IntersectSurfaceLine 的两个 SurfaceLineQuery 重载。四边 20 万次有 148 次双方共同超出模型容差 |
 | [等参数线求导](surface-lines.md)样本逐位相同 | 1 | TensorEvaluator::IsoJet 的固定 U 和 V 分支，沿曲线方向求导至二阶 |
 | [保存选点与相切判断](picks.md)离散结果相同，算法部分迁移 | 3 | StoredFace、StoredEdge 的长方体命中位，TangentEdge 的长方体与圆台边缘。未核对求解器原始参数 |
-| 有差异 | 4 | Surface::Reversed 在 2,048 次、Curve::Reversed 在 4,096 组上无法构造基函数，InterpolateCurve 在 7 组节点重数超限的输入上拒绝构造曲线，WithoutSmoothJoints 的累计位移保护改变了 158 个结果 |
+| [方向测量](levels.md)的长方体样本逐位相同 | 3 | LevelsAlong、LevelsAlongDirection、ReachPast 在 4,096 个长方体上的刚性变换与紧包围盒计算。仅覆盖平面直边分支 |
+| [平面截面](regions.md)有差异 | 1 | PlaneSectionRegions 的 1,728 组长方体与原生交线端点对照，294 组逐位相同，其余坐标绝对差不超过 5.69e-14 |
+| 有差异 | 4 | Surface::Reversed 在 2,048 次、Curve::Reversed 在 4,096 组上无法构造基函数，InterpolateCurve 在 7 组节点重数超限的输入上拒绝构造曲线，WithoutSmoothJoints 的累计位移保护在原两组中改变了 158 个结果，另有 2,182 个混合曲线结果不同 |
 | [直线与线段](flush.md)样本逐位相同 | 3 | LinePlaneCrossing、LineLineClosest、IntersectSegments 的状态、参数、交点数及交点 |
 | [共享 UV 平面质心](flush.md)样本逐位相同 | 1 | PlanarChart::Properties 使用 4,096 个原版端面参数域和裁剪环 |
 | [长方体裁剪](flush.md)样本逐位相同 | 1 | Detail::BoxTrim::Read 的六面平面参数与 UV 曲线。20,000 个长方体共 120,000 个面 |
@@ -49,7 +51,14 @@
 | [锥面轴与半角](round-picks.md)指定字段逐位相同 | 3 | Detail::ConeAxis、SurfaceAxis 和 BodyQuery::ConeFace 共用锥尖与轴向，核对 20,480 张有标签的锥面。半角在两个返回该值的入口核对 |
 | [跨实体边中点距离](round-picks.md)样本逐位相同，算法部分迁移 | 1 | BodyQuery::EdgeMiddleOffset 对 122,880 条长方体边逐面求最小距离。未核对一般曲面求解器 |
 | [长方体面内点](piece-sides.md)样本逐位相同，算法部分迁移 | 1 | BodyQuery::FaceInternalPoint 对 2,048 个原点起始的轴对齐长方体核对六个面的三维坐标 |
-| 未独立核实 | 1,738 | 含既有实现、辅助函数及缺少直接参考的接口 |
+| [实体切割](division.md)样本逐位相同，算法部分迁移 | 1 | DivideBody 在 9,216 组长方体上对照两个方向的 SM_BO_SLICE。面和边来源以及关联顶点的原始坐标全部相同 |
+| [三阶方程](division.md)样本逐位相同 | 1 | Detail::SolveThree 的 100,000 组稠密与退化输入，含主元警告、失败和带符号零 |
+| [记录椭圆裁剪](records.md)样本逐位相同，算法部分迁移 | 1 | RecordCurve::CurvePieces 通过圆锥曲线校验的 467 组基础与 4,561 组压力样本，比较原生 SmEllipse 的次数、齐次控制点和完整节点 |
+| [曲面控制网](nets.md)读取样本逐位相同 | 1 | ControlNets::Read 与 SmBSplineSurface::GetControlPointNet 直接核对三批 110,240 张样条面，含 8,660,778 个控制点和权重。诊断字段另与 SolidCore 核对 |
+| [球体构造](balls.md)指定分支逐位相同 | 1 | Ball 在 14,096 个正半径球体和正交变换下对照 SmPrimitiveCreation::CreateSphere 和 SmBrep::Transform。包括两个极点、齐次控制点、经线及边容差，未覆盖反射和剪切 |
+| [平面片体](planar.md)指定分支逐位相同 | 1 | PlanarFaces 在 14,096 组有效边界中对照 SmBrep::CreatePlanarFacesWith3DCurves。逐面核对支撑平面的四个控制点及完整有向环序列。未覆盖全部裁剪参数和拒绝分支 |
+| [多项式控制网重建](refit.md)组合分支逐位相同 | 1 | Detail::RefitNet 对照 N_SrfEvalPt 与两轮 N_FitCrvApproxKnots，4,096 组全部节点及 199,329 个控制点。不含整壳编辑 |
+| 未独立核实 | 1,958 | 含既有实现、辅助函数及缺少直接参考的接口 |
 
 `reviewed-branch` 仅表示对照过所列分支的源码。`bit-equal-samples` 限于报告中的有限输入。两项均不证明完整函数等价。没有参考入口时保留未核实状态。当前[全局求交](surface-lines.md)仍有两边共同的解析漏解。
 
@@ -86,6 +95,8 @@
 ## 已有接头光顺和新增节点移除
 
 [节点移除对照](smlib-knots.md)的 118,784 条原始记录逐位相同。独立检查发现 70 次位移超限，192 次调用改变受约束的一阶导数。两个实现还有 637 次非预期无结果。验收函数独立于原始计算，已有的累计位移保护接口单独列为有差异。
+
+[长曲线与混合接头复测](smlib-knots.md#长曲线与混合接头)重放已有的 16,384 条曲线并新增 4,104 条。原始结果均与 SMLib 逐位一致。20,488 条曲线中有 248 条原始结果在采样点超过单次移除的公差。累计位移保护改变 2,340 条结果，未观察到采样超限。
 
 ## 已有平面降阶和新增空间曲线降阶
 

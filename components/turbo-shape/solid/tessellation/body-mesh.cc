@@ -5,6 +5,7 @@
  */
 
 #include "render-mesh.h"
+#include "solid/topo/ball-form.h"
 #include "solid/topo/patch-shell.h"
 
 #include <algorithm>
@@ -46,6 +47,9 @@ RenderMesh Body::Triangulate(double tolerance, const glm::dvec3& origin) const {
     if (!data_ || !std::isfinite(tolerance) || !(tolerance > 0.) ||
         !std::isfinite(glm::length(origin))) {
         return {};
+    }
+    if (const auto& g = data_->shell_.geometry_; g && g->ball_) {
+        return g->ball_->Mesh(tolerance, origin);
     }
     if (data_->shell_.geometry_) {
         return Detail::MeshPatches(data_->shell_, tolerance, origin);

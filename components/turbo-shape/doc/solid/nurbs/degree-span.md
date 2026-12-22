@@ -65,7 +65,7 @@ Separates one Bezier interval by repeated right knot insertion.
 - **参数**　`current` Polygon updated in descending index order.
 - **参数**　`next` Leading poles saved for the next interval.
 
-**内核调用**　[elevation.cc L165](../../../solid/nurbs/elevation.cc#L165)
+**内核调用**　[elevation.cc L140](../../../solid/nurbs/elevation.cc#L140)
 
 ```cpp
 Detail::SeparateDegreeSpan(knots, a, b, p, missing, current, next);

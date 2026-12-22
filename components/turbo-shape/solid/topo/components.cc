@@ -17,12 +17,17 @@ namespace XOS::TS::Solid::Detail {
  * @param points Shared original and section vertices.
  * @param faces Consumed candidate faces.
  * @param output Independently owned shells, discarded together on failure.
+ * @param maps Optional source indices, one map per output shell.
  * @return True only for a nonempty family of closed solids.
  */
 bool BuildComponents(
     std::span<const glm::dvec3> points,
     std::vector<PlanarFace>&    faces,
-    std::vector<Body>&          output) {
+    std::vector<Body>&          output,
+    std::vector<ComponentMap>*  maps) {
+    if (maps && (!maps->empty() || !output.empty())) {
+        return false;
+    }
     using Index          = std::uint32_t;
     using Point          = glm::dvec3;
     using Faces          = std::vector<PlanarFace>;
@@ -65,13 +70,20 @@ bool BuildComponents(
         if (slot == kNone) {
             slot = Index(batches.size());
             batches.emplace_back();
+            if (maps) {
+                maps->emplace_back();
+            }
+        }
+        if (maps) {
+            (*maps)[slot].faces_.push_back(i);
         }
         batches[slot].push_back(std::move(faces[i]));
     }
     std::ranges::fill(owner, kNone);
     std::vector<Point> local;
     output.reserve(batches.size());
-    for (auto& batch : batches) {
+    for (std::size_t slot = 0; slot < batches.size(); ++slot) {
+        auto& batch = batches[slot];
         local.clear();
         for (auto& face : batch) {
             for (std::size_t i = 0; i <= face.holes_.size(); ++i) {
@@ -79,6 +91,9 @@ bool BuildComponents(
                     if (owner[v] == kNone) {
                         owner[v] = Index(local.size());
                         local.push_back(points[v]);
+                        if (maps) {
+                            (*maps)[slot].vertices_.push_back(v);
+                        }
                     }
                     v = owner[v];
                 }

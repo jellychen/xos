@@ -18,14 +18,13 @@
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid::Detail {
-namespace {
 
 /**
  * @brief Checks for an unrotated four-corner extrusion with preserved sketch dimensions.
  * @param body Immutable extrusion or another supported body type.
  * @return The original dimensions before translation, absent for general profiles.
  */
-std::optional<glm::dvec3> Dimensions(const Body& body) noexcept {
+std::optional<glm::dvec3> BoxTrim::Dimensions(const Body& body) noexcept {
     const auto& shell = body.Shell();
     if (!body.IsExtrusion() || shell.geometry_ || shell.faces_.size() != 6 ||
         shell.vertices_.size() != 8 || !(body.Height() > 0.)) {
@@ -45,6 +44,7 @@ std::optional<glm::dvec3> Dimensions(const Body& body) noexcept {
     return glm::dvec3(size, body.Height());
 }
 
+namespace {
 /**
  * @brief Clips only the moving coordinate of a projected line to its natural interval.
  * @param length Projected distance between the two translated vertices.
@@ -59,6 +59,49 @@ double Clip(double length, double limit) noexcept {
 }
 
 /**
+ * @brief Reconstructs a plane without allocating an index or building UV trims.
+ * @param size Original extrusion dimensions.
+ * @param box Exact world bounds of this face.
+ * @param outward Exterior normal.
+ * @param chart Reconstructed support and expanded bounds.
+ * @param domain Upper limit of the zero-based UV rectangle.
+ * @return Whether the UV axes were exchanged, absent for an invalid rectangle.
+ */
+std::optional<bool> BoxTrim::Chart(
+    glm::dvec3     size,
+    const FaceBox& box,
+    glm::dvec3     outward,
+    PlanarChart&   chart,
+    glm::dvec2&    domain) noexcept {
+    /*
+     * CreateBox builds XY, YZ and XZ planes. Only the planes facing the interior
+     * exchange their axes during stitching. Their scales are rebuilt from the net.
+     */
+    const auto delta  = box.high_ - box.low_;
+    const int  normal = delta.x == 0. ? 0 : delta.y == 0. ? 1 : 2;
+    int        u = normal == 0 ? 1 : 0, v = normal == 2 ? 1 : 2;
+    const bool swap = normal == 1 ? outward[normal] > 0. : outward[normal] < 0.;
+    if (swap) {
+        std::swap(u, v);
+    }
+    if (!(delta[u] > 0. && delta[v] > 0.) || delta[normal] != 0.) {
+        return {};
+    }
+    domain              = {size[u], size[v]};
+    chart.scale_        = glm::dvec2(1.);
+    chart.frame_        = {box.low_, glm::dvec3(0.), glm::dvec3(0.)};
+    chart.frame_.du_[u] = 1.;
+    chart.frame_.dv_[v] = 1.;
+    chart.low_          = box.low_ - ZoneTolerance();
+    chart.high_         = box.high_ + ZoneTolerance();
+    if (swap) {
+        chart.scale_ = glm::dvec2(delta[u], delta[v]) / domain;
+    }
+
+    return swap;
+}
+
+/**
  * @brief Replays the plane construction and the subsequent orientation change for a box.
  * @param face Bounded face with outward normal and vertex bounds.
  * @return A fixed-size trim, absent when the body requires general projection.
@@ -69,34 +112,17 @@ std::optional<BoxTrim> BoxTrim::Read(const ContactFace& face) noexcept {
         return {};
     }
 
-    /*
-     * CreateBox builds XY, YZ and XZ planes. Only the planes facing the interior
-     * exchange their axes during stitching. Their scales are rebuilt from the net.
-     */
-    const auto& box    = face.box_;
-    const auto  delta  = box.high_ - box.low_;
-    const int   normal = delta.x == 0. ? 0 : delta.y == 0. ? 1 : 2;
-    int         u = normal == 0 ? 1 : 0, v = normal == 2 ? 1 : 2;
-    const bool  swap = normal == 1 ? face.normal_[normal] > 0. : face.normal_[normal] < 0.;
-    if (swap) {
-        std::swap(u, v);
-    }
-    if (!(delta[u] > 0. && delta[v] > 0.) || delta[normal] != 0.) {
+    BoxTrim    trim;
+    const auto mirrored = Chart(*size, face.box_, face.normal_, trim.chart_, trim.domain_);
+    if (!mirrored) {
         return {};
     }
-    const glm::dvec2 domain((*size)[u], (*size)[v]), extent(delta[u], delta[v]);
-    BoxTrim          trim;
-    trim.domain_        = domain;
-    trim.mirrored_      = swap;
-    auto& chart         = trim.chart_;
-    chart.frame_        = {box.low_, glm::dvec3(0.), glm::dvec3(0.)};
-    chart.frame_.du_[u] = 1.;
-    chart.frame_.dv_[v] = 1.;
-    chart.low_          = box.low_ - ZoneTolerance();
-    chart.high_         = box.high_ + ZoneTolerance();
-    if (swap) {
-        chart.scale_ = extent / domain;
-    }
+    const bool swap         = *mirrored;
+    trim.mirrored_          = swap;
+    const auto       domain = trim.domain_;
+    const auto       delta  = face.box_.high_ - face.box_.low_;
+    const glm::dvec2 extent(
+        glm::dot(delta, trim.chart_.frame_.du_), glm::dot(delta, trim.chart_.frame_.dv_));
 
     /*
      * Consecutive edges can have different endpoint roundoff. Retain each line's

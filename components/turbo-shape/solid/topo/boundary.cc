@@ -5,6 +5,7 @@
  */
 
 #include "boundary.h"
+#include "ball-form.h"
 
 #include <algorithm>
 #include <limits>
@@ -16,6 +17,13 @@ namespace XOS::TS::Solid {
  * @return True for a single combinatorially closed oriented manifold.
  */
 bool Boundary::IsClosedManifold() const {
+    /*
+     * A complete sphere has a single two-sided seam with two polar ends.
+     * Require the exact generating surface before admitting that incidence.
+     */
+    if (geometry_ && geometry_->ball_) {
+        return geometry_->ball_->Closed(*this);
+    }
     constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
     if (vertices_.size() < 4 || faces_.size() < 4 || edges_.size() < 6 || uses_.size() > kNone ||
         vertices_.size() > uses_.size() || loops_.size() > uses_.size() ||

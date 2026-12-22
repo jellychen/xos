@@ -14,6 +14,9 @@
 #include "face-projection.h"
 #include "face-sample.h"
 #include "material-sides.h"
+#include "plane-regions.h"
+#include "pull-face.h"
+#include "pull-plane.h"
 #include "ray-pick.h"
 #include "surface-line.h"
 #include "wall-query.h"
@@ -74,6 +77,94 @@ public:
      * @return Shared body handle or an empty body.
      */
     [[nodiscard]] Body Snapshot() const noexcept;
+
+    /**
+     * @brief Measures the least and greatest signed distances from a plane.
+     * @param plane Finite origin and independent oriented axes, borrowed for this call.
+     * @return Ordered levels on a straight-edged planar shell, or no value on failure.
+     */
+    [[nodiscard]] std::optional<glm::dvec2> LevelsAlong(const PlaneForm& plane) const noexcept;
+
+    /**
+     * @brief Reads polyhedral faces with all vertices on a plane within tolerance.
+     * @param plane Orthonormal reference plane.
+     * @param tolerance Positive absolute distance.
+     * @return Ordered face records or no value on an unsupported or ambiguous face.
+     */
+    [[nodiscard]] std::optional<std::vector<PlanarFaceOn>> PlanarFacesOn(
+        const PlaneForm& plane,
+        double           tolerance) const;
+
+    /**
+     * @brief Groups polyhedral faces by alignment with a reference plane.
+     * @param plane Orthonormal reference plane.
+     * @return Parallel profiles, wall and oblique counts or no value on failure.
+     */
+    [[nodiscard]] std::optional<ParallelFaceSet> ParallelFaces(const PlaneForm& plane) const;
+
+    /**
+     * @brief Extracts polygonal cross sections, including holes and flush faces.
+     * @param plane Orthonormal section frame.
+     * @param tolerance Positive absolute distance.
+     * @return Canonical filled regions, empty for a miss or no value for unresolved topology.
+     */
+    [[nodiscard]] std::optional<std::vector<Region>> PlaneSectionRegions(
+        const PlaneForm& plane,
+        double           tolerance) const;
+
+    /**
+     * @brief Measures the span from an origin along a sketch normal.
+     * @param origin World position of the reference plane.
+     * @param direction Finite normal longer than the sketch threshold of 1e-9.
+     * @return Ordered signed levels on a polyhedron, or no value for unsupported input.
+     */
+    [[nodiscard]] std::optional<glm::dvec2> LevelsAlongDirection(
+        glm::dvec3 origin,
+        glm::dvec3 direction) const noexcept;
+
+    /**
+     * @brief Reads the eight world-box corner heights in the supplied sketch frame.
+     * @param plane Sketch plane with orthonormal axes. Heights use the raw cross product.
+     * @return Ordered corner heights on a polyhedron, or no value on failure.
+     */
+    [[nodiscard]] std::optional<glm::dvec2> BoxLevels(const PlaneForm& plane) const noexcept;
+
+    /**
+     * @brief Tests whether the body extends strictly above the supplied sketch plane.
+     * @param plane Finite sketch plane with orthonormal axes.
+     * @param tolerance Finite signed height threshold in model units.
+     * @return Decision on a polyhedron, or no value for an invalid or unsupported query.
+     */
+    [[nodiscard]] std::optional<bool> ReachesPastPlane(const PlaneForm& plane, double tolerance)
+        const noexcept;
+
+    /**
+     * @brief Measures nonnegative overhang in a section-end frame.
+     * @param end Point where the section ends.
+     * @param toward Finite section direction accepted by the native frame builder.
+     * @return Overhang on a polyhedron, zero behind the end, or no value on failure.
+     */
+    [[nodiscard]] std::optional<double> ReachPast(glm::dvec3 end, glm::dvec3 toward) const noexcept;
+
+    /**
+     * @brief Groups planes and evaluates draft angles and overhangs along a pull.
+     * @param origin Point on the starting plane.
+     * @param direction Finite nonzero pull direction.
+     * @param tolerance Nonnegative distance from the starting plane in model units.
+     * @return Planar shell facts in snapshot order, or no value on unsupported input.
+     */
+    [[nodiscard]] std::optional<std::vector<PullFace>>
+    PullSideFacts(glm::dvec3 origin, glm::dvec3 direction, double tolerance) const;
+
+    /**
+     * @brief Counts coincident planar supports by their orientation to the pull.
+     * @param origin Point on the starting plane.
+     * @param direction Finite nonzero pull direction.
+     * @param tolerance Nonnegative distance threshold across the body bounds.
+     * @return Oriented counts for a polyhedron, or no value on unsupported input.
+     */
+    [[nodiscard]] std::optional<PullPlane>
+    FacesOnPullPlane(glm::dvec3 origin, glm::dvec3 direction, double tolerance) const noexcept;
 
     /**
      * @brief Reads a circular edge with its original direction and endpoints.

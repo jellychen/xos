@@ -6,6 +6,7 @@
 
 #include "patch-shell.h"
 
+#include "ball-form.h"
 #include "incidence.h"
 #include "wall-trim.h"
 #include "solid/nurbs/basis-rows.h"
@@ -496,14 +497,23 @@ namespace {
  * @param shell Complete incidence and geometry tables.
  * @param face Optional replacement index.
  * @param surface Replacement support when the index exists.
+ * @param surfaces Optional batch of support replacements.
+ * @param curves Optional batch of edge replacements.
  * @return Reconstructed body or failure.
  */
-Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface) {
+Body Rebuild(
+    const Boundary&                 shell,
+    std::size_t                     face,
+    const Surface&                  surface,
+    std::span<const Surface* const> surfaces = {},
+    std::span<const Curve* const>   curves   = {}) {
     const auto&              geometry = shell.geometry_;
     std::vector<TrimmedFace> faces(shell.faces_.size());
     for (unsigned i = 0; i < faces.size(); ++i) {
         auto& f            = faces[i];
-        f.surface_         = face == i ? surface : geometry->surfaces_[i];
+        f.surface_         = !surfaces.empty() && surfaces[i]
+                                 ? *surfaces[i]
+                                 : (face == i ? surface : geometry->surfaces_[i]);
         f.uncertainty_     = geometry->uncertainty_;
         f.reversed_        = geometry->reversed_[i];
         const auto& source = shell.faces_[i];
@@ -521,7 +531,9 @@ Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface) {
     }
     std::vector<CurveEdge> edges;
     for (unsigned i = 0; i < shell.edges_.size(); ++i) {
-        if (const auto& c = geometry->curves_[i]) {
+        const auto& saved = geometry->curves_[i];
+        if (const auto* c =
+                !curves.empty() && curves[i] ? curves[i] : (saved ? &*saved : nullptr)) {
             const auto p = shell.edges_[i];
             edges.push_back({
                 {shell.uses_[p.x].vertex_, shell.uses_[p.y].vertex_},
@@ -534,11 +546,32 @@ Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface) {
 }
 
 /**
+ * @brief Replays a joint surface and edge edit using the original incidence and orientations.
+ * @param shell Original checked boundary.
+ * @param surfaces New supports by face or null to retain the originals.
+ * @param curves New oriented curves by edge or null to retain the originals.
+ * @return Snapshot after full patch and shell validation.
+ */
+Body Detail::ReplayPatches(
+    const Boundary&                 shell,
+    std::span<const Surface* const> surfaces,
+    std::span<const Curve* const>   curves) {
+    if (!shell.geometry_ || surfaces.size() != shell.faces_.size() ||
+        curves.size() != shell.edges_.size()) {
+        return {};
+    }
+    return Rebuild(shell, shell.faces_.size(), {}, surfaces, curves);
+}
+
+/**
  * @brief Checks a mutable copy's derived tables against a fresh body reconstruction.
  * @param shell Complete boundary whose topology and table sizes have been checked.
  * @return True when stored corner coordinates and monotone maps are reproducible.
  */
 bool Detail::RecheckPatches(const Boundary& shell) {
+    if (shell.geometry_ && shell.geometry_->ball_) {
+        return shell.geometry_->ball_->Closed(shell);
+    }
     const auto rebuilt = Rebuild(shell, shell.faces_.size(), {});
     if (!rebuilt) {
         return false;
@@ -587,7 +620,8 @@ bool Detail::RecheckPatches(const Boundary& shell) {
 Body Body::WithSurface(std::size_t face, const Surface& surface) const {
     const auto& shell    = Shell();
     const auto& geometry = shell.geometry_;
-    if (!geometry || face >= shell.faces_.size() || !std::get_if<Tensor>(surface.Form()) ||
+    if (!geometry || geometry->ball_ || face >= shell.faces_.size() ||
+        !std::get_if<Tensor>(surface.Form()) ||
         !std::get_if<Tensor>(geometry->surfaces_[face].Form())) {
         return Body(BodyStatus::INVALID_PROFILE);
     }

@@ -5,6 +5,7 @@
  */
 
 #include "split.h"
+#include "division.h"
 #include "imprint.h"
 #include "plane-cut.h"
 #include "round.h"
@@ -17,25 +18,13 @@
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
-namespace {
-using Point = glm::dvec3;
-using Faces = std::vector<PlanarFace>;
-
 /**
- * @brief Cancels internal plane edges and traces the common cap exactly once.
- * @param cut Global plane classification.
- * @param contours Reusable ring assembly.
- * @param sheet Optional bounded sheet, null for the infinite plane.
- * @param back Negative side, receiving outward caps.
- * @param front Positive side, receiving the opposite caps.
- * @return False if the exposed boundary is empty, branching or open.
+ * @brief Cancels paired internal edges and appends the closed section contours.
+ * @param contours Reusable assembly workspace.
+ * @param back Negative faces followed by the output caps.
+ * @return False for branching or open boundaries. An empty section appends nothing.
  */
-[[nodiscard]] bool Close(
-    const Detail::PlaneCut& cut,
-    Detail::Contours&       contours,
-    const Detail::Section*  sheet,
-    Faces&                  back,
-    Faces&                  front) {
+bool Detail::PlaneCut::AppendCaps(Contours& contours, std::vector<PlanarFace>& back) const {
     /*
      * Reverse the back-side boundary to obtain the outward cap orientation.
      * Existing coplanar faces can already cover part of the cutting plane.
@@ -46,7 +35,7 @@ using Faces = std::vector<PlanarFace>;
             const auto& ring = i ? face.holes_[i - 1] : face.outer_;
             auto        a    = ring.back();
             for (auto b : ring) {
-                if (cut.distances_[a] == 0. && cut.distances_[b] == 0.) {
+                if (distances_[a] == 0. && distances_[b] == 0.) {
                     edges.emplace_back(b, a);
                 }
                 a = b;
@@ -76,12 +65,34 @@ using Faces = std::vector<PlanarFace>;
      * a parameter origin far away along one of its tangent directions.
      */
     if (!kept) {
-        return false;
+        return true;
     }
-    auto support     = cut.frame_;
-    support.origin_  = cut.points_[edges.front().x];
+    auto support    = frame_;
+    support.origin_ = points_[edges.front().x];
+    return contours.Trace(std::span(edges).first(kept), support, {}, back);
+}
+
+namespace {
+using Point = glm::dvec3;
+using Faces = std::vector<PlanarFace>;
+
+/**
+ * @brief Validates the common caps and mirrors them onto the opposite partition.
+ * @param cut Global plane classification.
+ * @param contours Reusable ring assembly.
+ * @param sheet Optional bounded sheet, null for the infinite plane.
+ * @param back Negative side, receiving outward caps.
+ * @param front Positive side, receiving the opposite caps.
+ * @return False if the exposed boundary is empty, branching or open.
+ */
+[[nodiscard]] bool Close(
+    const Detail::PlaneCut& cut,
+    Detail::Contours&       contours,
+    const Detail::Section*  sheet,
+    Faces&                  back,
+    Faces&                  front) {
     const auto first = back.size();
-    if (!contours.Trace(std::span(edges).first(kept), support, {}, back)) {
+    if (!cut.AppendCaps(contours, back) || first == back.size()) {
         return false;
     }
     for (auto i = first; i < back.size(); ++i) {
@@ -124,22 +135,37 @@ using Faces = std::vector<PlanarFace>;
            glm::length(moment) <= error * std::sqrt(body.Area());
 }
 
+}
+
 /**
  * @brief Builds both sides of a plane cut before publishing any component.
  * @param body Original immutable boundary.
  * @param tool Infinite plane directed from back to front.
  * @param sheet Optional bounded sheet covering the cap, null for a full plane.
- * @return All components or no result for a miss or unresolved partition.
+ * @param record Pending history or null for a geometry-only operation.
+ * @return All closed components. A recorded miss returns an empty pair, other failures no value.
  */
-[[nodiscard]] std::optional<BodyParts>
-Divide(const Body& body, const PlaneForm& tool, const Detail::Section* sheet) {
+[[nodiscard]] std::optional<BodyParts> Detail::Divide(
+    const Body&            body,
+    const PlaneForm&       tool,
+    const Detail::Section* sheet,
+    BodyDivision*          record) {
     Detail::PlaneCut cut;
     if (!cut.Prepare(body.Shell(), tool)) {
+        if (record && cut.missed_) {
+            KeepWhole(*record);
+            return BodyParts{};
+        }
         if (sheet) {
             return std::nullopt;
         }
-        auto round = Detail::SplitRound(body, tool);
-        if (round && Conserved(body, *round)) {
+        bool missed = false;
+        auto round  = Detail::SplitRound(body, tool, missed);
+        if (record && missed) {
+            KeepWhole(*record);
+            return BodyParts{};
+        }
+        if (round && Conserved(body, *round) && (!record || TraceRound(*record, *round, tool))) {
             return round;
         }
         return std::nullopt;
@@ -153,20 +179,39 @@ Divide(const Body& body, const PlaneForm& tool, const Detail::Section* sheet) {
     const auto       count = body.Counts().faces_;
     back.reserve(count + 1);
     front.reserve(count + 1);
+    DivisionMap negative, positive;
+    if (record) {
+        negative.parents_.reserve(count);
+        positive.parents_.reserve(count);
+    }
     for (std::size_t i = 0; i < count; ++i) {
         if (!cut.Partition(body, i, contours, back, &front)) {
             return std::nullopt;
         }
+        if (record) {
+            negative.parents_.resize(back.size(), i);
+            positive.parents_.resize(front.size(), i);
+        }
     }
     BodyParts result;
-    if (!Close(cut, contours, sheet, back, front) ||
-        !Detail::BuildComponents(cut.points_, back, result.back_) ||
-        !Detail::BuildComponents(cut.points_, front, result.front_) || !Conserved(body, result)) {
+    if (!Close(cut, contours, sheet, back, front)) {
         return std::nullopt;
     }
+    const auto positivePoints = cut.SectionPoints(body);
+    if (!Detail::BuildComponents(
+            cut.points_, back, result.back_, record ? &negative.components_ : nullptr)) {
+        return std::nullopt;
+    }
+    std::ranges::copy(positivePoints, cut.points_.begin() + body.Shell().vertices_.size());
+    if (!Detail::BuildComponents(
+            cut.points_, front, result.front_, record ? &positive.components_ : nullptr) ||
+        !Conserved(body, result)) {
+        return std::nullopt;
+    }
+    if (record && !TraceDivision(*record, result, cut, negative, positive)) {
+        return {};
+    }
     return result;
-}
-
 }
 
 /**
@@ -176,7 +221,7 @@ Divide(const Body& body, const PlaneForm& tool, const Detail::Section* sheet) {
  * @return Closed parts on each side or no cut.
  */
 std::optional<BodyParts> SplitBody(const Body& body, const PlaneForm& tool) {
-    return Divide(body, tool, nullptr);
+    return Detail::Divide(body, tool, nullptr, nullptr);
 }
 
 /**
@@ -191,7 +236,7 @@ std::optional<BodyParts> SplitBodyBySheet(const Body& body, const Region& sheet)
         BodyStatus::SUCCESS) {
         return std::nullopt;
     }
-    return Divide(body, section.frame_, &section);
+    return Detail::Divide(body, section.frame_, &section, nullptr);
 }
 
 /**

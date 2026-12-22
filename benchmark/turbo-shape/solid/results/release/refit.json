@@ -1,0 +1,18 @@
+{
+  "count": 4096,
+  "fit_ns": {
+    "native": 12074.0,
+    "rust": 316021.9,
+    "smlib": 176746.7
+  },
+  "input_sha256": "0d1ddb9fe8b4ebdfb2a34e3738e16068cae76b98ee0a44c90445dcd453967494",
+  "output_sha256": "535fb4abe48e41ae05c15a6a3391936a46026e95be00545378c4d0f7f05f9ddf",
+  "poles": 199329,
+  "repeat": 5,
+  "replays": 2,
+  "rust_bounds_equal": 3409,
+  "rust_equal": 3409,
+  "seed": 15037,
+  "smlib_equal": 4096,
+  "two_pole": 687
+}

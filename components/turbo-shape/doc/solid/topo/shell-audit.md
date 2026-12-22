@@ -55,7 +55,7 @@ Checks reciprocal directed edges, a single fan at each vertex and connectivity.
 - **参数**　`triangles` Indexed triangles on those positions.
 - **返回**　True for one closed, consistently oriented topological two-manifold.
 
-**测试调用**　[solid-patch-test.cc L5405](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5405)
+**测试调用**　[solid-patch-test.cc L5410](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5410)
 
 ```cpp
 ClosedTriangleFans(4, bad);
@@ -81,7 +81,7 @@ Tests a closed oriented triangle boundary for penetration or unintended contact.
 - **参数**　`tolerance` Absolute separation threshold in the coordinate system of the points.
 - **返回**　True when the shell is separated except at incident vertices and shared edges.
 
-**测试调用**　[solid-patch-test.cc L5449](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5449)
+**测试调用**　[solid-patch-test.cc L5454](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5454)
 
 ```cpp
 SeparatedShell(points, triangles, {}, 0.);

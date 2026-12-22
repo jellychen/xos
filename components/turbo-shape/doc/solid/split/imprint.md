@@ -18,7 +18,7 @@
 
 ### `XOS::TS::Solid::Detail::Imprint`
 
-实现细节 · [imprint.h L23](../../../solid/split/imprint.h#L23) · [split.cc L229](../../../solid/split/split.cc#L229)
+实现细节 · [imprint.h L23](../../../solid/split/imprint.h#L23) · [split.cc L274](../../../solid/split/split.cc#L274)
 
 ```cpp
 std::optional<FaceParts> Imprint(const Body& body,
@@ -34,7 +34,7 @@ Applies all cuts to a private snapshot, with optional ancestry tracking.
 - **参数**　`record` Private output buffer or null to skip ancestry work.
 - **返回**　Unpublished candidate on success.
 
-**内核调用**　[split-record.cc L94](../../../solid/split/split-record.cc#L94)
+**内核调用**　[split-record.cc L95](../../../solid/split/split-record.cc#L95)
 
 ```cpp
 Detail::Imprint(body, faces, *planes, &record);
@@ -62,7 +62,7 @@ Replaces the current history with its composition through one accepted cut.
 - **参数**　`cut` Shared edge crossing numbers.
 - **返回**　False for incomplete or inconsistent ancestry.
 
-**内核调用**　[split.cc L290](../../../solid/split/split.cc#L290)
+**内核调用**　[split.cc L335](../../../solid/split/split.cc#L335)
 
 ```cpp
 TraceImprint(*record, result.body_.Shell(), candidate.Shell(), offsets, cut);

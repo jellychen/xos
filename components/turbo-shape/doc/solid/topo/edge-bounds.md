@@ -18,7 +18,7 @@
 
 ### `XOS::TS::Solid::Detail::EdgeBounds`
 
-实现细节 · [bounds.cc L210](../../../solid/topo/bounds.cc#L210) · [edge-bounds.h L20](../../../solid/topo/edge-bounds.h#L20)
+实现细节 · [bounds.cc L211](../../../solid/topo/bounds.cc#L211) · [edge-bounds.h L20](../../../solid/topo/edge-bounds.h#L20)
 
 ```cpp
 std::optional<std::pair<glm::dvec3, glm::dvec3>> EdgeBounds(const Body& body, std::size_t edge);

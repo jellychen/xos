@@ -45,7 +45,7 @@ Specifies which local support interval must remain untouched.
 
 ### `XOS::TS::Solid::KnotRemovalError`
 
-头文件接口 · [joints.h L64](../../../solid/curve/joints.h#L64) · [knot-removal.cc L442](../../../solid/nurbs/knot-removal.cc#L442)
+头文件接口 · [joints.h L64](../../../solid/curve/joints.h#L64) · [knot-removal.cc L553](../../../solid/nurbs/knot-removal.cc#L553)
 
 ```cpp
 std::optional<double> KnotRemovalError(const Curve& curve, double t) noexcept;
@@ -66,7 +66,7 @@ KnotRemovalError(*source, t);
 
 ### `XOS::TS::Solid::RemoveKnot`
 
-头文件接口 · [joints.h L75](../../../solid/curve/joints.h#L75) · [knot-removal.cc L475](../../../solid/nurbs/knot-removal.cc#L475)
+头文件接口 · [joints.h L75](../../../solid/curve/joints.h#L75) · [knot-removal.cc L586](../../../solid/nurbs/knot-removal.cc#L586)
 
 ```cpp
 std::optional<Curve> RemoveKnot(const Curve& curve,
@@ -94,7 +94,7 @@ RemoveKnot(source, .5, 2, 1., &removed);
 
 ### `XOS::TS::Solid::RemoveKnots`
 
-头文件接口 · [joints.h L88](../../../solid/curve/joints.h#L88) · [knot-removal.cc L506](../../../solid/nurbs/knot-removal.cc#L506)
+头文件接口 · [joints.h L88](../../../solid/curve/joints.h#L88) · [knot-removal.cc L617](../../../solid/nurbs/knot-removal.cc#L617)
 
 ```cpp
 std::optional<Curve> RemoveKnots(const Curve& curve, double tolerance);
@@ -115,7 +115,7 @@ RemoveKnots(source, -1.);
 
 ### `XOS::TS::Solid::RemoveKnotsConstrained`
 
-头文件接口 · [joints.h L97](../../../solid/curve/joints.h#L97) · [knot-removal.cc L517](../../../solid/nurbs/knot-removal.cc#L517)
+头文件接口 · [joints.h L97](../../../solid/curve/joints.h#L97) · [knot-removal.cc L628](../../../solid/nurbs/knot-removal.cc#L628)
 
 ```cpp
 std::optional<Curve> RemoveKnotsConstrained(const Curve& curve,
@@ -139,7 +139,7 @@ RemoveKnotsConstrained(source, locked, 2.);
 
 ### `XOS::TS::Solid::RemoveSmoothJoints`
 
-头文件接口 · [joints.h L108](../../../solid/curve/joints.h#L108) · [knot-removal.cc L537](../../../solid/nurbs/knot-removal.cc#L537)
+头文件接口 · [joints.h L108](../../../solid/curve/joints.h#L108) · [knot-removal.cc L648](../../../solid/nurbs/knot-removal.cc#L648)
 
 ```cpp
 std::optional<Curve> RemoveSmoothJoints(const Curve& curve, double tolerance);
@@ -208,7 +208,7 @@ WithoutSmoothJoints(first, -1.);
 
 ### `XOS::TS::Solid::ElevateDegree`
 
-头文件接口 · [joints.h L141](../../../solid/curve/joints.h#L141) · [elevation.cc L218](../../../solid/nurbs/elevation.cc#L218)
+头文件接口 · [joints.h L141](../../../solid/curve/joints.h#L141) · [elevation.cc L193](../../../solid/nurbs/elevation.cc#L193)
 
 ```cpp
 std::optional<Curve> ElevateDegree(const Curve& curve, unsigned degree);

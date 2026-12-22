@@ -4,6 +4,10 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "plane-cut.h"
 
 #include <algorithm>
@@ -56,13 +60,28 @@ constexpr auto kNone = std::numeric_limits<Index>::max();
  * @return Stable orthonormal support or no frame for invalid data.
  */
 std::optional<PlaneForm> CutFrame(const PlaneForm& plane) noexcept {
-    const Point  x      = glm::normalize(plane.du_);
-    const Point  z      = glm::cross(x, glm::normalize(plane.dv_));
-    const double length = glm::length(z);
-    if (!(length > 1e-12 && std::isfinite(length) && std::isfinite(glm::length(plane.origin_)))) {
-        return std::nullopt;
+    /*
+     * SmAxis2Placement keeps perpendicular axes after independent normalization.
+     * Rebuilding Y from two more cross products perturbs tilted section lines.
+     */
+    const double u = glm::dot(plane.du_, plane.du_), v = glm::dot(plane.dv_, plane.dv_);
+    if (!(u >= 1.e-24 && v >= 1.e-24 && std::isfinite(u) && std::isfinite(v) &&
+          std::isfinite(glm::length(plane.origin_)))) {
+        return {};
     }
-    return PlaneForm{plane.origin_, x, glm::cross(z / length, x)};
+    Point x = std::abs(u - 1.) > 1.e-14 ? plane.du_ / std::sqrt(u) : plane.du_;
+    Point y = std::abs(v - 1.) > 1.e-14 ? plane.dv_ / std::sqrt(v) : plane.dv_;
+    if (std::abs(glm::dot(x, y)) <= 1.e-12) {
+        return PlaneForm{plane.origin_, x, y};
+    }
+    x                   = plane.du_ / std::sqrt(u);
+    const Point  z      = glm::cross(x, plane.dv_);
+    const double square = glm::dot(z, z);
+    if (!(square > 1.e-24 && std::isfinite(square))) {
+        return {};
+    }
+    y = glm::cross(z / std::sqrt(square), x);
+    return PlaneForm{plane.origin_, x, y / glm::length(y)};
 }
 
 /**
@@ -96,8 +115,9 @@ bool PlaneCut::Prepare(
             }
         }
     }
-    frame_           = *frame;
-    normal_          = glm::cross(frame_.du_, frame_.dv_);
+    frame_  = *frame;
+    normal_ = glm::cross(frame_.du_, frame_.dv_);
+    normal_ /= glm::length(normal_);
     const auto& uses = shell.uses_;
     points_          = shell.vertices_;
     distances_.reserve(points_.size());

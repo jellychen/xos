@@ -15,9 +15,11 @@ namespace XOS::TS::Solid::Detail {
  * @brief Splits a complete two-chart round body at constant height.
  * @param body Input solid.
  * @param tool Oriented plane.
+ * @param missed True only for a valid axial plane outside or on the end caps.
  * @return Two exact solids or no value outside the supported chart arrangement.
  */
-[[nodiscard]] std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool);
+[[nodiscard]] std::optional<BodyParts>
+SplitRound(const Body& body, const PlaneForm& tool, bool& missed);
 
 }
 

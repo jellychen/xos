@@ -6,6 +6,7 @@
 
 #include "split-record.h"
 
+#include "division.h"
 #include "imprint.h"
 #include "side-field.h"
 #include "split.h"
@@ -138,6 +139,25 @@ std::optional<BodyParts> SplitBodyWithTool(const Body& body, const SplitTool& to
         return {};
     }
     return SplitBody(body, planes->front());
+}
+
+/**
+ * @brief Resolves a single support and keeps the original snapshot when it misses.
+ * @param body Source snapshot.
+ * @param tool Plane or one complete planar support.
+ * @return Immutable operand with ordered parts and history, absent on failure.
+ */
+std::optional<BodyDivision> DivideBody(const Body& body, const SplitTool& tool) {
+    const auto planes = Planes(body, tool);
+    if (!planes || planes->size() != 1 || !body) {
+        return {};
+    }
+    BodyDivision record;
+    record.source_ = body;
+    if (!Detail::Divide(body, planes->front(), nullptr, &record)) {
+        return {};
+    }
+    return record;
 }
 
 }

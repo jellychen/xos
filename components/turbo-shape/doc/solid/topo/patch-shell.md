@@ -10,17 +10,41 @@
 
 ## 函数索引
 
-- [`ValidatePatches`](#h20) · [`RecheckPatches`](#h27) · [`JoinExteriorTrim`](#h35) · [`MeasurePatches`](#h42) · [`MeshPatches`](#h52) · [`CurveLength`](#h59)
-- [`SideUV`](#h69) · [`Transverse`](#h81) · [`Clamped`](#cc31) · [`Attach`](#cc56) · [`BindEdges`](#cc143) · [`Collapsed`](#cc221)
-- [`FitPole`](#cc241) · [`BindPatch`](#cc300) · [`BindPlane`](#cc383) · [`Rebuild`](#cc501)
+- [`ReplayPatches`](#h23) · [`ValidatePatches`](#h33) · [`RecheckPatches`](#h40) · [`JoinExteriorTrim`](#h48) · [`MeasurePatches`](#h55) · [`MeshPatches`](#h65)
+- [`CurveLength`](#h72) · [`SideUV`](#h82) · [`Transverse`](#h94) · [`Clamped`](#cc32) · [`Attach`](#cc57) · [`BindEdges`](#cc144)
+- [`Collapsed`](#cc222) · [`FitPole`](#cc242) · [`BindPatch`](#cc301) · [`BindPlane`](#cc384) · [`Rebuild`](#cc504)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h20"></a>
+<a id="h23"></a>
+
+### `XOS::TS::Solid::Detail::ReplayPatches`
+
+实现细节 · [patch-shell.cc L555](../../../solid/topo/patch-shell.cc#L555) · [patch-shell.h L23](../../../solid/topo/patch-shell.h#L23)
+
+```cpp
+Body ReplayPatches(const Boundary& shell,
+    std::span<const Surface* const> surfaces,
+    std::span<const Curve* const> curves);
+```
+
+Replays a joint surface and edge edit using the original incidence and orientations.
+- **参数**　`shell` Original checked boundary.
+- **参数**　`surfaces` New supports by face or null to retain the originals.
+- **参数**　`curves` New oriented curves by edge or null to retain the originals.
+- **返回**　Snapshot after full patch and shell validation.
+
+**内核调用**　[edit-nets.cc L439](../../../solid/net/edit-nets.cc#L439)
+
+```cpp
+Detail::ReplayPatches(shell, replacements, boundaries);
+```
+
+<a id="h33"></a>
 
 ### `XOS::TS::Solid::Detail::ValidatePatches`
 
-实现细节 · [patch-audit.cc L660](../../../solid/topo/patch-audit.cc#L660) · [patch-shell.h L20](../../../solid/topo/patch-shell.h#L20)
+实现细节 · [patch-audit.cc L660](../../../solid/topo/patch-audit.cc#L660) · [patch-shell.h L33](../../../solid/topo/patch-shell.h#L33)
 
 ```cpp
 bool ValidatePatches(const Boundary& shell);
@@ -30,17 +54,17 @@ Validates every support and the embedded shell before publishing an edit.
 - **参数**　`shell` Complete shell with edge maps.
 - **返回**　True for separated faces with regular interiors and consistent orientations.
 
-**内核调用**　[patch-shell.cc L484](../../../solid/topo/patch-shell.cc#L484)
+**内核调用**　[patch-shell.cc L485](../../../solid/topo/patch-shell.cc#L485)
 
 ```cpp
 Detail::ValidatePatches(shell);
 ```
 
-<a id="h27"></a>
+<a id="h40"></a>
 
 ### `XOS::TS::Solid::Detail::RecheckPatches`
 
-实现细节 · [patch-shell.cc L541](../../../solid/topo/patch-shell.cc#L541) · [patch-shell.h L27](../../../solid/topo/patch-shell.h#L27)
+实现细节 · [patch-shell.cc L571](../../../solid/topo/patch-shell.cc#L571) · [patch-shell.h L40](../../../solid/topo/patch-shell.h#L40)
 
 ```cpp
 bool RecheckPatches(const Boundary& shell);
@@ -56,11 +80,11 @@ Rebuilds a public boundary copy and verifies its native geometry tables.
 Detail::RecheckPatches(*this);
 ```
 
-<a id="h35"></a>
+<a id="h48"></a>
 
 ### `XOS::TS::Solid::Detail::JoinExteriorTrim`
 
-实现细节 · [patch-shell.h L35](../../../solid/topo/patch-shell.h#L35) · [trim-join.cc L321](../../../solid/topo/trim-join.cc#L321)
+实现细节 · [patch-shell.h L48](../../../solid/topo/patch-shell.h#L48) · [trim-join.cc L321](../../../solid/topo/trim-join.cc#L321)
 
 ```cpp
 bool JoinExteriorTrim(Boundary& shell, TrimGeometry& geometry);
@@ -71,17 +95,17 @@ Joins short non-pole UV gaps encountered by the exterior ray.
 - **参数**　`geometry` Privately owned trim tables.
 - **返回**　False for a trim that cannot safely be represented.
 
-**内核调用**　[patch-shell.cc L484](../../../solid/topo/patch-shell.cc#L484)
+**内核调用**　[patch-shell.cc L485](../../../solid/topo/patch-shell.cc#L485)
 
 ```cpp
 Detail::JoinExteriorTrim(shell, *geometry);
 ```
 
-<a id="h42"></a>
+<a id="h55"></a>
 
 ### `XOS::TS::Solid::Detail::MeasurePatches`
 
-实现细节 · [patch-mass.cc L786](../../../solid/topo/patch-mass.cc#L786) · [patch-shell.h L42](../../../solid/topo/patch-shell.h#L42)
+实现细节 · [patch-mass.cc L803](../../../solid/topo/patch-mass.cc#L803) · [patch-shell.h L55](../../../solid/topo/patch-shell.h#L55)
 
 ```cpp
 bool MeasurePatches(BodyData& data);
@@ -91,17 +115,17 @@ Integrates mass properties on the original parametric supports and trims.
 - **参数**　`data` Private construction candidate.
 - **返回**　True for positive finite area and volume and a finite centroid.
 
-**内核调用**　[patch-shell.cc L487](../../../solid/topo/patch-shell.cc#L487)
+**内核调用**　[ball.cc L390](../../../solid/construct/ball.cc#L390)
 
 ```cpp
 Detail::MeasurePatches(*data);
 ```
 
-<a id="h52"></a>
+<a id="h65"></a>
 
 ### `XOS::TS::Solid::Detail::MeshPatches`
 
-实现细节 · [patch-mesh.cc L354](../../../solid/tessellation/patch-mesh.cc#L354) · [patch-shell.h L52](../../../solid/topo/patch-shell.h#L52)
+实现细节 · [patch-mesh.cc L354](../../../solid/tessellation/patch-mesh.cc#L354) · [patch-shell.h L65](../../../solid/topo/patch-shell.h#L65)
 
 ```cpp
 RenderMesh MeshPatches(const Boundary& shell, double tolerance, const glm::dvec3& origin);
@@ -113,17 +137,17 @@ Constructs a welded render mesh and rechecks its actual packed positions.
 - **参数**　`origin` Local float origin.
 - **返回**　Complete oriented mesh, empty on failure.
 
-**内核调用**　[body-mesh.cc L51](../../../solid/tessellation/body-mesh.cc#L51)
+**内核调用**　[body-mesh.cc L55](../../../solid/tessellation/body-mesh.cc#L55)
 
 ```cpp
 Detail::MeshPatches(data_->shell_, tolerance, origin);
 ```
 
-<a id="h59"></a>
+<a id="h72"></a>
 
 ### `XOS::TS::Solid::Detail::CurveLength`
 
-实现细节 · [patch-mass.cc L767](../../../solid/topo/patch-mass.cc#L767) · [patch-shell.h L59](../../../solid/topo/patch-shell.h#L59)
+实现细节 · [patch-mass.cc L784](../../../solid/topo/patch-mass.cc#L784) · [patch-shell.h L72](../../../solid/topo/patch-shell.h#L72)
 
 ```cpp
 double CurveLength(const Curve& curve);
@@ -139,11 +163,11 @@ Measures the length of a spatial spline by integration over nonempty knot spans.
 Detail::CurveLength(*geometry_->curves_[i]);
 ```
 
-<a id="h69"></a>
+<a id="h82"></a>
 
 ### `XOS::TS::Solid::Detail::SideUV`
 
-实现细节 · [patch-shell.h L69](../../../solid/topo/patch-shell.h#L69)
+实现细节 · [patch-shell.h L82](../../../solid/topo/patch-shell.h#L82)
 
 ```cpp
 inline glm::dvec2 SideUV(const Tensor& net, unsigned side, double parameter) noexcept;
@@ -155,17 +179,17 @@ Maps a natural side coordinate into the full tensor chart.
 - **参数**　`parameter` Native coordinate along this side.
 - **返回**　Parameter pair in the support's chart.
 
-**内核调用**　[patch-mass.cc L720](../../../solid/topo/patch-mass.cc#L720)
+**内核调用**　[patch-mass.cc L737](../../../solid/topo/patch-mass.cc#L737)
 
 ```cpp
 SideUV(net, side, s);
 ```
 
-<a id="h81"></a>
+<a id="h94"></a>
 
 ### `XOS::TS::Solid::Detail::Transverse`
 
-实现细节 · [patch-shell.h L81](../../../solid/topo/patch-shell.h#L81)
+实现细节 · [patch-shell.h L94](../../../solid/topo/patch-shell.h#L94)
 
 ```cpp
 inline double Transverse(glm::dvec2 range, glm::dvec2 ends, double s) noexcept;
@@ -177,17 +201,17 @@ Evaluates the transverse coordinate of an iso-curve or a repaired linear trim.
 - **参数**　`s` Native coordinate along the side.
 - **返回**　Transverse coordinate on the patch.
 
-**内核调用**　[patch-mass.cc L722](../../../solid/topo/patch-mass.cc#L722)
+**内核调用**　[patch-mass.cc L739](../../../solid/topo/patch-mass.cc#L739)
 
 ```cpp
 Transverse(range, ends, s);
 ```
 
-<a id="cc31"></a>
+<a id="cc32"></a>
 
 ### `XOS::TS::Solid::Clamped`
 
-文件内部 · [patch-shell.cc L31](../../../solid/topo/patch-shell.cc#L31)
+文件内部 · [patch-shell.cc L32](../../../solid/topo/patch-shell.cc#L32)
 
 ```cpp
 bool Clamped(const Tensor& net) noexcept;
@@ -197,17 +221,17 @@ Checks clamping, interior continuity and positive projective weights.
 - **参数**　`net` Tensor surface in native parameters.
 - **返回**　True if its four isoparametric sides are recoverable.
 
-**内核调用**　[patch-shell.cc L95](../../../solid/topo/patch-shell.cc#L95)
+**内核调用**　[patch-shell.cc L96](../../../solid/topo/patch-shell.cc#L96)
 
 ```cpp
 Clamped(*net);
 ```
 
-<a id="cc56"></a>
+<a id="cc57"></a>
 
 ### `XOS::TS::Solid::Attach`
 
-文件内部 · [patch-shell.cc L56](../../../solid/topo/patch-shell.cc#L56)
+文件内部 · [patch-shell.cc L57](../../../solid/topo/patch-shell.cc#L57)
 
 ```cpp
 BodyStatus Attach(Boundary& shell,
@@ -223,17 +247,17 @@ Adds the exact support and oriented vertex cycles of a face.
 - **参数**　`input` Oriented trims on the candidate support.
 - **返回**　Construction diagnostic.
 
-**内核调用**　[patch-shell.cc L462](../../../solid/topo/patch-shell.cc#L462)
+**内核调用**　[patch-shell.cc L463](../../../solid/topo/patch-shell.cc#L463)
 
 ```cpp
 Attach(shell, *geometry, edges, input);
 ```
 
-<a id="cc143"></a>
+<a id="cc144"></a>
 
 ### `XOS::TS::Solid::BindEdges`
 
-文件内部 · [patch-shell.cc L143](../../../solid/topo/patch-shell.cc#L143)
+文件内部 · [patch-shell.cc L144](../../../solid/topo/patch-shell.cc#L144)
 
 ```cpp
 bool BindEdges(Boundary& shell,
@@ -251,17 +275,17 @@ Orients each edge by its own increasing curve parameter and checks both ends.
 - **参数**　`resolution` Allowed endpoint roundoff.
 - **返回**　True when every supplied curve is consumed exactly once.
 
-**内核调用**　[patch-shell.cc L467](../../../solid/topo/patch-shell.cc#L467)
+**内核调用**　[patch-shell.cc L468](../../../solid/topo/patch-shell.cc#L468)
 
 ```cpp
 BindEdges(shell, *geometry, edges, curves, resolution);
 ```
 
-<a id="cc221"></a>
+<a id="cc222"></a>
 
 ### `XOS::TS::Solid::Collapsed`
 
-文件内部 · [patch-shell.cc L221](../../../solid/topo/patch-shell.cc#L221)
+文件内部 · [patch-shell.cc L222](../../../solid/topo/patch-shell.cc#L222)
 
 ```cpp
 bool Collapsed(const Curve& curve, double resolution) noexcept;
@@ -272,17 +296,17 @@ Tests collapse of a complete native boundary to a single pole.
 - **参数**　`resolution` Geometric rounding allowance.
 - **返回**　True if every Cartesian control coincides with the first.
 
-**内核调用**　[patch-shell.cc L315](../../../solid/topo/patch-shell.cc#L315)
+**内核调用**　[patch-shell.cc L316](../../../solid/topo/patch-shell.cc#L316)
 
 ```cpp
 Collapsed(*sides[s], resolution);
 ```
 
-<a id="cc241"></a>
+<a id="cc242"></a>
 
 ### `XOS::TS::Solid::FitPole`
 
-文件内部 · [patch-shell.cc L241](../../../solid/topo/patch-shell.cc#L241)
+文件内部 · [patch-shell.cc L242](../../../solid/topo/patch-shell.cc#L242)
 
 ```cpp
 void FitPole(const Surface& surface,
@@ -300,17 +324,17 @@ The projected endpoint at the pole takes the first parameter in grid order. The 
 - **参数**　`map` Certified boundary correspondence.
 - **参数**　`uv` Native coordinate initially on the natural side.
 
-**内核调用**　[patch-shell.cc L361](../../../solid/topo/patch-shell.cc#L361)
+**内核调用**　[patch-shell.cc L362](../../../solid/topo/patch-shell.cc#L362)
 
 ```cpp
 FitPole(g.surfaces_[face], curve, side, map, u.uv_);
 ```
 
-<a id="cc300"></a>
+<a id="cc301"></a>
 
 ### `XOS::TS::Solid::BindPatch`
 
-文件内部 · [patch-shell.cc L300](../../../solid/topo/patch-shell.cc#L300)
+文件内部 · [patch-shell.cc L301](../../../solid/topo/patch-shell.cc#L301)
 
 ```cpp
 bool BindPatch(Boundary& shell, TrimGeometry& g, unsigned face, const Tensor& net, double resolution);
@@ -324,17 +348,17 @@ Associates each oriented use with one distinct side of the tensor domain.
 - **参数**　`resolution` Geometric rounding threshold for collapsed sides.
 - **返回**　True when each noncollapsed side occurs once in the required orientation.
 
-**内核调用**　[patch-shell.cc L476](../../../solid/topo/patch-shell.cc#L476)
+**内核调用**　[patch-shell.cc L477](../../../solid/topo/patch-shell.cc#L477)
 
 ```cpp
 BindPatch(shell, *geometry, i, *net, resolution);
 ```
 
-<a id="cc383"></a>
+<a id="cc384"></a>
 
 ### `XOS::TS::Solid::BindPlane`
 
-文件内部 · [patch-shell.cc L383](../../../solid/topo/patch-shell.cc#L383)
+文件内部 · [patch-shell.cc L384](../../../solid/topo/patch-shell.cc#L384)
 
 ```cpp
 bool BindPlane(Boundary& shell, const TrimGeometry& geometry, unsigned face, double resolution);
@@ -347,29 +371,35 @@ Checks a planar trim over its whole control hull and reconstructs corner coordin
 - **参数**　`resolution` Planarity threshold.
 - **返回**　True only for fully coplanar edge geometry.
 
-**内核调用**　[patch-shell.cc L479](../../../solid/topo/patch-shell.cc#L479)
+**内核调用**　[patch-shell.cc L480](../../../solid/topo/patch-shell.cc#L480)
 
 ```cpp
 BindPlane(shell, *geometry, i, resolution);
 ```
 
-<a id="cc501"></a>
+<a id="cc504"></a>
 
 ### `XOS::TS::Solid::Rebuild`
 
-文件内部 · [patch-shell.cc L501](../../../solid/topo/patch-shell.cc#L501)
+文件内部 · [patch-shell.cc L504](../../../solid/topo/patch-shell.cc#L504)
 
 ```cpp
-Body Rebuild(const Boundary& shell, std::size_t face, const Surface& surface);
+Body Rebuild(const Boundary& shell,
+    std::size_t face,
+    const Surface& surface,
+    std::span<const Surface* const> surfaces = {},
+    std::span<const Curve* const> curves = {});
 ```
 
 Replays the exact loops, supports and increasing edge curves into a new candidate.
 - **参数**　`shell` Complete incidence and geometry tables.
 - **参数**　`face` Optional replacement index.
 - **参数**　`surface` Replacement support when the index exists.
+- **参数**　`surfaces` Optional batch of support replacements.
+- **参数**　`curves` Optional batch of edge replacements.
 - **返回**　Reconstructed body or failure.
 
-**内核调用**　[patch-shell.cc L594](../../../solid/topo/patch-shell.cc#L594)
+**内核调用**　[patch-shell.cc L628](../../../solid/topo/patch-shell.cc#L628)
 
 ```cpp
 Rebuild(shell, face, surface);

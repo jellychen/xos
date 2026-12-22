@@ -22,16 +22,37 @@ Specifies how to continue a rational hull traversal.
 
 ## 函数索引
 
-- [`SegmentPoint`](#h20) · [`RegionExtentAlong`](#h31) · [`LoopHolds`](#h42) · [`Finite`](#cc31) · [`Project`](#cc40) · [`AtAngle`](#cc50)
-- [`Controls`](#cc60) · [`VisitHull`](#cc109) · [`Maximum`](#cc135) · [`Accumulate`](#cc169)
+- [`SegmentSpans`](#h19) · [`SegmentPoint`](#h28) · [`RegionExtentAlong`](#h39) · [`LoopHolds`](#h50) · [`Finite`](#cc36) · [`Project`](#cc45)
+- [`AtAngle`](#cc55) · [`Controls`](#cc65) · [`VisitHull`](#cc114) · [`Maximum`](#cc133) · [`Accumulate`](#cc167) · [`VisitSegment`](#cc200)
+- [`VisitLoop`](#cc231)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h20"></a>
+<a id="h19"></a>
+
+### `XOS::TS::Solid::SegmentSpans`
+
+头文件接口 · [profile.cc L264](../../../solid/sketch/profile.cc#L264) · [profile.h L19](../../../solid/sketch/profile.h#L19)
+
+```cpp
+std::optional<std::vector<std::vector<glm::dvec3>>> SegmentSpans(const SketchSegment& segment);
+```
+
+Returns the homogeneous Bezier spans of a single open segment.
+- **参数**　`segment` Analytic or polynomial sketch primitive.
+- **返回**　Control nets in travel order or no value for invalid input.
+
+**测试调用**　[solid-record-compare.cc L126](../../../../../benchmark/turbo-shape/solid-record-compare.cc#L126)
+
+```cpp
+SegmentSpans(s);
+```
+
+<a id="h28"></a>
 
 ### `XOS::TS::Solid::SegmentPoint`
 
-头文件接口 · [profile.cc L203](../../../solid/sketch/profile.cc#L203) · [profile.h L20](../../../solid/sketch/profile.h#L20)
+头文件接口 · [profile.cc L324](../../../solid/sketch/profile.cc#L324) · [profile.h L28](../../../solid/sketch/profile.h#L28)
 
 ```cpp
 std::optional<glm::dvec2> SegmentPoint(const SketchSegment& segment, double t) noexcept;
@@ -48,11 +69,11 @@ Evaluates a segment with angle-linear arc parameters.
 SegmentPoint(segment, u);
 ```
 
-<a id="h31"></a>
+<a id="h39"></a>
 
 ### `XOS::TS::Solid::RegionExtentAlong`
 
-头文件接口 · [profile.cc L236](../../../solid/sketch/profile.cc#L236) · [profile.h L31](../../../solid/sketch/profile.h#L31)
+头文件接口 · [profile.cc L357](../../../solid/sketch/profile.cc#L357) · [profile.h L39](../../../solid/sketch/profile.h#L39)
 
 ```cpp
 std::optional<glm::dvec2> RegionExtentAlong(std::span<const SketchSegment> outer,
@@ -72,11 +93,11 @@ Measures the support interval of a region along a unit vector.
 RegionExtentAlong(arch, {0., 2.}, 1.e-8);
 ```
 
-<a id="h42"></a>
+<a id="h50"></a>
 
 ### `XOS::TS::Solid::LoopHolds`
 
-头文件接口 · [profile.cc L294](../../../solid/sketch/profile.cc#L294) · [profile.h L42](../../../solid/sketch/profile.h#L42)
+头文件接口 · [profile.cc L415](../../../solid/sketch/profile.cc#L415) · [profile.h L50](../../../solid/sketch/profile.h#L50)
 
 ```cpp
 std::optional<bool> LoopHolds(std::span<const SketchSegment> loop, glm::dvec2 point) noexcept;
@@ -93,11 +114,11 @@ Classifies a point by ray parity, including chords across gaps.
 LoopHolds(disk, {});
 ```
 
-<a id="cc31"></a>
+<a id="cc36"></a>
 
 ### `XOS::TS::Solid::Finite`
 
-文件内部 · [profile.cc L31](../../../solid/sketch/profile.cc#L31)
+文件内部 · [profile.cc L36](../../../solid/sketch/profile.cc#L36)
 
 ```cpp
 bool Finite(UV p) noexcept;
@@ -107,17 +128,17 @@ Tests both planar coordinates.
 - **参数**　`p` Candidate.
 - **返回**　True for finite points.
 
-**内核调用**　[profile.cc L175](../../../solid/sketch/profile.cc#L175)
+**内核调用**　[profile.cc L173](../../../solid/sketch/profile.cc#L173)
 
 ```cpp
 Finite(q);
 ```
 
-<a id="cc40"></a>
+<a id="cc45"></a>
 
 ### `XOS::TS::Solid::Project`
 
-文件内部 · [profile.cc L40](../../../solid/sketch/profile.cc#L40)
+文件内部 · [profile.cc L45](../../../solid/sketch/profile.cc#L45)
 
 ```cpp
 UV Project(H p) noexcept;
@@ -127,17 +148,17 @@ Converts a weighted control to Euclidean coordinates.
 - **参数**　`p` Homogeneous point.
 - **返回**　Unweighted point.
 
-**内核调用**　[profile.cc L174](../../../solid/sketch/profile.cc#L174)
+**内核调用**　[profile.cc L172](../../../solid/sketch/profile.cc#L172)
 
 ```cpp
 Project(p);
 ```
 
-<a id="cc50"></a>
+<a id="cc55"></a>
 
 ### `XOS::TS::Solid::AtAngle`
 
-文件内部 · [profile.cc L50](../../../solid/sketch/profile.cc#L50)
+文件内部 · [profile.cc L55](../../../solid/sketch/profile.cc#L55)
 
 ```cpp
 UV AtAngle(const CircularArc& a, double angle) noexcept;
@@ -148,17 +169,17 @@ Evaluates an angular arc at an absolute angle.
 - **参数**　`angle` Angle in radians.
 - **返回**　Point on the support.
 
-**内核调用**　[profile.cc L333](../../../solid/sketch/profile.cc#L333)
+**内核调用**　[profile.cc L217](../../../solid/sketch/profile.cc#L217)
 
 ```cpp
 AtAngle(*arc, a);
 ```
 
-<a id="cc60"></a>
+<a id="cc65"></a>
 
 ### `XOS::TS::Solid::Controls`
 
-文件内部 · [profile.cc L60](../../../solid/sketch/profile.cc#L60)
+文件内部 · [profile.cc L65](../../../solid/sketch/profile.cc#L65)
 
 ```cpp
 Span Controls(const SketchSegment& segment, Net& net) noexcept;
@@ -169,17 +190,17 @@ Writes one noncircular control hull into caller storage.
 - **参数**　`net` Local storage.
 - **返回**　Positive finite controls or an empty span.
 
-**内核调用**　[profile.cc L209](../../../solid/sketch/profile.cc#L209)
+**内核调用**　[profile.cc L204](../../../solid/sketch/profile.cc#L204)
 
 ```cpp
 Controls(segment, net);
 ```
 
-<a id="cc109"></a>
+<a id="cc114"></a>
 
 ### `XOS::TS::Solid::VisitHull`
 
-文件内部 · [profile.cc L109](../../../solid/sketch/profile.cc#L109)
+文件内部 · [profile.cc L114](../../../solid/sketch/profile.cc#L114)
 
 ```cpp
 template <class Inspector> bool VisitHull(Span points,
@@ -193,17 +214,17 @@ Subdivides only unresolved hulls, visiting the right half first.
 - **参数**　`depth` Remaining levels.
 - **返回**　Whether every piece was certified.
 
-**内核调用**　[profile.cc L156](../../../solid/sketch/profile.cc#L156)
+**内核调用**　[profile.cc L154](../../../solid/sketch/profile.cc#L154)
 
 ```cpp
 VisitHull(net, inspect, 64);
 ```
 
-<a id="cc135"></a>
+<a id="cc133"></a>
 
 ### `XOS::TS::Solid::Maximum`
 
-文件内部 · [profile.cc L135](../../../solid/sketch/profile.cc#L135)
+文件内部 · [profile.cc L133](../../../solid/sketch/profile.cc#L133)
 
 ```cpp
 std::optional<double> Maximum(Span net, UV direction, double epsilon) noexcept;
@@ -215,17 +236,17 @@ Bounds the maximum support value to the requested absolute precision.
 - **参数**　`epsilon` Requested accuracy.
 - **返回**　Certified estimate or refusal.
 
-**内核调用**　[profile.cc L277](../../../solid/sketch/profile.cc#L277)
+**内核调用**　[profile.cc L398](../../../solid/sketch/profile.cc#L398)
 
 ```cpp
 Maximum(hull, d, epsilon);
 ```
 
-<a id="cc169"></a>
+<a id="cc167"></a>
 
 ### `XOS::TS::Solid::Accumulate`
 
-文件内部 · [profile.cc L169](../../../solid/sketch/profile.cc#L169)
+文件内部 · [profile.cc L167](../../../solid/sketch/profile.cc#L167)
 
 ```cpp
 bool Accumulate(Span net, UV point, bool& odd) noexcept;
@@ -237,8 +258,50 @@ Accumulates ray parity without decisions near a boundary.
 - **参数**　`odd` Running crossing parity.
 - **返回**　Whether the ray was resolved.
 
-**内核调用**　[profile.cc L311](../../../solid/sketch/profile.cc#L311)
+**内核调用**　[profile.cc L420](../../../solid/sketch/profile.cc#L420)
 
 ```cpp
-Accumulate(hull, point, odd);
+Accumulate(net, point, odd);
+```
+
+<a id="cc200"></a>
+
+### `XOS::TS::Solid::VisitSegment`
+
+文件内部 · [profile.cc L200](../../../solid/sketch/profile.cc#L200)
+
+```cpp
+template <class Visitor> bool VisitSegment(const SketchSegment& segment, const Visitor& append);
+```
+
+Visits a primitive without closing its endpoints or inserting joins.
+- **参数**　`segment` Single input piece.
+- **参数**　`append` Consumer of each contiguous homogeneous span.
+- **返回**　True when all spans are valid and accepted.
+
+**内核调用**　[profile.cc L247](../../../solid/sketch/profile.cc#L247)
+
+```cpp
+VisitSegment(segment, append);
+```
+
+<a id="cc231"></a>
+
+### `XOS::TS::Solid::VisitLoop`
+
+文件内部 · [profile.cc L231](../../../solid/sketch/profile.cc#L231)
+
+```cpp
+template <class Visitor> bool VisitLoop(std::span<const SketchSegment> loop, const Visitor& visit);
+```
+
+Visits each rational span and any chords needed to close gaps.
+- **参数**　`loop` Ordered sketch segments.
+- **参数**　`visit` Consumer called synchronously for each span.
+- **返回**　True when every span was read and accepted.
+
+**内核调用**　[profile.cc L420](../../../solid/sketch/profile.cc#L420)
+
+```cpp
+VisitLoop(loop, [&](Span net) { return Accumulate(net, point, odd); });
 ```

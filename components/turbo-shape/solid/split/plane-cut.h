@@ -52,6 +52,22 @@ struct PlaneCut {
         std::span<const unsigned char> selected = {});
 
     /**
+     * @brief Refines strict crossings in face order after the common cap loops have closed.
+     * @param body Original operand.
+     * @return Positive-side positions indexed relative to the first crossing. Negative-side
+     * positions replace the corresponding points in the shared table.
+     */
+    [[nodiscard]] std::vector<glm::dvec3> SectionPoints(const Body& body);
+
+    /**
+     * @brief Cancels paired internal edges and appends the closed section contours.
+     * @param contours Reusable assembly workspace.
+     * @param back Negative faces followed by the output caps.
+     * @return False for branching or open boundaries. An empty section appends nothing.
+     */
+    [[nodiscard]] bool AppendCaps(Contours& contours, std::vector<PlanarFace>& back) const;
+
+    /**
      * @brief Clips one straddling face, including any interior loops.
      * @param shell Boundary holding all uses, including open sheets.
      * @param uses Face uses in global shell order.

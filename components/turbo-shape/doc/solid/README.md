@@ -20,6 +20,7 @@
 - [可展面与曲线展开](./dev/README.md)　`dev`
 - [实体编辑历史](./historical/README.md)　`historical`
 - [几何文件交换](./io/README.md)　`io`
+- [net](./net/README.md)　`net`
 - [节点空间与齐次运算](./nurbs/README.md)　`nurbs`
 - [抽壳、加厚与面编辑](./offset/README.md)　`offset`
 - [实体拾取与裁剪面测量](./query/README.md)　`query`

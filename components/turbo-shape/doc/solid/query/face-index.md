@@ -25,6 +25,7 @@ Keeps the source body alive for all cached geometric references.
 | `FaceBox` | `std::size_t face_ = 0, skip_ = 0` | Original face number at a leaf and first node beyond this subtree. |
 | `FaceIndex` | `Body body_` | Snapshot followed by optional borrowed supports for split round walls. |
 | `FaceIndex` | `std::optional<RoundProfile> round_` |  |
+| `FaceIndex` | `std::optional<std::array<glm::dvec3, 2>> polygon_bounds_` | Unpadded world limits, present only when vertices give every extremum. |
 | `FaceIndex` | `std::vector<glm::dvec3> normals_` | Outward planar unit normals and projector starts for freeform faces. |
 | `FaceIndex` | `std::vector<std::unique_ptr<SurfaceProjector>> projectors_` |  |
 | `FaceIndex` | `std::vector<ContourIndex> contours_` | Sparse crossing indices for large polygons in increasing face order. |
@@ -37,7 +38,7 @@ Keeps the source body alive for all cached geometric references.
 ## 函数索引
 
 - [`Near`](#h41) · [`Reached`](#h58) · [`FaceIndex`](#h72) · [`Diagonal`](#h78) · [`PickSize`](#h84) · [`Plane`](#h91)
-- [`Exact`](#h102) · [`Contour`](#h111) · [`Walk`](#h119) · [`Foot`](#h156) · [`Build`](#h178)
+- [`Exact`](#h102) · [`Contour`](#h111) · [`Walk`](#h119) · [`Foot`](#h161) · [`Build`](#h183)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -225,11 +226,11 @@ Visits candidates without allocating a traversal stack.
 self.Walk<Test, Visit>(test, visit);
 ```
 
-<a id="h156"></a>
+<a id="h161"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Foot`
 
-实现细节 · [body-query.cc L157](../../../solid/query/body-query.cc#L157) · [face-index.h L156](../../../solid/query/face-index.h#L156)
+实现细节 · [body-query.cc L157](../../../solid/query/body-query.cc#L157) · [face-index.h L161](../../../solid/query/face-index.h#L161)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Foot(std::size_t face,
@@ -249,11 +250,11 @@ Projects onto a supported trimmed face, clamping to the boundary.
 decltype(auto) result = index_->Foot(face, p);
 ```
 
-<a id="h178"></a>
+<a id="h183"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Build`
 
-私有 · [face-index.cc L151](../../../solid/query/face-index.cc#L151) · [face-index.h L178](../../../solid/query/face-index.h#L178)
+私有 · [face-index.cc L165](../../../solid/query/face-index.cc#L165) · [face-index.h L183](../../../solid/query/face-index.h#L183)
 
 ```cpp
 void Build(std::span<FaceBox> leaves);
@@ -262,7 +263,7 @@ void Build(std::span<FaceBox> leaves);
 Partitions a nonempty leaf range along its widest coordinate.
 - **参数**　`leaves` Mutable candidate range during construction.
 
-**内核调用**　[face-index.cc L143](../../../solid/query/face-index.cc#L143)
+**内核调用**　[face-index.cc L157](../../../solid/query/face-index.cc#L157)
 
 ```cpp
 Build(leaves);

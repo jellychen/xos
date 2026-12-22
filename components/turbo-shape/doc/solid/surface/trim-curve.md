@@ -62,7 +62,7 @@ decltype(auto) result = a->Range();
 Borrows cubic poles in increasing edge order.
 - **返回**　Three additional controls for each piece after the initial point.
 
-**测试调用**　[solid-patch-test.cc L5692](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5692)
+**测试调用**　[solid-patch-test.cc L5697](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5697)
 
 ```cpp
 decltype(auto) result = trim->Controls();
@@ -81,7 +81,7 @@ decltype(auto) result = trim->Controls();
 Returns the largest sampled distance between the edge and the lifted fit.
 - **返回**　Measured separation in model units.
 
-**测试调用**　[solid-patch-test.cc L5692](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5692)
+**测试调用**　[solid-patch-test.cc L5697](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5697)
 
 ```cpp
 decltype(auto) result = trim->SampledGap();
@@ -101,7 +101,7 @@ Computes the record tolerance from the seventeen edge stations.
 - **参数**　`current` Existing edge tolerance in millimeters.
 - **返回**　Suggested record value or no value if the one millimeter limit is exceeded.
 
-**测试调用**　[solid-patch-test.cc L5699](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5699)
+**测试调用**　[solid-patch-test.cc L5704](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5704)
 
 ```cpp
 decltype(auto) result = trim->RecordTolerance(2.);
@@ -120,7 +120,7 @@ decltype(auto) result = trim->RecordTolerance(2.);
 Materializes the full cubic B-spline record only when requested.
 - **返回**　Explicit knots and unit-weight poles or no value for an invalid chain.
 
-**测试调用**　[solid-patch-test.cc L5696](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5696)
+**测试调用**　[solid-patch-test.cc L5701](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5701)
 
 ```cpp
 decltype(auto) result = trim->ToSpline();
@@ -140,7 +140,7 @@ Evaluates the UV curve in the original spatial parameter.
 - **参数**　`t` Edge parameter.
 - **返回**　Native coordinates or no value outside the interval.
 
-**测试调用**　[solid-patch-test.cc L5703](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5703)
+**测试调用**　[solid-patch-test.cc L5708](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5708)
 
 ```cpp
 decltype(auto) result = trim->Point(t);
@@ -160,7 +160,7 @@ Evaluates the UV derivative with respect to the spatial parameter.
 - **参数**　`t` Edge parameter.
 - **返回**　Parameter derivative or no value for invalid input or overflow.
 
-**测试调用**　[solid-patch-test.cc L5707](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5707)
+**测试调用**　[solid-patch-test.cc L5712](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5712)
 
 ```cpp
 decltype(auto) result = trim->Derivative(t);

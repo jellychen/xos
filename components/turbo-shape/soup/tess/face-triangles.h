@@ -8,6 +8,7 @@
 
 #include "tessellation/ear-clipper.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -34,6 +35,14 @@ public:
         std::span<const glm::vec3> points,
         std::span<const uint32_t>  loop,
         bool                       checkBoundary = true);
+
+    /**
+     * @brief Stabilizes rounded straight-edge samples after checked polygon clipping.
+     * @param points Positions used in the last successful Prepare call.
+     * @param triangles Complete projected counterclockwise triples with global vertex ids.
+     */
+    void Stabilize(std::span<const glm::vec3> points, std::span<std::array<unsigned, 3>> triangles)
+        const;
 
     /**
      * @brief Returns the sign of the last successfully prepared projected perimeter.

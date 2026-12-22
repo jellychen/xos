@@ -1,0 +1,8 @@
+{
+  "bodies": 256,
+  "literal_sha256": "2a40ae1b1ac924640cff4619db7fdec3cbbbeff5d47ed0aa0841212d0ebe3ad4",
+  "native_sha256": "e6a195f71c05fabcf786d70dae85907d9f73ea3d3f63a5f0d4cc7b7dd60ea530",
+  "replays": 2,
+  "rust_sha256": "9a52e335b52c21e76976e991ec121276b33610098e1c7657072250c419953634",
+  "scalars": 1112064
+}

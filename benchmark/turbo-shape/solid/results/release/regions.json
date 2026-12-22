@@ -1,0 +1,84 @@
+{
+  "comparisons": {
+    "face_ids": {
+      "bit_equal": 4416,
+      "different_numbering": 1728,
+      "tested": 6144
+    },
+    "offset": {
+      "bit_equal": 7680,
+      "tested": 7680
+    },
+    "on": {
+      "bit_equal": 5339,
+      "max_absolute": 1.4210854715202004e-14,
+      "signed_zero_only": 736,
+      "tested": 6144,
+      "within_tolerance": 69
+    },
+    "overlap": {
+      "bit_equal": 9216,
+      "tested": 9216
+    },
+    "parallel": {
+      "bit_equal": 5932,
+      "max_absolute": 4.973799150320701e-14,
+      "tested": 6144,
+      "within_tolerance": 212
+    },
+    "parallel_order": {
+      "bit_equal": 5864,
+      "different_order_or_geometry": 96,
+      "max_absolute": 4.973799150320701e-14,
+      "tested": 6144,
+      "within_tolerance": 184
+    },
+    "place": {
+      "bit_equal": 9216,
+      "tested": 9216
+    },
+    "projected": {
+      "bit_equal": 9216,
+      "tested": 9216
+    },
+    "reach": {
+      "bit_equal": 9216,
+      "tested": 9216
+    },
+    "reverse": {
+      "bit_equal": 9216,
+      "tested": 9216
+    },
+    "section": {
+      "bit_equal": 2449,
+      "max_absolute": 7.105427357601002e-14,
+      "tested": 6144,
+      "within_tolerance": 3695
+    },
+    "smlib_edges": {
+      "bit_equal": 294,
+      "max_absolute": 5.684341886080802e-14,
+      "tested": 1728,
+      "within_tolerance": 1434
+    }
+  },
+  "count": 9216,
+  "identical_replays": 2,
+  "independent": {
+    "area_checks": 5184,
+    "asymmetric_decisions": 17,
+    "bodies": 6144,
+    "curved_profiles": 3072,
+    "near_flush": 384,
+    "offset_checks": 3072,
+    "offset_collapses": 243,
+    "offset_refusals": 1276,
+    "overlap_checks": 2688,
+    "section_refusals": 192,
+    "smlib_curves": 5760,
+    "successful_sections": 5952
+  },
+  "input_sha256": "51232ce2781fd8f5ac58e5964291a1497543de96d35d855d4981f28b7c37d8a0",
+  "native_sha256": "e889891f10fbe76ef3294680ec3f8c9e0300759f885b6dd0cacdcb977fbd2465",
+  "seed": 918252
+}
