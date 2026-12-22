@@ -10,8 +10,8 @@
 
 ## 函数索引
 
-- [`SurfaceAxis`](#h21) · [`SurfaceCentre`](#h28) · [`SurfaceFootAndNormal`](#h36) · [`FacingPoint`](#h49) · [`Carrier`](#cc25) · [`Valid`](#cc37)
-- [`Radial`](#cc46) · [`RoundFoot`](#cc57)
+- [`SurfaceAxis`](#h21) · [`SurfaceCentre`](#h28) · [`SurfaceFootAndNormal`](#h36) · [`FacingPoint`](#h49) · [`Carrier`](#cc26) · [`Valid`](#cc38)
+- [`Radial`](#cc47) · [`RoundFoot`](#cc58)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -19,7 +19,7 @@
 
 ### `XOS::TS::Solid::SurfaceAxis`
 
-头文件接口 · [support.cc L75](../../../solid/datum/support.cc#L75) · [support.h L21](../../../solid/datum/support.h#L21)
+头文件接口 · [support.cc L76](../../../solid/datum/support.cc#L76) · [support.h L21](../../../solid/datum/support.h#L21)
 
 ```cpp
 std::optional<DatumLine> SurfaceAxis(const Surface& surface) noexcept;
@@ -39,7 +39,7 @@ SurfaceAxis({});
 
 ### `XOS::TS::Solid::SurfaceCentre`
 
-头文件接口 · [support.cc L96](../../../solid/datum/support.cc#L96) · [support.h L28](../../../solid/datum/support.h#L28)
+头文件接口 · [support.cc L93](../../../solid/datum/support.cc#L93) · [support.h L28](../../../solid/datum/support.h#L28)
 
 ```cpp
 std::optional<glm::dvec3> SurfaceCentre(const Surface& surface) noexcept;
@@ -59,7 +59,7 @@ SurfaceCentre(cone);
 
 ### `XOS::TS::Solid::SurfaceFootAndNormal`
 
-头文件接口 · [support.cc L110](../../../solid/datum/support.cc#L110) · [support.h L36](../../../solid/datum/support.h#L36)
+头文件接口 · [support.cc L107](../../../solid/datum/support.cc#L107) · [support.h L36](../../../solid/datum/support.h#L36)
 
 ```cpp
 std::optional<DatumLine> SurfaceFootAndNormal(const Surface& surface, glm::dvec3 point) noexcept;
@@ -80,7 +80,7 @@ SurfaceFootAndNormal({}, a);
 
 ### `XOS::TS::Solid::FacingPoint`
 
-头文件接口 · [support.cc L178](../../../solid/datum/support.cc#L178) · [support.h L49](../../../solid/datum/support.h#L49)
+头文件接口 · [support.cc L175](../../../solid/datum/support.cc#L175) · [support.h L49](../../../solid/datum/support.h#L49)
 
 ```cpp
 std::optional<glm::dvec3> FacingPoint(const Surface& surface,
@@ -102,11 +102,11 @@ Finds the position facing a reference direction on the side of the pick.
 FacingPoint(torus, a, {0., 0., 1.}, .5);
 ```
 
-<a id="cc25"></a>
+<a id="cc26"></a>
 
 ### `XOS::TS::Solid::Carrier`
 
-文件内部 · [support.cc L25](../../../solid/datum/support.cc#L25)
+文件内部 · [support.cc L26](../../../solid/datum/support.cc#L26)
 
 ```cpp
 const AxialForm* Carrier(const Surface& surface) noexcept;
@@ -116,17 +116,17 @@ Finds an analytic carrier without inferring one from samples.
 - **参数**　`surface` Reference surface.
 - **返回**　Borrowed primitive or tagged cylindrical or conical chart.
 
-**内核调用**　[support.cc L76](../../../solid/datum/support.cc#L76)
+**内核调用**　[support.cc L77](../../../solid/datum/support.cc#L77)
 
 ```cpp
 Carrier(surface);
 ```
 
-<a id="cc37"></a>
+<a id="cc38"></a>
 
 ### `XOS::TS::Solid::Valid`
 
-文件内部 · [support.cc L37](../../../solid/datum/support.cc#L37)
+文件内部 · [support.cc L38](../../../solid/datum/support.cc#L38)
 
 ```cpp
 bool Valid(Point p) noexcept;
@@ -136,17 +136,17 @@ Checks that a constructed position is representable.
 - **参数**　`p` World point.
 - **返回**　True if every coordinate is finite.
 
-**内核调用**　[support.cc L63](../../../solid/datum/support.cc#L63)
+**内核调用**　[support.cc L64](../../../solid/datum/support.cc#L64)
 
 ```cpp
 Valid(p);
 ```
 
-<a id="cc46"></a>
+<a id="cc47"></a>
 
 ### `XOS::TS::Solid::Radial`
 
-文件内部 · [support.cc L46](../../../solid/datum/support.cc#L46)
+文件内部 · [support.cc L47](../../../solid/datum/support.cc#L47)
 
 ```cpp
 std::optional<Point> Radial(Point v) noexcept;
@@ -156,17 +156,17 @@ Selects a radial unit vector away from an ambiguous axis or tube centre.
 - **参数**　`v` Radial displacement.
 - **返回**　Direction only if the point is outside the zone.
 
-**内核调用**　[support.cc L58](../../../solid/datum/support.cc#L58)
+**内核调用**　[support.cc L59](../../../solid/datum/support.cc#L59)
 
 ```cpp
 Radial(v);
 ```
 
-<a id="cc57"></a>
+<a id="cc58"></a>
 
 ### `XOS::TS::Solid::RoundFoot`
 
-文件内部 · [support.cc L57](../../../solid/datum/support.cc#L57)
+文件内部 · [support.cc L58](../../../solid/datum/support.cc#L58)
 
 ```cpp
 std::optional<DatumLine> RoundFoot(Point centre, Point v, double radius) noexcept;
@@ -178,7 +178,7 @@ Constructs a normal line to a circle or sphere given its local centre.
 - **参数**　`radius` Radius of the section.
 - **返回**　A finite foot and outward unit vector.
 
-**内核调用**　[support.cc L144](../../../solid/datum/support.cc#L144)
+**内核调用**　[support.cc L141](../../../solid/datum/support.cc#L141)
 
 ```cpp
 RoundFoot(tube, point - tube, a->end_radius_);

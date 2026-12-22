@@ -731,7 +731,8 @@ void AdvancePath(
      * frame and optical state. No averaged roughness enters a BSDF.
      */
     const auto prepare = [&](TraceSurface& leaf, float weight) {
-        if (!leaf.diffuse_only_ && path.minimum_pdf_ < scene.filter_glossy_) {
+        if (!leaf.diffuse_only_ && !IsToon(leaf.microfacet_) &&
+            path.minimum_pdf_ < scene.filter_glossy_) {
             const auto floor =
                 std::sqrt(0.5f * std::sqrt(1 - path.minimum_pdf_ / scene.filter_glossy_));
             leaf.roughness_      = std::max(leaf.roughness_, floor);

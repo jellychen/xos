@@ -66,6 +66,24 @@ DawnTarget::DawnTarget(std::string_view source, unsigned samples)
     ++builds_;
 
     /*
+     * Retain one single-sample depth pipeline for all atlas sizes, sides,
+     * material graphs and camera sample counts. Only position is fetched.
+     */
+    stream.attributeCount        = 1;
+    descriptor.vertex.entryPoint = "projectCaster";
+    descriptor.multisample.count = 1;
+    fragment.entryPoint          = "cover";
+    fragment.targetCount         = 0;
+    fragment.targets             = nullptr;
+    depth.format                 = wgpu::TextureFormat::Depth32Float;
+    depth.depthCompare           = wgpu::CompareFunction::Less;
+    gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+    shadow_pipeline_ = gpu_.device_.CreateRenderPipeline(&descriptor);
+    gpu_.Check();
+    shadow_uniform_ = gpu_.Buffer(
+        wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, sizeof(ShadowUniforms));
+
+    /*
      * The first section holds both area-light tables. GGX follows at byte 32768.
      */
     static_assert(sizeof(RectAreaTables().front()) * 2 == 32768);
@@ -101,6 +119,7 @@ DawnTarget::DawnTarget(std::string_view source, unsigned samples)
 void DawnTarget::Begin() {
     ++epoch_;
     draws_.clear();
+    casters_.clear();
     constexpr std::uint32_t kWhite = 0xffffffffu;
     Bind(0, &kWhite, {1, 1}, 0, 0);
 }
@@ -157,35 +176,92 @@ void DawnTarget::Bind(
     image.sampler_       = gpu_.device_.CreateSampler(&sampler);
 }
 
+namespace {
+
 /**
- * @brief Cache a bind group for each live combination of sampled textures.
- * @param first Starting vertex in the uploaded stream.
- * @param count Number of triangle vertices.
- * @param ids Pinned texture identities in shader slot order.
- * @throws std::out_of_range If a required texture was not registered.
+ * @brief Cache an immutable set of sampled images under its owning pipeline layout.
+ * @param gpu Device and queue exclusively used by this renderer.
+ * @param pipeline Pipeline whose automatic layout owns group one.
+ * @param images Uploaded owner identities, including zero for white.
+ * @param groups Per-layout cache retained while its textures remain live.
+ * @param ids Ordered texture identities for this range.
+ * @param epoch Current frame number.
+ * @return Retained material bindings for a camera or shadow draw.
+ * @throws std::out_of_range For images missing from this submission.
+ * @throws std::runtime_error For invalid resource bindings.
  */
-void DawnTarget::Draw(unsigned first, unsigned count, std::array<std::uintptr_t, 4> ids) {
-    auto& [group, active] = groups_[ids];
+template <std::size_t Size>
+wgpu::BindGroup ImageGroup(
+    const DawnContext&                      gpu,
+    const wgpu::RenderPipeline&             pipeline,
+    const auto&                             images,
+    auto&                                   groups,
+    const std::array<std::uintptr_t, Size>& ids,
+    std::uint64_t                           epoch) {
+    auto& [group, active] = groups[ids];
     if (!group) {
-        std::array<wgpu::BindGroupEntry, 8> entries;
+        /*
+         * Each image occupies a view and a sampler in adjacent slots.
+         */
+        std::array<wgpu::BindGroupEntry, 2 * Size> entries;
         for (unsigned i = 0; i < ids.size(); ++i) {
-            const auto& image          = images_.at(ids[i]);
+            const auto& image          = images.at(ids[i]);
             entries[2 * i].binding     = 2 * i;
             entries[2 * i].textureView = image.view_;
             entries[2 * i + 1].binding = 2 * i + 1;
             entries[2 * i + 1].sampler = image.sampler_;
         }
         wgpu::BindGroupDescriptor descriptor;
-        descriptor.layout     = pipeline_.GetBindGroupLayout(1);
+        descriptor.layout     = pipeline.GetBindGroupLayout(1);
         descriptor.entryCount = entries.size();
         descriptor.entries    = entries.data();
-        gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
-        auto created = gpu_.device_.CreateBindGroup(&descriptor);
-        gpu_.Check();
+        gpu.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+        auto created = gpu.device_.CreateBindGroup(&descriptor);
+        gpu.Check();
         group = std::move(created);
     }
-    active = epoch_;
-    draws_.emplace_back(first, count, group);
+    active = epoch;
+    return group;
+}
+
+}
+
+/**
+ * @brief Record a camera range with a reusable texture group.
+ * @param first Starting vertex in the uploaded stream.
+ * @param count Number of triangle vertices.
+ * @param ids Pinned texture identities in shader slot order.
+ * @throws std::out_of_range If a required texture was not registered.
+ * @throws std::runtime_error For invalid resource bindings.
+ */
+void DawnTarget::Draw(unsigned first, unsigned count, std::array<std::uintptr_t, 4> ids) {
+    draws_.emplace_back(first, count, ImageGroup(gpu_, pipeline_, images_, groups_, ids, epoch_));
+}
+
+/**
+ * @brief Reuse contiguous caster vertices with identical tile and coverage rules.
+ * @param first First camera stream vertex.
+ * @param count Caster vertex count.
+ * @param command Face, side and optional coverage index passed as firstInstance.
+ * @param tile Atlas viewport and scissor.
+ * @param ids Color and independent coverage texture keys.
+ * @throws std::runtime_error For invalid resource bindings.
+ */
+void DawnTarget::Cast(
+    unsigned                      first,
+    unsigned                      count,
+    unsigned                      command,
+    PixelRect                     tile,
+    std::array<std::uintptr_t, 2> ids) {
+    auto mask = ImageGroup(gpu_, shadow_pipeline_, images_, masks_, ids, epoch_);
+    if (!casters_.empty()) {
+        auto& [start, length, prior, viewport, group] = casters_.back();
+        if (prior == command && start + length == first && group.Get() == mask.Get()) {
+            length += count;
+            return;
+        }
+    }
+    casters_.emplace_back(first, count, command, tile, std::move(mask));
 }
 
 /**
@@ -221,6 +297,95 @@ void DawnTarget::Resize(PixelSize size) {
 }
 
 /**
+ * @brief Keep shadow storage independent of the camera attachments.
+ * @param plan Active projections or null when no receiver uses shadows.
+ * @param redraw Whether this frame replaces the previous face depths.
+ * @throws std::length_error For an atlas exceeding device limits.
+ * @throws std::runtime_error When the depth group cannot be created.
+ */
+void DawnTarget::PrepareShadows(const ShadowPlan* plan, bool redraw) {
+    /*
+     * A fallback view keeps the forward layout valid with no active lights.
+     * Only a changed atlas extent invalidates the forward bind group.
+     */
+    const auto size   = plan ? plan->Extent() : PixelSize{1, 1};
+    const auto width  = static_cast<unsigned>(size.width_);
+    const auto height = static_cast<unsigned>(size.height_);
+    if (std::max(width, height) > gpu_.limits_.maxTextureDimension2D) {
+        throw std::length_error("Dawn shadow atlas exceeds device limits");
+    }
+    if (!shadow_atlas_ || shadow_atlas_.GetWidth() != width ||
+        shadow_atlas_.GetHeight() != height) {
+        wgpu::TextureDescriptor texture;
+        texture.format = wgpu::TextureFormat::Depth32Float;
+        texture.size   = {width, height, 1};
+        texture.usage  = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+        shadow_atlas_  = gpu_.device_.CreateTexture(&texture);
+        shadow_view_   = shadow_atlas_.CreateView();
+        frame_         = nullptr;
+    }
+    if (plan) {
+        /*
+         * Bias, intensity and filter settings can change on a depth cache hit.
+         */
+        gpu_.queue_.WriteBuffer(shadow_uniform_, 0, &plan->uniforms_, sizeof(ShadowUniforms));
+    }
+    if (redraw && !shadow_frame_) {
+        /*
+         * Binding the depth image itself during its write pass would alias
+         * the attachment. Only the two read-only buffers belong here.
+         */
+        std::array<wgpu::BindGroupEntry, 2> entries;
+        entries[0].binding = 4;
+        entries[0].buffer  = angular_;
+        entries[1].binding = 7;
+        entries[1].buffer  = shadow_uniform_;
+        wgpu::BindGroupDescriptor bindings;
+        bindings.layout     = shadow_pipeline_.GetBindGroupLayout(0);
+        bindings.entryCount = entries.size();
+        bindings.entries    = entries.data();
+        gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+        auto group = gpu_.device_.CreateBindGroup(&bindings);
+        gpu_.Check();
+        shadow_frame_ = std::move(group);
+    }
+}
+
+/**
+ * @brief Render the culled tiles and keep depth available for the following color pass.
+ * @param encoder Command stream shared with the camera pass.
+ */
+void DawnTarget::DrawShadows(const wgpu::CommandEncoder& encoder) {
+    /*
+     * A clear is necessary even when all previous casters were culled.
+     */
+    wgpu::RenderPassDepthStencilAttachment depth;
+    depth.view            = shadow_view_;
+    depth.depthLoadOp     = wgpu::LoadOp::Clear;
+    depth.depthStoreOp    = wgpu::StoreOp::Store;
+    depth.depthClearValue = 1;
+    wgpu::RenderPassDescriptor descriptor;
+    descriptor.colorAttachmentCount   = 0;
+    descriptor.colorAttachments       = nullptr;
+    descriptor.depthStencilAttachment = &depth;
+    auto pass                         = encoder.BeginRenderPass(&descriptor);
+    pass.SetPipeline(shadow_pipeline_);
+    pass.SetBindGroup(0, shadow_frame_);
+    pass.SetVertexBuffer(0, vertices_);
+    for (const auto& [first, count, command, tile, mask] : casters_) {
+        /*
+         * Clip the light projection to its inset, keeping adjacent faces
+         * intact even when a primitive extends beyond the tile.
+         */
+        pass.SetViewport(tile.x_, tile.y_, tile.width_, tile.height_, 0, 1);
+        pass.SetScissorRect(tile.x_, tile.y_, tile.width_, tile.height_);
+        pass.SetBindGroup(1, mask);
+        pass.Draw(count, 1, first, command);
+    }
+    pass.End();
+}
+
+/**
  * @brief Reuse frame bindings across material edits and submit triangles.
  * @param size Requested resolution.
  * @param uniform Per-frame camera and lighting parameters.
@@ -229,6 +394,8 @@ void DawnTarget::Resize(PixelSize size) {
  * @param clear Encoded background.
  * @param environment Lighting panorama identity.
  * @param sky Visible background texture identity.
+ * @param plan Active shadow atlas or null when disabled.
+ * @param redraw Whether to clear and draw the atlas before sampling.
  * @throws std::length_error On oversized frame resources.
  * @throws std::runtime_error If Dawn rejects frame bindings.
  */
@@ -239,9 +406,12 @@ void DawnTarget::Submit(
     std::span<const glm::vec4> angular,
     glm::vec4                  clear,
     std::uintptr_t             environment,
-    std::uintptr_t             sky) {
+    std::uintptr_t             sky,
+    const ShadowPlan*          plan,
+    bool                       redraw) {
     Resize(size);
     std::erase_if(groups_, [&](const auto& item) { return item.second.second != epoch_; });
+    std::erase_if(masks_, [&](const auto& item) { return item.second.second != epoch_; });
     std::erase_if(images_, [&](const auto& item) { return item.second.epoch_ != epoch_; });
     if (!uniform_) {
         uniform_ = gpu_.Buffer(
@@ -256,8 +426,10 @@ void DawnTarget::Submit(
         angular_ = gpu_.Buffer(
             wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
             std::max<std::size_t>(4096, angular.size_bytes()));
-        frame_ = nullptr;
+        frame_        = nullptr;
+        shadow_frame_ = nullptr;
     }
+    PrepareShadows(plan, redraw);
     gpu_.queue_.WriteBuffer(uniform_, 0, uniform.data(), uniform.size_bytes());
     if (!vertices.empty()) {
         gpu_.queue_.WriteBuffer(vertices_, 0, vertices.data(), vertices.size_bytes());
@@ -272,7 +444,7 @@ void DawnTarget::Submit(
     const auto& lightView = images_.at(environment).view_;
     const auto& skyView   = images_.at(sky).view_;
     if (!frame_ || environment_.Get() != lightView.Get() || sky_.Get() != skyView.Get()) {
-        std::array<wgpu::BindGroupEntry, 7> entries;
+        std::array<wgpu::BindGroupEntry, 9> entries;
         for (unsigned i = 0; i < entries.size(); ++i) {
             entries[i].binding = i;
         }
@@ -283,6 +455,8 @@ void DawnTarget::Submit(
         entries[4].buffer      = angular_;
         entries[5].buffer      = optical_;
         entries[6].textureView = closure_lookup_;
+        entries[7].buffer      = shadow_uniform_;
+        entries[8].textureView = shadow_view_;
         wgpu::BindGroupDescriptor bindings;
         bindings.layout     = pipeline_.GetBindGroupLayout(0);
         bindings.entryCount = entries.size();
@@ -313,7 +487,15 @@ void DawnTarget::Submit(
     descriptor.colorAttachments       = &color;
     descriptor.depthStencilAttachment = &depth;
     auto encoder                      = gpu_.device_.CreateCommandEncoder();
-    auto pass                         = encoder.BeginRenderPass(&descriptor);
+    if (redraw) {
+        /*
+         * Reject a failed depth writer before marking the atlas resident.
+         * Unchanged frames avoid the error-scope round trip.
+         */
+        gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+        DrawShadows(encoder);
+    }
+    auto pass = encoder.BeginRenderPass(&descriptor);
     pass.SetPipeline(pipeline_);
     pass.SetBindGroup(0, frame_);
     pass.SetVertexBuffer(0, vertices_);
@@ -324,6 +506,9 @@ void DawnTarget::Submit(
     pass.End();
     const auto commands = encoder.Finish();
     gpu_.queue_.Submit(1, &commands);
+    if (redraw) {
+        gpu_.Check();
+    }
 }
 
 /**

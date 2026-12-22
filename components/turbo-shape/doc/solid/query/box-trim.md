@@ -42,7 +42,7 @@ Recovers the six box charts from the original extrusion dimensions.
 - **参数**　`face` Native plane on the retained solid.
 - **返回**　Oriented chart or no value for a noncanonical sweep.
 
-**测试调用**　[solid-flush-compare.cc L220](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L220)
+**测试调用**　[solid-flush-compare.cc L228](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L228)
 
 ```cpp
 decltype(auto) result = Detail::BoxTrim::Read(*face);

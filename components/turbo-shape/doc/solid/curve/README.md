@@ -44,7 +44,7 @@
 | [rational-curve-view](rational-curve-view.md) | `RationalCurveView` | 3 |
 | [ray](ray.md) | `CurveRayPoint` | 1 |
 | [rebuild](rebuild.md) | `FitBounds`、`Row` | 8 |
-| [recognition](recognition.md) | `RecognizeCircle`、`EdgeTangent`、`Magnitude`、`Dot` | 9 |
+| [recognition](recognition.md) | `RecognizeCircle`、`EdgeTangent`、`Magnitude`、`Dot` | 7 |
 | [rim-gap](rim-gap.md) | `RimStatus`、`RimProof` | 9 |
 | [rim-interval](rim-interval.md) | `RimInterval` | 10 |
 | [rim-span](rim-span.md) | `RimSpan`、`RimWork` | 13 |

@@ -6,6 +6,8 @@
 
 #include "face-index.h"
 
+#include "solid/affine/orthogonal.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -88,7 +90,13 @@ FaceIndex::FaceIndex(const Body& body) : body_(body), round_(ReadRoundProfile(bo
         };
         const auto* plane = Plane(f);
         if (plane) {
-            normals_[f] = glm::normalize(glm::cross(plane->du_, plane->dv_));
+            auto normal = glm::cross(plane->du_, plane->dv_);
+            // Unitize divides each component directly. Reciprocal multiplication can
+            // move an axis-aligned projection even when its coordinates are exact.
+            if (!Unitize(normal)) {
+                normal = glm::normalize(glm::cross(plane->du_, plane->dv_));
+            }
+            normals_[f] = normal;
             if (g && g->reversed_[f]) {
                 normals_[f] = -normals_[f];
             }

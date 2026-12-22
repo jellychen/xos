@@ -21,3 +21,29 @@ An exact cylinder pick independent of the current display tessellation.
 | `CylinderFace` | `double radius_ = 0.` | Analytic radius and axial limits of all boundary edges in model units. |
 | `CylinderFace` | `glm::dvec2 range_{}` |  |
 | `CylinderFace` | `bool internal_ = false` | True if the oriented normal points toward the axis, as on a bore. |
+
+## 函数索引
+
+- [`Off`](#h43)
+
+调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
+
+<a id="h43"></a>
+
+### `XOS::TS::Solid::CylinderFace::Off`
+
+头文件接口 · [cylinder-face.h L43](../../../solid/topo/cylinder-face.h#L43)
+
+```cpp
+[[nodiscard]] double Off(glm::dvec3 point) const noexcept;
+```
+
+Adds radial error and axial overrun for cylinder selection.
+- **参数**　`point` World point.
+- **返回**　Nonnegative pick score for a cylinder with unit axis and ordered limits.
+
+**测试调用**　[solid-body-test.cc L176](../../../../../benchmark/turbo-shape/solid-body-test.cc#L176)
+
+```cpp
+decltype(auto) result = end->Off({9., 7., 11.});
+```

@@ -187,6 +187,26 @@ void WriteMetallicAudit(
     const std::filesystem::path& angle);
 
 /**
+ * @brief Compare the two Toon cone axes, angular falloff and shared graph inputs.
+ * @param directory Output directory for original shader graphs and pixels.
+ * @param backend Raster device or automatic for path tracing.
+ * @param tracer Requested path device.
+ * @param webGpu Render through a native Dawn device.
+ * @param angle Optional ANGLE library directory.
+ * @param tilted Tilt triangles as well as normals to include cast shadows.
+ * @param fitted Cover the whole tilted grid with the directional shadow camera.
+ * @throws std::runtime_error On device substitution or inconsistent pipeline counts.
+ */
+void WriteToonAudit(
+    const std::filesystem::path& directory,
+    Backend                      backend,
+    TraceBackend                 tracer,
+    bool                         webGpu,
+    const std::filesystem::path& angle,
+    bool                         tilted,
+    bool                         fitted);
+
+/**
  * @brief Compare transmission distributions, indexed groups and live optical edits.
  * @param directory Existing output folder for the graph packet and pixel streams.
  * @param backend Forward renderer or automatic for path tracing.

@@ -164,7 +164,7 @@ auto converted = self.operator bool();
 Reports the construction outcome.
 - **返回**　Failure reason or success for a live snapshot.
 
-**测试调用**　[solid-body-test.cc L790](../../../../../benchmark/turbo-shape/solid-body-test.cc#L790)
+**测试调用**　[solid-body-test.cc L968](../../../../../benchmark/turbo-shape/solid-body-test.cc#L968)
 
 ```cpp
 decltype(auto) result = fail.Status();
@@ -183,7 +183,7 @@ decltype(auto) result = fail.Status();
 Accesses the exact outward boundary. Imported faces retain their input ordering.
 - **返回**　Borrowed shell or an empty shell on failure.
 
-**测试调用**　[solid-flush-compare.cc L270](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L270)
+**测试调用**　[solid-flush-compare.cc L278](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L278)
 
 ```cpp
 decltype(auto) result = a.Shell();
@@ -222,7 +222,7 @@ Borrows a face's loops in storage order, with the exterior first.
 - **参数**　`face` Zero-based face index.
 - **返回**　Span valid while this snapshot is held, empty if out of range.
 
-**测试调用**　[solid-body-test.cc L456](../../../../../benchmark/turbo-shape/solid-body-test.cc#L456)
+**测试调用**　[solid-body-test.cc L634](../../../../../benchmark/turbo-shape/solid-body-test.cc#L634)
 
 ```cpp
 decltype(auto) result = body.FaceLoops(f);
@@ -321,7 +321,7 @@ Retains the exact supporting edge curve without constructing a face index.
 - **参数**　`edge` Native edge index.
 - **返回**　Immutable curve handle or no value for an unknown edge.
 
-**测试调用**　[solid-body-test.cc L374](../../../../../benchmark/turbo-shape/solid-body-test.cc#L374)
+**测试调用**　[solid-body-test.cc L552](../../../../../benchmark/turbo-shape/solid-body-test.cc#L552)
 
 ```cpp
 decltype(auto) result = body.EdgeCurve(n);
@@ -341,7 +341,7 @@ Queries line and circle datums in the edge's increasing direction.
 - **参数**　`edge` Native edge index.
 - **返回**　Datum candidates or no value for an unknown edge.
 
-**测试调用**　[solid-body-test.cc L374](../../../../../benchmark/turbo-shape/solid-body-test.cc#L374)
+**测试调用**　[solid-body-test.cc L552](../../../../../benchmark/turbo-shape/solid-body-test.cc#L552)
 
 ```cpp
 decltype(auto) result = body.DatumOfEdge(n);
@@ -421,7 +421,7 @@ Lists the distinct record edges of a face in ascending index order.
 - **参数**　`face` Native face number.
 - **返回**　Sorted indices including holes, empty for a missing face.
 
-**测试调用**　[solid-body-test.cc L215](../../../../../benchmark/turbo-shape/solid-body-test.cc#L215)
+**测试调用**　[solid-body-test.cc L393](../../../../../benchmark/turbo-shape/solid-body-test.cc#L393)
 
 ```cpp
 decltype(auto) result = plate.FaceEdgeIndices(1);
@@ -441,7 +441,7 @@ Lists distinct adjacent faces across every outer and inner edge.
 - **参数**　`face` Native face index.
 - **返回**　Increasing native face indices, empty for a missing face.
 
-**测试调用**　[solid-body-test.cc L457](../../../../../benchmark/turbo-shape/solid-body-test.cc#L457)
+**测试调用**　[solid-body-test.cc L635](../../../../../benchmark/turbo-shape/solid-body-test.cc#L635)
 
 ```cpp
 decltype(auto) result = body.FaceNeighbours(f);
@@ -605,7 +605,7 @@ decltype(auto) result = hole.Height();
 Measures the volume excluding holes.
 - **返回**　Cubic model units or zero for an invalid body.
 
-**测试调用**　[solid-body-test.cc L706](../../../../../benchmark/turbo-shape/solid-body-test.cc#L706)
+**测试调用**　[solid-body-test.cc L884](../../../../../benchmark/turbo-shape/solid-body-test.cc#L884)
 
 ```cpp
 decltype(auto) result = two.Volume();
@@ -702,7 +702,7 @@ decltype(auto) result = body.Inertia();
 Evaluates the center of mass for uniform density.
 - **返回**　World coordinates or zero for an invalid body.
 
-**测试调用**　[solid-body-test.cc L691](../../../../../benchmark/turbo-shape/solid-body-test.cc#L691)
+**测试调用**　[solid-body-test.cc L869](../../../../../benchmark/turbo-shape/solid-body-test.cc#L869)
 
 ```cpp
 decltype(auto) result = down.Centroid();
@@ -763,7 +763,7 @@ Changes the signed height while sharing the validated sketch and cap triangulati
 - **参数**　`height` Finite nonzero displacement along the sketch normal.
 - **返回**　A separate extrusion or a failure handle. Imported face indices may change.
 
-**测试调用**　[solid-body-test.cc L100](../../../../../benchmark/turbo-shape/solid-body-test.cc#L100)
+**测试调用**　[solid-body-test.cc L278](../../../../../benchmark/turbo-shape/solid-body-test.cc#L278)
 
 ```cpp
 decltype(auto) result = body.WithHeight(5.);
@@ -782,7 +782,7 @@ decltype(auto) result = body.WithHeight(5.);
 Accesses oriented triangles indexed directly into the shell vertices.
 - **返回**　Planar connectivity only. Curved bodies need tolerance-dependent Triangulate().
 
-**测试调用**　[solid-body-test.cc L791](../../../../../benchmark/turbo-shape/solid-body-test.cc#L791)
+**测试调用**　[solid-body-test.cc L969](../../../../../benchmark/turbo-shape/solid-body-test.cc#L969)
 
 ```cpp
 decltype(auto) result = fail.Triangles();
@@ -801,7 +801,7 @@ decltype(auto) result = fail.Triangles();
 Maps display and welded triangles to exact source faces in matching order.
 - **返回**　Borrowed planar labels. Curved meshes carry their labels in RenderMesh.
 
-**测试调用**　[solid-body-test.cc L927](../../../../../benchmark/turbo-shape/solid-body-test.cc#L927)
+**测试调用**　[solid-body-test.cc L1105](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1105)
 
 ```cpp
 decltype(auto) result = body.TriangleFaces();
@@ -820,7 +820,7 @@ decltype(auto) result = body.TriangleFaces();
 Builds a preview using 0.01 mm or three times the certified seam gap.
 - **返回**　Welded render mesh or a failure with empty streams.
 
-**测试调用**　[solid-body-test.cc L853](../../../../../benchmark/turbo-shape/solid-body-test.cc#L853)
+**测试调用**　[solid-body-test.cc L1031](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1031)
 
 ```cpp
 decltype(auto) result = far.Triangulate();
@@ -900,7 +900,7 @@ Constructs a body from an independently validated region.
 - **参数**　`height` Signed displacement along its normal.
 - **返回**　Complete body or failure handle.
 
-**测试调用**　[solid-flush-compare.cc L64](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L64)
+**测试调用**　[solid-flush-compare.cc L72](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L72)
 
 ```cpp
 Extrude(r, h);
@@ -921,10 +921,10 @@ Builds an axis-aligned solid in the positive coordinate directions.
 - **参数**　`origin` Corner at the minimum coordinates.
 - **返回**　Validated six-face solid or a failure handle.
 
-**测试调用**　[solid-body-test.cc L848](../../../../../benchmark/turbo-shape/solid-body-test.cc#L848)
+**测试调用**　[solid-split-test.cc L160](../../../../../benchmark/turbo-shape/solid-split-test.cc#L160)
 
 ```cpp
-Box({0, 3, 2});
+Box(size);
 ```
 
 <a id="h436"></a>
@@ -989,7 +989,7 @@ Builds a cylindrical tube with a concentric through bore and two annular caps.
 - **参数**　`base` Orthonormal frame centered on the lower annulus.
 - **返回**　Closed exact body or an empty handle if validation fails.
 
-**测试调用**　[solid-body-test.cc L77](../../../../../benchmark/turbo-shape/solid-body-test.cc#L77)
+**测试调用**　[solid-body-test.cc L207](../../../../../benchmark/turbo-shape/solid-body-test.cc#L207)
 
 ```cpp
 Tube(4., 1., 3.);

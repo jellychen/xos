@@ -481,10 +481,11 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         float depthLimit = lighting.refractionMax[1].w;
         bool throughSky = graphTransmission && depthLimit >= 0.0 &&
             -(lighting.worldToView * float4(worldPosition, 1.0)).z >= depthLimit;
-        float eta = graphTransmission ? 1.0 / max(1e-5, medium.z) : 1.0;
-        float mediumIndex = medium.z;
+        float surfaceIor = closureCode == 9 ? max(1e-5, medium.z * channels.b) : medium.z;
+        float eta = graphTransmission ? 1.0 / max(1e-5, surfaceIor) : 1.0;
+        float mediumIndex = surfaceIor;
         if (closureCode == 9) {
-            float packedIndex = medium.z <= 1.0 ? medium.z * 0.5 : 1.0 - eta * 0.5;
+            float packedIndex = surfaceIor <= 1.0 ? surfaceIor * 0.5 : 1.0 - eta * 0.5;
             packedIndex = roundEven(packedIndex * 1023.0) / 1023.0;
             mediumIndex = packedIndex <= 0.5 ? 2.0 * packedIndex : 0.5 / max(1.0 - packedIndex, 1e-6);
             eta = 1.0 / max(1e-5, mediumIndex);
@@ -613,7 +614,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
                     float spread = nxrExtendedPbr && (materialMaps & 32768) != 0 ? -finish.w : 0.0;
                     NxrTransmittedLight volume = NxrTransmitBackdrop(
                         worldPosition, view, normal, NXR_RENDER_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                        material[8].xyz, thickness, medium.z, roughness, spread, medium.w,
+                        material[8].xyz, thickness, surfaceIor, roughness, spread, medium.w,
                         material[7].rgb, graph ? float3(1.0) : base.rgb * (1.0 - metal));
                     transmitted = volume.attenuation * volume.incident.rgb * transmission;
                     opticalAlpha -= (1.0 - volume.incident.a) *

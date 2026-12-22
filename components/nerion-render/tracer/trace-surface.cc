@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -829,6 +830,20 @@ static TraceSurface ReadLeaf(
                             point)
                         .x;
         }
+        if (IsToon(standard->microfacet_)) {
+            /*
+             * A cone has no Fresnel term. Prepare the core angle, fade width
+             * and cap height in its place once for all lights and bounces.
+             * The half-angle identity keeps very narrow cones finite.
+             */
+            constexpr float kRightAngle = std::numbers::pi_v<float> * 0.5f;
+            const float angle = kRightAngle * std::clamp(standard->roughness_ * mr.g, 1.e-5f, 1.f);
+            const float fade  = kRightAngle * std::clamp(standard->metalness_ * mr.b, 0.f, 1.f);
+            const float sine  = std::sin(0.5f * std::min(angle + fade, kRightAngle));
+            surface.microfacet_ = standard->microfacet_;
+            surface.specular_   = {angle, fade, 2.f * sine * sine};
+            return surface;
+        }
         surface.roughness_ = std::clamp(
             standard->roughness_ * mr.g, IsRefraction(standard->microfacet_) ? 0.f : 0.015f, 1.0f);
         surface.metalness_ = std::clamp(standard->metalness_ * mr.b, 0.0f, 1.0f);
@@ -840,8 +855,8 @@ static TraceSurface ReadLeaf(
         surface.microfacet_   = standard->microfacet_;
         surface.diffuse_only_ = surface.microfacet_ == MicrofacetModel::DIFFUSE ||
                                 surface.microfacet_ == MicrofacetModel::TRANSLUCENT;
-        surface.ior_          = IsRefraction(surface.microfacet_) ? std::max(1.e-5f, standard->ior_)
-                                                                  : std::clamp(standard->ior_, 1.f, 3.f);
+        surface.ior_ = IsRefraction(surface.microfacet_) ? std::max(1.e-5f, standard->ior_ * mr.b)
+                                                         : std::clamp(standard->ior_, 1.f, 3.f);
         const float amplitude = (surface.ior_ - 1) / (surface.ior_ + 1);
         const float intensity = standard->specular_intensity_ *
                                 SampleMap(scene, hit, standard->specular_intensity_map_).a;

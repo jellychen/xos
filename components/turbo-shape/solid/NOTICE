@@ -353,3 +353,21 @@ Rectangular UV trim reconstruction in query/box-trim.cc and the degree-one
 integration paths in query/face-centroid.cc adapt NVIDIA USD BRep v1.0.1
 SmPrimitiveCreation.cpp, SmPlane.cpp, SmExtent2d.cpp, SmFace.cpp,
 SmAxis2Placement.cpp, SmBSplineCurve.cpp and SmLine.cpp.
+
+Circular edge and wall queries in query/{edge-circle,round-wall,mesh-cylinder}.cc
+and topo/cylinder-face.h adapt SolidCraft kernel-solidcore/src/{surface_kind,
+topo,body}.rs, geom/src/compare.rs, cad-geom/src/surf.rs and solidcore-ops/
+src/measure.rs. Cone axes in datum/cone-axis.cc adapt NVIDIA USD BRep v1.0.1
+SmCone.cpp. The frame and unit direction routines in affine/orthogonal.h
+and affine/orthogonal.cc adapt SmVector3d.cpp and SmVector3d.h.
+
+Internal face witnesses in query/internal-point.cc adapt the scan in NVIDIA
+USD BRep v1.0.1 SmFace.cpp. Side probes in query/piece-sides.cc and
+split/{sketch-fields,side-field}.cc follow kernel-solidcore/src/splitface.rs.
+Multi-plane face selection in split/split.cc follows solidcore-ops/src/split.rs.
+
+Spatial sweeps in split/wire*.cc and query/sweep-direction.cc adapt SolidCraft
+kernel-solidcore/src/splitface.rs, solidcore-kernel/src/geom/curve_sweep.rs
+and cad-geom/src/{path,bezier,vector}.rs. Split history and finite face tools
+in split/{imprint,split-record,face-sheet}.cc and historical/body-history.cc
+follow kernel-api/src/held.rs and cad-values/src/history.rs.

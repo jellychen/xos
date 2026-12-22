@@ -356,6 +356,9 @@ std::optional<Solid::WallScan> MeasurePlate() {
 - 用 `query.StoredFace(face, p)` 或 `query.StoredEdge(edge, p)` 核对已保存的命中位置。第三个参数可传原记录容差。返回 `std::optional<bool>`，用 `result == true` 判断命中。空值表示无效或无法处理，`false` 表示未命中。索引属于当前快照，跨拓扑编辑需要先映射编号。
 - 用 `query.PickEdgeEnd(p, direction, radius)` 选择拉伸终点。返回 `FACE` 时使用 `face_`，`BOTH` 时沿用点击高度，`NOT_EDGE` 时沿用原面。限定多边形实体和已识别的完整旋转壁。第四个参数是合并同位置命中的记录容差，默认取两倍模型容差。第五个参数可传按原记录排列的本地边号。原版遇到竞争边会提前返回，跨内核重放时要提供这一顺序，否则顶点附近的结果可能不同。
 - 用 `body.FaceEdgeIndices(face)` 取得外环和孔环去重、升序的边号。需要环绕方向时用 `body.FaceEdges(face)`。用 `query.EdgesWithin(ids, angle)` 批量检查相切，角度用弧度。五处采样通过不能证明整条曲边都连续。详见[选点测试](../../../../benchmark/turbo-shape/solid/picks.md)。
+- 用 `query.EdgeCircle(edge)` 读出圆弧的中心、单位轴、半径、起终点和扫角。轴向按边参数递增时逆时针确定。通用曲线的 25 点拟合仅用于拾取。用 `query.EdgeMiddleOffset(edge, otherQuery)` 测量边参数中点到另一件实体表面的最近距离，目标需要是直边平面实体或完整的原生旋转壁。
+- 用 `query.CylinderBetweenRims(face)` 按两端圆边测量轴向范围，或用 `query.MeshCylinder(mesh, face)` 按带面编号和法线的显示网格测量。两者保留原始轴向。`query.CylinderFaceAt(point, &mesh)` 选择最近的圆柱壁，省略网格时会现场三角化。`query.CylinderEndAt(point)` 选端面圆心。这两种点选会统一轴向并相应调整范围。传入的网格必须来自同一快照。
+- 用 `query.ConeFace(face)` 取得锥尖、朝较大圆的轴向、最大半径、两端到锥尖的轴向距离、材料侧和半角（弧度）。`query.MaterialInRing(wall, {inner, outer}, {lo, hi})` 判断环形区域是否有材料。请区分 `result == false` 和 `!result.has_value()`，后者表示输入无效或求交尚不支持。详见[圆柱与锥面拾取对照](../../../../benchmark/turbo-shape/solid/round-picks.md)。
 - `PointOnFace(face, p, tol)` 适合贴合实际面域。第四个参数传 `true` 时只看外环，可在既有孔口上定位。若需要离指定面最近的实际边界点及距离，使用 `ClosestToPoint(p, faces)` 或 `ClosestToPoint(p, {}, edges)`，两种选择不能混用。`FaceDistances` 在同一个裁剪面上批量测距。
 - 批量求交时可在循环外创建 `LineIntersections hits`，反复调用 `IntersectSurfaceLine(surface, origin, direction, hits)`。返回 false 时结果已清空，容器容量保留。每个并发任务使用独立的输出对象。
 - `FaceLineHits(face, through, direction)` 按有符号距离返回面上的孤立交点。方向长度不影响距离。重合段单独存放在 [IntersectSurfaceLine](../../solid/query/surface-line.h) 的 `intervals_`，用 `query.FaceSurface(face)` 传入未裁剪支撑面。`points_` 中的点在直线上，`deviation_` 是它与对应 UV 曲面点的距离。默认容差为 1e-5。近切线可在容差内产生单点，相邻交点之间的中点贴近曲面时会合并成区间。详见[三方复测和剩余差异](../../../../benchmark/turbo-shape/solid/surface-lines.md)。
@@ -479,11 +482,50 @@ const auto regions = Solid::TrimKeep(
 ```
 
 - `SplitBody` 用 `du_ × dv_` 定义正向。背侧和正侧可以各有多块，每块都有独立闭壳。支持直边平面实体和沿高度截断的原生圆柱、圆台、圆管。曲壁不会被替换成折线。
-- `SplitFaces` 接收当前实体的面序号。`body_` 是新实体，`added_` 按输入次序记录每个选中面增加的面数。若相邻面没有选中，只同步拆分公共边。历史记录应提交新实体。
+- `SplitFaces` 接收当前实体的面序号和一个平面或平面数组。后续平面继续切前面生成的子面。未选中的邻面只同步拆分公共边。全部成功后再把返回的 `body_` 提交到历史记录。按选面顺序，第 i 个原面的子面编号从 `first_[i]` 到 `first_[i] + added_[i]`，包含两端。
+- 对已经切开的面，用 `Solid::BodyQuery(imprint->body_).SplitPieceSides(ids, plane)` 查询每个子面位于哪一侧。先检查 `imprint` 和查询结果是否有值。`sides_[i][j]` 对应第 i 个请求面与第 j 个工具场，`true` 表示平面正侧、实体面外侧、闭合轮廓内侧或开放曲线左侧。没有可靠内部点、面号越界或处于容差带时该项为空。查询仅根据一个面内点判侧，不能代替切割或证明整面不穿过工具。支持范围见[切割判侧测试](../../../../benchmark/turbo-shape/solid/piece-sides.md)。
 - `SplitBodyBySheet` 对直边平面实体使用有限片体。切口必须在片体材料内部，允许刀面上的孔穿过已有通孔。刀面边界碰到切口或没有完整跨过材料时，操作会拒绝。
 - `TrimKeep` 接收一个有界平面区域和一个世界坐标点，返回点所在半空间中的所有区域。结果可继续拉伸，输入保持不变。
 
 以上入口都返回 `std::optional`。未发生切割、超出支持范围或无法证明结果有效时返回空值。当前没有细分失败原因。参见[分割和裁剪的原版对照](../../../../benchmark/turbo-shape/solid/splits.md)。
+
+### 选面切割与历史
+
+对直边平面实体，`SplitAllFaces` 要求全部选面切开，`SplitFacesWhereCrossed` 只要求切开其中至少一张。两个入口都返回 [SplitRecord](../../solid/split/split-record.h)。在已有历史中，可以直接调用 `CommitSplit`。下面的例子把沿 Y 方向的线段沿 Z 扫掠，在方块上压出 x = 3 的分界线。六个面中有四个会被切开。
+
+```cpp
+#include "solid/solid.h"
+#include <array>
+
+namespace Solid = XOS::TS::Solid;
+
+void ImprintExample() {
+    Solid::BodyHistory history;
+    if (!history.Commit(Solid::Box({10., 10., 10.}))) {
+        return;
+    }
+    const std::array<std::size_t, 6> faces{0, 1, 2, 3, 4, 5};
+    const std::array<Solid::PlacedSegment, 1> segments{
+        Solid::SpatialLine{{{3., 2., 0.}, {3., 8., 0.}}}};
+    const std::array wires{Solid::SweptCurve{segments, {0., 0., 1.}}};
+    const Solid::SplitTool tool = std::span<const Solid::SweptCurve>(wires);
+    const auto edit = history.CommitSplit(faces, tool, true);
+    if (!edit) {
+        return;
+    }
+    const auto& result = edit->result_;
+    const std::array ids{result.first_.front()};
+    const auto sides = Solid::BodyQuery(result.body_).SplitPieceSides(ids, tool);
+    if (sides && sides->sides_[0][0].has_value()) {
+        const bool left = *sides->sides_[0][0];
+        (void)left;
+    }
+}
+```
+
+- `missed_` 按原始选面顺序记录未切开的面。`faces_[i]` 说明输出面 i 来自哪张原面，`split_` 表示原面是否分裂。`edges_[j]` 是输出边 j 的原边编号，新切缝的编号为空。撤销和重做同步恢复 `CurrentSplit()`。普通 `Commit` 没有关联的切割记录。
+- `SweepDirection(faces, segments)` 可从目标面法向推导扫掠方向。空间线链通过视图决定闭环绕向，自交或近零投影面积返回未知。`SweptCurve` 借用线段数组，使用工具时保留其存储。圆弧和有理 Bézier 段支持判侧，当前实体压印要求每条线链都是单条开放直线。
+- `SplitBodyWithTool` 可以延伸单个平面支撑。要严格限制工具范围，使用 `SplitBodyByFaces(target, sheet, face, more)`。必选面决定正向，附加面与它组成一个连续的共面区域。工具面不覆盖截面时拒绝切开。参见[空间线链和有限片体对照](../../../../benchmark/turbo-shape/solid/wires.md)。
 
 ## 两个实体求并、切除或求交
 

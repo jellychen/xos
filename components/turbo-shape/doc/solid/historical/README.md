@@ -10,4 +10,4 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [body-history](body-history.md) | `BodyHistory` | 6 |
+| [body-history](body-history.md) | `BodyHistory` | 8 |

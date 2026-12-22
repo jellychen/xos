@@ -10,7 +10,7 @@
 
 ## `XOS::TS::Solid::FaceParts`
 
-Owned result of imprinting a plane on selected faces of one solid.
+Owned result of imprinting one or more planes on selected faces of one solid.
 
 ## 字段、枚举与别名
 
@@ -18,3 +18,4 @@ Owned result of imprinting a plane on selected faces of one solid.
 | --- | --- | --- |
 | `FaceParts` | `Body body_` | Closed solid with shared edges along the new seams. |
 | `FaceParts` | `std::vector<std::size_t> added_` | Additional face counts in selection order, including zeros for missed faces. |
+| `FaceParts` | `std::vector<std::size_t> first_` | First output face per selection. Its pieces occupy one plus added_ consecutive slots. |

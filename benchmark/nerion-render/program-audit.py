@@ -7,6 +7,7 @@ import sys
 
 import bpy
 import numpy as np
+from bpy_extras.object_utils import world_to_camera_view
 
 
 def audit_coverage(root, packet, size, capture):
@@ -19,10 +20,11 @@ def audit_coverage(root, packet, size, capture):
         if obj.type != "MESH":
             continue
         points = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
-        # The space probes look along -X with screen right pointing along -Z.
-        right = (-p.z if packet["forward"] == [-1, 0, 0] else p.x for p in points)
-        col = round(sum(right) / len(points) - 0.5)
-        row = round(-sum(p.y for p in points) / len(points) - 0.5)
+        # Use the active Blender projection, including shifted orthographic
+        # frusta and perspective probes that span multiple camera depths.
+        projected = [world_to_camera_view(scene, scene.camera, p) for p in points]
+        col = int(width * sum(p.x for p in projected) / (size * len(projected)))
+        row = int(height * sum(1 - p.y for p in projected) / (size * len(projected)))
         if (row, col) in seen or not (0 <= row < height // size and 0 <= col < width // size):
             raise ValueError("Unexpected coverage probe layout")
         seen.add((row, col))
@@ -363,6 +365,27 @@ def compare(root, backend):
         if not all(any(n["type"] == "group" and n["definition"]["nodes"] for n in g)
                    for g in scene["graphs"]):
             raise ValueError("Reference packet must retain source groups")
+    toon = bool(cases) and cases[0]["node"] == "toon"
+    if toon:
+        labels = ["default", "diffuse", "glossy", "smooth", "smoothGlossy", "wide", "hard",
+                  "pattern", "sizeMap", "smoothMap", "pathSize", "mix", "sum", "shared",
+                  "group", "restored"]
+        slopes = [0.0, 0.27, -0.18, 0.49]
+        data["tilted"] = cases[0]["tilted"]
+        data["fitted"] = cases[0].get("fitted", False)
+        if data["fitted"] and not data["tilted"]:
+            raise ValueError("A fitted Toon shadow grid needs tilted geometry")
+        if any(t["tilted"] != data["tilted"] or t.get("fitted", False) != data["fitted"]
+               for t in cases):
+            raise ValueError("Mixed normal-only and tilted geometry")
+        if any(t["node"] != "toon" or t["socket"] != labels[i % 16] or
+               not np.allclose(t["point"], [0.16 + 0.14 * (i // 16), slopes[i // 16], 1])
+               for i, t in enumerate(cases)):
+            raise ValueError("Unexpected Toon BSDF pose or shader")
+        components = {n.get("properties", {}).get("component", "DIFFUSE")
+                      for graph in scene["graphs"] for n in graph if n["type"] == "toon"}
+        if components != {"DIFFUSE", "GLOSSY"}:
+            raise ValueError("Both Toon BSDF axes are required")
     wire = bool(cases) and cases[0]["node"] == "wireframe"
     if wire:
         data["projection"] = "orthographic" if scene["ortho"] else "perspective"
@@ -377,7 +400,7 @@ def compare(root, backend):
                  for graph in scene["graphs"] for node in graph if node["type"] == "wireframe"}
         if units != {True, False}:
             raise ValueError("Both wireframe width modes are required")
-    rows = 8 if transforms else 4 if wire or named or tangent or vector_offset or displacement or is_closure or translucent or metallic or camera or geometry or attributes or color_layers or object_info or grouped or refraction else 32
+    rows = 8 if transforms else 4 if toon or wire or named or tangent or vector_offset or displacement or is_closure or translucent or metallic or camera or geometry or attributes or color_layers or object_info or grouped or refraction else 32
     if size < 1 or (width, height) != (16 * size, rows * size) or len(cases) != 4 * len(labels):
         raise ValueError("Expected the complete material grid at four settings")
     worker = runpy.run_path(str(Path(__file__).with_name("reference") / "render.py"))

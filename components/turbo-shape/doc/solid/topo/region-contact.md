@@ -57,7 +57,7 @@ Finds shared record boundaries without welding or intersection tests.
 - **参数**　`sameCurve` Exact equivalence of both the named curve and optional NURBS form for two canonical edge indices. Called only for distinct candidate copies.
 - **返回**　Sorted contacts or no value for incomplete geometry tables or a missing comparator.
 
-**测试调用**　[solid-body-test.cc L520](../../../../../benchmark/turbo-shape/solid-body-test.cc#L520)
+**测试调用**　[solid-body-test.cc L698](../../../../../benchmark/turbo-shape/solid-body-test.cc#L698)
 
 ```cpp
 RegionContacts(t, points, {}, same);
@@ -77,7 +77,7 @@ Finds exact vertex and edge copies across independent closed bodies.
 - **参数**　`bodies` One shell per material region in caller order. Faces have local identity.
 - **返回**　Sorted contacts or no value if a body is invalid.
 
-**测试调用**　[solid-body-test.cc L502](../../../../../benchmark/turbo-shape/solid-body-test.cc#L502)
+**测试调用**　[solid-body-test.cc L680](../../../../../benchmark/turbo-shape/solid-body-test.cc#L680)
 
 ```cpp
 RegionContacts(std::array{block});

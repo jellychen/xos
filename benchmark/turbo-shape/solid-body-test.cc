@@ -71,6 +71,115 @@ void SketchAxesChecks() {
 }
 
 /**
+ * @brief Exercises exact and display face picks without modifying the snapshots.
+ */
+void RoundPickChecks() {
+    const PlaneForm flipped{
+        {3.,  7., 10.},
+        {1.,  0.,  0.},
+        {0., -1.,  0.}
+    };
+    const auto      body = Tube(5., 2., 4., flipped);
+    const BodyQuery query(body);
+    auto            mesh = body.Triangulate(.005, flipped.origin_);
+    const auto      end  = query.CylinderEndAt({3., 7., 6.});
+    Check(
+        end && end->axis_.z == 1. && end->range_.x == -4. && end->range_.y == 0. &&
+            !end->internal_ && !query.CylinderEndAt({3., 7., 8.}),
+        "canonical end and face order");
+    for (unsigned face = 2; face < 6; ++face) {
+        const auto   wall   = query.CylinderBetweenRims(face);
+        const auto   facets = query.MeshCylinder(mesh, face);
+        const bool   inside = face >= 4;
+        const double radius = inside ? 2. : 5.;
+        Check(
+            wall && wall->axis_.z == -1. && wall->radius_ == radius && wall->internal_ == inside &&
+                glm::distance(wall->range_, glm::dvec2(0., 4.)) < 1.e-10 && facets &&
+                facets->internal_ == inside &&
+                glm::distance(facets->range_, glm::dvec2(0., 4.)) < 1.e-12,
+            "native cylinder extents");
+        unsigned count = 0;
+        for (const auto edge : body.FaceEdgeIndices(face)) {
+            if (const auto circle = query.EdgeCircle(edge)) {
+                ++count;
+                const auto mid = *body.Shell().EdgePoint(edge, .5);
+                Check(
+                    std::abs(circle->radius_ - radius) < 1.e-10 &&
+                        std::abs(circle->angle_ - std::numbers::pi) < 1.e-10 &&
+                        glm::dot(
+                            glm::cross(circle->start_ - circle->center_, mid - circle->center_),
+                            circle->axis_) > 0. &&
+                        circle->start_ == *body.Shell().EdgePoint(edge, 0.) &&
+                        circle->end_ == *body.Shell().EdgePoint(edge, 1.),
+                    "oriented rim arc");
+            }
+        }
+        Check(count == 2, "two curved rims per half chart");
+    }
+    const auto bore = query.CylinderFaceAt({5., 7., 8.}, &mesh);
+    const auto rim  = query.CylinderFaceAt({8., 7., 10.});
+    Check(
+        bore && bore->internal_ && bore->radius_ == 2. && bore->axis_.z == 1. && rim &&
+            !rim->internal_ && !query.CylinderFaceAt({6., 7., 10.}, &mesh) &&
+            !query.CylinderFaceAt({8., 7., 30.}, &mesh),
+        "side, shared rim, cap and distant picks");
+    Check(
+        !query.CylinderBetweenRims(0) && !query.ConeFace(2) && !query.EdgeCircle(500) &&
+            !query.MeshCylinder(mesh, 500),
+        "noncylindrical and missing elements");
+    mesh.triangles_.front().x = std::numeric_limits<unsigned>::max();
+    Check(!query.CylinderFaceAt({5., 7., 8.}, &mesh), "invalid triangle index");
+    mesh.normals_.clear();
+    Check(!query.MeshCylinder(mesh, 2), "missing mesh normals");
+
+    for (double r : {1., 5.}) {
+        const BodyQuery cone(Frustum(r, 6. - r, 4., flipped));
+        const auto      pick = cone.ConeFace(2);
+        Check(
+            pick && pick->first.axis_.z == (r == 1. ? -1. : 1.) &&
+                std::abs(pick->first.axis_point_.z - (r == 1. ? 11. : 5.)) < 1.e-12 &&
+                glm::distance(pick->first.range_, glm::dvec2(1., 5.)) < 1.e-10 &&
+                std::abs(pick->first.radius_ - 5.) < 1.e-10 && !pick->first.internal_ &&
+                std::abs(pick->second - std::numbers::pi / 4.) < 1.e-12 &&
+                !cone.CylinderBetweenRims(2) && !cone.ConeFace(0),
+            "cone apex, limits and sense");
+    }
+
+    Check(
+        query.MaterialInRing(*end, {2.5, 3.}, {-3., -1.}) == true &&
+            query.MaterialInRing(*end, {0., 1.}, {-3., -1.}) == false &&
+            query.MaterialInRing(*end, {2.5, 3.}, {1., 2.}) == false &&
+            !query.MaterialInRing(*end, {3., 2.}, {-3., -1.}) && body.Shell().IsClosedManifold(),
+        "material, bore, outside and invalid ring");
+
+    const auto      box = Box({1., 1., 1.});
+    const BodyQuery other(Box({1., 1., 1.}, {100., 0., 0.}));
+    const BodyQuery source(box);
+    for (std::size_t edge = 0; edge < box.Shell().edges_.size(); ++edge) {
+        const auto p = box.Shell().EdgePoint(edge, .5);
+        Check(
+            p && source.EdgeMiddleOffset(edge, other) == 100. - p->x, "unbounded middle distance");
+    }
+    const glm::dvec3 corner(-64.125, -58., 193.3125), size(14.625, 14.4375, 11.6875);
+    const BodyQuery  moved(Box(size, corner + glm::dvec3(-3.65625, 43.3125, -2.921875)));
+    const auto       exact = Box(size, corner);
+    const BodyQuery  measured(exact);
+    bool             found = false;
+    for (std::size_t i = 0; i < exact.Shell().edges_.size(); ++i) {
+        const auto mid = *exact.Shell().EdgePoint(i, .5);
+        if (mid == corner + glm::dvec3(size.x * .5, 0., 0.)) {
+            found = true;
+            Check(measured.EdgeMiddleOffset(i, moved) == 43.3125, "exact plane projection");
+        }
+    }
+    Check(
+        found && end->Off({9., 7., 11.}) == 2. && !source.EdgeMiddleOffset(99, other) &&
+            !source.EdgeCircle(0) && !source.ConeFace(0) && !source.CylinderFaceAt({}) &&
+            !source.CylinderEndAt({}),
+        "planar and invalid queries");
+}
+
+/**
  * @brief Pins arc-length knots, mirrored bottom caps and the stitched vertex tolerance.
  */
 void RoundMomentChecks() {
@@ -1019,6 +1128,7 @@ int main() {
         BoxMomentChecks();
         RoundMomentChecks();
         SketchAxesChecks();
+        RoundPickChecks();
         TiltedCapChecks();
         FlushChecks();
         PickChecks();

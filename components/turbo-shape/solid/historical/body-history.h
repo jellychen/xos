@@ -7,9 +7,11 @@
 #ifndef TS_SOLID_HISTORICAL_BODY_HISTORY_H
 #define TS_SOLID_HISTORICAL_BODY_HISTORY_H
 
-#include "solid/topo/body.h"
+#include "solid/split/split-record.h"
+#include "solid/split/split-tool.h"
 
 #include <deque>
+#include <memory>
 
 namespace XOS::TS::Solid {
 
@@ -35,11 +37,31 @@ public:
     [[nodiscard]] bool Commit(const Body& body);
 
     /**
+     * @brief Commits a face imprint with its original face and edge ancestry.
+     * @param faces Unique face ids in the active snapshot.
+     * @param tool Planar support or straight open sweep fields.
+     * @param allowMisses Keep untouched faces when at least one face was split.
+     * @return Retained operation record or no pointer on failure. A failed edit preserves redo.
+     */
+    [[nodiscard]] std::shared_ptr<const SplitRecord> CommitSplit(
+        std::span<const std::size_t> faces,
+        const SplitTool&             tool,
+        bool                         allowMisses = false);
+
+    /**
+     * @brief Retains the ancestry belonging to the current revision.
+     * @return Shared immutable split record or null for ordinary commits and empty timelines.
+     */
+    [[nodiscard]] std::shared_ptr<const SplitRecord> CurrentSplit() const noexcept {
+        return entries_.empty() ? nullptr : entries_[cursor_].second;
+    }
+
+    /**
      * @brief Returns the active snapshot with independent ownership.
      * @return Shared immutable body or an empty handle before the first commit.
      */
     [[nodiscard]] Body Current() const noexcept {
-        return entries_.empty() ? Body{} : entries_[cursor_];
+        return entries_.empty() ? Body{} : entries_[cursor_].first;
     }
 
     /**
@@ -64,9 +86,9 @@ private:
     /**
      * @brief Chronological snapshots, retention limit and index of the current revision.
      */
-    std::deque<Body> entries_;
-    std::size_t      capacity_;
-    std::size_t      cursor_ = 0;
+    std::deque<std::pair<Body, std::shared_ptr<const SplitRecord>>> entries_;
+    std::size_t                                                     capacity_;
+    std::size_t                                                     cursor_ = 0;
 };
 
 }

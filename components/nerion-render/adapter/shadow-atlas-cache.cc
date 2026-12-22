@@ -20,8 +20,19 @@ namespace XOS::Nerion::Detail {
  * @return True when the saved inputs describe the candidate's depth rasterization exactly.
  */
 bool ShadowAtlasCache::MatchOrRemember(const Frame& frame, const ShadowPlan& plan) {
-    // Each native pass composes the model with these matrices. Compare exact bytes so tiny
-    // changes at a far plane or silhouette edge still trigger a redraw.
+    return MatchOrRemember(frame.draws_, plan);
+}
+
+/**
+ * @brief Compare rigid caster geometry and light transforms across submissions.
+ * @param draws Borrowed draw packets in the order used by the shadow plan.
+ * @param plan Ordered caster indices and tile transforms.
+ * @return True only when the last submitted depth image is still valid.
+ */
+bool ShadowAtlasCache::MatchOrRemember(std::span<const Draw> draws, const ShadowPlan& plan) {
+    /*
+     * Exact comparisons retain silhouettes that move by less than a texel.
+     */
     const auto projections = std::span{plan.uniforms_.transforms_}.first(plan.faces_);
     const auto casterCount = plan.casters_.size();
     // A filter change can resize a cascade viewport even if its projection is unchanged.
@@ -45,7 +56,7 @@ bool ShadowAtlasCache::MatchOrRemember(const Frame& frame, const ShadowPlan& pla
     // the atlas invalid, since a later pass may write a different set of depth inputs.
     faces_ = 0;
     for (std::size_t index = 0; index < casterCount; ++index) {
-        const auto& draw = frame.draws_[plan.casters_[index]];
+        const auto& draw = draws[plan.casters_[index]];
         // Deformation, line coverage and view-dependent clipping need the native path. Check
         // mask and displacement using the same policy as the depth passes across all backends.
         if (draw.Topology() != PrimitiveTopology::TRIANGLES || draw.pose_ || plan.Clipping(index)) {

@@ -28,15 +28,16 @@ Keeps the source body alive for all cached geometric references.
 | `FaceIndex` | `std::vector<glm::dvec3> normals_` | Outward planar unit normals and projector starts for freeform faces. |
 | `FaceIndex` | `std::vector<std::unique_ptr<SurfaceProjector>> projectors_` |  |
 | `FaceIndex` | `std::vector<ContourIndex> contours_` | Sparse crossing indices for large polygons in increasing face order. |
-| `FaceIndex` | `mutable std::once_flag diagonal_once_` | 私有　Shared by all readers of this immutable snapshot. |
+| `FaceIndex` | `mutable std::once_flag diagonal_once_, pick_once_` | 私有　Shared by all readers of this immutable snapshot. |
+| `FaceIndex` | `mutable double pick_size_ = 1.` | 私有　 |
 | `FaceIndex` | `mutable std::optional<double> diagonal_` | 私有　 |
 | `FaceIndex` | `std::vector<FaceBox> tree_` | 私有　Preorder hierarchy and exact straight-edged plane flags indexed by face. |
 | `FaceIndex` | `std::vector<unsigned char> polygon_` | 私有　 |
 
 ## 函数索引
 
-- [`Near`](#h41) · [`Reached`](#h58) · [`FaceIndex`](#h72) · [`Diagonal`](#h78) · [`Plane`](#h85) · [`Exact`](#h96)
-- [`Contour`](#h105) · [`Walk`](#h113) · [`Foot`](#h150) · [`Build`](#h171)
+- [`Near`](#h41) · [`Reached`](#h58) · [`FaceIndex`](#h72) · [`Diagonal`](#h78) · [`PickSize`](#h84) · [`Plane`](#h91)
+- [`Exact`](#h102) · [`Contour`](#h111) · [`Walk`](#h119) · [`Foot`](#h156) · [`Build`](#h178)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -65,7 +66,7 @@ decltype(auto) result = box_.Near(p, band);
 
 ### `XOS::TS::Solid::Detail::FaceBox::Reached`
 
-实现细节 · [face-index.cc L37](../../../solid/query/face-index.cc#L37) · [face-index.h L58](../../../solid/query/face-index.h#L58)
+实现细节 · [face-index.cc L39](../../../solid/query/face-index.cc#L39) · [face-index.h L58](../../../solid/query/face-index.h#L58)
 
 ```cpp
 [[nodiscard]] bool Reached(glm::dvec3 origin,
@@ -91,7 +92,7 @@ decltype(auto) result = box.Reached(origin, d, accept, reach);
 
 ### `XOS::TS::Solid::Detail::FaceIndex::FaceIndex`
 
-实现细节 · [face-index.cc L62](../../../solid/query/face-index.cc#L62) · [face-index.h L72](../../../solid/query/face-index.h#L72)
+实现细节 · [face-index.cc L64](../../../solid/query/face-index.cc#L64) · [face-index.h L72](../../../solid/query/face-index.h#L72)
 
 ```cpp
 explicit FaceIndex(const Body& body);
@@ -125,11 +126,30 @@ Lazily measures the tight body box for repeated pick queries.
 decltype(auto) result = index.Diagonal();
 ```
 
-<a id="h85"></a>
+<a id="h84"></a>
+
+### `XOS::TS::Solid::Detail::FaceIndex::PickSize`
+
+实现细节 · [edge-circle.cc L29](../../../solid/query/edge-circle.cc#L29) · [face-index.h L84](../../../solid/query/face-index.h#L84)
+
+```cpp
+[[nodiscard]] double PickSize() const;
+```
+
+Caches the vertex and quarter-edge span used for interactive picks.
+- **返回**　Finite positive model size with a unit fallback.
+
+**内核调用**　[edge-circle.cc L90](../../../solid/query/edge-circle.cc#L90)
+
+```cpp
+decltype(auto) result = index_->PickSize();
+```
+
+<a id="h91"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Plane`
 
-实现细节 · [face-index.h L85](../../../solid/query/face-index.h#L85)
+实现细节 · [face-index.h L91](../../../solid/query/face-index.h#L91)
 
 ```cpp
 [[nodiscard]] const PlaneForm* Plane(std::size_t face) const noexcept;
@@ -145,11 +165,11 @@ Reads the natural parameterization, before orienting the normal.
 decltype(auto) result = index_.Plane(f);
 ```
 
-<a id="h96"></a>
+<a id="h102"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Exact`
 
-实现细节 · [face-index.h L96](../../../solid/query/face-index.h#L96)
+实现细节 · [face-index.h L102](../../../solid/query/face-index.h#L102)
 
 ```cpp
 [[nodiscard]] bool Exact(std::size_t face) const noexcept;
@@ -165,11 +185,11 @@ Whether a bounded analytic intersection is available.
 decltype(auto) result = index_.Exact(f);
 ```
 
-<a id="h105"></a>
+<a id="h111"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Contour`
 
-实现细节 · [face-index.cc L21](../../../solid/query/face-index.cc#L21) · [face-index.h L105](../../../solid/query/face-index.h#L105)
+实现细节 · [face-index.cc L23](../../../solid/query/face-index.cc#L23) · [face-index.h L111](../../../solid/query/face-index.h#L111)
 
 ```cpp
 [[nodiscard]] const ContourIndex* Contour(std::size_t face) const noexcept;
@@ -185,11 +205,11 @@ Looks up an optional straight-edge contour hierarchy.
 decltype(auto) result = index_->Contour(face);
 ```
 
-<a id="h113"></a>
+<a id="h119"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Walk`
 
-实现细节 · [face-index.h L113](../../../solid/query/face-index.h#L113)
+实现细节 · [face-index.h L119](../../../solid/query/face-index.h#L119)
 
 ```cpp
 template <class Test, class Visit> void Walk(const Test& test, const Visit& visit) const;
@@ -205,11 +225,11 @@ Visits candidates without allocating a traversal stack.
 self.Walk<Test, Visit>(test, visit);
 ```
 
-<a id="h150"></a>
+<a id="h156"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Foot`
 
-实现细节 · [body-query.cc L157](../../../solid/query/body-query.cc#L157) · [face-index.h L150](../../../solid/query/face-index.h#L150)
+实现细节 · [body-query.cc L157](../../../solid/query/body-query.cc#L157) · [face-index.h L156](../../../solid/query/face-index.h#L156)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Foot(std::size_t face,
@@ -229,11 +249,11 @@ Projects onto a supported trimmed face, clamping to the boundary.
 decltype(auto) result = index_->Foot(face, p);
 ```
 
-<a id="h171"></a>
+<a id="h178"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Build`
 
-私有 · [face-index.cc L143](../../../solid/query/face-index.cc#L143) · [face-index.h L171](../../../solid/query/face-index.h#L171)
+私有 · [face-index.cc L151](../../../solid/query/face-index.cc#L151) · [face-index.h L178](../../../solid/query/face-index.h#L178)
 
 ```cpp
 void Build(std::span<FaceBox> leaves);
@@ -242,7 +262,7 @@ void Build(std::span<FaceBox> leaves);
 Partitions a nonempty leaf range along its widest coordinate.
 - **参数**　`leaves` Mutable candidate range during construction.
 
-**内核调用**　[face-index.cc L135](../../../solid/query/face-index.cc#L135)
+**内核调用**　[face-index.cc L143](../../../solid/query/face-index.cc#L143)
 
 ```cpp
 Build(leaves);

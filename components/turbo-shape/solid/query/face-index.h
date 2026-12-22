@@ -78,6 +78,12 @@ public:
     [[nodiscard]] std::optional<double> Diagonal() const;
 
     /**
+     * @brief Caches the vertex and quarter-edge span used for interactive picks.
+     * @return Finite positive model size with a unit fallback.
+     */
+    [[nodiscard]] double PickSize() const;
+
+    /**
      * @brief Reads the natural parameterization, before orienting the normal.
      * @param face Valid face number.
      * @return Borrowed frame or null for a curved support.
@@ -155,7 +161,8 @@ private:
     /**
      * @brief Shared by all readers of this immutable snapshot.
      */
-    mutable std::once_flag        diagonal_once_;
+    mutable std::once_flag        diagonal_once_, pick_once_;
+    mutable double                pick_size_ = 1.;
     mutable std::optional<double> diagonal_;
 
     /**

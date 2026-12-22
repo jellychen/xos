@@ -1986,9 +1986,14 @@ SceneDrawRange AppendSceneDraws(
         lighting.environment_box_minimum_.w = lookup.z;
         lighting.environment_box_maximum_.w = lookup.w;
     }
-    auto       shadowPlan      = !capture && !coverageOnly && !workbench && scene.shadows_enabled_
-                                     ? std::make_unique<ShadowPlan>()
-                                     : nullptr;
+    /*
+     * Forward captures expand world-space triangles for both the light and
+     * camera. Only path captures compute visibility with secondary rays.
+     */
+    auto shadowPlan =
+        capture != CaptureShading::PATH && !coverageOnly && !workbench && scene.shadows_enabled_
+            ? std::make_unique<ShadowPlan>()
+            : nullptr;
     const bool validShadowSize = std::has_single_bit(scene.shadow_map_size_) &&
                                  scene.shadow_map_size_ >= 64 && scene.shadow_map_size_ <= 2048;
     if (shadowPlan && validShadowSize) {
@@ -2088,8 +2093,11 @@ SceneDrawRange AppendSceneDraws(
          */
         scene.IsHighQualityRenderingEnabled());
     const auto count = draws.size() - first;
-    if (capture) {
-        // The integrator traces secondary rays in world space and applies clipping at each hit.
+    if (capture && (!shadowPlan || !shadowPlan->faces_)) {
+        /*
+         * Preserve the original capture order and apply camera overrides
+         * directly when no light needs the authored caster packets.
+         */
         for (auto& draw : std::span{draws}.subspan(first)) {
             if (draw.override_material_) {
                 cameraMaterial.Apply(draw, lighting.world_to_view_);
@@ -2122,6 +2130,13 @@ SceneDrawRange AppendSceneDraws(
         }
     };
     const auto applyPending = [&](std::size_t begin, std::size_t end) {
+        /*
+         * Captures use the model transform for both projections. Keep draw
+         * indices in collection order when pairing the two vertex streams.
+         */
+        if (capture) {
+            return;
+        }
         if (end - begin < 256) {
             apply(begin, end);
         } else {
@@ -2172,7 +2187,7 @@ SceneDrawRange AppendSceneDraws(
     // A single preprojected range is opaque and all of its placements have the same priority.
     const bool orderedBatch =
         projected.size() == 1 && projected.front() == std::pair{first, draws.size()};
-    auto transmissionStart = orderedBatch ? std::nullopt : OrderDraws(pass);
+    auto transmissionStart = capture || orderedBatch ? std::nullopt : OrderDraws(pass);
     if (cameraMaterial.material_) {
         // The reference skips its backdrop capture whenever an override is present.
         transmissionStart.reset();

@@ -47,7 +47,7 @@ Reads a planar support and bounds its oriented edge curves.
 - **参数**　`face` Native face number.
 - **返回**　Prepared face or no value for an unknown or nonplanar support.
 
-**测试调用**　[solid-flush-compare.cc L172](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L172)
+**测试调用**　[solid-flush-compare.cc L180](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L180)
 
 ```cpp
 decltype(auto) result = Detail::ContactFace::Read(query, index, f);
@@ -126,10 +126,10 @@ Classifies a projected position against the open face interior.
 - **参数**　`p` World position in the contact plane.
 - **返回**　Interior classification, absent on an unresolved trim.
 
-**内核调用**　[flush-contact.cc L65](../../../solid/query/flush-contact.cc#L65)
+**内核调用**　[internal-point.cc L53](../../../solid/query/internal-point.cc#L53)
 
 ```cpp
-decltype(auto) result = face.Interior(point - face.normal_ * glm::dot(face.normal_, point - center));
+decltype(auto) result = trim->Interior(point);
 ```
 
 <a id="h87"></a>

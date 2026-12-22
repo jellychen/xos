@@ -2,7 +2,7 @@
 
 已有实现和新代码均以 [NVIDIA USD BRep v1.0.1，3fd5b954](https://github.com/NVIDIA-Omniverse/usd-brep/tree/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib) 为计算基准。对照原函数的分支、求和顺序、迭代、容差、失败返回和边界行为。内存布局、分配、缓存和独立样本的并发可以调整，必须保留计算顺序与输出。SolidCore 数据和独立几何误差分别记录。流形、方向、退化和自交检查继续执行。
 
-[声明清单](smlib-audit.csv)由 [smlib-audit.py](smlib-audit.py) 读取 [Clang 索引](../../../components/turbo-shape/doc/functions.csv) 并核对外部仓库中的源文件与符号。清单包含重载、私有函数和内部辅助函数，合计 1,795 条声明。另有 [605 项 SolidCore 接口清单](../solid-api.csv)，两张表的统计单位不同。
+[声明清单](smlib-audit.csv)由 [smlib-audit.py](smlib-audit.py) 读取 [Clang 索引](../../../components/turbo-shape/doc/functions.csv) 并核对外部仓库中的源文件与符号。清单包含重载、私有函数和内部辅助函数，合计 1,858 条声明。另有 [605 项 SolidCore 接口清单](../solid-api.csv)，两张表的统计单位不同。
 
 | 结果 | 声明数 | 范围 |
 | --- | ---: | --- |
@@ -44,8 +44,12 @@
 | [共享 UV 平面质心](flush.md)样本逐位相同 | 1 | PlanarChart::Properties 使用 4,096 个原版端面参数域和裁剪环 |
 | [长方体裁剪](flush.md)样本逐位相同 | 1 | Detail::BoxTrim::Read 的六面平面参数与 UV 曲线。20,000 个长方体共 120,000 个面 |
 | [圆形裁剪](flush.md)样本逐位相同 | 1 | Detail::RoundTrim::Read 的平面、范围、节点和有理 UV 控制点，每面 61 个字段 |
-| [独立建模的端面](flush.md)样本逐位相同 | 1 | BodyQuery::PlanarFaceProperties 在 120,000 个长方体面、4,096 个混合底面以及 100,000 个圆柱和圆台上下端面上核对面积与质心 |
-| 未独立核实 | 1,683 | 含既有实现、辅助函数及缺少直接参考的接口 |
+| [独立建模的端面](flush.md)样本逐位相同 | 1 | BodyQuery::PlanarFaceProperties 在 120,000 个长方体面、4,096 个混合底面以及 200,000 个圆柱和圆台上下端面（含 100,000 个倾斜端面）上核对面积与质心 |
+| [方向和坐标系](frames.md)样本逐位相同 | 3 | Unitize、OrthogonalFrame、OrthonormalAxes 的 100,000 组方向。公开的 X、Y 轴通过独立几何检查，辅助 Z 轴有 2,353 组与原版共同超限 |
+| [锥面轴与半角](round-picks.md)指定字段逐位相同 | 3 | Detail::ConeAxis、SurfaceAxis 和 BodyQuery::ConeFace 共用锥尖与轴向，核对 20,480 张有标签的锥面。半角在两个返回该值的入口核对 |
+| [跨实体边中点距离](round-picks.md)样本逐位相同，算法部分迁移 | 1 | BodyQuery::EdgeMiddleOffset 对 122,880 条长方体边逐面求最小距离。未核对一般曲面求解器 |
+| [长方体面内点](piece-sides.md)样本逐位相同，算法部分迁移 | 1 | BodyQuery::FaceInternalPoint 对 2,048 个原点起始的轴对齐长方体核对六个面的三维坐标 |
+| 未独立核实 | 1,738 | 含既有实现、辅助函数及缺少直接参考的接口 |
 
 `reviewed-branch` 仅表示对照过所列分支的源码。`bit-equal-samples` 限于报告中的有限输入。两项均不证明完整函数等价。没有参考入口时保留未核实状态。当前[全局求交](surface-lines.md)仍有两边共同的解析漏解。
 

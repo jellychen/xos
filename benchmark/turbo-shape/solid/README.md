@@ -6,6 +6,12 @@
 
 [保存选点与拉伸终点](picks.md)核对按编号命中的面和边、棱边终点及圆台相切阈值。
 
+[圆柱与锥面拾取](round-picks.md)核对圆边、圆柱端点、锥尖、半角及跨实体边中点距离。
+
+[切割判侧](piece-sides.md)核对长方体面内点、多平面切割的子面顶点、工具方向与闭壳。
+
+[空间曲线与切割历史](wires.md)核对投影绕向、空间有理曲线、有限片体和选面来源。
+
 [平面填充和 STEP 实体验收](step.md) 逐项比较原版三角索引、定向环、间隙、体积和可编辑性。有意将[原版 STEP 文件](results/release/step-corpus.csv)和[生成的圆形面片](results/release/sheets.json)分开记录。
 
 [曲面实体对照](patches.md) 逐项核对精确曲面、边参数、质量属性、焊接网格与回退。两份上游完整 STEP 文件的每个方向都由两个内核独立构造。[闭合样条圆柱](cylinders.md)另测跨接缝、共用端点的曲边、解析圆柱面和不同编码。[原语测试](cylinders.py)直接调用两个内核的构造器，单独核对几何与分片差异。文件交换测试逐面验证 1,024 个实心圆柱与 1,024 个空心轴的轴向范围、半径与内外壁。
@@ -201,7 +207,8 @@ for mode in serial pool tbb; do
         --turbo_shape_threads="$threads" --common_onetbb="$onetbb" \
         --turbo_shape_tests=y --turbo_shape_benchmarks=y -- bash -ec '
         xmake build -j 6 ts-solid-test ts-solid-io-test ts-solid-scan-test ts-solid-mesh-io-test \
-            ts-solid-segment-compare ts-solid-flush-compare \
+            ts-solid-segment-compare ts-solid-flush-compare ts-solid-round-compare \
+            ts-solid-piece-compare ts-solid-split-test ts-solid-wire-test \
             ts-solid-allocations ts-solid-pick-compare ts-solid-compare ts-solid-curve-compare ts-solid-topology-compare ts-solid-edge-compare ts-solid-plane-compare ts-solid-closest-compare ts-solid-point-set-compare ts-solid-cubic-compare ts-solid-property-compare ts-solid-length-compare ts-solid-projection-compare ts-solid-interpolation-compare ts-solid-end-fit-compare ts-solid-elevation-compare ts-solid-knot-compare ts-solid-io-stress ts-solid-body-test ts-solid-step-test ts-solid-patch-test ts-solid-body-compare ts-solid-fit-time ts-solid-region-stress ts-solid-query-scale
         bin="$NXR_TEST_RUN_DIR/build/macosx/arm64/release"
         leaks --atExit -- "$bin/ts-solid-test"
@@ -212,6 +219,10 @@ for mode in serial pool tbb; do
         "$bin/ts-solid-query-scale" --pick > "$OUT/pick-scale-$MODE.csv"
         "$bin/ts-solid-region-stress"
         cp "$bin/ts-solid-pick-compare" "$OUT/pick-$MODE"
+        cp "$bin/ts-solid-round-compare" "$OUT/round-$MODE"
+        cp "$bin/ts-solid-piece-compare" "$OUT/piece-$MODE"
+        cp "$bin/ts-solid-split-test" "$OUT/split-$MODE"
+        cp "$bin/ts-solid-wire-test" "$OUT/wire-$MODE"
         cp "$bin/ts-solid-segment-compare" "$OUT/segment-$MODE"
         cp "$bin/ts-solid-flush-compare" "$OUT/flush-$MODE"
         cp "$bin/ts-solid-patch-test" "$OUT/generator-$MODE"

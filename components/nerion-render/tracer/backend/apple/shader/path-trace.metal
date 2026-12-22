@@ -765,6 +765,7 @@ PathSurface PathReadSurface(
     float4 brush = float4(0);
     float4 bump = float4(0, 0, 0, -1);
     float4 emission = float4(0);
+    float2 gains = float2(1.0f);
     uint extra = uint(material.absorption.w);
     if (NXR_RENDER_PATH_COLOR_MAP != 0 && extra != 0u) {
         float4 maps = vertices.rows[extra];
@@ -780,9 +781,7 @@ PathSurface PathReadSurface(
             }
         }
         if (maps.y < 0.0f) {
-            float2 parameters = PathBaseMap(vertices, uint(-maps.y), indices, weights).gb;
-            material.colorRoughness.w = max(0.015f, material.colorRoughness.w * parameters.x);
-            material.specularMetalness.w *= parameters.y;
+            gains = PathBaseMap(vertices, uint(-maps.y), indices, weights).gb;
         } else if (maps.y > 0.0f) {
             material.specularMetalness.xyz *= PathBaseMap(vertices, uint(maps.y), indices, weights).r;
         }
@@ -796,11 +795,30 @@ PathSurface PathReadSurface(
             float travel = max(0.0f, hit.distance - ray.origin.w);
             material.colorRoughness.xyz *= PathRayGain(terms, normal, view, front, travel, history, camera, rawHit, sample);
             emission.xyz *= PathRayGain(terms + 3u, normal, view, front, travel, history, camera, rawHit, sample);
-            material.colorRoughness.w = clamp(material.colorRoughness.w *
-                PathRayGain(terms + 6u, normal, view, front, travel, history, camera, rawHit, sample).x, 0.015f, 1.0f);
-            material.specularMetalness.w = saturate(material.specularMetalness.w *
-                PathRayGain(terms + 9u, normal, view, front, travel, history, camera, rawHit, sample).x);
+            gains.x *= PathRayGain(terms + 6u, normal, view, front, travel, history, camera, rawHit, sample).x;
+            gains.y *= PathRayGain(terms + 9u, normal, view, front, travel, history, camera, rawHit, sample).x;
         }
+        /*
+         * Only metalness and cone parameters saturate. Apply the lower bound
+         * to the complete exterior IOR before taking its back-face reciprocal.
+         */
+        const float kind = material.coverageFlagsModel.w;
+        material.colorRoughness.w = clamp(material.colorRoughness.w * gains.x, kind >= 6 ? 0.0f : 0.015f, 1.0f);
+        if (kind == 6 || kind == 7) {
+            material.transmissionIorThin.y = max(1e-5f, material.transmissionIorThin.y * gains.y);
+        } else {
+            material.specularMetalness.w = saturate(material.specularMetalness.w * gains.y);
+        }
+    }
+    /*
+     * Resolve the cone after texture and SVM modulation. The Fresnel lanes
+     * hold core, falloff and cap height. Avoid cancellation near zero.
+     */
+    if (material.coverageFlagsModel.w == 8.0f || material.coverageFlagsModel.w == 9.0f) {
+        float core = 1.570796327f * clamp(material.colorRoughness.w, 1e-5f, 1.0f);
+        float fade = 1.570796327f * clamp(material.specularMetalness.w, 0.0f, 1.0f);
+        float sine = sin(0.5f * min(core + fade, 1.570796327f));
+        material.specularMetalness = float4(core, fade, 2.0f * sine * sine, 0.0f);
     }
     return {
         ray.origin.xyz + hit.distance * ray.direction.xyz,
@@ -1106,6 +1124,17 @@ float3 PathSampleReflection(PathSurface surface, float3 view, float3 variates, t
     float azimuth = 2 * kPathPi * variates.y;
     float elevation = variates.z;
     float2 disk = float2(cos(azimuth), sin(azimuth)) * sqrt(elevation);
+    if (surface.model == 8u || surface.model == 9u) {
+        diffuse = surface.model == 8u;
+        float3 center = diffuse ? surface.normal : reflect(-view, surface.normal);
+        float3 seed = abs(center.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 x = normalize(cross(seed, center));
+        float height = elevation * surface.specular.z;
+        float radius = sqrt(height * (2.0f - height));
+        float3 ray = center * (1.0f - height) +
+                  (x * cos(azimuth) + cross(center, x) * sin(azimuth)) * radius;
+        return dot(ray, surface.normal) > 0 && dot(ray, surface.geometric) > 0 ? ray : float3(0.0f);
+    }
     const bool sheet = surface.model == 5u;
     float3 n = sheet ? -surface.normal : surface.normal;
     float3 axis = abs(n.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
@@ -1268,6 +1297,18 @@ float3 PathEvaluate(PathSurface surface, float3 view, float3 outgoing, thread fl
      * Thin diffuse transmission uses solid angle on the far hemisphere.
      * It remains available in pipelines that omit dielectric refraction.
      */
+    if (surface.model == 8u || surface.model == 9u) {
+        pdf = 0.0f;
+        if (dot(surface.normal, view) <= 0 || dot(surface.normal, outgoing) <= 0 ||
+            dot(surface.geometric, outgoing) <= 0) return float3(0.0f);
+        float3 cone = surface.specular;
+        float3 center = surface.model == 8u ? surface.normal : reflect(-view, surface.normal);
+        float angle = acos(clamp(dot(outgoing, center), 0.0f, 1.0f));
+        if (angle >= min(cone.x + cone.y, 1.570796327f)) return float3(0.0f);
+        float gain = angle < cone.x ? 1.0f : 1.0f - (angle - cone.x) / cone.y;
+        pdf = 1.0f / (6.283185307f * cone.z);
+        return surface.color * (gain * pdf);
+    }
     if (surface.model == 5u) {
         pdf = dot(surface.geometric, outgoing) < 0.0f
                   ? max(-dot(surface.normal, outgoing), 0.0f) / kPathPi : 0.0f;
@@ -1905,8 +1946,12 @@ kernel void IntegratePaths(
                 footprint = abs(view.filmStep.x);
                 if (view.rightOrtho.w <= 0.0f) {
                     footprint = 0.0f;
-                    const float3 dir = ray.direction.xyz;
-                    const float3 filmRay = dir * (view.eyeNear.w / dot(dir,view.forwardFar.xyz));
+                    float3 dir = ray.direction.xyz;
+                    float3 filmRay = dir * (view.eyeNear.w / dot(dir, view.forwardFar.xyz));
+                    if (view.rightOrtho.w < 0.0f) {
+                        filmRay += (ray.origin.xyz - view.eyeNear.xyz) * (view.eyeNear.w / view.curvature[4].w);
+                        dir = normalize(filmRay);
+                    }
                     const float3 x = normalize(filmRay + view.rightOrtho.xyz * view.filmStep.x);
                     const float3 y = normalize(filmRay + view.up.xyz * view.filmStep.y);
                     spread = 0.5f * (length(x-dir) + length(y-dir));

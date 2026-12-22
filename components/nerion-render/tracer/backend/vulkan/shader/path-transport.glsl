@@ -726,6 +726,7 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
     vec4 relief = vec4(0, 0, 0, -1);
     vec4 emission = vec4(0);
     vec4 grain = vec4(0);
+    vec2 gains = vec2(1.0);
     uint extra = uint(material.absorption.w);
     if (kPathColorMap && extra != 0u) {
         vec4 maps = PathLoadAttribute(extra);
@@ -742,9 +743,7 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
             }
         }
         if (maps.y < 0.0f) {
-            vec4 factors = PathBaseMap(uint(-maps.y), indices, weights);
-            material.colorRoughness.w = clamp(material.colorRoughness.w * factors.g, 0.015, 1.0);
-            material.specularMetalness.w *= factors.b;
+            gains = PathBaseMap(uint(-maps.y), indices, weights).gb;
         } else if (maps.y > 0.0f) {
             material.specularMetalness.xyz *= PathBaseMap(uint(maps.y), indices, weights).r;
         }
@@ -755,11 +754,26 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
             float radius = max(hit.distance - ray.origin.w, 0.0);
             material.colorRoughness.xyz *= PathChannelGain(extra + 6u, normal, v, front, radius, state, camera, inputs, indices, weights);
             emission.xyz *= PathChannelGain(extra + 9u, normal, v, front, radius, state, camera, inputs, indices, weights);
-            float rough = PathChannelGain(extra + 12u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
-            float metal = PathChannelGain(extra + 15u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
-            material.colorRoughness.w = clamp(material.colorRoughness.w * rough, 0.015, 1.0);
-            material.specularMetalness.w = clamp(material.specularMetalness.w * metal, 0.0, 1.0);
+            gains.x *= PathChannelGain(extra + 12u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
+            gains.y *= PathChannelGain(extra + 15u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
         }
+        float model = material.coverageFlagsModel.w;
+        material.colorRoughness.w = clamp(material.colorRoughness.w * gains.x, model >= 6.0 ? 0.0 : 0.015, 1.0);
+        if (model == 6.0 || model == 7.0) {
+            material.transmissionIorThin.y = max(1e-5, material.transmissionIorThin.y * gains.y);
+        } else {
+            material.specularMetalness.w = clamp(material.specularMetalness.w * gains.y, 0.0, 1.0);
+        }
+    }
+    /*
+     * Resolve the cone after texture and SVM modulation. The Fresnel lanes
+     * hold core, falloff and cap height. Avoid cancellation near zero.
+     */
+    if (material.coverageFlagsModel.w == 8.0f || material.coverageFlagsModel.w == 9.0f) {
+        float core = 1.570796327f * clamp(material.colorRoughness.w, 1e-5f, 1.0f);
+        float fade = 1.570796327f * clamp(material.specularMetalness.w, 0.0f, 1.0f);
+        float sine = sin(0.5f * min(core + fade, 1.570796327f));
+        material.specularMetalness = vec4(core, fade, 2.0f * sine * sine, 0.0f);
     }
     return PathSurface(
         ray.origin.xyz + hit.distance * ray.direction.xyz,
@@ -1074,6 +1088,17 @@ vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates, out boo
     float azimuth = 2 * kPathPi * variates.y;
     float elevation = variates.z;
     vec2 disk = vec2(cos(azimuth), sin(azimuth)) * sqrt(elevation);
+    if (surface.model == 8u || surface.model == 9u) {
+        choseDiffuse = surface.model == 8u;
+        vec3 center = choseDiffuse ? surface.normal : reflect(-view, surface.normal);
+        vec3 seed = abs(center.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
+        vec3 x = normalize(cross(seed, center));
+        float height = elevation * surface.specular.z;
+        float radius = sqrt(height * (2.0f - height));
+        vec3 ray = center * (1.0f - height) +
+                  (x * cos(azimuth) + cross(center, x) * sin(azimuth)) * radius;
+        return dot(ray, surface.normal) > 0 && dot(ray, surface.geometric) > 0 ? ray : vec3(0.0f);
+    }
     vec3 n = surface.normal;
     if (surface.model == 5u) {
         n = -n;
@@ -1230,6 +1255,18 @@ vec3 PathEvaluateDielectric(
 }
 
 vec3 PathEvaluate(PathSurface surface, vec3 view, vec3 outgoing, out float pdf) {
+    if (surface.model == 8u || surface.model == 9u) {
+        pdf = 0.0f;
+        if (dot(surface.normal, view) <= 0 || dot(surface.normal, outgoing) <= 0 ||
+            dot(surface.geometric, outgoing) <= 0) return vec3(0.0f);
+        vec3 cone = surface.specular;
+        vec3 center = surface.model == 8u ? surface.normal : reflect(-view, surface.normal);
+        float angle = acos(clamp(dot(outgoing, center), 0.0f, 1.0f));
+        if (angle >= min(cone.x + cone.y, 1.570796327f)) return vec3(0.0f);
+        float gain = angle < cone.x ? 1.0f : 1.0f - (angle - cone.x) / cone.y;
+        pdf = 1.0f / (6.283185307f * cone.z);
+        return surface.color * (gain * pdf);
+    }
     if (surface.model == 5u) {
         float facing = dot(surface.geometric, outgoing);
         pdf = facing >= 0.0 ? 0.0 : max(0.0, dot(-surface.normal, outgoing)) / kPathPi;
@@ -1743,6 +1780,10 @@ vec4 IntegrateVulkanPath(
         footprint = 0.0;
         vec3 d = ray.direction.xyz;
         vec3 p = d * (view.eyeNear.w / dot(d, view.forwardFar.xyz));
+        if (view.rightOrtho.w < 0.0) {
+            p += (ray.origin.xyz - view.eyeNear.xyz) * (view.eyeNear.w / view.curvature[4].w);
+            d = normalize(p);
+        }
         spread = 0.5 * (distance(d, normalize(p + view.rightOrtho.xyz * filmStep.x)) +
                         distance(d, normalize(p + view.up.xyz * filmStep.y)));
     }

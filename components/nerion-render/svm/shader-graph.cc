@@ -331,7 +331,7 @@ ShaderNodeId ShaderGraph::Add(NodeKind kind) {
                                        "geometry",        "vertexColor",  "objectInfo",
                                        "vectorTransform", "displacement", "vectorDisplacement",
                                        "tangent",         "attribute",    "outputWorld",
-                                       "wireframe"};
+                                       "wireframe",       "toon"};
     const auto                  index = static_cast<std::size_t>(kind);
     if (index >= kNames.size()) {
         throw std::invalid_argument("Unknown shader operation");
@@ -970,6 +970,11 @@ std::shared_ptr<Detail::CompiledGraph> ShaderGraph::Freeze(
          * Cycles tests the open interval, even for a zero width.
          */
         copy.filtered_ |= copy.type_ == "wireframe";
+        /*
+         * EEVEE evaluates Toon as a diffuse closure. Keep the cone parameters
+         * exclusively in the path variant, including when used by a group.
+         */
+        copy.filtered_ |= copy.type_ == "toon";
 
         /*
          * Forward normals use the direction transform with normalization.

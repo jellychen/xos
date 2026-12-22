@@ -533,6 +533,24 @@ glm::vec3 EvaluateTraceReflection(
     if (nv <= 0 || (nl <= 0 && surface.coat_ == 0) || glm::dot(surface.geometric_, light) <= 0) {
         return {};
     }
+    if (IsToon(surface.microfacet_)) {
+        /*
+         * The uniform cap density already includes the projected response.
+         * Keep the PDF uniform across the fade so that direct sampling and
+         * continuation use the same measure in a mixed closure.
+         */
+        const auto  cone  = surface.specular_;
+        const auto  axis  = surface.microfacet_ == MicrofacetModel::TOON_GLOSSY
+                                ? glm::reflect(-view, surface.normal_)
+                                : surface.normal_;
+        const float angle = std::acos(std::clamp(glm::dot(axis, light), 0.f, 1.f));
+        if (angle >= std::min(cone.x + cone.y, 0.5f * kPi)) {
+            return {};
+        }
+        const float gain = angle < cone.x ? 1.f : (1.f - (angle - cone.x) / cone.y);
+        pdf              = 1.f / (2.f * kPi * cone.z);
+        return surface.color_ * (pdf * gain);
+    }
     if (surface.diffuse_only_) {
         pdf = nl / kPi;
         /*
@@ -622,8 +640,25 @@ glm::vec3 EvaluateTraceReflection(
  */
 TraceScatterSample
 SampleTraceReflection(const TraceSurface& surface, glm::vec3 view, glm::vec3 random) noexcept {
-    const auto phi     = 2 * kPi * random.y;
-    const auto radial  = glm::vec2{std::cos(phi), std::sin(phi)};
+    const auto phi    = 2 * kPi * random.y;
+    const auto radial = glm::vec2{std::cos(phi), std::sin(phi)};
+    if (IsToon(surface.microfacet_)) {
+        /*
+         * Draw a uniform solid angle within the cap.
+         * Clipping the glossy cone at the horizon is a rejection event.
+         * Resampling would change the directional density.
+         */
+        const bool  diffuse   = surface.microfacet_ == MicrofacetModel::TOON_DIFFUSE;
+        const auto  axis      = diffuse ? surface.normal_ : glm::reflect(-view, surface.normal_);
+        const float height    = random.z * surface.specular_.z;
+        const float radius    = std::sqrt(height * (2.f - height));
+        const auto  direction = ToWorld({radial * radius, 1.f - height}, axis);
+        if (glm::dot(surface.geometric_, direction) <= 0.f ||
+            glm::dot(surface.normal_, direction) <= 0.f) {
+            return {};
+        }
+        return {.direction_ = direction, .diffuse_ = diffuse};
+    }
     const auto weights = surface.diffuse_only_ ? glm::vec3{1, 0, 0} : LobeWeights(surface);
     if (random.x < weights.x) {
         /*

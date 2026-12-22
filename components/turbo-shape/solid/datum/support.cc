@@ -5,6 +5,7 @@
  */
 
 #include "support.h"
+#include "cone-axis.h"
 #include "points.h"
 
 #include <algorithm>
@@ -80,12 +81,8 @@ std::optional<DatumLine> SurfaceAxis(const Surface& surface) noexcept {
     if (a->kind_ == AxialKind::TORUS || a->radius_ == a->end_radius_) {
         return DatumLine{a->origin_, a->z_};
     }
-    const auto delta = a->end_radius_ - a->radius_;
-    const auto apex  = a->origin_ - a->z_ * (a->radius_ / delta * a->height_);
-    if (!Valid(apex)) {
-        return {};
-    }
-    return DatumLine{apex, delta > 0. ? a->z_ : -a->z_};
+    const auto cone = Detail::ConeAxis(*a);
+    return cone ? std::optional(cone->first) : std::nullopt;
 }
 
 /**

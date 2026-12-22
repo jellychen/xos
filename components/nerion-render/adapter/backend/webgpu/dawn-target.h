@@ -7,6 +7,7 @@
 #define NXR_NERION_RENDER_ADAPTER_BACKEND_WEBGPU_DAWN_TARGET_H
 
 #include "dawn-device.h"
+#include "../../shadow-plan.h"
 #include "../../../core/image.h"
 
 #include <glm/vec4.hpp>
@@ -74,6 +75,22 @@ public:
     void Draw(unsigned first, unsigned count, std::array<std::uintptr_t, 4> ids);
 
     /**
+     * @brief Record a caster with a retained pair of alpha mask textures.
+     * @param first First vertex of the shared triangle stream.
+     * @param count Vertex count in the caster range.
+     * @param command Encoded face, winding and optional mask record.
+     * @param tile Inset viewport within the depth atlas.
+     * @param ids Base and independent coverage image identities.
+     * @throws std::runtime_error When a sampled image cannot be bound.
+     */
+    void Cast(
+        unsigned                      first,
+        unsigned                      count,
+        unsigned                      command,
+        PixelRect                     tile,
+        std::array<std::uintptr_t, 2> ids);
+
+    /**
      * @brief Submit the recorded scene without reading it back.
      * @param size Requested output resolution.
      * @param uniform Camera and light rows.
@@ -82,6 +99,8 @@ public:
      * @param clear Encoded background color.
      * @param environment Environment image key.
      * @param sky Background image key.
+     * @param plan Light-space projection data or null for an unshadowed view.
+     * @param redraw Record depth even when culling removes all casters.
      * @throws std::length_error When frame resources exceed hardware limits.
      * @throws std::runtime_error On invalid device bindings.
      */
@@ -92,7 +111,9 @@ public:
         std::span<const glm::vec4> angular,
         glm::vec4                  clear,
         std::uintptr_t             environment,
-        std::uintptr_t             sky);
+        std::uintptr_t             sky,
+        const ShadowPlan*          plan,
+        bool                       redraw);
 
     /**
      * @brief Wait for the latest submission and strip WebGPU row padding.
@@ -119,12 +140,42 @@ private:
     void Resize(PixelSize size);
 
     /**
+     * @brief Allocate the sampled depth atlas and refresh light uniforms.
+     * @param plan Active light projections or null for the one-texel fallback.
+     * @param redraw True when this submission writes a new atlas.
+     * @throws std::length_error For an extent beyond the physical texture limit.
+     * @throws std::runtime_error For invalid resource bindings.
+     */
+    void PrepareShadows(const ShadowPlan* plan, bool redraw);
+
+    /**
+     * @brief Record depth before the camera samples it on the same queue.
+     * @param encoder Command encoder retained through both render passes.
+     */
+    void DrawShadows(const wgpu::CommandEncoder& encoder);
+
+    /**
      * @brief Device, cached pipeline and creation count.
      */
     const DawnContext&   gpu_;
     const unsigned       samples_;
     wgpu::RenderPipeline pipeline_;
     std::uint64_t        builds_{};
+
+    /**
+     * @brief Fixed depth pipeline, shared uniform rows and per-atlas view.
+     */
+    wgpu::RenderPipeline shadow_pipeline_;
+    wgpu::Buffer         shadow_uniform_;
+    wgpu::Texture        shadow_atlas_;
+    wgpu::TextureView    shadow_view_;
+    wgpu::BindGroup      shadow_frame_;
+
+    /**
+     * @brief Shared mask groups and camera stream ranges sorted by caster.
+     */
+    std::map<std::array<std::uintptr_t, 2>, std::pair<wgpu::BindGroup, std::uint64_t>> masks_;
+    std::vector<std::tuple<unsigned, unsigned, unsigned, PixelRect, wgpu::BindGroup>>  casters_;
 
     /**
      * @brief Current frame number and framebuffer extent.

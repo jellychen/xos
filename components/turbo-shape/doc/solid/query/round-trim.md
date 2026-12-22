@@ -21,8 +21,8 @@ A circular cap in the plane parameterization established before stitching.
 
 ## 函数索引
 
-- [`Read`](#h37) · [`Intersection`](#cc38) · [`Start`](#cc53) · [`Circle`](#cc70) · [`ArcMeasure`](#cc108) · [`ArcKnots`](#cc163)
-- [`Plane`](#cc188) · [`Parallel`](#cc253)
+- [`Read`](#h37) · [`Intersection`](#cc39) · [`Start`](#cc54) · [`Circle`](#cc76) · [`ArcMeasure`](#cc118) · [`ArcKnots`](#cc173)
+- [`Plane`](#cc198) · [`Parallel`](#cc263)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -30,7 +30,7 @@ A circular cap in the plane parameterization established before stitching.
 
 ### `XOS::TS::Solid::Detail::RoundTrim::Read`
 
-实现细节 · [round-trim.cc L270](../../../solid/query/round-trim.cc#L270) · [round-trim.h L37](../../../solid/query/round-trim.h#L37)
+实现细节 · [round-trim.cc L280](../../../solid/query/round-trim.cc#L280) · [round-trim.h L37](../../../solid/query/round-trim.h#L37)
 
 ```cpp
 [[nodiscard]] static std::optional<RoundTrim> Read(const ContactFace& face);
@@ -40,17 +40,17 @@ Recovers a filled cap without altering the underlying manifold.
 - **参数**　`face` Prepared plane on a retained solid.
 - **返回**　A directed cap or no value for a hole or unsupported support.
 
-**测试调用**　[solid-flush-compare.cc L176](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L176)
+**测试调用**　[solid-flush-compare.cc L184](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L184)
 
 ```cpp
 decltype(auto) result = Detail::RoundTrim::Read(*face);
 ```
 
-<a id="cc38"></a>
+<a id="cc39"></a>
 
 ### `XOS::TS::Solid::Detail::Intersection`
 
-文件内部 · [round-trim.cc L38](../../../solid/query/round-trim.cc#L38)
+文件内部 · [round-trim.cc L39](../../../solid/query/round-trim.cc#L39)
 
 ```cpp
 glm::dvec3 Intersection(glm::dvec3 p, glm::dvec3 a, glm::dvec3 q, glm::dvec3 b) noexcept;
@@ -63,17 +63,17 @@ Intersects successive unit tangent lines and averages the two evaluated position
 - **参数**　`b` Second unit tangent.
 - **返回**　Middle pole before weighting.
 
-**内核调用**　[round-trim.cc L88](../../../solid/query/round-trim.cc#L88)
+**内核调用**　[round-trim.cc L98](../../../solid/query/round-trim.cc#L98)
 
 ```cpp
 Intersection(prev, tangent, p, t);
 ```
 
-<a id="cc53"></a>
+<a id="cc54"></a>
 
 ### `XOS::TS::Solid::Detail::Start`
 
-文件内部 · [round-trim.cc L53](../../../solid/query/round-trim.cc#L53)
+文件内部 · [round-trim.cc L54](../../../solid/query/round-trim.cc#L54)
 
 ```cpp
 glm::dvec3 Start(const AxialForm& axis, bool top) noexcept;
@@ -84,38 +84,39 @@ Evaluates an endpoint of the scaled generating line before revolving it.
 - **参数**　`top` Selects the end of the line.
 - **返回**　Starting pole for the selected parallel.
 
-**内核调用**　[round-trim.cc L71](../../../solid/query/round-trim.cc#L71)
+**内核调用**　[round-trim.cc L77](../../../solid/query/round-trim.cc#L77)
 
 ```cpp
 Start(axis, top);
 ```
 
-<a id="cc70"></a>
+<a id="cc76"></a>
 
 ### `XOS::TS::Solid::Detail::Circle`
 
-文件内部 · [round-trim.cc L70](../../../solid/query/round-trim.cc#L70)
+文件内部 · [round-trim.cc L76](../../../solid/query/round-trim.cc#L76)
 
 ```cpp
-Ring Circle(const AxialForm& axis, bool top) noexcept;
+Ring Circle(const AxialForm& axis, bool top, bool spacing) noexcept;
 ```
 
 Constructs four rational quadrants from endpoint tangents on a surface of revolution.
 - **参数**　`axis` Canonical generating line and frame.
 - **参数**　`top` Selects the upper circle.
+- **参数**　`spacing` Builds the reference parallel used only to parameterize the sweep.
 - **返回**　Homogeneous poles in positive angular order.
 
-**内核调用**　[round-trim.cc L282](../../../solid/query/round-trim.cc#L282)
+**内核调用**　[round-trim.cc L292](../../../solid/query/round-trim.cc#L292)
 
 ```cpp
-Circle(axis, top);
+Circle(axis, top, false);
 ```
 
-<a id="cc108"></a>
+<a id="cc118"></a>
 
 ### `XOS::TS::Solid::Detail::ArcMeasure`
 
-文件内部 · [round-trim.cc L108](../../../solid/query/round-trim.cc#L108)
+文件内部 · [round-trim.cc L118](../../../solid/query/round-trim.cc#L118)
 
 ```cpp
 std::optional<double> ArcMeasure(const Ring& poles, unsigned first, bool closed) noexcept;
@@ -127,17 +128,17 @@ Measures a complete circle or a single quadratic quadrant by its osculating samp
 - **参数**　`closed` Selects all four quadrants without repeating the seam.
 - **返回**　Arc length or no value for a singular sample.
 
-**内核调用**　[round-trim.cc L164](../../../solid/query/round-trim.cc#L164)
+**内核调用**　[round-trim.cc L174](../../../solid/query/round-trim.cc#L174)
 
 ```cpp
 ArcMeasure(poles, 0, true);
 ```
 
-<a id="cc163"></a>
+<a id="cc173"></a>
 
 ### `XOS::TS::Solid::Detail::ArcKnots`
 
-文件内部 · [round-trim.cc L163](../../../solid/query/round-trim.cc#L163)
+文件内部 · [round-trim.cc L173](../../../solid/query/round-trim.cc#L173)
 
 ```cpp
 std::optional<Knots> ArcKnots(const Ring& poles) noexcept;
@@ -147,17 +148,17 @@ Replaces repeated angular knots with cumulative arc lengths of the base parallel
 - **参数**　`poles` Base circle in homogeneous coordinates.
 - **返回**　Complete knot vector including both tripled end knots.
 
-**内核调用**　[round-trim.cc L284](../../../solid/query/round-trim.cc#L284)
+**内核调用**　[round-trim.cc L294](../../../solid/query/round-trim.cc#L294)
 
 ```cpp
-ArcKnots(top ? Circle(axis, false) : poles);
+ArcKnots(Circle(axis, false, true));
 ```
 
-<a id="cc188"></a>
+<a id="cc198"></a>
 
 ### `XOS::TS::Solid::Detail::Plane`
 
-文件内部 · [round-trim.cc L188](../../../solid/query/round-trim.cc#L188)
+文件内部 · [round-trim.cc L198](../../../solid/query/round-trim.cc#L198)
 
 ```cpp
 std::optional<PlanarChart> Plane(const Basis& basis, const Ring& poles) noexcept;
@@ -168,17 +169,17 @@ Builds a plane from the three loop samples and the control polygon extent.
 - **参数**　`poles` Homogeneous circle controls.
 - **返回**　Plane and its padded integration bounds.
 
-**内核调用**　[round-trim.cc L293](../../../solid/query/round-trim.cc#L293)
+**内核调用**　[round-trim.cc L303](../../../solid/query/round-trim.cc#L303)
 
 ```cpp
 Plane(*basis, poles);
 ```
 
-<a id="cc253"></a>
+<a id="cc263"></a>
 
 ### `XOS::TS::Solid::Detail::Parallel`
 
-文件内部 · [round-trim.cc L253](../../../solid/query/round-trim.cc#L253)
+文件内部 · [round-trim.cc L263](../../../solid/query/round-trim.cc#L263)
 
 ```cpp
 bool Parallel(const AxialForm& axis) noexcept;
@@ -188,7 +189,7 @@ Checks the angular threshold for arc-length parameterization.
 - **参数**　`axis` Linear surface of revolution.
 - **返回**　True for generating lines within 0.001 degrees of the rotation axis.
 
-**内核调用**　[round-trim.cc L284](../../../solid/query/round-trim.cc#L284)
+**内核调用**　[round-trim.cc L294](../../../solid/query/round-trim.cc#L294)
 
 ```cpp
 Parallel(axis);

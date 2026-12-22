@@ -10,6 +10,7 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
+| [cone-axis](cone-axis.md) | `ConeAxis` | 1 |
 | [construction](construction.md) | `PlanesMeet`、`ThreePlanes`、`PlaneThroughLineAndPoint`、`PlaneThroughPoints` | 14 |
 | [line](line.md) | `DatumLine` | 7 |
 | [path](path.md) | `DatumCircle` | 8 |

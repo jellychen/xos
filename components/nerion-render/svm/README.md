@@ -90,6 +90,14 @@
 - 按 [Cycles 5.1.2 的属性读取](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/svm/attribute.h#L44)和 [EEVEE 5.1.2 的属性转换](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_attribute.glsl)区分标量输出。RGB 取三分量均值。二维 UV 在光追中取 U，在实时中取 `(U + V) / 3`。两条路径都支持显式指定第一套 UV 的名称。光追还识别 `uv`，实时还识别空名称。
 - 目前几何数据限于现有单套颜色、主 UV 和位置。任意自定义顶点数据流、体积及毛发属性尚未接入。`VIEW_LAYER` 使用最近的 Scene。`INSTANCER` 的实例覆盖由原生测试验证，Blender 对照覆盖普通对象上的回退。
 
+### 从三角形计算 Wireframe
+
+[视图编译器](view-compiler.cc)用一条几何读取指令取得当前样本刚好触及最近边缘所需的线宽，再与 `size` 的标量表达式比较。几何字段 15 的第二个操作数为 1 时使用世界单位，为 2 时使用像素单位，0 留给缺失属性。尺寸和单位均不参与实时 PSO 键。位移和线宽使用的解析 UV 表达式在着色点计算。
+
+- 实时路径参考 [EEVEE 的网格重心坐标](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_surf_lib.glsl)和[线框节点](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_wireframe.glsl)。片元阶段先对世界位置和三角形重心坐标求屏幕导数。像素宽度以每个重心分量到对应边的屏幕距离计算，世界宽度使用位置与重心坐标的变化率。恰好等于阈值时计入边缘。
+- 光追路径参考 [Cycles 的线框节点](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/svm/wireframe.h)和[光线微分](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/util/differential.h)。[表面求值](../tracer/trace-surface.cc)用重心权重乘对应三角形的高，得到样本与边的世界距离。像素单位还要用光线在命中点覆盖的宽度换算。正交相机使用固定像素间距，透视相机先求镜头采样前相邻两条单位光线的方向差，再按传播距离累积。距离必须严格小于半线宽的绝对值。
+- 当前只适用于三角形表面，世界背景和离线纹理烘焙不能提供命中信息。验证覆盖相机首个交点。零线宽容易受插值舍入影响。多次反射和折射后的光线微分、景深下的线宽尚未与 Blender 逐像素验证。
+
 ### 从网格读取 Tangent
 
 [向量编译器](vector-transform.cc)把切线节点转为几何属性、矩阵乘法和向量指令，支持接到其他节点。对象绑定分别记录两条渲染路径需要的矩阵，避免光追专用矩阵拆开实时实例批次。
@@ -152,6 +160,18 @@ X 是可精确表示的浮点整数。管线缓存键包含全部控制位、输
 - 当前支持 GGX 与多次散射 GGX。复折射率分量需可折叠为常量。GPU 光追尚不支持贴图边缘色。Beckmann、自定义切线和薄膜插口也尚未接入。
 - 金属和 Principled 的 `anisotropy` 与 Glossy 的 `stretch` 采用不同的轴宽规则。运行时修改标量或旋转后重新发布图即可。CPU 和 GPU 光追根据生成坐标建立切线，实时图材质保留 EEVEE 的标量粗糙度。场景中的 glTF 材质独立使用模型切线。
 - `--metallic-audit` 覆盖直接光、材质混合和棋盘输入。`--anisotropy` 逐像素对照旋转、正负拉伸、混合及快照恢复。实时测试在创建渲染器之后搭建金属节点图，再交替修改方向参数并恢复之前的快照，检查图像与 PSO 构建次数。
+
+### Toon BSDF
+
+[节点声明](../shader/material-nodes.cc)采用 [Blender 5.1.2 的默认值](https://github.com/blender/blender/blob/v5.1.2/source/blender/nodes/shader/nodes/node_shader_bsdf_toon.cc)。输入为颜色、范围、柔边和可选法线，输出可以接到混合、相加和节点组。原图保留所有输入和模式，编译时按渲染路径区分。
+
+- [实时编译](material.cc)参考 [EEVEE 的 Toon 着色器](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_toon.glsl)，仅将颜色和法线交给漫反射分支。范围和柔边不占用实时材质的贴图槽，模式也不进入管线缓存键。
+- [光追编译](../tracer/trace-device-scene.cc)用模型编号 8 和 9 区分以法线和镜面反射方向为轴的圆锥。范围和柔边复用材质现有的两个标量通道，支持常量、纹理和程序输入。交点处先求值，再把中心区域半角、衰减宽度和球冠高度写入该闭包空闲的镜面颜色通道。每个表面仍使用五个四分量向量。
+- [方向采样和求值](../tracer/trace-bsdf.cc)参考 [Cycles 的 Toon BSDF](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/closure/bsdf_toon.h)。中心区域半角为 `a`，柔边宽度为 `b`，采样半角为 `min(a + b, π/2)`。使用半角公式计算球冠高度，避免窄锥的浮点相减损失。对球冠的立体角均匀采样，在柔边区线性降低贡献。直接光和反弹共用同一个概率密度，越过几何表面的方向被拒绝。
+- [测试](../../../benchmark/nerion-render/render-tests.cc)分别核对两个轴向的抽样分布和白色环境下的一次反弹。当 `0 < b` 且 `a + b ≤ π/2` 时，正视白色表面的理论平均响应为 `(1 - (sin(a + b) - sin(a)) / b) / (1 - cos(a + b))`。这个统计检查与逐像素 Blender 对照分开报告。
+- [WebGPU 的直接光](../adapter/backend/webgpu/shader/forward.wgsl)在每个光源上应用可见性，混合闭包共用几何法线。前四个光源的可见性在同一片元内复用，其余光源按需计算。材质分支仍能独立使用法线贴图，环境光和自发光独立累加。
+- 过滤参考 [EEVEE 的锥形偏移](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_shadow_tracing_lib.glsl#L309-L330)和[法线偏移](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_shadow_tracing_lib.glsl#L384-L405)。深度保存在固定图集中，按投影计算接收点处的世界空间纹素半径，普通模式取 5 个圆盘样本，高质量模式取 12 个。当前没有实现 EEVEE 的虚拟阴影页和完整的阴影射线步进，接触边缘仍有差异。
+- Toon 对照保留默认方向光阴影范围，另测覆盖整个倾斜网格的投影。每组关闭屏幕空间间接光、反射和环境遮蔽，所有面板边缘都参与逐像素比较。
 
 ### 纯折射
 

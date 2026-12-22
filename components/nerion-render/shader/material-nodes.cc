@@ -845,6 +845,34 @@ ShaderNodeId ShaderGraph::EmissionNode(ShaderInput color, ShaderInput strength) 
 }
 
 /**
+ * @brief Declare a Toon BSDF with a uniform core and linear angular falloff.
+ * @param color Linear reflectance or a color link.
+ * @param size Core angle as a fraction of a right angle.
+ * @param smooth Additional angular width in the same units.
+ * @param component DIFFUSE centers on the normal, GLOSSY on the mirror direction.
+ * @param normal Optional normal map, bump or Geometry Normal.
+ * @return Graph-local closure for composition or compilation.
+ * @throws std::invalid_argument For an unknown component or incompatible socket.
+ * @throws std::out_of_range For a removed or foreign link.
+ */
+ShaderNodeId ShaderGraph::ToonNode(
+    ShaderInput       color,
+    ShaderInput       size,
+    ShaderInput       smooth,
+    std::string_view  component,
+    const ShaderLink& normal) {
+    const auto node =
+        Add(NodeKind::TOON,
+            {
+                {    "color",           color.Tint()},
+                {     "size",            size.value_},
+                {   "smooth",          smooth.value_},
+                {"component", std::string{component}}
+    });
+    return AttachNormal(node, normal);
+}
+
+/**
  * @brief Declare a reusable Translucent BSDF for thin, light-scattering surfaces.
  * @param color Scene-linear transmittance or a linked color.
  * @param normal Optional normal or bump link. Omit it to use the mesh normal.
@@ -1078,6 +1106,27 @@ ShaderNodeId ShaderGraph::AddShader(ShaderNodeId first, ShaderNodeId second) {
  */
 MeshMaterial ShaderGraph::Emission(ShaderInput color, ShaderInput strength) {
     return Compile(EmissionNode(std::move(color), std::move(strength)));
+}
+
+/**
+ * @brief Publish a Toon BSDF, using diffuse shading for the realtime variant.
+ * @param color Linear reflectance or a color link.
+ * @param size Core angle as a fraction of a right angle.
+ * @param smooth Additional angular width in the same units.
+ * @param component DIFFUSE centers on the normal, GLOSSY on the mirror direction.
+ * @param normal Optional normal map, bump or Geometry Normal.
+ * @return An immutable mesh material.
+ * @throws std::invalid_argument For an unknown component or incompatible socket.
+ * @throws std::out_of_range For a removed or foreign link.
+ */
+MeshMaterial ShaderGraph::Toon(
+    ShaderInput       color,
+    ShaderInput       size,
+    ShaderInput       smooth,
+    std::string_view  component,
+    const ShaderLink& normal) {
+    return Compile(
+        ToonNode(std::move(color), std::move(size), std::move(smooth), component, normal));
 }
 
 /**

@@ -740,9 +740,23 @@ static void WriteAuditFrames(
                     if (tiles[0]["node"] == "group") {
                         expected = 3;
                     } else if (
-                        tiles[0]["node"] == "translucent" || tiles[0]["node"] == "metallic" ||
-                        cameraGrid || tiles[0]["node"] == "geometry") {
+                        tiles[0]["node"] == "translucent" || tiles[0]["node"] == "toon" ||
+                        tiles[0]["node"] == "metallic" || cameraGrid ||
+                        tiles[0]["node"] == "geometry") {
                         expected = 2;
+                    }
+                }
+                if constexpr (requires { target.ShadowPassCount(); }) {
+                    /*
+                     * Both rigid tilted grids should need exactly one depth
+                     * pass across the initial frame and all subsequent reads.
+                     */
+                    if (tiles[0]["node"] == "toon") {
+                        const auto depth       = target.ShadowPassCount();
+                        timings["depthPasses"] = depth;
+                        if (depth != static_cast<unsigned>(tiles[0]["tilted"].get<bool>())) {
+                            throw std::runtime_error("Unexpected Toon shadow atlas writes");
+                        }
                     }
                 }
                 const bool shared =
@@ -2392,6 +2406,136 @@ void WriteMetallicAudit(
 }
 
 /**
+ * @brief Compare the two Toon cone axes, angular falloff and shared graph inputs.
+ * @param directory Output directory for original shader graphs and pixels.
+ * @param backend Raster device or automatic for path tracing.
+ * @param tracer Requested path device.
+ * @param webGpu Render through a native Dawn device.
+ * @param angle Optional ANGLE library directory.
+ * @param tilted Tilt triangles as well as normals to include cast shadows.
+ * @param fitted Cover the whole tilted grid with the directional shadow camera.
+ * @throws std::runtime_error On device substitution or inconsistent pipeline counts.
+ */
+void WriteToonAudit(
+    const std::filesystem::path& directory,
+    Backend                      backend,
+    TraceBackend                 tracer,
+    bool                         webGpu,
+    const std::filesystem::path& angle,
+    bool                         tilted,
+    bool                         fitted) {
+    Scene      scene;
+    const auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 1.35f);
+    sun->position_.Set(0.65f, 0.25f, 1);
+    /*
+     * Keep direct lighting deterministic for the sixty-frame readback test.
+     * Disjoint sloping panels can shadow their neighbors. The normal-only
+     * grid isolates the same graph from depth and occlusion differences.
+     */
+    if (fitted) {
+        /*
+         * Keep the light vector and every triangle fixed. The original
+         * projection covers only part of the 16 by 4 grid. Center the
+         * shadow camera over the receivers and move it beyond all casters.
+         */
+        sun->target_.Set(8, -2, 0);
+        sun->position_.Set(8 + 32 * 0.65f, -2 + 32 * 0.25f, 32);
+        sun->shadow_extent_     = 9.f;
+        sun->shadow_.far_plane_ = 64.f;
+        scene.shadow_map_size_  = 2048;
+    }
+    sun->cast_shadow_      = tilted;
+    scene.shadows_enabled_ = tilted;
+    scene.SetScreenSpaceIndirectLight(std::nullopt);
+    scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    nlohmann::json       tiles = nlohmann::json::array();
+    constexpr std::array labels{
+        "default",
+        "diffuse",
+        "glossy",
+        "smooth",
+        "smoothGlossy",
+        "wide",
+        "hard",
+        "pattern",
+        "sizeMap",
+        "smoothMap",
+        "pathSize",
+        "mix",
+        "sum",
+        "shared",
+        "group",
+        "restored"};
+    static_assert(labels.size() == kColumns);
+    constexpr std::array slopes{0.f, 0.27f, -0.18f, 0.49f};
+    for (unsigned row = 0; row < slopes.size(); ++row) {
+        /*
+         * The mirror and diffuse axes separate on the three oblique rows.
+         * Orthographic projection keeps all 64 pixels of each cell covered.
+         */
+        const float slope = slopes[row];
+        const auto  n     = glm::normalize(glm::vec3{slope, 0, 1});
+        const auto  plane = std::make_shared<PlaneGeometry>(1, 1);
+        for (auto& vertex : plane->EditVertices()) {
+            if (tilted) {
+                vertex.position_.z_ = -slope * vertex.position_.x_;
+            }
+            vertex.normal_.Set(n.x, n.y, n.z);
+        }
+        plane->MarkNeedsUpdate();
+        const float size = 0.16f + 0.14f * row;
+        const auto  put  = [&](unsigned col, const MeshMaterial& material) {
+            auto mesh = scene.CreateChild<Mesh>(plane, material);
+            mesh->position_.Set(float(col) + 0.5f, -float(row) - 0.5f, 0);
+            mesh->cast_shadow_    = tilted;
+            mesh->receive_shadow_ = tilted;
+            tiles.push_back({
+                {  "node",           "toon"},
+                {"tilted",           tilted},
+                {"fitted",           fitted},
+                {"socket",   labels.at(col)},
+                { "point", {size, slope, 1}},
+                {     "x",      col * kTile},
+                {     "y",      row * kTile}
+            });
+        };
+        ShaderGraph graph;
+        const Color warm{0.72f, 0.34f, 0.14f};
+        const Color cool{0.12f, 0.27f, 0.62f};
+        put(0, graph.Toon());
+        const auto core  = graph.ToonNode(warm, size);
+        const auto first = graph.Compile(core);
+        put(1, first);
+        graph.SetProperty(core, "component", std::string{"GLOSSY"});
+        put(2, graph.Compile());
+        const auto soft = graph.ToonNode(cool, size, 0.32f);
+        put(3, graph.Compile(soft));
+        graph.Set(core, "smooth", 0.32f);
+        put(4, graph.Compile(core));
+        put(5, graph.Toon(warm, 1.f, 1.f));
+        put(6, graph.Toon(warm, 0.01f, 0.f, "GLOSSY"));
+        const auto pattern = graph.Checker(warm, cool, 2.f);
+        graph.Connect(graph.Uv(), pattern, "vector");
+        const auto mask = graph.Output(pattern, "value");
+        put(7, graph.Toon(pattern, size, 0.21f));
+        put(8, graph.Toon(warm, mask, 0.23f));
+        put(9, graph.Toon(cool, size, mask, "GLOSSY"));
+        put(10, graph.Toon(warm, graph.Multiply(size, graph.LightPath()), 0.32f));
+        const auto blend = graph.MixShader(soft, core, 0.375f);
+        put(11, graph.Compile(blend));
+        put(12, graph.Compile(graph.AddShader(soft, core)));
+        put(13, graph.Compile(graph.MixShader(blend, soft, mask)));
+        auto       body      = std::make_shared<ShaderGraph>();
+        const auto parameter = body->Parameter("angle", size);
+        body->SetSurface(body->ToonNode(warm, parameter, 0.32f, "GLOSSY"));
+        put(14, graph.Compile(graph.Group(body)));
+        put(15, first);
+    }
+    WriteAuditFrames(scene, tiles, directory, backend, angle, 0, tracer, false, webGpu);
+}
+
+/**
  * @brief Compare transmission distributions, indexed groups and live optical edits.
  * @param directory Existing output folder for the graph packet and pixel streams.
  * @param backend Forward renderer or automatic for path tracing.
@@ -2786,6 +2930,11 @@ void WriteNodeAudit(
     const auto     catalog = nlohmann::json::parse(ShaderGraph::Catalog());
     nlohmann::json tiles   = nlohmann::json::array();
     Scene          scene;
+    /*
+     * Opaque backgrounds otherwise enable the high quality preset's FXAA.
+     * Compare unfiltered shader outputs on all devices, including thin edges.
+     */
+    scene.SetPostEffects({});
     scene.background_ = Color{0.07f, 0.11f, 0.15f, 1};
     const auto sun    = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 2);
     sun->position_.Set(0.5f, 0.35f, 1.f);
@@ -2854,7 +3003,7 @@ void WriteNodeAudit(
     for (const auto& [type, schema] : catalog.items()) {
         if (type != "objectInfo" && type != "vectorTransform" && type != "displacement" &&
             type != "vectorDisplacement" && type != "tangent" && type != "attribute" &&
-            type != "wireframe") {
+            type != "wireframe" && type != "toon") {
             appendNode(type, schema);
         }
     }
@@ -2936,6 +3085,7 @@ void WriteNodeAudit(
         }
     }
     appendNode("wireframe", catalog.at("wireframe"));
+    appendNode("toon", catalog.at("toon"));
     WriteAuditFrames(scene, tiles, directory, backend, angle, bounces, tracer, true, webGpu);
 }
 

@@ -121,6 +121,7 @@ bool PlaneCut::Prepare(
         ahead |= d > 0.;
     }
     if (!behind || !ahead) {
+        missed_ = true;
         return false;
     }
 

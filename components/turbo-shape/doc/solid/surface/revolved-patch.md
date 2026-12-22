@@ -62,10 +62,10 @@ Finds a cylinder on an untagged tensor without allocating a profile.
 - **参数**　`surface` Native tensor chart.
 - **返回**　Verified cylinder or no value.
 
-**内核调用**　[cylinder-query.cc L34](../../../solid/topo/cylinder-query.cc#L34)
+**内核调用**　[round-wall.cc L78](../../../solid/query/round-wall.cc#L78)
 
 ```cpp
-Detail::SplineCylinder(surface);
+SplineCylinder(surface);
 ```
 
 <a id="h61"></a>

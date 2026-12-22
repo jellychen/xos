@@ -70,7 +70,7 @@ TextureCoordinates Mapping(const Inputs& inputs) {
  */
 bool UsesSurfaceNormal(std::string_view type) noexcept {
     return type == "principled" || type == "glass" || type == "refraction" || type == "glossy" ||
-           type == "diffuse" || type == "translucent" || type == "metallic";
+           type == "diffuse" || type == "toon" || type == "translucent" || type == "metallic";
 }
 
 /**
@@ -201,6 +201,19 @@ MeshStandardMaterial Closure(const Inputs& inputs) {
         surface.color_              = inputs.Tint("color", surface.map_, kDiffuse);
         surface.microfacet_         = MicrofacetModel::DIFFUSE;
         surface.diffuse_roughness_  = inputs.Scalar("roughness", 0);
+        surface.specular_intensity_ = 0;
+    } else if (type == "toon") {
+        inputs.Require({"color", "size", "smooth", "normal"}, {"component"});
+        surface.color_      = inputs.Tint("color", surface.map_, kDiffuse);
+        surface.microfacet_ = inputs.Property<std::string>("component", "DIFFUSE") == "GLOSSY"
+                                  ? MicrofacetModel::TOON_GLOSSY
+                                  : MicrofacetModel::TOON_DIFFUSE;
+        /*
+         * Use the two independent scalar slots of a standard surface. The
+         * tracer converts them into angles after applying maps and programs.
+         */
+        surface.roughness_          = inputs.Scalar("size", 0.5f);
+        surface.metalness_          = inputs.Scalar("smooth", 0.f);
         surface.specular_intensity_ = 0;
     } else if (type == "translucent") {
         inputs.Require({"color", "normal"});
@@ -788,6 +801,20 @@ private:
      */
     Operand Resolve(const ShaderNode& node) {
         const auto& type = node.type_;
+        if (forward_ && type == "toon") {
+            /*
+             * EEVEE retains only tint and normal. Drop the disconnected
+             * scalar bindings before allocating any parameter maps.
+             */
+            auto diffuse  = node;
+            diffuse.type_ = "diffuse";
+            diffuse.properties_.clear();
+            for (const auto* port : {"size", "smooth"}) {
+                diffuse.links_.erase(port);
+                diffuse.inputs_.erase(port);
+            }
+            return Resolve(diffuse);
+        }
         if (type == "coordinates" || type == "uvMap") {
             return TextureCoordinates{};
         }
@@ -964,9 +991,14 @@ private:
                 continue;
             }
             const auto& link = active->second;
-            if ((node.type_ == "principled" || node.type_ == "metallic") &&
-                (name == "roughness" || name == "metalness")) {
-                packed.links_.emplace(name, link);
+            const bool  cone = node.type_ == "toon" && (name == "size" || name == "smooth");
+            const bool  boundary =
+                node.type_ == "refraction" && (name == "roughness" || name == "ior");
+            if (boundary || cone ||
+                ((node.type_ == "principled" || node.type_ == "metallic") &&
+                 (name == "roughness" || name == "metalness"))) {
+                packed.links_.emplace(
+                    cone ? (name == "size" ? "roughness" : "metalness") : name, link);
                 node.links_.erase(name);
                 node.inputs_.insert_or_assign(name, 1.f);
                 continue;

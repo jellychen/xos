@@ -11,6 +11,7 @@
 
 #include <glm/vec4.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,8 @@ class Texture;
 namespace Detail {
 class DawnTarget;
 class ForwardClosureTable;
+class ShadowAtlasCache;
+struct SceneCapture;
 }
 
 /**
@@ -123,6 +126,14 @@ public:
     }
 
     /**
+     * @brief Count submitted shadow depth passes independently of camera PSOs.
+     * @return Cumulative atlas writes, including clears with no visible casters.
+     */
+    [[nodiscard]] std::uint64_t ShadowPassCount() const noexcept {
+        return shadow_passes_;
+    }
+
+    /**
      * @brief Set the canvas drawing buffer size for the next frame.
      * @param width Positive pixel width.
      * @param height Positive pixel height.
@@ -142,6 +153,22 @@ public:
 private:
 
     /**
+     * @brief Record the surviving light faces of a shared camera vertex range.
+     * @param frame Captured triangle and light packets, valid until submission.
+     * @param caster Index in the light plan.
+     * @param firstFace Starting triangle in the captured scene.
+     * @param first First vertex in the expanded device stream.
+     * @param count Vertex count, always a multiple of three.
+     * @throws std::length_error If optional mask rows exceed the command encoding.
+     */
+    void Cast(
+        const Detail::SceneCapture& frame,
+        std::size_t                 caster,
+        std::size_t                 firstFace,
+        unsigned                    first,
+        unsigned                    count);
+
+    /**
      * @brief Prepare one texture binding, reusing immutable images across frames.
      * @param texture Optional image, null selects opaque white.
      * @return Browser cache key valid for the frame.
@@ -159,6 +186,14 @@ private:
      */
     unsigned handle_{};
 #endif
+
+    /**
+     * @brief Depth dependencies and submitted write count. An abandoned
+     * submission leaves the atlas invalid until a complete redraw succeeds.
+     */
+    std::unique_ptr<Detail::ShadowAtlasCache> shadow_cache_;
+    std::uint64_t                             shadow_passes_{};
+    bool                                      shadow_valid_{};
 
     /**
      * @brief Requested framebuffer extent.

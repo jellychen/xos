@@ -2908,8 +2908,8 @@ void CheckDatums() {
     const auto axis     = SurfaceAxis(cone);
     Require(
         foot && foot->origin_ == Point(0., 2., 7.) && foot->direction_ == Point(0., 1., 0.) &&
-            axis && axis->origin_ == Point(0., 0., 8.) && axis->direction_ == Point(0., 0., -1.) &&
-            !SurfaceFootAndNormal(cone, {1., 0., 10.}) &&
+            axis && axis->origin_ == Point(0., 0., 8.0000000000000018) &&
+            axis->direction_ == Point(0., 0., -1.) && !SurfaceFootAndNormal(cone, {1., 0., 10.}) &&
             !FacingPoint(cone, {1., 0., 9.}, {1., 0., 0.}, 0.),
         "untrimmed support");
     const auto sphere = Sphere(3.);

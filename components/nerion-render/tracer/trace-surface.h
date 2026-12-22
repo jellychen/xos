@@ -35,6 +35,7 @@ struct TraceSurface {
 
     /**
      * @brief Linear base reflectance, dielectric Fresnel color and emitted radiance.
+     * @details Toon reuses specular for its core angle, fade width and cone cap height.
      */
     glm::vec3 color_{1}, specular_{}, emission_{};
 

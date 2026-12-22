@@ -194,7 +194,7 @@ decltype(auto) result = disc.ToNurbs();
 
 ### `XOS::TS::Solid::Surface::CylinderPatch`
 
-头文件接口 · [cylinder.cc L98](../../../solid/surface/cylinder.cc#L98) · [surface.h L118](../../../solid/surface/surface.h#L118)
+头文件接口 · [cylinder.cc L115](../../../solid/surface/cylinder.cc#L115) · [surface.h L118](../../../solid/surface/surface.h#L118)
 
 ```cpp
 [[nodiscard]] static Surface CylinderPatch(const PlaneForm& frame,
@@ -220,7 +220,7 @@ decltype(auto) result = Surface::CylinderPatch({}, 2., {0., 2.}, {0., 3.});
 
 ### `XOS::TS::Solid::Surface::FrustumPatch`
 
-头文件接口 · [cylinder.cc L137](../../../solid/surface/cylinder.cc#L137) · [surface.h L129](../../../solid/surface/surface.h#L129)
+头文件接口 · [cylinder.cc L154](../../../solid/surface/cylinder.cc#L154) · [surface.h L129](../../../solid/surface/surface.h#L129)
 
 ```cpp
 [[nodiscard]] static Surface FrustumPatch(const PlaneForm& frame,

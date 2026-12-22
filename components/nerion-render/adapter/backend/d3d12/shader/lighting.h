@@ -798,7 +798,8 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
     const float diffuseWeight = 1;
 #endif
 #ifdef NXR_RENDER_TRANSMISSION
-    float opticalIndex = max(1e-5, lobeVolume.z);
+    const float surfaceIor = code == 9 ? max(1e-5, lobeVolume.z * properties.b * viewProperties.y) : lobeVolume.z;
+    float opticalIndex = max(1e-5, surfaceIor);
     if (code == 9) {
         const float packedIndex = round(1023 * (opticalIndex > 1 ?
             1 - 0.5 / opticalIndex : 0.5 * opticalIndex)) / 1023;
@@ -1045,7 +1046,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
              * corresponding transmitted fraction and keep the source's coverage separately.
              */
             NxrTransmittedLight incident = NxrTransmitBackdrop(input.world,view,normal,
-                worldToClip,backdrop,modelScale.xyz,thickness,lobeVolume.z,roughness,
+                worldToClip,backdrop,modelScale.xyz,thickness,surfaceIor,roughness,
                 absorption.w,lobeVolume.w,absorption.xyz,graph ? (float3)1 : base.rgb*(1-metal));
             const float3 reflection = f0*dfg.x+f90*dfg.y;
             float3 throughput = graph ? transmittedWeight : 1-reflection;

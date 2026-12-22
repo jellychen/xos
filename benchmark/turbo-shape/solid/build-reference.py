@@ -90,8 +90,13 @@ def build_rust(root, output, offline):
                     "--extern", f"solidcore_record={crates['solidcore_record']}",
                     HERE / "fit-time.rs", "-o", output / "fit-reference"], check=True)
     subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
-                    "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
-                    HERE / "pick-reference.rs", "-o", output / "pick-reference"], check=True)
+                    "--extern", f"cad_geom={crates['cad_geom']}",
+                    HERE / "wire-reference.rs", "-o", output / "wire-reference"], check=True)
+    for name in ("pick-reference", "round-reference", "piece-reference"):
+        subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
+                        "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
+                        "--extern", f"solidcore_record={crates['solidcore_record']}",
+                        HERE / f"{name}.rs", "-o", output / name], check=True)
     subprocess.run([*flags, "--extern", f"solidcore_ops={crates['solidcore_ops']}",
                     "--extern", f"solidcore_kernel={crates['solidcore_kernel']}",
                     "--extern", f"solidcore_record={crates['solidcore_record']}",

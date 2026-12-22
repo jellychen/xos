@@ -36,6 +36,27 @@ canvas{display:block;max-width:100%;height:auto;margin:auto}#view{width:100%;cur
 <header><h1>Nerion Render</h1><span>材质与渲染实测</span></header>
 <p id="status" role="alert"></p>
 <p id="auditTotals" hidden></p>
+<section id="toonStudy" hidden>
+<h2>Toon BSDF 与投影</h2>
+<p>同一批 16 张节点图，分别测试四种法线方向。仅法线一列保留共面三角形。倾斜网格允许相邻面板相互遮挡。全覆盖一列保持倾斜网格和光照方向不变，将实时方向光的阴影相机对准网格中心，分辨率调到 2048²。点击通过数查看原始误差。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>参考</th><th>仅法线</th><th>倾斜网格</th><th>全覆盖</th><th>超差像素合计</th><th>最大通道误差</th><th>管线重建</th></tr></thead>
+<tbody id="toonRows"></tbody></table></div>
+<small>Cycles 根据方向、范围和柔边计算散射，EEVEE 对两种模式都使用漫反射。每列独立比较 4096 个像素，所有边缘和阴影都计入。实时管线重建按每列 60 帧统计。</small>
+</section>
+<section id="shadowStudy" hidden>
+<h2>WebGPU 动态阴影</h2>
+<p>原生 Dawn，1280 × 720，全屏接收面，单采样线性 RGBA8。逐帧更新由 Toon 和 Diffuse 混合的材质。每四帧移动一次屏幕外的遮挡物，方向光使用 1024² 深度图。</p>
+<div class="scroll"><table><thead><tr><th>轮次</th><th>首帧 ms</th><th>FPS</th><th>P95 ms</th><th>移动帧 ms</th><th>复用帧 ms</th><th>深度绘制</th><th>前向重建</th><th>超 16.67 ms</th></tr></thead>
+<tbody id="shadowRows"></tbody></table></div>
+<small>首帧从已有渲染器提交第一张图开始计时。每轮预热 12 帧，再计时 120 帧，包含改图、编译、绘制和同步读回。移动帧和复用帧取各自平均耗时。每帧核对两处红色通道与深度绘制次数。</small>
+</section>
+<section id="wireStudy" hidden>
+<h2>线框材质与三角形覆盖</h2>
+<p>两种相机各测试 16 张节点图。每张图分别应用到正面和倾斜平面，再将两个平面各细分一次。选择通过数可以定位到具体连线和误差最大的像素。</p>
+<div class="scroll"><table><thead><tr><th>后端</th><th>参考</th><th>正交通过</th><th>透视通过</th><th>超差像素</th><th>最大通道误差</th><th>管线重建</th></tr></thead>
+<tbody id="wireRows"></tbody></table></div>
+<small>线宽使用世界单位或像素单位。测齐两种相机时每行比较 8192 个像素。零线宽和三角形内部对角线均参与判定。管线重建数统计两轮各 60 帧的实时绘制，空项表示未测。</small>
+</section>
 <section id="worldStudy" hidden>
 <h2>世界输出与环境照明</h2>
 <p>节点对照用三组输入分别检查混合、共享分支相加和相机可见性。光追另用成对的天空和镜面画面检查同一张图的两条光路。选择通过数可查看对应的逐像素结果。</p>
@@ -119,7 +140,7 @@ canvas{display:block;max-width:100%;height:auto;margin:auto}#view{width:100%;cur
 <canvas id="chart" aria-label="实测每帧毫秒数，虚线为 60 FPS 帧预算"></canvas>
 <small id="sample"></small>
 <div class="scroll"><table><thead><tr><th>后端</th><th>FPS</th><th>中位 ms</th><th>P95 ms</th>
-<th>最慢 ms</th><th>超 16.67 ms</th><th>前向管线重建</th><th>材质 P95 μs</th></tr></thead>
+<th>最慢 ms</th><th>超 16.67 ms</th><th>前向管线重建</th><th>材质 P95 μs</th><th>各轮首帧 ms</th></tr></thead>
 <tbody id="timings"></tbody></table></div>
 <small id="cold"></small>
 </section>
@@ -139,8 +160,10 @@ canvas{display:block;max-width:100%;height:auto;margin:auto}#view{width:100%;cur
 <section id="audit">
 <div class="row"><h2 id="auditTitle">逐节点对照</h2><select id="engine" aria-label="选择参照"></select></div>
 <p id="summary" aria-live="polite"></p>
-<small id="nodeRules">每个输出的各个测试配置都取 3 组输入，世界输出比较全部 64 个像素，其他输出比较 36 个内部像素。任一通道误差超过 0.0001 即失败。
+<small id="nodeRules">每个输出的各个测试配置都取 3 组输入。原始材质对照关闭自动 FXAA。世界输出和线框比较全部 64 个像素，其他输出比较 36 个内部像素。任一通道误差超过 0.0001 即失败。
 EEVEE 与实时后端先统一为线性 RGBA8，差一个量化级也算失败。展开输出可查看误差最大的像素。</small>
+<small id="toonRules" hidden>各行依次测试四种角度和宽度。列中包含漫反射、光泽、尺寸贴图、柔边贴图、光路输入、混合、共享分支、节点组和快照回放。Cycles 的线性 RGBA 误差上限为 0.0001，EEVEE 量化为目标 RGBA8 后逐级比较。</small>
+<small id="wireRules" hidden>每种相机比较全部 64 个用例，每例检查 8 × 8 个像素。前两行使用两个三角形，后两行使用八个。Cycles 以线性 RGBA 误差 0.0001 判定，EEVEE 按目标 RGBA8 量化后逐级比较。</small>
 <small id="worldRules" hidden>同一组输入先直视背景，再通过理想镜面观察环境光。每幅画面比较全部 64 个像素的线性 RGBA。任一通道误差超过 0.0001 即失败。</small>
 <small id="programRules" hidden>16 组随机连线、41 个标量算子、30 个向量算子、18 组跨节点组合、7 组边界测试和 16 组光路测试各使用 4 个入射角，每个角度比较全部 64 个像素。Cycles 的线性 RGBA 最大允许误差为 0.0001，EEVEE 参考图按目标格式转换后逐色阶比较 RGBA8。点击连线编号查看各通道实测值。</small>
 <small id="namedRules" hidden>按名称读取颜色、向量、系数和 Alpha，组合网格、对象、实例与视图层属性。几何 UV 的系数在 Cycles 中取 U，在 EEVEE 中取 (U + V) / 3。实例图在 Blender 普通对象上验证回退，独立的实例覆盖另由原生测试检查。</small>
@@ -188,7 +211,12 @@ const byId = id => document.getElementById(id);
 const report = JSON.parse(byId("capture").textContent);
 const fmt = (x, n = 2) => x.toFixed(n);
 const triple = values => values.map(x => fmt(x, 5)).join("  ");
-const api = name => String(name).startsWith("world-output-") ? "世界输出 · "+api(name.slice("world-output-".length)) :
+const api = name => String(name).startsWith("toon-normal-") ? "Toon · 仅法线 · "+api(name.slice("toon-normal-".length)) :
+    String(name).startsWith("toon-shadow-") ? "Toon · 全覆盖 · "+api(name.slice("toon-shadow-".length)) :
+    String(name).startsWith("toon-") ? "Toon · "+api(name.slice("toon-".length)) :
+    String(name).startsWith("wire-perspective-") ? "线框 · 透视 · "+api(name.slice("wire-perspective-".length)) :
+    String(name).startsWith("wireframe-") ? "线框 · "+api(name.slice("wireframe-".length)) :
+    String(name).startsWith("world-output-") ? "世界输出 · "+api(name.slice("world-output-".length)) :
     String(name).startsWith("named-attribute-") ? "命名属性 · "+api(name.slice("named-attribute-".length)) :
     String(name).startsWith("tangent-") ? "切线 · "+api(name.slice("tangent-".length)) :
     String(name).startsWith("vector-displacement-") ? "矢量置换 · "+api(name.slice("vector-displacement-".length)) :
@@ -200,6 +228,14 @@ function row(target, values) {
     const tr = byId(target).insertRow();
     for (const value of values) tr.insertCell().textContent = value;
     return tr;
+}
+if (report.webgpuShadows?.length) {
+    byId("shadowStudy").hidden=false;
+    for (const [index,run] of report.webgpuShadows.entries()) {
+        const tr=row("shadowRows",[index+1,fmt(run.first),fmt(run.fps,1),fmt(run.p95),
+            fmt(run.moved),fmt(run.reused),run.depthPasses+" / "+run.frames,run.forwardRebuilds,run.missed]);
+        if (run.missed>0) tr.cells[8].classList.add("failed");
+    }
 }
 function workloads(study) {
     if (!study) return [];
@@ -442,13 +478,13 @@ byId("iesBake").onchange = () => compare(byId("frames").value);
 const chart=byId("chart");
 function showTiming(name) {
     const t=report.live[name], budget=1000/60;
-    if (t.displacement || t.worldOutput) {
+    if (t.displacement || t.worldOutput || t.wireframe || t.toon) {
         byId("conditions").textContent = api(t.driver)+" · 1280 × 720 · "+(t.worldOutput?"天空和漫反射平面":"全屏平面")+" · 单采样线性 RGBA8 · "+
             (t.runs?t.runs.length+" 轮，每轮":"")+"预热 "+t.warmup+
-            " 帧，共测量 "+t.frames+" 帧 · "+(t.worldOutput?"逐帧修改天空，每六帧切换环境照明":t.namedAttribute?"逐帧切换对象属性名和相位，用命名 UV 计算位移并核对 RGB 三通道":t.tangent?"每帧修改沿 UV 切线的位移相位，核对 RGB 三通道":t.vectorDisplacement?"每帧修改切线空间矢量置换的相位，核对 RGB 三通道":"每帧修改 UV 高度函数的相位")+
+            " 帧，共测量 "+t.frames+" 帧 · "+(t.toon?"逐帧切换节点池，修改光路驱动的颜色、范围和柔边，每两帧切换散射模式":t.wireframe?"逐帧切换节点池和线宽，每两帧切换世界单位和像素单位":t.worldOutput?"逐帧修改天空，每六帧切换环境照明":t.namedAttribute?"逐帧切换对象属性名和相位，用命名 UV 计算位移并核对 RGB 三通道":t.tangent?"每帧修改沿 UV 切线的位移相位，核对 RGB 三通道":t.vectorDisplacement?"每帧修改切线空间矢量置换的相位，核对 RGB 三通道":"每帧修改 UV 高度函数的相位")+
             "，计入编译、绘制与同步读回";
         byId("cold").textContent = "首帧 "+fmt(t.first)+" ms，预热结束共构建 "+t.forwardBuilds+
-            " 个前向管线或程序。"+(t.worldOutput?"逐帧检查两处天空、平面中心的光照响应和环境贴图复用":"每帧在三个位置检查解析结果");
+            " 个前向管线或程序。"+(t.toon || t.wireframe?"每帧检查边缘连续 12 个像素的 RGB，并从首帧开始检查管线复用":t.worldOutput?"逐帧检查两处天空、平面中心的光照响应和环境贴图复用":"每帧在三个位置检查解析结果");
     } else {
         byId("conditions").textContent = t.driver+" · 1280 × 720 · "+(t.runs?t.runs.length+" 轮，每轮":"")+"预热 "+t.warmup+" 帧，共测量 "+t.frames+
             " 帧 · "+(t.falloff?"动态灯光衰减、发光色与粗糙度 · ":t.ies?"IES 配光与动态发光强度 · ":t.world?"HDR 天空与环境照明 · ":t.fractal?"逐帧重算 64 × 64 的 4D 噪声地面贴图 · ":t.cellular?"Voronoi 材质球与动态地面 · ":t.spectral?"光谱材质球与动态地面 · ":t.bump?"逐帧调整凹凸距离、强度、颜色和粗糙度 · ":t.program?"Fresnel + Facing² · 逐帧调整视角和粗糙度 · ":t.angular?"逐帧调整 Layer Weight 和粗糙度 · ":"")+"含相机与材质更新、绘制、同步读回";
@@ -481,7 +517,8 @@ function showTiming(name) {
 }
 for (const [name,t] of Object.entries(report.live)) {
     const tr=row("timings",[api(name),fmt(t.fps,1),fmt(t.median),fmt(t.p95),fmt(t.max),
-        t.missed+" / "+t.frames,t.forwardRebuilds,fmt(t.graphP95Us)]);
+        t.missed+" / "+t.frames,t.forwardRebuilds,fmt(t.graphP95Us),
+        (t.runs || [t]).map(run=>fmt(run.first)).join("、")]);
     if (t.missed) tr.cells[5].className="failed";
 }
 const devices = Object.keys(report.live).sort((a, b) => Number(b==="vulkan") - Number(a==="vulkan"));
@@ -489,6 +526,10 @@ chooser("driver",devices,api,showTiming);
 window.onresize=()=>{if (byId("driver").value) showTiming(byId("driver").value);};
 function audit(name) {
     const run=report.audits[name];
+    const toon=run.tiles[0].node==="toon" && !!run.programs;
+    byId("toonRules").hidden=!toon;
+    const wire=run.tiles[0].node==="wireframe" && !!run.programs;
+    byId("wireRules").hidden=!wire;
     const worldOutput=run.tiles[0].node==="outputWorld";
     byId("worldRules").hidden=!worldOutput;
     const layered=run.tiles[0].node==="closure";
@@ -521,9 +562,9 @@ function audit(name) {
     const translucent=run.tiles[0].node==="translucent";
     byId("translucentRules").hidden=!translucent;
     byId("closureRules").hidden=!layered;
-    byId("auditTitle").textContent=worldOutput?"世界输出与镜面反射":named?"命名属性对照":tangent?"切线方向对照":vectorOffset?"矢量置换对照":displacement?"位移向量对照":transform?"空间变换对照":objectInfo?"对象信息对照":colorLayers?"顶点颜色对照":attributes?"网格属性对照":geometry?"几何输入对照":refraction?"折射材质对照":grouped?"节点组对照":camera?"相机数据对照":metallic?"金属反射对照":translucent?"背光透射对照":layered?"混合材质对照":run.programs?"组合材质对照":"逐节点对照";
+    byId("auditTitle").textContent=toon?(run.fitted?"Toon · 全覆盖":run.tilted?"Toon · 倾斜网格":"Toon · 仅法线"):wire?(run.projection==="perspective"?"透视相机线框":"正交相机线框"):worldOutput?"世界输出与镜面反射":named?"命名属性对照":tangent?"切线方向对照":vectorOffset?"矢量置换对照":displacement?"位移向量对照":transform?"空间变换对照":objectInfo?"对象信息对照":colorLayers?"顶点颜色对照":attributes?"网格属性对照":geometry?"几何输入对照":refraction?"折射材质对照":grouped?"节点组对照":camera?"相机数据对照":metallic?"金属反射对照":translucent?"背光透射对照":layered?"混合材质对照":run.programs?"组合材质对照":"逐节点对照";
     byId("nodeRules").hidden=!!run.programs||worldOutput;
-    byId("programRules").hidden=named||tangent||vectorOffset||displacement||transform||objectInfo||colorLayers||attributes||geometry||refraction||grouped||layered||translucent||metallic||camera||!run.programs;
+    byId("programRules").hidden=toon||wire||named||tangent||vectorOffset||displacement||transform||objectInfo||colorLayers||attributes||geometry||refraction||grouped||layered||translucent||metallic||camera||!run.programs;
     byId("iesStudy").hidden=!run.photometry;
     if (run.photometry) {
         const p=run.photometry;
@@ -546,7 +587,7 @@ function audit(name) {
         " / "+nodes.size+" 种节点 · "+(sockets.size-failed.size)+" / "+sockets.size+" 个输出 · "+
         passed+" / "+run.tiles.length+" 组样例";
     if(run.programs) byId("summary").textContent=run.engine+" "+run.version+budget+
-        " · "+(sockets.size-failed.size)+" / "+sockets.size+" 种连线全部通过 · "+passed+" / "+run.tiles.length+" 组样例";
+        " · 通过 "+passed+" / "+run.tiles.length+" 组样例 · 全部样例达标的连线 "+(sockets.size-failed.size)+" / "+sockets.size;
     if (run.coverage) {
         const c=run.coverage;
         byId("summary").textContent+="。超差 "+c.failedPixels+" 个像素，其中 "+c.mixedFailures+
@@ -599,8 +640,11 @@ function audit(name) {
     if (run.forward) {
         const f=run.forward;
         byId("summary").textContent+=" · "+run.encoding+" RGBA8 · 128 × "+(run.tiles.length*run.tileSize/16)+" 首帧 "+fmt(f.firstMs)+
-            " ms · 后续 "+f.frames+" 帧 "+fmt(f.fps,1)+" FPS · PSO 预编译 "+(f.prebuilt??0)+
+            " ms · 后续 "+f.frames+" 帧 "+fmt(f.fps,1)+" FPS · 前向 PSO 预编译 "+(f.prebuilt??0)+
             " 个，首次绘制新增 "+f.builds+" 个，后续重建 "+f.rebuilds+" 个";
+        if (f.depthPasses!=null) {
+            byId("summary").textContent+=" · 含首帧共绘制阴影图 "+f.depthPasses+" 次";
+        }
     }
     const groups=new Map();
     byId("sockets").replaceChildren();
@@ -682,6 +726,42 @@ function auditButton(key,label,description) {
     };
     return button;
 }
+function pairedStudy(id,node,prefix,variant) {
+    const devices=new Map();
+    for (const [key,run] of comparisons) {
+        if (!run.programs || run.tiles[0].node!==node) continue;
+        const device=key.replace(prefix,"");
+        if (!devices.has(device)) devices.set(device,[]);
+        devices.get(device).push({key,run});
+    }
+    const section=byId(id+"Study");
+    for (const [device,groups] of devices) {
+        section.hidden=false;
+        const first=groups[0].run;
+        const engine=first.engine+(first.highQualityNormals?" 高精度法线":"");
+        const label=api(device.replace(/-hq$/,""));
+        const tiles=groups.flatMap(g=>g.run.tiles);
+        const failed=tiles.reduce((sum,t)=>sum+t.failedPixels,0);
+        const worst=Math.max(...tiles.map(t=>t.maximum));
+        const rebuilds=first.forward?groups.reduce((sum,g)=>sum+g.run.forward.rebuilds,0):"—";
+        const tr=row(id+"Rows",[label,engine,"—","—",...(node==="toon"?["—"]:[]),failed,worst.toPrecision(5),rebuilds]);
+        for (const {key,run} of groups) {
+            const column=run.fitted?4:variant(run)?3:2;
+            const passed=run.tiles.filter(t=>t.passed).length;
+            const count=passed+" / "+run.tiles.length;
+            const heading=section.querySelectorAll("th")[column].textContent;
+            tr.cells[column].replaceChildren(auditButton(key,count,label+" "+engine+" "+heading+" "+count));
+            if (node==="toon") {
+                const failedPixels=run.tiles.reduce((sum,t)=>sum+t.failedPixels,0);
+                const note=document.createElement("small");
+                note.textContent="超差 "+failedPixels+" 像素";
+                tr.cells[column].append(document.createElement("br"),note);
+            }
+        }
+    }
+}
+pairedStudy("toon","toon",/^toon-(normal-|shadow-)?/,run=>run.tilted);
+pairedStudy("wire","wireframe",/^(wireframe|wire-perspective)-/,run=>run.projection==="perspective");
 const mirrors=comparisons.map(([,run])=>run.mirrorBaseline).filter(Boolean);
 if (mirrors.length) {
     const sum=field=>mirrors.reduce((n,entry)=>n+entry[field],0);

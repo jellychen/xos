@@ -7,6 +7,7 @@
 #ifndef TS_SOLID_QUERY_BODY_QUERY_H
 #define TS_SOLID_QUERY_BODY_QUERY_H
 
+#include "circle-pick.h"
 #include "classified-point.h"
 #include "edge-end.h"
 #include "face-hit.h"
@@ -19,6 +20,8 @@
 #include "wall-scan.h"
 
 #include "solid/curve/plane-section.h"
+#include "solid/split/piece-sides.h"
+#include "solid/split/split-tool.h"
 #include "solid/topo/body.h"
 
 #include <limits>
@@ -71,6 +74,72 @@ public:
      * @return Shared body handle or an empty body.
      */
     [[nodiscard]] Body Snapshot() const noexcept;
+
+    /**
+     * @brief Reads a circular edge with its original direction and endpoints.
+     * @param edge Native edge number.
+     * @return Oriented circle and sweep, absent for a line or unresolved arc.
+     */
+    [[nodiscard]] std::optional<CirclePick> EdgeCircle(std::size_t edge) const;
+
+    /**
+     * @brief Measures a cylinder between circular rims normal to its axis.
+     * @param face Native wall number.
+     * @return Cylinder in its native frame or no value without two distinct rim levels.
+     */
+    [[nodiscard]] std::optional<CylinderFace> CylinderBetweenRims(std::size_t face) const;
+
+    /**
+     * @brief Reads the axial extent and material side from a labeled display mesh.
+     * @param mesh Tessellation of this snapshot with world offset and normals.
+     * @param face Native wall number.
+     * @return Cylinder in its native frame or no value without matching facets.
+     */
+    [[nodiscard]] std::optional<CylinderFace> MeshCylinder(const RenderMesh& mesh, std::size_t face)
+        const;
+
+    /**
+     * @brief Selects a cylinder near a display pick with a preference for shared rims.
+     * @param point World pick position.
+     * @param mesh Optional precomputed tessellation of this snapshot.
+     * @return Cylinder in canonical axis direction or no value for another closest face.
+     */
+    [[nodiscard]] std::optional<CylinderFace> CylinderFaceAt(
+        glm::dvec3        point,
+        const RenderMesh* mesh = nullptr) const;
+
+    /**
+     * @brief Selects the nearest axial end center of a cylindrical face.
+     * @param point World pick position.
+     * @return Cylinder in canonical axis direction or no value outside pick tolerance.
+     */
+    [[nodiscard]] std::optional<CylinderFace> CylinderEndAt(glm::dvec3 point) const;
+
+    /**
+     * @brief Measures a conical wall from its apex toward the wider end.
+     * @param face Native wall number.
+     * @return Axis, maximum radius, limits and side paired with the half-angle in radians.
+     */
+    [[nodiscard]] std::optional<std::pair<CylinderFace, double>> ConeFace(std::size_t face) const;
+
+    /**
+     * @brief Intersects the snapshot with a bounded annulus about a picked axis.
+     * @param wall Axis and coordinate origin of the ring.
+     * @param radii Nonnegative inner and larger outer radius.
+     * @param along Increasing coordinates along the oriented axis.
+     * @return Whether material intersects the ring, absent on invalid or unresolved geometry.
+     */
+    [[nodiscard]] std::optional<bool>
+    MaterialInRing(const CylinderFace& wall, glm::dvec2 radii, glm::dvec2 along) const;
+
+    /**
+     * @brief Measures the middle of an edge against the trimmed faces of another body.
+     * @param edge Edge on this snapshot.
+     * @param other Target snapshot with prepared face queries.
+     * @return Least distance without a search radius, absent if unresolved.
+     */
+    [[nodiscard]] std::optional<double> EdgeMiddleOffset(std::size_t edge, const BodyQuery& other)
+        const noexcept;
 
     /**
      * @brief Integrates a planar face inside all its oriented trims.
@@ -245,6 +314,35 @@ public:
         glm::dvec3                   point,
         std::span<const std::size_t> faces,
         std::span<const std::size_t> edges = {}) const;
+
+    /**
+     * @brief Infers the wire sweep from sampled face normals or checks a proposed direction.
+     * @param faces Selected target face numbers.
+     * @param segments Ordered spatial wire segments.
+     * @param given Optional direction to normalize and check.
+     * @return Unit direction or no value for invalid, cancelling or everywhere tangential data.
+     */
+    [[nodiscard]] std::optional<glm::dvec3> SweepDirection(
+        std::span<const std::size_t>   faces,
+        std::span<const PlacedSegment> segments,
+        std::optional<glm::dvec3>      given = {}) const;
+
+    /**
+     * @brief Finds a point strictly inside a planar trim or a full tensor patch.
+     * @param face Native face index.
+     * @return World position or no value if classification cannot prove an interior.
+     */
+    [[nodiscard]] std::optional<glm::dvec3> FaceInternalPoint(std::size_t face) const;
+
+    /**
+     * @brief Classifies pieces already split along every field of the tool.
+     * @param faces Snapshot face numbers in request order, including repetitions.
+     * @param tool Oriented tool used for the split.
+     * @return Side matrix or no value for an invalid tool or snapshot.
+     */
+    [[nodiscard]] std::optional<PieceSides> SplitPieceSides(
+        std::span<const std::size_t> faces,
+        const SplitTool&             tool) const;
 
     /**
      * @brief Reads an explicit plane or a planar tensor verified across all controls.

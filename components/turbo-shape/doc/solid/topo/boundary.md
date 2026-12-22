@@ -106,7 +106,7 @@ decltype(auto) result = base.Shell().FacePoint(h.face_, *uv);
 Checks closed cycles, reciprocal edge pairs, one vertex fan and shell connectivity.
 - **返回**　True for a connected oriented topological two-manifold. Does not test geometry.
 
-**测试调用**　[solid-body-test.cc L374](../../../../../benchmark/turbo-shape/solid-body-test.cc#L374)
+**测试调用**　[solid-body-test.cc L552](../../../../../benchmark/turbo-shape/solid-body-test.cc#L552)
 
 ```cpp
 decltype(auto) result = shell.IsClosedManifold();

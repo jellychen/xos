@@ -1099,10 +1099,12 @@ struct CudaPathTransport {
                     relief = vec4(original, fminf(variance, 1.f));
                 }
             }
+            float roughnessGain = 1.0f;
+            float secondaryGain = 1.0f;
             if (maps.y < 0.0f) {
-                vec4 factors = PathBaseMap(uint(-maps.y), indices, weights);
-                material.colorRoughness.w = max(0.015f, material.colorRoughness.w * factors.y);
-                material.specularMetalness.w *= factors.z;
+                const vec4 factors = PathBaseMap(uint(-maps.y), indices, weights);
+                roughnessGain = factors.y;
+                secondaryGain = factors.z;
             } else if (maps.y > 0.0f) {
                 specular *= PathBaseMap(uint(maps.y), indices, weights).x;
             }
@@ -1113,13 +1115,31 @@ struct CudaPathTransport {
                 const float interval = fmaxf(0.0f, hit.distance - ray.origin.w);
                 const vec3 color = PathViewResponse(extra + 6u, normal, view, front, interval, events, camera, geometry, indices, weights);
                 const vec3 glow = PathViewResponse(extra + 9u, normal, view, front, interval, events, camera, geometry, indices, weights);
-                const float rough = PathViewResponse(extra + 12u, normal, view, front, interval, events, camera, geometry, indices, weights).x;
-                const float metal = PathViewResponse(extra + 15u, normal, view, front, interval, events, camera, geometry, indices, weights).x;
+                roughnessGain *= PathViewResponse(extra + 12u, normal, view, front, interval, events, camera, geometry, indices, weights).x;
+                secondaryGain *= PathViewResponse(extra + 15u, normal, view, front, interval, events, camera, geometry, indices, weights).x;
                 const vec4 base = material.colorRoughness;
-                material.colorRoughness = vec4(PathXyz(base) * color, clamp(base.w * rough, 0.015f, 1.0f));
-                material.specularMetalness.w = clamp(material.specularMetalness.w * metal, 0.0f, 1.0f);
+                material.colorRoughness = vec4(PathXyz(base) * color, base.w);
                 emission = vec4(PathXyz(emission) * glow, emission.w);
             }
+            const float model = material.coverageFlagsModel.w;
+            material.colorRoughness.w = clamp(material.colorRoughness.w * roughnessGain,
+                                               model >= 6.0f ? 0.0f : 0.015f, 1.0f);
+            if (model == 6.0f || model == 7.0f) {
+                material.transmissionIorThin.y = fmaxf(1e-5f, material.transmissionIorThin.y * secondaryGain);
+            } else {
+                material.specularMetalness.w = clamp(material.specularMetalness.w * secondaryGain, 0.0f, 1.0f);
+            }
+        }
+        /*
+         * Resolve the cone after texture and SVM modulation. The Fresnel lanes
+         * hold core, falloff and cap height. Avoid cancellation near zero.
+         */
+        if (material.coverageFlagsModel.w == 8.0f || material.coverageFlagsModel.w == 9.0f) {
+            float core = 1.570796327f * clamp(material.colorRoughness.w, 1e-5f, 1.0f);
+            float fade = 1.570796327f * clamp(material.specularMetalness.w, 0.0f, 1.0f);
+            float sine = sinf(0.5f * fminf(core + fade, 1.570796327f));
+            specular = vec3(core, fade, 2.0f * sine * sine);
+            material.specularMetalness.w = 0.0f;
         }
         return PathSurface{
             PathXyz(ray.origin) + hit.distance * PathXyz(ray.direction),
@@ -1421,6 +1441,17 @@ struct CudaPathTransport {
         float azimuth   = 2 * kPathPi * variates.y;
         float elevation = variates.z;
         vec2  disk      = vec2(cosf(azimuth), sinf(azimuth)) * sqrtf(elevation);
+        if (surface.model == 8u || surface.model == 9u) {
+            diffuse = surface.model == 8u;
+            vec3 center = diffuse ? surface.normal : reflect(-view, surface.normal);
+            vec3 seed = fabsf(center.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
+            vec3 x = normalize(cross(seed, center));
+            float height = elevation * surface.specular.z;
+            float radius = sqrtf(height * (2.0f - height));
+            vec3 ray = center * (1.0f - height) +
+                      (x * cosf(azimuth) + cross(center, x) * sinf(azimuth)) * radius;
+            return dot(ray, surface.normal) > 0 && dot(ray, surface.geometric) > 0 ? ray : vec3(0.0f);
+        }
         const bool back = surface.model == 5u;
         vec3  n         = back ? -surface.normal : surface.normal;
         vec3  axis      = fabsf(n.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
@@ -1579,6 +1610,18 @@ struct CudaPathTransport {
         /*
          * Diffuse transmission never enters the refraction or absorption path.
          */
+        if (surface.model == 8u || surface.model == 9u) {
+            pdf = 0.0f;
+            if (dot(surface.normal, view) <= 0 || dot(surface.normal, outgoing) <= 0 ||
+                dot(surface.geometric, outgoing) <= 0) return vec3(0.0f);
+            vec3 cone = surface.specular;
+            vec3 center = surface.model == 8u ? surface.normal : reflect(-view, surface.normal);
+            float angle = acosf(clamp(dot(outgoing, center), 0.0f, 1.0f));
+            if (angle >= fminf(cone.x + cone.y, 1.570796327f)) return vec3(0.0f);
+            float gain = angle < cone.x ? 1.0f : 1.0f - (angle - cone.x) / cone.y;
+            pdf = 1.0f / (6.283185307f * cone.z);
+            return surface.color * (gain * pdf);
+        }
         if (surface.model == 5u) {
             const float projected = fmaxf(0.0f, -dot(outgoing, surface.normal));
             pdf = dot(outgoing, surface.geometric) < 0.0f ? projected / kPathPi : 0.0f;
@@ -2098,8 +2141,12 @@ struct CudaPathTransport {
         float footprint = fabsf(step.x), spread = 0.f;
         if (step.x != 0.f && view.rightOrtho.w <= 0.f) {
             footprint = 0.f;
-            const vec3 dir = PathXyz(ray.direction);
-            const vec3 film = dir * (view.eyeNear.w / dot(dir,PathXyz(view.forwardFar)));
+            vec3 dir = PathXyz(ray.direction);
+            vec3 film = dir * (view.eyeNear.w / dot(dir, PathXyz(view.forwardFar)));
+            if (view.rightOrtho.w < 0.f) {
+                film = film + (PathXyz(ray.origin) - PathXyz(view.eyeNear)) * (view.eyeNear.w / view.curvature[4].w);
+                dir = normalize(film);
+            }
             const vec3 du = normalize(film + PathXyz(view.rightOrtho)*step.x);
             const vec3 dv = normalize(film + PathXyz(view.up)*step.y);
             spread = 0.5f * (length(du-dir)+length(dv-dir));

@@ -53,7 +53,7 @@ def read_timings(root, path, device):
     more = sorted((root / "repeat").glob(f"*/{device}/timing.json"),
                   key=lambda item: int(item.parents[1].name))
     runs = []
-    keys = ("driver", "displacement", "vectorDisplacement", "tangent", "namedAttribute", "wireframe", "worldOutput", "falloff", "ies", "world", "fractal", "cellular", "spectral", "bump", "angular", "program", "warmup", "frames")
+    keys = ("driver", "displacement", "vectorDisplacement", "tangent", "namedAttribute", "toon", "wireframe", "worldOutput", "falloff", "ies", "world", "fractal", "cellular", "spectral", "bump", "angular", "program", "warmup", "frames")
     for source in [path, *more]:
         run = load(source)
         times = run["history"]
@@ -66,7 +66,10 @@ def read_timings(root, path, device):
         return runs[0]
     history = [t for run in runs for t in run["history"]]
     count = len(history)
-    return dict(runs[0], runs=runs, history=history, frames=count,
+    edits = [value for run in runs for value in run.get("graphHistoryUs", [])]
+    if edits and any(len(run.get("graphHistoryUs", [])) != run["frames"] for run in runs):
+        raise ValueError(f"Incomplete graph timing data for {device}")
+    return dict(runs[0], runs=runs, history=history, graphHistoryUs=edits, frames=count,
                 fps=1000 * count / sum(history), median=statistics.median(history),
                 p95=sorted(history)[math.ceil(0.95 * count) - 1], max=max(history),
                 missed=sum(t > 1000 / 60 for t in history),
@@ -104,6 +107,8 @@ def world_baseline(path, frame, current):
 def collect(root):
     """Read actual captures and timing series. A timing-only run does not imply pixel parity."""
     payload = {"frames": [], "live": {}, "audits": {}}
+    if (root / "webgpu-shadows.json").is_file():
+        payload["webgpuShadows"] = load(root / "webgpu-shadows.json")
     if (root / "study.json").exists():
         payload["study"] = load(root / "study.json")
         if (root / "eevee.json").exists():

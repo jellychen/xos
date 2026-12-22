@@ -5,6 +5,7 @@
  */
 
 #include "split.h"
+#include "imprint.h"
 #include "plane-cut.h"
 #include "round.h"
 #include "sheet.h"
@@ -202,48 +203,106 @@ std::optional<BodyParts> SplitBodyBySheet(const Body& body, const Region& sheet)
  */
 std::optional<FaceParts>
 SplitFaces(const Body& body, std::span<const std::size_t> faces, const PlaneForm& tool) {
-    const auto count = body.Counts().faces_;
-    if (faces.empty() || faces.size() > count || faces.size() > 100000) {
-        return std::nullopt;
+    return SplitFaces(body, faces, std::span(&tool, 1));
+}
+
+/**
+ * @brief Applies planes in order to every descendant of each selected face.
+ * @param body Immutable straight-edged planar solid.
+ * @param faces Distinct original face numbers in selection order.
+ * @param tools Ordered plane cuts. Misses leave the current pieces unchanged.
+ * @return Checked imprint with output ranges or no value on failure or no change.
+ */
+std::optional<FaceParts>
+SplitFaces(const Body& body, std::span<const std::size_t> faces, std::span<const PlaneForm> tools) {
+    return Detail::Imprint(body, faces, tools, nullptr);
+}
+
+/**
+ * @brief Maintains face ranges and optional history across successive plane cuts.
+ * @param body Input snapshot.
+ * @param faces Distinct selected face numbers.
+ * @param tools Plane tools in application order.
+ * @param record Optional private history, discarded by the caller on failure.
+ * @return Checked result or no value for a failed or empty imprint.
+ */
+std::optional<FaceParts> Detail::Imprint(
+    const Body&                  body,
+    std::span<const std::size_t> faces,
+    std::span<const PlaneForm>   tools,
+    SplitRecord*                 record) {
+    const auto original = body.Counts().faces_;
+    if (faces.empty() || faces.size() > original || faces.size() > 100000 || tools.empty() ||
+        tools.size() > 4096) {
+        return {};
     }
-    std::vector<unsigned char> selected(count);
-    for (auto id : faces) {
-        if (id >= count || selected[id]) {
-            return std::nullopt;
+    std::vector<unsigned char> selected(original);
+    for (auto face : faces) {
+        if (face >= original || selected[face]) {
+            return {};
         }
-        selected[id] = 1;
-    }
-    Detail::PlaneCut cut;
-    if (!cut.Prepare(body.Shell(), tool, selected)) {
-        return std::nullopt;
+        selected[face] = 1;
     }
 
-    /*
-     * Keep original traversal order and report the additions in selection order.
-     */
-    Detail::Contours contours(cut.points_);
-    Faces            pieces;
-    pieces.reserve(count + faces.size());
-    std::vector<std::size_t> added(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto before = pieces.size();
-        if (!cut.Partition(body, i, contours, pieces, selected[i] ? &pieces : nullptr)) {
-            return std::nullopt;
-        }
-        added[i] = pieces.size() - before - 1;
-    }
-    if (pieces.size() == count) {
-        return std::nullopt;
-    }
     FaceParts result;
-    result.body_ = Body::FromFaces(cut.points_, pieces);
-    if (!result.body_ || std::abs(result.body_.Volume() - body.Volume()) > 1.e-9 * body.Volume() ||
-        std::abs(result.body_.Area() - body.Area()) > 1.e-9 * body.Area()) {
-        return std::nullopt;
+    result.body_ = body;
+    result.first_.assign(faces.begin(), faces.end());
+    result.added_.resize(faces.size());
+    std::vector<std::size_t> offsets;
+    Faces                    pieces;
+    for (const auto& tool : tools) {
+        Detail::PlaneCut cut;
+        if (!cut.Prepare(result.body_.Shell(), tool, selected)) {
+            if (cut.missed_) {
+                continue;
+            }
+            return {};
+        }
+
+        /*
+         * Each old face emits one contiguous range. Prefix offsets preserve the
+         * original selection order even when a concave face emits several islands.
+         */
+        const auto       count = selected.size();
+        Detail::Contours contours(cut.points_);
+        pieces.clear();
+        pieces.reserve(count + faces.size());
+        offsets.resize(count + 1);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!cut.Partition(
+                    result.body_, i, contours, pieces, selected[i] ? &pieces : nullptr) ||
+                pieces.size() <= offsets[i]) {
+                return {};
+            }
+            offsets[i + 1] = pieces.size();
+        }
+
+        if (pieces.size() == count) {
+            continue;
+        }
+        auto candidate = Body::FromFaces(cut.points_, pieces);
+        if (!candidate || std::abs(candidate.Volume() - body.Volume()) > 1.e-9 * body.Volume() ||
+            std::abs(candidate.Area() - body.Area()) > 1.e-9 * body.Area()) {
+            return {};
+        }
+
+        if (record &&
+            !TraceImprint(*record, result.body_.Shell(), candidate.Shell(), offsets, cut)) {
+            return {};
+        }
+
+        selected.assign(pieces.size(), 0);
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            const auto begin = result.first_[i];
+            const auto first = offsets[begin], last = offsets[begin + result.added_[i] + 1];
+            result.first_[i] = first;
+            result.added_[i] = last - first - 1;
+            std::fill(selected.begin() + first, selected.begin() + last, 1);
+        }
+        result.body_ = std::move(candidate);
     }
-    result.added_.reserve(faces.size());
-    for (auto id : faces) {
-        result.added_.push_back(added[id]);
+    if (selected.size() == original) {
+        return {};
     }
     return result;
 }

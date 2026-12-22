@@ -524,10 +524,11 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
         float depthLimit = lighting.refractionMax[1].w;
         bool throughSky = graphTransmission && depthLimit >= 0.0 &&
             -(lighting.worldToView * float4(worldPosition, 1.0)).z >= depthLimit;
-        float eta = graphTransmission ? 1.0 / max(1e-5, optics.z) : 1.0;
-        float entryIndex = optics.z;
+        highp float surfaceIor = closureCode == 9 ? max(1e-5, optics.z * channels.b) : optics.z;
+        float eta = graphTransmission ? 1.0 / max(1e-5, surfaceIor) : 1.0;
+        float entryIndex = surfaceIor;
         if (closureCode == 9) {
-            float packedIor = roundEven(511.5 * (optics.z > 1.0 ? 2.0 - eta : optics.z));
+            float packedIor = roundEven(511.5 * (surfaceIor > 1.0 ? 2.0 - eta : surfaceIor));
             entryIndex = packedIor < 512.0 ? packedIor / 511.5 : 511.5 / max(1023.0 - packedIor, 0.001);
             eta = 1.0 / max(1e-5, entryIndex);
         }
@@ -889,7 +890,7 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
                 float spread = (materialMaps & 32768) != 0 ? -modelData.w : 0.0;
                 NxrTransmittedLight volume = NxrTransmitBackdrop(NXR_RENDER_BACKDROP_ARGUMENTS
                     worldPosition, view, normal, NXR_RENDER_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                    material[8].xyz, thickness, optics.z, roughness, spread, optics.w,
+                    material[8].xyz, thickness, surfaceIor, roughness, spread, optics.w,
                     material[7].rgb, graph ? float3(1.0) : base.rgb * (1.0 - metal));
                 // The dielectric and metallic lobes share the energy removed from transmission.
                 float3 reflection = f0 * dfg.x + f90 * dfg.y;

@@ -13,3 +13,4 @@
 | [axes](axes.md) | `AxisTurn` | 10 |
 | [extent](extent.md) | `AxisRefusal` | 5 |
 | [map](map.md) | `PlaneMotion` | 12 |
+| [orthogonal](orthogonal.md) | `Unitize`、`OrthogonalFrame` | 2 |

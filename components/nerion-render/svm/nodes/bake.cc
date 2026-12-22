@@ -187,12 +187,13 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
     const bool coverage = sink.links_.contains("opacity");
     const bool factor   = sink.links_.contains("factor");
     const bool bump     = sink.links_.contains("height");
+    const bool boundary = sink.links_.contains("ior");
     /*
      * Spectral and multifractal fields can leave the unit interval. Preserve the
      * linear range through interpolation and subsequent exposure operations.
      */
-    const bool hdr =
-        radiance || (color && graph.nodes_[sink.links_.at("color").first].extended_range_);
+    const bool hdr = boundary || radiance ||
+                     (color && graph.nodes_[sink.links_.at("color").first].extended_range_);
     const auto                 channels = std::size_t(size.width_) * size.height_ * 4;
     Image                      result{size, std::vector<std::uint8_t>(hdr ? 0 : channels)};
     std::vector<std::uint16_t> linear(hdr ? channels : 0);
@@ -223,9 +224,17 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
                         inputs.Scalar("height", 0.f) - inputs.Scalar("midlevel", 0.5f);
                     values[i] = scaled ? delta * inputs.Scalar("scale", 0.01f) : delta;
                 }
-                if (color || coverage || radiance) {
+                if (color || coverage || radiance || boundary) {
+                    /*
+                     * A refractive leaf uses G for roughness and B for IOR.
+                     * Retain indices above one through filtering. A missing
+                     * channel is a unit multiplier for the hit program.
+                     */
                     std::shared_ptr<const Texture> unused;
-                    auto c = outputs.Tint("color", unused, Color{1, 1, 1});
+                    auto                           c =
+                        boundary
+                                                      ? Color{1.f, outputs.Scalar("roughness", 1.f), outputs.Scalar("ior", 1.f)}
+                                                      : outputs.Tint("color", unused, Color{1, 1, 1});
                     if (radiance) {
                         /*
                          * Strength is linear energy. Apply it before half-float

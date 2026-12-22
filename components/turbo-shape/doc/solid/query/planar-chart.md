@@ -42,7 +42,7 @@ Integrates the supplied oriented UV loops without tessellation or refitting.
 - **参数**　`trims` Closed spline loops in XY parameter coordinates, outer counterclockwise and holes clockwise. The caller supplies valid loop topology.
 - **返回**　Area and world centroid or no value for a failed integral.
 
-**测试调用**　[solid-body-test.cc L161](../../../../../benchmark/turbo-shape/solid-body-test.cc#L161)
+**测试调用**　[solid-body-test.cc L339](../../../../../benchmark/turbo-shape/solid-body-test.cc#L339)
 
 ```cpp
 decltype(auto) result = chart.Properties(trims);

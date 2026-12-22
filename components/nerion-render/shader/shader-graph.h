@@ -685,6 +685,24 @@ public:
     [[nodiscard]] ShaderNodeId EmissionNode(ShaderInput color, ShaderInput strength = 1.f);
 
     /**
+     * @brief Declare a Toon BSDF with a uniform core and linear angular falloff.
+     * @param color Linear reflectance or a color link.
+     * @param size Core angle as a fraction of a right angle.
+     * @param smooth Additional angular width in the same units.
+     * @param component DIFFUSE centers on the normal, GLOSSY on the mirror direction.
+     * @param normal Optional normal map, bump or Geometry Normal.
+     * @return Graph-local closure for composition or compilation.
+     * @throws std::invalid_argument For an unknown component or incompatible socket.
+     * @throws std::out_of_range For a removed or foreign link.
+     */
+    [[nodiscard]] ShaderNodeId ToonNode(
+        ShaderInput       color     = Color{0.8f, 0.8f, 0.8f},
+        ShaderInput       size      = 0.5f,
+        ShaderInput       smooth    = 0.f,
+        std::string_view  component = "DIFFUSE",
+        const ShaderLink& normal    = {});
+
+    /**
      * @brief Declare a reusable Translucent BSDF for thin, light-scattering surfaces.
      * @param color Scene-linear transmittance or a linked color.
      * @param normal Optional normal or bump link. Omit it to use the mesh normal.
@@ -831,6 +849,24 @@ public:
      * @throws std::out_of_range For a removed or foreign node.
      */
     [[nodiscard]] MeshMaterial Emission(ShaderInput color, ShaderInput strength = 1.f);
+
+    /**
+     * @brief Publish a Toon BSDF, using diffuse shading for the realtime variant.
+     * @param color Linear reflectance or a color link.
+     * @param size Core angle as a fraction of a right angle.
+     * @param smooth Additional angular width in the same units.
+     * @param component DIFFUSE centers on the normal, GLOSSY on the mirror direction.
+     * @param normal Optional normal map, bump or Geometry Normal.
+     * @return An immutable mesh material.
+     * @throws std::invalid_argument For an unknown component or incompatible socket.
+     * @throws std::out_of_range For a removed or foreign link.
+     */
+    [[nodiscard]] MeshMaterial Toon(
+        ShaderInput       color     = Color{0.8f, 0.8f, 0.8f},
+        ShaderInput       size      = 0.5f,
+        ShaderInput       smooth    = 0.f,
+        std::string_view  component = "DIFFUSE",
+        const ShaderLink& normal    = {});
 
     /**
      * @brief Create a two-sided diffuse transmitter, such as paper lit from behind.

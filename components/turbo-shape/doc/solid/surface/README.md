@@ -11,7 +11,7 @@
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
 | [axial](axial.md) | `AxialKind`、`AxialForm` | 0 |
-| [cylinder](cylinder.md) | `ValidConeAngle`、`RimParameter`、`RimCurve` | 3 |
+| [cylinder](cylinder.md) | `ValidConeAngle`、`RimParameter`、`RimCurve`、`GeneratorAxis` | 4 |
 | [domain](domain.md) | `ParameterDomain` | 2 |
 | [evaluation](evaluation.md) | `Turn`、`AxialSample`、`Evaluate`、`Pack` | 5 |
 | [jet](jet.md) | `SurfaceJet` | 2 |

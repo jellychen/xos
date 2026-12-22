@@ -94,7 +94,7 @@ Checks strict material coverage between validated regions in the same coordinate
 - **参数**　`patch` Complete region needed to close a cut.
 - **返回**　True if the patch is inside the tool and their boundaries are disjoint.
 
-**内核调用**　[split.cc L92](../../../solid/split/split.cc#L92)
+**内核调用**　[split.cc L93](../../../solid/split/split.cc#L93)
 
 ```cpp
 Detail::CoversSection(*sheet, cap);

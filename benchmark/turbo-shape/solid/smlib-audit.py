@@ -12,6 +12,11 @@ HERE = Path(__file__).resolve().parent
 KERNEL = HERE.parents[2] / 'components/turbo-shape'
 RESULTS = HERE / 'results/release'
 SOURCES = {
+    'BodyQuery::FaceInternalPoint': ('SmFace.cpp', 'SmFace::CalculateAnInternalPoint', 'all six native chart witnesses for unshifted axis-aligned boxes only'),
+    'Detail::ConeAxis': ('SmCone.cpp', 'SmCone::GetApex + SmCone::GetCanonical', 'regular tilted frustums, apex coordinates, oriented axis and absolute semi-angle'),
+    'SurfaceAxis': ('SmCone.cpp', 'SmCone::GetApex + SmCone::GetCanonical', 'only tagged conical charts, apex and direction toward the wider end'),
+    'BodyQuery::ConeFace': ('SmCone.cpp', 'SmCone::GetApex + SmCone::GetCanonical', 'only apex, oriented axis and absolute semi-angle. Bounds, side and radius checked analytically'),
+    'BodyQuery::EdgeMiddleOffset': ('SmTopologySolver.cpp', 'SmTopologySolver::ShapePointSolve', 'box edge midpoints against six trimmed box faces, minimum distance only'),
     'Detail::Unitize': ('../inc/SmVector3d.h', 'SmVector3d::Unitize(', 'direction, status and zero replacement for finite squared lengths'),
     'Detail::OrthogonalFrame': ('SmVector3d.cpp', 'SmVector3d::MakeUnitOrthoVectors', 'status and three accepted axes, including 2353 shared auxiliary Z discrepancies against X cross Y'),
     'OrthonormalAxes': ('SmVector3d.cpp', 'SmVector3d::MakeUnitOrthoVectors', 'status and first two axes for finite squared lengths, including reference fallback'),
@@ -550,6 +555,40 @@ def check_iso_jets(reference):
             report['totals'] != dict(boundary=50000, interior=50000)):
         raise ValueError('isoparametric derivative drift')
     return {'Detail::TensorEvaluator::IsoJet': ('reviewed-branch', 'bit-equal-samples', name)}
+
+
+def check_piece_witnesses(reference):
+    name = 'piece-sides.json'
+    raw = (RESULTS/name).read_bytes()
+    report = json.loads(raw)
+    if (hashlib.sha256(raw).hexdigest() != '57920c38b4711ce43e697dc771539d915e85fb0a54b1aa53039c6688c0ba0a91' or
+            report['smlib'] != reference.split()[-1] or report['points'] != 6*2048 or
+            report['solidcraft'] != '2e34587e1c246dbce92b509ae07a7022344798c8' or
+            report['boxes'] != 1024 or report['faces'] != 15360):
+        raise ValueError('internal point or ordered plane split drift')
+    return {'BodyQuery::FaceInternalPoint': ('partial', 'bit-equal-samples', name)}
+
+
+def check_round_picks(reference):
+    before = json.loads((RESULTS/'round-picks-before.json').read_text())
+    for name, count, digest in (
+            ('round-picks.json', 8192, '5c16bd983b9ffe0dca3fc432bf893984271d13bef47121a8438ea60ff0c038e9'),
+            ('round-picks-hold.json', 2048, '1da30bf7248d5029418715103c21a3c9e7574b96540c8ad8a19dad4eec7b44e0')):
+        raw = (RESULTS/name).read_bytes()
+        report = json.loads(raw)
+        if (hashlib.sha256(raw).hexdigest() != digest or report['smlib'] != reference.split()[-1] or
+                report['solidcraft'] != '2e34587e1c246dbce92b509ae07a7022344798c8' or
+                report['box_edges'] != 12*count or report['cone_faces'] != 2*count or
+                report['cylinder_ends'] != 2*count or report['bit_differences'] or report['outside']):
+            raise ValueError('wall and edge comparison drift')
+        if name == 'round-picks.json' and (
+                before['bit_differences'] != {'edge_middle': 66} or
+                any(before['sha256'][k] != report['sha256'][k] for k in ('input', 'solidcore'))):
+            raise ValueError('box distance baseline drift')
+    evidence = 'round-picks.json + round-picks-hold.json'
+    return {key: (status, 'bit-equal-samples', evidence) for key, status in (
+        ('Detail::ConeAxis', 'reviewed-branch'), ('SurfaceAxis', 'reviewed-branch'),
+        ('BodyQuery::ConeFace', 'partial'), ('BodyQuery::EdgeMiddleOffset', 'partial'))}
 
 
 def check_frames(reference):
@@ -1298,6 +1337,8 @@ def measured():
     result.update(check_picks(tensor['reference']))
     result.update(check_planar_contacts(tensor['reference']))
     result.update(check_frames(tensor['reference']))
+    result.update(check_round_picks(tensor['reference']))
+    result.update(check_piece_witnesses(tensor['reference']))
     result.update(check_point_sets(tensor['reference']))
     result.update(check_edges(tensor['reference']))
     result.update(check_topology(tensor['reference']))

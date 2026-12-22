@@ -72,7 +72,7 @@ Walks oriented shells, then edges and vertices in first-encounter order.
 - **参数**　`error` Optional first failure, reset on success.
 - **返回**　Complete numbering or no result for invalid references or index overflow.
 
-**测试调用**　[solid-body-test.cc L633](../../../../../benchmark/turbo-shape/solid-body-test.cc#L633)
+**测试调用**　[solid-body-test.cc L811](../../../../../benchmark/turbo-shape/solid-body-test.cc#L811)
 
 ```cpp
 decltype(auto) result = Topology::Canonical(held);
@@ -130,7 +130,7 @@ decltype(auto) result = t.SeparateBodies();
 Checks region membership, shell closure, wire references and oriented loop chains.
 - **返回**　True for a structurally valid boundary record. Geometry and manifoldness are checked separately when building editable bodies.
 
-**测试调用**　[solid-body-test.cc L554](../../../../../benchmark/turbo-shape/solid-body-test.cc#L554)
+**测试调用**　[solid-body-test.cc L732](../../../../../benchmark/turbo-shape/solid-body-test.cc#L732)
 
 ```cpp
 decltype(auto) result = t.CheckStructure();
@@ -149,7 +149,7 @@ decltype(auto) result = t.CheckStructure();
 Accesses native and canonical face identifiers.
 - **返回**　Borrowed face numbering.
 
-**测试调用**　[solid-body-test.cc L444](../../../../../benchmark/turbo-shape/solid-body-test.cc#L444)
+**测试调用**　[solid-body-test.cc L622](../../../../../benchmark/turbo-shape/solid-body-test.cc#L622)
 
 ```cpp
 decltype(auto) result = t.Faces();
@@ -168,7 +168,7 @@ decltype(auto) result = t.Faces();
 Accesses native and canonical edge identifiers.
 - **返回**　Borrowed edge numbering.
 
-**测试调用**　[solid-body-test.cc L444](../../../../../benchmark/turbo-shape/solid-body-test.cc#L444)
+**测试调用**　[solid-body-test.cc L622](../../../../../benchmark/turbo-shape/solid-body-test.cc#L622)
 
 ```cpp
 decltype(auto) result = t.Edges();
@@ -187,7 +187,7 @@ decltype(auto) result = t.Edges();
 Accesses native and canonical vertex identifiers.
 - **返回**　Borrowed vertex numbering.
 
-**测试调用**　[solid-body-test.cc L443](../../../../../benchmark/turbo-shape/solid-body-test.cc#L443)
+**测试调用**　[solid-body-test.cc L621](../../../../../benchmark/turbo-shape/solid-body-test.cc#L621)
 
 ```cpp
 decltype(auto) result = t.Vertices();
@@ -206,7 +206,7 @@ decltype(auto) result = t.Vertices();
 Lists all distinct shells in first-encounter order.
 - **返回**　Borrowed shell members.
 
-**测试调用**　[solid-body-test.cc L441](../../../../../benchmark/turbo-shape/solid-body-test.cc#L441)
+**测试调用**　[solid-body-test.cc L619](../../../../../benchmark/turbo-shape/solid-body-test.cc#L619)
 
 ```cpp
 decltype(auto) result = t.Shells();
@@ -225,7 +225,7 @@ decltype(auto) result = t.Shells();
 Lists regions including the exterior.
 - **返回**　Borrowed regions in input order.
 
-**测试调用**　[solid-body-test.cc L442](../../../../../benchmark/turbo-shape/solid-body-test.cc#L442)
+**测试调用**　[solid-body-test.cc L620](../../../../../benchmark/turbo-shape/solid-body-test.cc#L620)
 
 ```cpp
 decltype(auto) result = t.Regions();
@@ -244,7 +244,7 @@ decltype(auto) result = t.Regions();
 Counts bounded nonvoid regions.
 - **返回**　Number of material regions.
 
-**测试调用**　[solid-body-test.cc L441](../../../../../benchmark/turbo-shape/solid-body-test.cc#L441)
+**测试调用**　[solid-body-test.cc L619](../../../../../benchmark/turbo-shape/solid-body-test.cc#L619)
 
 ```cpp
 decltype(auto) result = t.MaterialRegions();
@@ -263,7 +263,7 @@ decltype(auto) result = t.MaterialRegions();
 Counts distinct face shells.
 - **返回**　Shell count excluding wires and isolated vertices.
 
-**测试调用**　[solid-body-test.cc L441](../../../../../benchmark/turbo-shape/solid-body-test.cc#L441)
+**测试调用**　[solid-body-test.cc L619](../../../../../benchmark/turbo-shape/solid-body-test.cc#L619)
 
 ```cpp
 decltype(auto) result = t.FaceShells();
@@ -282,7 +282,7 @@ decltype(auto) result = t.FaceShells();
 Finds face shells that are not outer shells of bounded regions.
 - **返回**　Canonical shell indices in increasing order.
 
-**测试调用**　[solid-body-test.cc L442](../../../../../benchmark/turbo-shape/solid-body-test.cc#L442)
+**测试调用**　[solid-body-test.cc L620](../../../../../benchmark/turbo-shape/solid-body-test.cc#L620)
 
 ```cpp
 decltype(auto) result = t.OpenFaceShells();
@@ -301,7 +301,7 @@ decltype(auto) result = t.OpenFaceShells();
 Tests the single-shell sheet predicate with loop uses counted per face side.
 - **返回**　True for one oriented shell with only lamina and manifold edges.
 
-**测试调用**　[solid-body-test.cc L442](../../../../../benchmark/turbo-shape/solid-body-test.cc#L442)
+**测试调用**　[solid-body-test.cc L620](../../../../../benchmark/turbo-shape/solid-body-test.cc#L620)
 
 ```cpp
 decltype(auto) result = t.IsSheet();
@@ -320,7 +320,7 @@ decltype(auto) result = t.IsSheet();
 Counts edge positions and one place per vertex loop.
 - **返回**　Total number of loop positions.
 
-**测试调用**　[solid-body-test.cc L443](../../../../../benchmark/turbo-shape/solid-body-test.cc#L443)
+**测试调用**　[solid-body-test.cc L621](../../../../../benchmark/turbo-shape/solid-body-test.cc#L621)
 
 ```cpp
 decltype(auto) result = t.LoopPlaces();
@@ -340,7 +340,7 @@ Reads a face in stored loop order.
 - **参数**　`face` Canonical face index.
 - **返回**　Borrowed loops or no value past the face table.
 
-**测试调用**　[solid-body-test.cc L455](../../../../../benchmark/turbo-shape/solid-body-test.cc#L455)
+**测试调用**　[solid-body-test.cc L633](../../../../../benchmark/turbo-shape/solid-body-test.cc#L633)
 
 ```cpp
 decltype(auto) result = t.FaceLoops(f);
@@ -380,7 +380,7 @@ Lists distinct faces sharing any edge.
 - **参数**　`face` Canonical face index.
 - **返回**　Neighbouring faces in ascending order, empty for a missing face.
 
-**测试调用**　[solid-body-test.cc L458](../../../../../benchmark/turbo-shape/solid-body-test.cc#L458)
+**测试调用**　[solid-body-test.cc L636](../../../../../benchmark/turbo-shape/solid-body-test.cc#L636)
 
 ```cpp
 decltype(auto) result = t.FaceNeighbours(f);

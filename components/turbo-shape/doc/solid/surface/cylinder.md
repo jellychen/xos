@@ -10,7 +10,7 @@
 
 ## 函数索引
 
-- [`ValidConeAngle`](#h24) · [`RimParameter`](#h34) · [`RimCurve`](#h46)
+- [`ValidConeAngle`](#h24) · [`RimParameter`](#h34) · [`RimCurve`](#h46) · [`GeneratorAxis`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -38,7 +38,7 @@ ValidConeAngle(angle);
 
 ### `XOS::TS::Solid::Detail::RimParameter`
 
-实现细节 · [cylinder.cc L25](../../../solid/surface/cylinder.cc#L25) · [cylinder.h L34](../../../solid/surface/cylinder.h#L34)
+实现细节 · [cylinder.cc L42](../../../solid/surface/cylinder.cc#L42) · [cylinder.h L34](../../../solid/surface/cylinder.h#L34)
 
 ```cpp
 std::optional<double> RimParameter(const PlaneForm& frame, const glm::dvec3& point) noexcept;
@@ -59,7 +59,7 @@ RimParameter(frame, end);
 
 ### `XOS::TS::Solid::Detail::RimCurve`
 
-实现细节 · [cylinder.cc L51](../../../solid/surface/cylinder.cc#L51) · [cylinder.h L46](../../../solid/surface/cylinder.h#L46)
+实现细节 · [cylinder.cc L68](../../../solid/surface/cylinder.cc#L68) · [cylinder.h L46](../../../solid/surface/cylinder.h#L46)
 
 ```cpp
 std::optional<Curve> RimCurve(const PlaneForm& frame, double radius, glm::dvec2 range);
@@ -75,4 +75,24 @@ Restricts a rational circle without converting angles to linear spline fractions
 
 ```cpp
 RimCurve({}, 1., span_);
+```
+
+<a id="cc24"></a>
+
+### `XOS::TS::Solid::GeneratorAxis`
+
+文件内部 · [cylinder.cc L24](../../../solid/surface/cylinder.cc#L24)
+
+```cpp
+glm::dvec3 GeneratorAxis(const PlaneForm& frame) noexcept;
+```
+
+Computes the generating axis in the order used by SmAxis2Placement.
+- **参数**　`frame` Orthonormal base before the shell reprojects planar trims.
+- **返回**　Unit axis shared by the tensor net, its support and cap queries.
+
+**内核调用**　[cylinder.cc L121](../../../solid/surface/cylinder.cc#L121)
+
+```cpp
+GeneratorAxis(frame);
 ```

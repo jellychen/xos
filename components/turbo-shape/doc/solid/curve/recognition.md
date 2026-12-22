@@ -10,8 +10,8 @@
 
 ## 函数索引
 
-- [`RecognizeCircle`](#h22) · [`EdgeTangent`](#h32) · [`Magnitude`](#cc28) · [`Dot`](#cc38) · [`Length`](#cc47) · [`Unitize`](#cc56)
-- [`Axes`](#cc74) · [`Center`](#cc98) · [`Sweep`](#cc125)
+- [`RecognizeCircle`](#h22) · [`EdgeTangent`](#h32) · [`Magnitude`](#cc29) · [`Dot`](#cc39) · [`Length`](#cc48) · [`Center`](#cc58)
+- [`Sweep`](#cc85)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -19,7 +19,7 @@
 
 ### `XOS::TS::Solid::RecognizeCircle`
 
-头文件接口 · [recognition.cc L158](../../../solid/curve/recognition.cc#L158) · [recognition.h L22](../../../solid/curve/recognition.h#L22)
+头文件接口 · [recognition.cc L118](../../../solid/curve/recognition.cc#L118) · [recognition.h L22](../../../solid/curve/recognition.h#L22)
 
 ```cpp
 std::optional<SpatialArc> RecognizeCircle(const Curve& curve, double scale = 1.) noexcept;
@@ -31,7 +31,7 @@ This is a sampled classification. Keep the original spline for exact evaluation.
 - **参数**　`scale` Nonnegative multiplier for the coordinate-scaled distance tolerance.
 - **返回**　Oriented arc in radians or no value if the test fails.
 
-**测试调用**　[solid-body-test.cc L352](../../../../../benchmark/turbo-shape/solid-body-test.cc#L352)
+**测试调用**　[solid-body-test.cc L530](../../../../../benchmark/turbo-shape/solid-body-test.cc#L530)
 
 ```cpp
 RecognizeCircle(curve);
@@ -41,7 +41,7 @@ RecognizeCircle(curve);
 
 ### `XOS::TS::Solid::EdgeTangent`
 
-头文件接口 · [recognition.cc L251](../../../solid/curve/recognition.cc#L251) · [recognition.h L32](../../../solid/curve/recognition.h#L32)
+头文件接口 · [recognition.cc L211](../../../solid/curve/recognition.cc#L211) · [recognition.h L32](../../../solid/curve/recognition.h#L32)
 
 ```cpp
 std::optional<glm::dvec3> EdgeTangent(const Curve& curve, double t) noexcept;
@@ -58,11 +58,11 @@ Evaluates the unit tangent using the SmApiEdgeTangent span and length rules.
 EdgeTangent(*curve, t);
 ```
 
-<a id="cc28"></a>
+<a id="cc29"></a>
 
 ### `XOS::TS::Solid::Magnitude`
 
-文件内部 · [recognition.cc L28](../../../solid/curve/recognition.cc#L28)
+文件内部 · [recognition.cc L29](../../../solid/curve/recognition.cc#L29)
 
 ```cpp
 double Magnitude(glm::dvec3 v) noexcept;
@@ -72,17 +72,17 @@ Takes the largest coordinate magnitude for the scaled zero test.
 - **参数**　`v` Vector in model units.
 - **返回**　Absolute coordinate maximum.
 
-**内核调用**　[recognition.cc L191](../../../solid/curve/recognition.cc#L191)
+**内核调用**　[recognition.cc L151](../../../solid/curve/recognition.cc#L151)
 
 ```cpp
 Magnitude(low);
 ```
 
-<a id="cc38"></a>
+<a id="cc39"></a>
 
 ### `XOS::TS::Solid::Dot`
 
-文件内部 · [recognition.cc L38](../../../solid/curve/recognition.cc#L38)
+文件内部 · [recognition.cc L39](../../../solid/curve/recognition.cc#L39)
 
 ```cpp
 double Dot(glm::dvec3 a, glm::dvec3 b) noexcept;
@@ -93,17 +93,17 @@ Uses the same component order as the reference inner product.
 - **参数**　`b` Second vector.
 - **返回**　Unscaled inner product.
 
-**内核调用**　[recognition.cc L48](../../../solid/curve/recognition.cc#L48)
+**内核调用**　[recognition.cc L49](../../../solid/curve/recognition.cc#L49)
 
 ```cpp
 Dot(v, v);
 ```
 
-<a id="cc47"></a>
+<a id="cc48"></a>
 
 ### `XOS::TS::Solid::Length`
 
-文件内部 · [recognition.cc L47](../../../solid/curve/recognition.cc#L47)
+文件内部 · [recognition.cc L48](../../../solid/curve/recognition.cc#L48)
 
 ```cpp
 double Length(glm::dvec3 v) noexcept;
@@ -113,59 +113,17 @@ Evaluates length without changing the sum of squares.
 - **参数**　`v` Cartesian vector.
 - **返回**　Euclidean length.
 
-**内核调用**　[recognition.cc L210](../../../solid/curve/recognition.cc#L210)
+**内核调用**　[recognition.cc L170](../../../solid/curve/recognition.cc#L170)
 
 ```cpp
 Length(ab);
 ```
 
-<a id="cc56"></a>
-
-### `XOS::TS::Solid::Unitize`
-
-文件内部 · [recognition.cc L56](../../../solid/curve/recognition.cc#L56)
-
-```cpp
-bool Unitize(glm::dvec3& v) noexcept;
-```
-
-Applies the reference squared threshold before componentwise division.
-- **参数**　`v` Input vector replaced by its direction on success.
-- **返回**　False for a singular or nonfinite vector.
-
-**内核调用**　[recognition.cc L75](../../../solid/curve/recognition.cc#L75)
-
-```cpp
-Unitize(x);
-```
-
-<a id="cc74"></a>
-
-### `XOS::TS::Solid::Axes`
-
-文件内部 · [recognition.cc L74](../../../solid/curve/recognition.cc#L74)
-
-```cpp
-bool Axes(glm::dvec3& x, glm::dvec3& y, glm::dvec3& z) noexcept;
-```
-
-Builds a right-handed frame with the reference fallback axes.
-- **参数**　`x` Desired first direction, normalized on success.
-- **参数**　`y` Preferred second direction, orthogonalized on success.
-- **参数**　`z` Resulting oriented normal.
-- **返回**　True when all directions are usable.
-
-**内核调用**　[recognition.cc L201](../../../solid/curve/recognition.cc#L201)
-
-```cpp
-Axes(x, y, z);
-```
-
-<a id="cc98"></a>
+<a id="cc58"></a>
 
 ### `XOS::TS::Solid::Center`
 
-文件内部 · [recognition.cc L98](../../../solid/curve/recognition.cc#L98)
+文件内部 · [recognition.cc L58](../../../solid/curve/recognition.cc#L58)
 
 ```cpp
 std::optional<glm::dvec2> Center(glm::dvec2 b, glm::dvec2 c) noexcept;
@@ -176,17 +134,17 @@ Applies the three-point planar circumcenter test with the first point at the ori
 - **参数**　`c` Third projected sample.
 - **返回**　Circle center or no value for a nearly collinear or ill-conditioned triple.
 
-**内核调用**　[recognition.cc L204](../../../solid/curve/recognition.cc#L204)
+**内核调用**　[recognition.cc L164](../../../solid/curve/recognition.cc#L164)
 
 ```cpp
 Center({Dot(x, ab), Dot(y, ab)}, {Dot(x, ac), Dot(y, ac)});
 ```
 
-<a id="cc125"></a>
+<a id="cc85"></a>
 
 ### `XOS::TS::Solid::Sweep`
 
-文件内部 · [recognition.cc L125](../../../solid/curve/recognition.cc#L125)
+文件内部 · [recognition.cc L85](../../../solid/curve/recognition.cc#L85)
 
 ```cpp
 double Sweep(glm::dvec3 x, glm::dvec3 last, glm::dvec3 axis) noexcept;
@@ -198,7 +156,7 @@ Reproduces CCWAngleBetween including the near-parallel sine branch.
 - **参数**　`axis` Oriented unit normal.
 - **返回**　Increasing arc angle in radians after the native degree round trip.
 
-**内核调用**　[recognition.cc L237](../../../solid/curve/recognition.cc#L237)
+**内核调用**　[recognition.cc L197](../../../solid/curve/recognition.cc#L197)
 
 ```cpp
 Sweep(x, end, z);

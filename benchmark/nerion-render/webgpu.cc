@@ -5,6 +5,7 @@
 
 #include "forward-ggx.h"
 #include "playback-material.h"
+#include "webgpu-shadows.h"
 
 #include <emscripten/emscripten.h>
 
@@ -584,6 +585,38 @@ int main() {
         std::printf("Verified WebGPU 4D updates and pipeline reuse\n");
         Test::CheckForwardGgx(canvas);
         Test::CheckForwardMix(canvas);
+        /*
+         * Read the same two linear probes as Dawn. Both fixed pipelines must
+         * survive map resizes, material edits and complete shadow disablement.
+         */
+        EM_ASM({
+            const state        = Module.nxrCanvases.states.values().next().value;
+            Module.shadowProbe = Array.of(state.pipeline, state.shadowPipeline);
+        });
+        const auto readShadow = [&](const Scene& stage, const Camera& view) {
+            if (canvas.Render(stage, view) != FrameStatus::RENDERED) {
+                return std::array<int, 2>{-1, -1};
+            }
+            const int bytes = EM_ASM_INT({
+                const state = Module.nxrCanvases.states.values().next().value;
+                const copy  = document.createElement("canvas");
+                copy.width = copy.height = 32;
+                const read               = copy.getContext("2d");
+                read.drawImage(state.canvas, 0, 0);
+                const row = read.getImageData(16, 16, 11, 1).data;
+                return row[0] | (row[40] << 8);
+            });
+            return std::array<int, 2>{bytes & 255, bytes >> 8};
+        };
+        if (!Test::CheckWebGpuShadows(canvas, readShadow) || !EM_ASM_INT({
+                const state = Module.nxrCanvases.states.values().next().value;
+                const old   = Module.shadowProbe;
+                delete Module.shadowProbe;
+                return Object.is(old[0], state.pipeline) && Object.is(old[1], state.shadowPipeline);
+            })) {
+            std::fprintf(stderr, "WebGPU shadow verification failed\n");
+            emscripten_force_exit(1);
+        }
 
         /*
          * Keep the graph and the device pipeline alive while changing two
@@ -799,6 +832,29 @@ int main() {
         }
         mesh->position_.x_ = 0;
         std::printf("Verified WebGPU Wireframe, 8 width edits and pipeline reuse\n");
+        /*
+         * EEVEE uses the diffuse result for both Toon axes. Compare against
+         * the same camera and lighting while varying the cone and tint.
+         */
+        const auto cartoon = objects.ToonNode();
+        for (unsigned edit = 0; edit < 8; ++edit) {
+            const Color paint{0.125f + 0.09375f * edit, 0.5f, 0.25f};
+            mesh->SetMaterial(objects.Diffuse(paint));
+            const auto diffuse = readCenter();
+            objects.Set(cartoon, "color", paint);
+            objects.Set(cartoon, "size", float(edit) / 8.f);
+            objects.Set(cartoon, "smooth", 1.f - float(edit) / 8.f);
+            objects.SetProperty(cartoon, "component", std::string{edit % 2 ? "GLOSSY" : "DIFFUSE"});
+            mesh->SetMaterial(objects.Compile(cartoon));
+            if (diffuse <= 0 || readCenter() != diffuse || !EM_ASM_INT({
+                    return Module.objectPipeline ==
+                           Module.nxrCanvases.states.values().next().value.pipeline;
+                })) {
+                std::fprintf(stderr, "WebGPU Toon failed at %u\n", edit);
+                emscripten_force_exit(1);
+            }
+        }
+        std::printf("Verified WebGPU Toon, 8 component and tint edits and pipeline reuse\n");
         const auto tangentInput  = objects.UvTangent("Detail");
         const auto tangentOutput = objects.EmissionNode(
             objects.VectorMath("MULTIPLY_ADD", tangentInput, glm::vec3{0.375f}, glm::vec3{0.5f}));

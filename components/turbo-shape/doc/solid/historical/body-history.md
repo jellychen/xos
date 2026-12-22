@@ -17,21 +17,22 @@ Keep Current() by value across edits. Mutations on the timeline require serializ
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `BodyHistory` | `std::deque<Body> entries_` | 私有　Chronological snapshots, retention limit and index of the current revision. |
+| `BodyHistory` | `std::deque<std::pair<Body, std::shared_ptr<const SplitRecord>>> entries_` | 私有　Chronological snapshots, retention limit and index of the current revision. |
 | `BodyHistory` | `std::size_t capacity_` | 私有　 |
 | `BodyHistory` | `std::size_t cursor_ = 0` | 私有　 |
 
 ## 函数索引
 
-- [`BodyHistory`](#h27) · [`Commit`](#h35) · [`Current`](#h41) · [`Undo`](#h49) · [`Redo`](#h55) · [`Clear`](#h60)
+- [`BodyHistory`](#h29) · [`Commit`](#h37) · [`CommitSplit`](#h46) · [`CurrentSplit`](#h55) · [`Current`](#h63) · [`Undo`](#h71)
+- [`Redo`](#h77) · [`Clear`](#h82)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h27"></a>
+<a id="h29"></a>
 
 ### `XOS::TS::Solid::BodyHistory::BodyHistory`
 
-头文件接口 · [body-history.h L27](../../../solid/historical/body-history.h#L27)
+头文件接口 · [body-history.h L29](../../../solid/historical/body-history.h#L29)
 
 ```cpp
 explicit BodyHistory(std::size_t capacity = 64);
@@ -46,11 +47,11 @@ Creates an empty timeline with a fixed retention bound.
 BodyHistory instance(capacity);
 ```
 
-<a id="h35"></a>
+<a id="h37"></a>
 
 ### `XOS::TS::Solid::BodyHistory::Commit`
 
-头文件接口 · [body-history.cc L16](../../../solid/historical/body-history.cc#L16) · [body-history.h L35](../../../solid/historical/body-history.h#L35)
+头文件接口 · [body-history.cc L18](../../../solid/historical/body-history.cc#L18) · [body-history.h L37](../../../solid/historical/body-history.h#L37)
 
 ```cpp
 [[nodiscard]] bool Commit(const Body& body);
@@ -60,17 +61,60 @@ Publishes a completed edit and discards obsolete redo entries.
 - **参数**　`body` Candidate snapshot. Empty and unchanged snapshots do not change history.
 - **返回**　True if a new revision was added.
 
-**测试调用**　[solid-patch-test.cc L3067](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3067)
+**测试调用**　[solid-wire-test.cc L126](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L126)
 
 ```cpp
-decltype(auto) result = history.Commit(box);
+decltype(auto) result = stack.Commit(box);
 ```
 
-<a id="h41"></a>
+<a id="h46"></a>
+
+### `XOS::TS::Solid::BodyHistory::CommitSplit`
+
+头文件接口 · [body-history.cc L42](../../../solid/historical/body-history.cc#L42) · [body-history.h L46](../../../solid/historical/body-history.h#L46)
+
+```cpp
+[[nodiscard]] std::shared_ptr<const SplitRecord> CommitSplit(std::span<const std::size_t> faces,
+    const SplitTool& tool,
+    bool allowMisses = false);
+```
+
+Commits a face imprint with its original face and edge ancestry.
+- **参数**　`faces` Unique face ids in the active snapshot.
+- **参数**　`tool` Planar support or straight open sweep fields.
+- **参数**　`allowMisses` Keep untouched faces when at least one face was split.
+- **返回**　Retained operation record or no pointer on failure. A failed edit preserves redo.
+
+**测试调用**　[solid-wire-test.cc L126](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L126)
+
+```cpp
+decltype(auto) result = stack.CommitSplit(ids, cut);
+```
+
+<a id="h55"></a>
+
+### `XOS::TS::Solid::BodyHistory::CurrentSplit`
+
+头文件接口 · [body-history.h L55](../../../solid/historical/body-history.h#L55)
+
+```cpp
+[[nodiscard]] std::shared_ptr<const SplitRecord> CurrentSplit() const noexcept;
+```
+
+Retains the ancestry belonging to the current revision.
+- **返回**　Shared immutable split record or null for ordinary commits and empty timelines.
+
+**测试调用**　[solid-wire-test.cc L138](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L138)
+
+```cpp
+decltype(auto) result = stack.CurrentSplit();
+```
+
+<a id="h63"></a>
 
 ### `XOS::TS::Solid::BodyHistory::Current`
 
-头文件接口 · [body-history.h L41](../../../solid/historical/body-history.h#L41)
+头文件接口 · [body-history.h L63](../../../solid/historical/body-history.h#L63)
 
 ```cpp
 [[nodiscard]] Body Current() const noexcept;
@@ -79,17 +123,17 @@ decltype(auto) result = history.Commit(box);
 Returns the active snapshot with independent ownership.
 - **返回**　Shared immutable body or an empty handle before the first commit.
 
-**测试调用**　[solid-body-test.cc L101](../../../../../benchmark/turbo-shape/solid-body-test.cc#L101)
+**测试调用**　[solid-wire-test.cc L127](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L127)
 
 ```cpp
-decltype(auto) result = history.Current();
+decltype(auto) result = stack.Current();
 ```
 
-<a id="h49"></a>
+<a id="h71"></a>
 
 ### `XOS::TS::Solid::BodyHistory::Undo`
 
-头文件接口 · [body-history.cc L37](../../../solid/historical/body-history.cc#L37) · [body-history.h L49](../../../solid/historical/body-history.h#L49)
+头文件接口 · [body-history.cc L67](../../../solid/historical/body-history.cc#L67) · [body-history.h L71](../../../solid/historical/body-history.h#L71)
 
 ```cpp
 [[nodiscard]] bool Undo() noexcept;
@@ -98,17 +142,17 @@ decltype(auto) result = history.Current();
 Steps back by one committed edit.
 - **返回**　False at the start of the retained timeline.
 
-**测试调用**　[solid-body-test.cc L105](../../../../../benchmark/turbo-shape/solid-body-test.cc#L105)
+**测试调用**　[solid-wire-test.cc L138](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L138)
 
 ```cpp
-decltype(auto) result = history.Undo();
+decltype(auto) result = stack.Undo();
 ```
 
-<a id="h55"></a>
+<a id="h77"></a>
 
 ### `XOS::TS::Solid::BodyHistory::Redo`
 
-头文件接口 · [body-history.cc L49](../../../solid/historical/body-history.cc#L49) · [body-history.h L55](../../../solid/historical/body-history.h#L55)
+头文件接口 · [body-history.cc L79](../../../solid/historical/body-history.cc#L79) · [body-history.h L77](../../../solid/historical/body-history.h#L77)
 
 ```cpp
 [[nodiscard]] bool Redo() noexcept;
@@ -117,17 +161,17 @@ decltype(auto) result = history.Undo();
 Restores the next revision in the current branch.
 - **返回**　False when no redo revision remains.
 
-**测试调用**　[solid-body-test.cc L106](../../../../../benchmark/turbo-shape/solid-body-test.cc#L106)
+**测试调用**　[solid-wire-test.cc L139](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L139)
 
 ```cpp
-decltype(auto) result = history.Redo();
+decltype(auto) result = stack.Redo();
 ```
 
-<a id="h60"></a>
+<a id="h82"></a>
 
 ### `XOS::TS::Solid::BodyHistory::Clear`
 
-头文件接口 · [body-history.cc L60](../../../solid/historical/body-history.cc#L60) · [body-history.h L60](../../../solid/historical/body-history.h#L60)
+头文件接口 · [body-history.cc L90](../../../solid/historical/body-history.cc#L90) · [body-history.h L82](../../../solid/historical/body-history.h#L82)
 
 ```cpp
 void Clear() noexcept;
@@ -135,8 +179,8 @@ void Clear() noexcept;
 
 Releases all revisions without invalidating snapshots owned by callers.
 
-**测试调用**　[solid-body-test.cc L913](../../../../../benchmark/turbo-shape/solid-body-test.cc#L913)
+**测试调用**　[solid-wire-test.cc L167](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L167)
 
 ```cpp
-history.Clear();
+stack.Clear();
 ```

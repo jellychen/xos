@@ -232,6 +232,17 @@ float3 PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3v
     float _e160 = elevation;
     disk_1 = (float2(cos(_e155), sin(_e157)) * sqrt(_e160));
     float3 _e164 = surface_2.normal;
+    if (surface_2.model == 8u || surface_2.model == 9u) {
+        sampledDiffuse = surface_2.model == 8u;
+        float3 center = sampledDiffuse ? surface_2.normal : reflect(-view_1, surface_2.normal);
+        float3 seed = abs(center.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 x = normalize(cross(seed, center));
+        float height = elevation * surface_2.specular.z;
+        float radius = sqrt(height * (2.0f - height));
+        float3 ray = center * (1.0f - height) +
+                  (x * cos(azimuth) + cross(center, x) * sin(azimuth)) * radius;
+        return dot(ray, surface_2.normal) > 0 && dot(ray, surface_2.geometric) > 0 ? ray : float3(0, 0, 0);
+    }
     const bool isSheet = surface_2.model == 5u;
     n_1 = isSheet ? -_e164 : _e164;
     float _e166 = n_1[2u];
@@ -1180,6 +1191,18 @@ float3 PathEvaluate(inout PathSurface surface_11, inout float3 view_5, inout flo
     float param_55 = (float)0;
     bool phi_3200_ = (bool)0;
 
+    if (surface_11.model == 8u || surface_11.model == 9u) {
+        pdf_2 = 0.0f;
+        if (dot(surface_11.normal, view_5) <= 0 || dot(surface_11.normal, outgoing_2) <= 0 ||
+            dot(surface_11.geometric, outgoing_2) <= 0) return float3(0, 0, 0);
+        float3 cone = surface_11.specular;
+        float3 center = surface_11.model == 8u ? surface_11.normal : reflect(-view_5, surface_11.normal);
+        float angle = acos(clamp(dot(outgoing_2, center), 0.0f, 1.0f));
+        if (angle >= min(cone.x + cone.y, 1.570796327f)) return float3(0, 0, 0);
+        float gain = angle < cone.x ? 1.0f : 1.0f - (angle - cone.x) / cone.y;
+        pdf_2 = 1.0f / (6.283185307f * cone.z);
+        return surface_11.color * (gain * pdf_2);
+    }
     if (surface_11.model == 5u) {
         float nl = saturate(-dot(surface_11.normal, outgoing_2));
         pdf_2 = dot(surface_11.geometric, outgoing_2) < 0 ? nl * 0.318309886 : 0;
@@ -2764,12 +2787,11 @@ PathSurface ReadMaterialLeaf(MaterialHit context, uint record)
                 relief = float4(original, saturate((1.0 / max(cosine * cosine, 1e-20) - 1.0) * 0.125));
             }
         }
+        float2 gains = 1.0;
         float _e296 = maps_1[1u];
         if (_e296 < 0.0) {
             uint packedMap = uint(-_e296);
-            float4 factors = PathBaseMapu1vu3vf3_(packedMap, indices_2, weights_4);
-            material.colorRoughness.w = max(material.colorRoughness.w * factors.g, 0.015);
-            material.specularMetalness.w *= factors.b;
+            gains = PathBaseMapu1vu3vf3_(packedMap, indices_2, weights_4).gb;
         } else if (_e296 > 0.0) {
             float _e299 = maps_1[1u];
             param_169 = uint(_e299);
@@ -2796,11 +2818,26 @@ PathSurface ReadMaterialLeaf(MaterialHit context, uint record)
             float raySpan = max(hit_1.distance_ - ray.origin.w, 0.0f);
             material.colorRoughness.rgb *= PathRayChannel(extra_2 + 6u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4);
             emission.rgb *= PathRayChannel(extra_2 + 9u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4);
-            float rough = PathRayChannel(extra_2 + 12u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4).x;
-            float metal = PathRayChannel(extra_2 + 15u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4).x;
-            material.colorRoughness.w = clamp(material.colorRoughness.w * rough, 0.015f, 1.0f);
-            material.specularMetalness.w = saturate(material.specularMetalness.w * metal);
+            gains.x *= PathRayChannel(extra_2 + 12u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4).x;
+            gains.y *= PathRayChannel(extra_2 + 15u, normal_5, viewDir, front_1, raySpan, rayState, context.camera, initialFrame, indices_2, weights_4).x;
         }
+        float model = material.coverageFlagsModel.w;
+        material.colorRoughness.w = clamp(material.colorRoughness.w * gains.x, model >= 6 ? 0.0f : 0.015f, 1.0f);
+        if (model == 6 || model == 7) {
+            material.transmissionIorThin.y = max(1e-5f, material.transmissionIorThin.y * gains.y);
+        } else {
+            material.specularMetalness.w = saturate(material.specularMetalness.w * gains.y);
+        }
+    }
+    /*
+     * Resolve the cone after texture and SVM modulation. The Fresnel lanes
+     * hold core, falloff and cap height. Avoid cancellation near zero.
+     */
+    if (material.coverageFlagsModel.w == 8.0f || material.coverageFlagsModel.w == 9.0f) {
+        float core = 1.570796327f * clamp(material.colorRoughness.w, 1e-5f, 1.0f);
+        float fade = 1.570796327f * clamp(material.specularMetalness.w, 0.0f, 1.0f);
+        float sine = sin(0.5f * min(core + fade, 1.570796327f));
+        material.specularMetalness = float4(core, fade, 2.0f * sine * sine, 0.0f);
     }
     float4 _e321 = ray.origin;
     float _e324 = hit_1.distance_;
@@ -3916,7 +3953,11 @@ float4 IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4
     if (spacing.x != 0 && view_8.rightOrtho.w <= 0) {
         footprint = 0;
         float3 heading = ray_5.direction.xyz;
-        float3 projected = heading * (view_8.eyeNear.w / dot(heading,view_8.forwardFar.xyz));
+        float3 projected = heading * (view_8.eyeNear.w / dot(heading, view_8.forwardFar.xyz));
+        if (view_8.rightOrtho.w < 0) {
+            projected += (ray_5.origin.xyz - view_8.eyeNear.xyz) * (view_8.eyeNear.w / view_8.curvature[4].w);
+            heading = normalize(projected);
+        }
         spread = 0.5 * (length(normalize(projected + view_8.rightOrtho.xyz * spacing.x) - heading) +
                         length(normalize(projected + view_8.up.xyz * spacing.y) - heading));
     }

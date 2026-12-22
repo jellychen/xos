@@ -40,7 +40,7 @@ The caller has established separation. This operation does no intersection tests
 - **参数**　`bodies` At least two valid, mutually disjoint and non-touching body snapshots.
 - **返回**　A shared snapshot group, or no value for invalid handles or unsupported counts.
 
-**测试调用**　[solid-body-test.cc L533](../../../../../benchmark/turbo-shape/solid-body-test.cc#L533)
+**测试调用**　[solid-body-test.cc L711](../../../../../benchmark/turbo-shape/solid-body-test.cc#L711)
 
 ```cpp
 decltype(auto) result = BodyCompound::JoinPieces(pieces);
@@ -60,7 +60,7 @@ Selects independent groups without changing the source or duplicating geometry.
 - **参数**　`groups` Nonempty lists of distinct indices into Pieces(), in desired order.
 - **返回**　One compound per list, or no value if any selection is invalid.
 
-**测试调用**　[solid-body-test.cc L608](../../../../../benchmark/turbo-shape/solid-body-test.cc#L608)
+**测试调用**　[solid-body-test.cc L786](../../../../../benchmark/turbo-shape/solid-body-test.cc#L786)
 
 ```cpp
 decltype(auto) result = grid.Parts(singles);
@@ -79,7 +79,7 @@ decltype(auto) result = grid.Parts(singles);
 Reads the retained pieces.
 - **返回**　Borrowed closed snapshots in selection order.
 
-**测试调用**　[solid-body-test.cc L557](../../../../../benchmark/turbo-shape/solid-body-test.cc#L557)
+**测试调用**　[solid-body-test.cc L735](../../../../../benchmark/turbo-shape/solid-body-test.cc#L735)
 
 ```cpp
 decltype(auto) result = group.Pieces();
@@ -98,7 +98,7 @@ decltype(auto) result = group.Pieces();
 Resolves the original input of every piece after any number of selections.
 - **返回**　Borrowed original piece indices, parallel to Pieces().
 
-**测试调用**　[solid-body-test.cc L559](../../../../../benchmark/turbo-shape/solid-body-test.cc#L559)
+**测试调用**　[solid-body-test.cc L737](../../../../../benchmark/turbo-shape/solid-body-test.cc#L737)
 
 ```cpp
 decltype(auto) result = group.Sources();
@@ -117,7 +117,7 @@ decltype(auto) result = group.Sources();
 Builds a numbered record on demand, retaining original input identity.
 - **返回**　Topology or no value on index overflow. The upper 32 bits of each entity identifier name its original input piece and the lower 32 bits its native index.
 
-**测试调用**　[solid-body-test.cc L609](../../../../../benchmark/turbo-shape/solid-body-test.cc#L609)
+**测试调用**　[solid-body-test.cc L787](../../../../../benchmark/turbo-shape/solid-body-test.cc#L787)
 
 ```cpp
 decltype(auto) result = grid.Numbered();

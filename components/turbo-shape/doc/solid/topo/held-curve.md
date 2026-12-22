@@ -40,7 +40,7 @@ Implicit edges keep both endpoints. Spline edges share the immutable trim storag
 Reads the original edge parameter domain.
 - **返回**　Start and end parameters in increasing order.
 
-**测试调用**　[solid-body-test.cc L380](../../../../../benchmark/turbo-shape/solid-body-test.cc#L380)
+**测试调用**　[solid-body-test.cc L558](../../../../../benchmark/turbo-shape/solid-body-test.cc#L558)
 
 ```cpp
 decltype(auto) result = edge.Interval();
@@ -60,7 +60,7 @@ Samples the original curve without converting the parameter to a fraction.
 - **参数**　`t` Parameter in Interval().
 - **返回**　Exact position or no value outside the interval or at a pole.
 
-**测试调用**　[solid-body-test.cc L394](../../../../../benchmark/turbo-shape/solid-body-test.cc#L394)
+**测试调用**　[solid-body-test.cc L572](../../../../../benchmark/turbo-shape/solid-body-test.cc#L572)
 
 ```cpp
 decltype(auto) result = edge.Point(t);
@@ -80,7 +80,7 @@ Computes the unit direction of increasing parameter.
 - **参数**　`t` Parameter in Interval().
 - **返回**　Direction or no value for an invalid parameter or a vanishing derivative.
 
-**测试调用**　[solid-body-test.cc L395](../../../../../benchmark/turbo-shape/solid-body-test.cc#L395)
+**测试调用**　[solid-body-test.cc L573](../../../../../benchmark/turbo-shape/solid-body-test.cc#L573)
 
 ```cpp
 decltype(auto) result = edge.Tangent(t);
@@ -99,7 +99,7 @@ decltype(auto) result = edge.Tangent(t);
 Classifies the edge using its stored representation and analytic circle test.
 - **返回**　Native geometry family. Unlabelled conics retain their spline representation.
 
-**测试调用**　[solid-body-test.cc L398](../../../../../benchmark/turbo-shape/solid-body-test.cc#L398)
+**测试调用**　[solid-body-test.cc L576](../../../../../benchmark/turbo-shape/solid-body-test.cc#L576)
 
 ```cpp
 decltype(auto) result = edge.Kind();
@@ -137,7 +137,7 @@ decltype(auto) result = handle->Circle();
 Returns an independently retained exchange value without resampling.
 - **返回**　Named geometry, optional original spline form and parameter interval.
 
-**测试调用**　[solid-body-test.cc L381](../../../../../benchmark/turbo-shape/solid-body-test.cc#L381)
+**测试调用**　[solid-body-test.cc L559](../../../../../benchmark/turbo-shape/solid-body-test.cc#L559)
 
 ```cpp
 decltype(auto) result = edge.Exact();

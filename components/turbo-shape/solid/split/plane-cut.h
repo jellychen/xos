@@ -23,6 +23,11 @@ struct PlaneCut {
     glm::dvec3 normal_{};
 
     /**
+     * @brief True only for a valid plane missing the interior of the shell.
+     */
+    bool missed_ = false;
+
+    /**
      * @brief Shared positions, signed plane distances and one optional new vertex per edge.
      */
     std::vector<glm::dvec3>    points_;

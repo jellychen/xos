@@ -56,7 +56,26 @@ enum class MicrofacetModel : std::uint8_t {
      * @brief Refractive interface with Gaussian microfacet slopes.
      */
     REFRACTION_BECKMANN = 10,
+
+    /**
+     * @brief Uniform cone around the shading normal with an angular fade.
+     */
+    TOON_DIFFUSE = 11,
+
+    /**
+     * @brief Uniform cone around the mirror direction with an angular fade.
+     */
+    TOON_GLOSSY = 12,
 };
+
+/**
+ * @brief Select the angular cone scattering model of a graph Toon BSDF.
+ * @param model Published scattering law.
+ * @return True for either cone axis.
+ */
+[[nodiscard]] constexpr bool IsToon(MicrofacetModel model) noexcept {
+    return model == MicrofacetModel::TOON_DIFFUSE || model == MicrofacetModel::TOON_GLOSSY;
+}
 
 /**
  * @brief Identify transmission-only boundaries, independently of microfacet distribution.

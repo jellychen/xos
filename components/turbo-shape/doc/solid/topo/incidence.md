@@ -37,7 +37,7 @@ Packs two unordered vertex indices for identity-based pairing.
 - **参数**　`id` Explicit identity or zero to use the endpoint pair.
 - **返回**　Unique key. The upper word of an endpoint pair cannot be the invalid index.
 
-**内核调用**　[split.cc L59](../../../solid/split/split.cc#L59)
+**内核调用**　[split.cc L60](../../../solid/split/split.cc#L60)
 
 ```cpp
 Detail::EdgeKey(e.x, e.y);

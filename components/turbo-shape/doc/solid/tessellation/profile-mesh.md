@@ -19,7 +19,6 @@ Canonical positions shared by face-local normal and texture streams.
 | `Seams` | `std::vector<glm::dvec3> points_` | Source coordinates for all topological vertices and sampled spatial edges. |
 | `Seams` | `std::vector<std::vector<unsigned>> edges_` | Weld indices on each edge, ordered by increasing curve parameter. |
 | `Seams` | `double deviation_ = 0.` | Largest chord bound among unstructured edge intervals. |
-| `Detail` | `using Controls = std::span<const glm::dvec4>` |  |
 
 ## 函数索引
 

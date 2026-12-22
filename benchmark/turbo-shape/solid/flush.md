@@ -12,6 +12,8 @@
 | [圆柱与圆台上下端面](results/release/round-caps.json) | 4,096 个实体共 8,192 个端面 | [修改前](results/release/round-caps-before.json)每个端面都有位差异。独立构造后 61 个参数字段及面积、质心全部逐位相同 |
 | [另一组圆柱与圆台](results/release/round-holdout.json) | 16,384 个实体共 32,768 个端面 | 参数、面积和质心逐位相同。与解析值相比最大面积相对误差 7.006×10⁻¹¹，最大质心距离 4.629×10⁻⁹ |
 | [接近圆柱的圆台](results/release/round-near.json) | 29,520 个实体共 59,040 个端面 | 参数、面积和质心逐位相同。与解析值相比最大面积相对误差 7.422×10⁻¹¹，最大质心距离 4.627×10⁻⁹ |
+| [倾斜轴与旋转接缝](results/release/round-tilt.json) | 4,096 个实体共 8,192 个端面 | [修改前](results/release/round-tilt-before.json)有 3,336 个端面的参数域、3,301 个端面的面积或质心存在位差异。相同输入复测后两项均为零 |
+| [第二组倾斜轴](results/release/round-tilt-hold.json)及[压力测试](results/release/round-tilt-stress.json) | 45,904 个实体共 91,808 个端面 | 61 个字段及面积、质心全部逐位相同，最大面积相对误差 1.648×10⁻¹⁰，最大质心距离 3.807×10⁻⁸ |
 | [实体贴合接触](results/release/flush-contacts.json) | 100,000 对实体 | 与 SolidCore 和独立解析判定都一致。53,671 对命中，46,329 对未命中。相对 SolidCore 的最大返回点距离 8.992×10⁻⁹ |
 
 [线段驱动](segment-check.py)覆盖平行、反向、近似平行、零长度、极短方向、相交、端点、重叠、区间外和远离原点等情况。两端各输出十二个双精度值，直接比较二进制。无交点 29,453 组，单点 50,604 组，两点 19,943 组。
@@ -24,7 +26,11 @@
 
 [圆形裁剪](../../../components/turbo-shape/solid/query/round-trim.cc)保留原壳上两条半圆边，查询时由旋转母线重建单条有理二次圆。圆弧使用相邻切线的交点计算中间极点。母线与旋转轴夹角小于 0.001 度时，按基圆的弧长重排节点，完整圆和各象限按原版分别取样。普通圆台沿用四等分节点。由起点、参数比例 0.3 和 0.6 的点求平面法向，按控制多边形范围生成双线性平面，再投影、镜像和定向。接缝处保留母线顶点与圆端点间的距离对顶点容差的影响。算法参见 [SmBSplineSurface](https://github.com/NVIDIA-Omniverse/usd-brep/blob/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib/src/SmBSplineSurface.cpp#L2224)、[N_CrvGetType](https://github.com/NVIDIA-Omniverse/usd-brep/blob/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib/src/NL_CrvNurb.cpp#L3531) 和 [SmSurface](https://github.com/NVIDIA-Omniverse/usd-brep/blob/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib/src/SmSurface.cpp#L9940)。
 
-[双端面驱动](round-face-check.py)按外法向及 UV 基方向配对，检查本地闭合流形、两端独立构造的参数域和有理控制点、面积与质心、解析误差及原版 UV 回放。前两组种子为 82773 和 301511，各有一半圆柱和一半圆台。第三组种子 188279 交替生成上大下小与上小下大的圆台，设计倾角为 0.0005、0.000999999、0.001、0.001000001 和 0.0015 度。构造半径再计算方向会引入浮点舍入，临界分支以实际母线为准。三组合计 50,000 个实体、100,000 个圆形端面。原点各分量绝对值不超过 10,000，半径和高度在 0.25 至 128 之间。面积相对误差上限为 10⁻⁸，质心距离上限为 10⁻⁷ 模型单位。独立构造或共享输入出现位差异时，脚本写出报告并返回 1。这三组仅验证轴沿正 Z、起始方向沿正 X 的无孔实体。倾斜轴、极端坐标及圆弧识别失败后的通用弧长分支尚未完成逐位对照。带孔端面继续沿各条空间边积分。
+[双端面驱动](round-face-check.py)按外法向及 UV 基方向配对，检查本地闭合流形、两端独立构造的参数域和有理控制点、面积与质心、解析误差及原版 UV 回放。前两组种子为 82773 和 301511，各有一半圆柱和一半圆台。第三组种子 188279 交替生成上大下小与上小下大的圆台，设计倾角为 0.0005、0.000999999、0.001、0.001000001 和 0.0015 度。构造半径再计算方向会引入浮点舍入，临界分支以实际母线为准。三组合计 50,000 个实体、100,000 个圆形端面。原点各分量绝对值不超过 10,000，半径和高度在 0.25 至 128 之间。面积相对误差上限为 10⁻⁸，质心距离上限为 10⁻⁷ 模型单位。独立构造或共享输入出现位差异时，脚本写出报告并返回 1。这三组仅验证轴沿正 Z、起始方向沿正 X 的无孔实体。
+
+另外三组在球面均匀抽取旋转轴，独立选择接缝角，合计 50,000 个无孔实体、100,000 个端面。两端分别构造母线和旋转面，区分母线平行判定与节点重排阈值。平面恢复沿用[坐标系构造](frames.md)，底面交换双线性角点后重新计算缩放与方向。法向仅用于匹配上下面和验证朝向。轴向与倾斜样本各取 8,192 个端面，在串行、TBB、ASan 和 UBSan 下重放，输出摘要相同。
+
+极端坐标及圆弧识别失败后的通用弧长分支尚未完成逐位对照。带孔端面继续沿各条空间边积分。
 
 [接触驱动](flush-check.py)将 20 类输入各生成 5,000 对。包含矩形、圆柱、圆台、凹角、孔、狭长交叠、侧面、相切、仅边或顶点接触及平面间隙。查询前检查本地输入壳是闭合流形。用矩形和圆的开集相交关系独立判定，逐个比较 [SolidCore 参考程序](flush-reference.rs)返回的数量和坐标，距离限值为 10⁻⁷ 模型单位。大样本每对至多命中一个面，另有[实体回归](../solid-body-test.cc)检查矩形通孔四侧同时贴合、孔内质心和反向查询。
 
@@ -63,4 +69,7 @@ python3 "$SUITE/flush-check.py" "$OUT/flush-serial" "$OUT/flush-reference" \
 python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-caps.json"
 python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-holdout.json" --seed 301511 --count 16384
 python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-near.json" --near --seed 188279 --count 29520
+python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-tilt.json" --tilted --seed 805347 --count 4096
+python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-tilt-hold.json" --tilted --seed 931229 --count 16384
+python3 "$SUITE/round-face-check.py" "$OUT/flush-serial" "$OUT/nv-centroid" "$OUT/round-tilt-stress.json" --tilted --seed 297661 --count 29520
 ```

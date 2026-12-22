@@ -41,6 +41,7 @@
 #include "scene/light/probe.h"
 #include "scene/light/rect-area.h"
 #include "scene/light/spot.h"
+#include "scene/light/sun.h"
 #include "scene/primitives.h"
 #include "scene/scene.h"
 

@@ -12,7 +12,7 @@
 namespace XOS::TS::Solid {
 
 /**
- * @brief Owned result of imprinting a plane on selected faces of one solid.
+ * @brief Owned result of imprinting one or more planes on selected faces of one solid.
  */
 struct FaceParts {
     /**
@@ -24,6 +24,11 @@ struct FaceParts {
      * @brief Additional face counts in selection order, including zeros for missed faces.
      */
     std::vector<std::size_t> added_;
+
+    /**
+     * @brief First output face per selection. Its pieces occupy one plus added_ consecutive slots.
+     */
+    std::vector<std::size_t> first_;
 };
 
 }

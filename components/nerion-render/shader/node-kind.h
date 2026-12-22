@@ -373,6 +373,11 @@ enum class NodeKind {
      * @brief Measure a triangle edge band in scene units or pixels.
      */
     WIREFRAME,
+
+    /**
+     * @brief Diffuse or glossy cone with an optional angular falloff.
+     */
+    TOON,
 };
 
 }

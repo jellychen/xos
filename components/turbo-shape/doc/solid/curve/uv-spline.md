@@ -103,7 +103,7 @@ decltype(auto) result = UVSpline::Rational(knots, trim);
 Borrows the validated polynomial space.
 - **返回**　Degree, full knots and active interval.
 
-**测试调用**　[solid-flush-compare.cc L188](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L188)
+**测试调用**　[solid-flush-compare.cc L196](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L196)
 
 ```cpp
 decltype(auto) result = curve.Space();
@@ -122,7 +122,7 @@ decltype(auto) result = curve.Space();
 Borrows the original homogeneous controls.
 - **返回**　Projective UV poles in increasing index order.
 
-**测试调用**　[solid-flush-compare.cc L189](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L189)
+**测试调用**　[solid-flush-compare.cc L197](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L197)
 
 ```cpp
 decltype(auto) result = curve.Controls();

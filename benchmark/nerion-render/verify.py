@@ -152,11 +152,11 @@ def playback_timing(backend, output, family="displacement"):
     """Validate the per-frame history before reporting a warmed playback rate."""
     label = {"displacement": "Displacement", "vector-displacement": "Vector Displacement",
              "tangent": "Tangent Displacement", "named-attribute": "Attribute Displacement",
-             "world-output": "World Output", "wireframe": "Wireframe"}[family]
+             "world-output": "World Output", "wireframe": "Wireframe", "toon": "Toon"}[family]
     world = family == "world-output"
     header = re.search("^" + label + r" 1280x720 warmup 12 first ([0-9.eE+-]+) builds (\d+) rebuilds 0$",
                        output, re.MULTILINE)
-    tag = "World" if world else "Wire" if family == "wireframe" else "Height"
+    tag = {"world-output": "World", "wireframe": "Wire", "toon": "Toon"}.get(family, "Height")
     frames = re.findall("^" + tag + r" frame (\d+) ([0-9.eE+-]+) ([0-9.eE+-]+)$", output, re.MULTILINE)
     if not header or [int(f[0]) for f in frames] != list(range(120)):
         raise ValueError(f"Incomplete {family} playback for {backend}")
@@ -164,12 +164,32 @@ def playback_timing(backend, output, family="displacement"):
     edits = [float(f[2]) for f in frames]
     if not all(math.isfinite(t) and 0 < edit <= 1000 * t for t, edit in zip(times, edits)):
         raise ValueError(f"Invalid {family} timings for {backend}")
-    return dict(driver=backend, worldOutput=world, wireframe=family == "wireframe", displacement=not world and family != "wireframe", vectorDisplacement=family == "vector-displacement",
+    return dict(driver=backend, worldOutput=world, wireframe=family == "wireframe", toon=family == "toon",
+                displacement=not world and family not in ("wireframe", "toon"),
+                vectorDisplacement=family == "vector-displacement",
                 tangent=family == "tangent", namedAttribute=family == "named-attribute", frames=len(times), warmup=12,
                 history=times, graphHistoryUs=edits, first=float(header[1]),
                 forwardBuilds=int(header[2]), forwardRebuilds=0, fps=1000 / statistics.mean(times),
                 median=statistics.median(times), p95=sorted(times)[113], max=max(times),
                 missed=sum(t > 1000 / 60 for t in times), graphP95Us=sorted(edits)[113])
+
+
+def shadow_timing(output):
+    """Require all edit frames, one depth pass per move and a stable camera pipeline."""
+    header = re.search(r"^WebGPU shadows 1280x720 warmup 12 first ([0-9.eE+-]+) depth 33 rebuilds 0$",
+                       output, re.MULTILINE)
+    frames = re.findall(r"^Shadow frame (\d+) ([0-9.eE+-]+)$", output, re.MULTILINE)
+    if not header or [int(f[0]) for f in frames] != list(range(120)):
+        raise ValueError("Incomplete WebGPU shadow playback")
+    times = [float(f[1]) for f in frames]
+    if not all(math.isfinite(t) and t > 0 for t in [float(header[1]), *times]):
+        raise ValueError("Invalid WebGPU shadow frame duration")
+    # The twelve warmup frames end at a movement boundary.
+    return dict(first=float(header[1]), warmup=12, frames=120, history=times, depthPasses=30,
+                forwardRebuilds=0, fps=1000 / statistics.mean(times), p95=sorted(times)[113],
+                moved=statistics.mean(times[::4]),
+                reused=statistics.mean(t for i, t in enumerate(times) if i % 4),
+                missed=sum(t > 1000 / 60 for t in times))
 
 
 def main():
@@ -205,12 +225,16 @@ def main():
                         help="Compare 64 mixed surfaces with Cycles or both EEVEE normal formats")
     parser.add_argument("--closure-convergence", action="store_true",
                         help="Repeat CPU closure and group references at three sample counts and four seeds")
+    parser.add_argument("--toon-audit", action="append", default=[], choices=graph_devices,
+                        help="compare diffuse and glossy Toon BSDFs against Blender")
     parser.add_argument("--refraction-audit", action="append", default=[], choices=graph_devices,
                         help="Compare transmission-only glass interfaces and dynamic material edits")
     parser.add_argument("--group-audit", action="append", default=[], choices=graph_devices,
                         help="Compare shared nested groups and republished instances with Blender")
     parser.add_argument("--world-output-audit", action="append", default=[], choices=["cpu", *trace_devices],
                         help="Compare direct and mirror views of a World Output against Cycles")
+    parser.add_argument("--toon-live", action="append", default=[], choices=forward_graph_devices,
+                        help="time Toon graph replacement and changes to mode, cone and color")
     parser.add_argument("--wireframe-live", action="append", default=[], choices=forward_graph_devices,
                         help="Animate wire widths, units and graph pools at 720p")
     parser.add_argument("--world-output-live", action="append", default=[], choices=forward_graph_devices,
@@ -253,6 +277,8 @@ def main():
                         help="Compare 512 program probes with Cycles or both EEVEE normal formats")
     parser.add_argument("--live", choices=raster_devices, action="append", default=[],
                         help="Time 120 animated frames including synchronous readback")
+    parser.add_argument("--webgpu-shadow-live", action="store_true",
+                        help="Measure a 720p Dawn graph with moving shadows and synchronous readback")
     parser.add_argument("--live-runs", type=int, default=1,
                         help="Repeat each live workload, alternating backend order and checking final pixels")
     parser.add_argument("--target-fps", type=float, default=60,
@@ -281,12 +307,12 @@ def main():
         parser.error("--closure-convergence requires --closure-audit cpu or --group-audit cpu")
     if (args.compare or args.translator or args.audit or args.program_audit or
             args.closure_audit or args.translucent_audit or args.metallic_audit or
-            args.world_output_audit or args.wireframe_audit or args.named_attribute_audit or args.camera_audit or args.tangent_audit or args.vector_displacement_audit or args.displacement_audit or args.transform_audit or args.object_audit or args.color_audit or args.attribute_audit or args.geometry_audit or args.group_audit or args.refraction_audit) and not args.blender:
+            args.world_output_audit or args.wireframe_audit or args.named_attribute_audit or args.camera_audit or args.tangent_audit or args.vector_displacement_audit or args.displacement_audit or args.transform_audit or args.object_audit or args.color_audit or args.attribute_audit or args.geometry_audit or args.group_audit or args.toon_audit or args.refraction_audit) and not args.blender:
         parser.error("Reference comparisons require --blender")
     if not args.vulkan_reference and any(item in ("VULKAN", "VULKANRT") for item in args.compare):
         parser.error("Choose the matching Cycles device using --vulkan-reference")
-    if args.live_runs < 1 or (args.live_runs != 1 and not args.live):
-        parser.error("--live-runs needs a positive count and --live")
+    if args.live_runs < 1 or (args.live_runs != 1 and not (args.live or args.webgpu_shadow_live)):
+        parser.error("--live-runs needs a positive count and --live or --webgpu-shadow-live")
     if not math.isfinite(args.target_fps) or args.target_fps <= 0:
         parser.error("Target FPS must be positive")
     if args.falloff and not (args.live or args.compare):
@@ -307,7 +333,7 @@ def main():
         parser.error("The compiled program timing workload requires --live metal")
     if args.angular and not args.live:
         parser.error("--angular requires a --live backend")
-    if args.report and not (args.blender or args.live or args.wireframe_live or args.world_output_live or args.displacement_live or
+    if args.report and not (args.blender or args.live or args.webgpu_shadow_live or args.toon_live or args.wireframe_live or args.world_output_live or args.displacement_live or
                             args.vector_displacement_live or args.tangent_live or args.named_attribute_live or args.closure_playback or args.raster):
         parser.error("A report needs a reference, a live workload or raster tests")
     root = Path(os.environ["NXR_TEST_RUN_DIR"])
@@ -340,10 +366,22 @@ def main():
         caches.append(cache_result(backend, result.stdout))
     if caches:
         (root / "realtime-cache.json").write_text(json.dumps(caches), encoding="utf-8")
+    if args.webgpu_shadow_live:
+        runs = []
+        for iteration in range(1, args.live_runs + 1):
+            result = subprocess.run([tests, "--webgpu-shadow-playback"], check=True,
+                                    stdout=subprocess.PIPE, text=True)
+            timing = shadow_timing(result.stdout)
+            runs.append(timing)
+            print(f"WebGPU shadows {timing['fps']:.1f} FPS, P95 {timing['p95']:.3f} ms")
+            if timing["fps"] < args.target_fps or timing["p95"] > 1000 / args.target_fps:
+                failures.append(f"WebGPU shadow run {iteration} missed the frame budget")
+        (root / "webgpu-shadows.json").write_text(json.dumps(runs), encoding="utf-8")
     plays = [("displacement", name) for name in dict.fromkeys(args.displacement_live)]
     plays.extend(("vector-displacement", name) for name in dict.fromkeys(args.vector_displacement_live))
     plays.extend(("tangent", name) for name in dict.fromkeys(args.tangent_live))
     plays.extend(("named-attribute", name) for name in dict.fromkeys(args.named_attribute_live))
+    plays.extend(("toon", name) for name in dict.fromkeys(args.toon_live))
     plays.extend(("wireframe", name) for name in dict.fromkeys(args.wireframe_live))
     plays.extend(("world-output", name) for name in dict.fromkeys(args.world_output_live))
     for family, backend in plays:
@@ -443,6 +481,10 @@ def main():
     graph_runs.extend(("closure", "--closure-audit", name) for name in dict.fromkeys(args.closure_audit))
     graph_runs.extend(("translucent", "--translucent-audit", name)
                       for name in dict.fromkeys(args.translucent_audit))
+    graph_runs.extend(("toon-normal", "--toon-normal-audit", name) for name in dict.fromkeys(args.toon_audit))
+    graph_runs.extend(("toon", "--toon-audit", name) for name in dict.fromkeys(args.toon_audit))
+    graph_runs.extend(("toon-shadow", "--toon-shadow-audit", name)
+                      for name in dict.fromkeys(args.toon_audit) if name in forward_graph_devices)
     graph_runs.extend(("refraction", "--refraction-audit", name)
                       for name in dict.fromkeys(args.refraction_audit))
     graph_runs.extend(("group", "--group-audit", name) for name in dict.fromkeys(args.group_audit))

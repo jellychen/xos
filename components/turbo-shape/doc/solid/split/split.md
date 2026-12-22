@@ -10,16 +10,16 @@
 
 ## 函数索引
 
-- [`SplitBody`](#h21) · [`SplitBodyBySheet`](#h29) · [`TrimKeep`](#h39) · [`SplitFaces`](#h49) · [`Close`](#cc32) · [`Conserved`](#cc112)
-- [`Divide`](#cc134)
+- [`SplitBody`](#h23) · [`SplitBodyBySheet`](#h31) · [`TrimKeep`](#h41) · [`SplitFaces` 1](#h51) · [`SplitFaces` 2](#h61) · [`SplitAllFaces`](#h71)
+- [`SplitFacesWhereCrossed`](#h81) · [`SplitBodyWithTool`](#h89) · [`SplitBodyByFaces`](#h99) · [`Close`](#cc33) · [`Conserved`](#cc113) · [`Divide`](#cc135)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h21"></a>
+<a id="h23"></a>
 
 ### `XOS::TS::Solid::SplitBody`
 
-头文件接口 · [split.cc L177](../../../solid/split/split.cc#L177) · [split.h L21](../../../solid/split/split.h#L21)
+头文件接口 · [split.cc L178](../../../solid/split/split.cc#L178) · [split.h L23](../../../solid/split/split.h#L23)
 
 ```cpp
 std::optional<BodyParts> SplitBody(const Body& body, const PlaneForm& tool);
@@ -36,11 +36,11 @@ Cuts a closed solid by an infinite plane and closes all resulting components.
 SplitBody(cube, {});
 ```
 
-<a id="h29"></a>
+<a id="h31"></a>
 
 ### `XOS::TS::Solid::SplitBodyBySheet`
 
-头文件接口 · [split.cc L187](../../../solid/split/split.cc#L187) · [split.h L29](../../../solid/split/split.h#L29)
+头文件接口 · [split.cc L188](../../../solid/split/split.cc#L188) · [split.h L31](../../../solid/split/split.h#L31)
 
 ```cpp
 std::optional<BodyParts> SplitBodyBySheet(const Body& body, const Region& sheet);
@@ -57,11 +57,11 @@ Cuts a planar solid using a bounded planar sheet without extending its edges.
 SplitBodyBySheet(cube, sheet);
 ```
 
-<a id="h39"></a>
+<a id="h41"></a>
 
 ### `XOS::TS::Solid::TrimKeep`
 
-头文件接口 · [sheet.cc L50](../../../solid/split/sheet.cc#L50) · [split.h L39](../../../solid/split/split.h#L39)
+头文件接口 · [sheet.cc L50](../../../solid/split/sheet.cc#L50) · [split.h L41](../../../solid/split/split.h#L41)
 
 ```cpp
 std::optional<std::vector<Region>> TrimKeep(const Region& sheet,
@@ -81,11 +81,11 @@ Trims a planar sheet by an infinite plane, keeping every piece on one side.
 TrimKeep(plate.Profile(), {}, {});
 ```
 
-<a id="h49"></a>
+<a id="h51"></a>
 
 ### `XOS::TS::Solid::SplitFaces`
 
-头文件接口 · [split.cc L204](../../../solid/split/split.cc#L204) · [split.h L49](../../../solid/split/split.h#L49)
+头文件接口 · [split.cc L205](../../../solid/split/split.cc#L205) · [split.h L51](../../../solid/split/split.h#L51)
 
 ```cpp
 std::optional<FaceParts> SplitFaces(const Body& body,
@@ -105,11 +105,130 @@ Imprints an infinite plane on selected planar faces without separating the solid
 SplitFaces(cube, {}, mid);
 ```
 
-<a id="cc32"></a>
+<a id="h61"></a>
+
+### `XOS::TS::Solid::SplitFaces`
+
+头文件接口 · [split.cc L217](../../../solid/split/split.cc#L217) · [split.h L61](../../../solid/split/split.h#L61)
+
+```cpp
+std::optional<FaceParts> SplitFaces(const Body& body,
+    std::span<const std::size_t> faces,
+    std::span<const PlaneForm> tools);
+```
+
+Applies planes in order to every descendant of each selected face.
+- **参数**　`body` Immutable straight-edged planar solid.
+- **参数**　`faces` Distinct original face numbers in selection order.
+- **参数**　`tools` Ordered plane cuts. Misses leave the current pieces unchanged.
+- **返回**　Checked imprint with output ranges or no value on failure or no change.
+
+**测试调用**　[solid-split-test.cc L162](../../../../../benchmark/turbo-shape/solid-split-test.cc#L162)
+
+```cpp
+SplitFaces(source, kOrder, tools);
+```
+
+<a id="h71"></a>
+
+### `XOS::TS::Solid::SplitAllFaces`
+
+头文件接口 · [split-record.cc L121](../../../solid/split/split-record.cc#L121) · [split.h L71](../../../solid/split/split.h#L71)
+
+```cpp
+std::optional<SplitRecord> SplitAllFaces(const Body& body,
+    std::span<const std::size_t> faces,
+    const SplitTool& tool);
+```
+
+Imprints a tool only if it crosses every selected face.
+- **参数**　`body` Immutable straight-edged planar solid.
+- **参数**　`faces` Unique face numbers in source order of selection.
+- **参数**　`tool` Plane, planar face or independently extended straight wires.
+- **返回**　Owned result with face and edge history or no value on any miss or unsafe cut.
+
+**测试调用**　[solid-wire-test.cc L171](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L171)
+
+```cpp
+SplitAllFaces(box, std::array{left, right}, cut);
+```
+
+<a id="h81"></a>
+
+### `XOS::TS::Solid::SplitFacesWhereCrossed`
+
+头文件接口 · [split-record.cc L85](../../../solid/split/split-record.cc#L85) · [split.h L81](../../../solid/split/split.h#L81)
+
+```cpp
+std::optional<SplitRecord> SplitFacesWhereCrossed(const Body& body,
+    std::span<const std::size_t> faces,
+    const SplitTool& tool);
+```
+
+Splits crossed faces and returns the untouched selection in request order.
+- **参数**　`body` Immutable straight-edged planar solid.
+- **参数**　`faces` Unique face numbers in source order of selection.
+- **参数**　`tool` Plane, planar face or independently extended straight wires.
+- **返回**　Owned result and complete ancestry or no value if nothing was cut or the tool failed.
+
+**测试调用**　[solid-wire-test.cc L172](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L172)
+
+```cpp
+SplitFacesWhereCrossed(box, std::array{left, right}, cut);
+```
+
+<a id="h89"></a>
+
+### `XOS::TS::Solid::SplitBodyWithTool`
+
+头文件接口 · [split-record.cc L135](../../../solid/split/split-record.cc#L135) · [split.h L89](../../../solid/split/split.h#L89)
+
+```cpp
+std::optional<BodyParts> SplitBodyWithTool(const Body& body, const SplitTool& tool);
+```
+
+Splits the whole solid with a single oriented planar support.
+- **参数**　`body` Original solid.
+- **参数**　`tool` Plane, planar support face or a single open straight swept line.
+- **返回**　Independently closed parts or no value on unsupported, unsafe or missed cuts.
+
+**测试调用**　[solid-wire-test.cc L213](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L213)
+
+```cpp
+SplitBodyWithTool(box, SplitFaceTool{divided, first});
+```
+
+<a id="h99"></a>
+
+### `XOS::TS::Solid::SplitBodyByFaces`
+
+头文件接口 · [face-sheet.cc L27](../../../solid/split/face-sheet.cc#L27) · [split.h L99](../../../solid/split/split.h#L99)
+
+```cpp
+std::optional<BodyParts> SplitBodyByFaces(const Body& body,
+    const Body& sheet,
+    std::size_t face,
+    std::span<const std::size_t> faces = {});
+```
+
+Cuts with the actual bounded union of selected coplanar straight-edged faces.
+- **参数**　`body` Target planar solid.
+- **参数**　`sheet` Body holding the tool faces.
+- **参数**　`face` Tool face included in the selection and defining the positive normal.
+- **参数**　`faces` Additional face ids on the same sheet, possibly repeated.
+- **返回**　Closed parts only if the bounded tool spans every section.
+
+**测试调用**　[solid-wire-test.cc L193](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L193)
+
+```cpp
+SplitBodyByFaces(box, sheet, top);
+```
+
+<a id="cc33"></a>
 
 ### `XOS::TS::Solid::Close`
 
-文件内部 · [split.cc L32](../../../solid/split/split.cc#L32)
+文件内部 · [split.cc L33](../../../solid/split/split.cc#L33)
 
 ```cpp
 bool Close(const Detail::PlaneCut& cut,
@@ -127,17 +246,17 @@ Cancels internal plane edges and traces the common cap exactly once.
 - **参数**　`front` Positive side, receiving the opposite caps.
 - **返回**　False if the exposed boundary is empty, branching or open.
 
-**内核调用**　[split.cc L161](../../../solid/split/split.cc#L161)
+**内核调用**　[split.cc L162](../../../solid/split/split.cc#L162)
 
 ```cpp
 Close(cut, contours, sheet, back, front);
 ```
 
-<a id="cc112"></a>
+<a id="cc113"></a>
 
 ### `XOS::TS::Solid::Conserved`
 
-文件内部 · [split.cc L112](../../../solid/split/split.cc#L112)
+文件内部 · [split.cc L113](../../../solid/split/split.cc#L113)
 
 ```cpp
 bool Conserved(const Body& body, const BodyParts& parts) noexcept;
@@ -148,17 +267,17 @@ Verifies conservation independently of the component topology checks.
 - **参数**　`parts` Candidate partition.
 - **返回**　True for matching volume and first moments around the source centroid.
 
-**内核调用**　[split.cc L141](../../../solid/split/split.cc#L141)
+**内核调用**　[split.cc L142](../../../solid/split/split.cc#L142)
 
 ```cpp
 Conserved(body, *round);
 ```
 
-<a id="cc134"></a>
+<a id="cc135"></a>
 
 ### `XOS::TS::Solid::Divide`
 
-文件内部 · [split.cc L134](../../../solid/split/split.cc#L134)
+文件内部 · [split.cc L135](../../../solid/split/split.cc#L135)
 
 ```cpp
 std::optional<BodyParts> Divide(const Body& body, const PlaneForm& tool, const Detail::Section* sheet);
@@ -170,7 +289,7 @@ Builds both sides of a plane cut before publishing any component.
 - **参数**　`sheet` Optional bounded sheet covering the cap, null for a full plane.
 - **返回**　All components or no result for a miss or unresolved partition.
 
-**内核调用**　[split.cc L193](../../../solid/split/split.cc#L193)
+**内核调用**　[split.cc L194](../../../solid/split/split.cc#L194)
 
 ```cpp
 Divide(body, section.frame_, &section);

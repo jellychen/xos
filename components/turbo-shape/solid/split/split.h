@@ -9,6 +9,8 @@
 
 #include "body-parts.h"
 #include "face-parts.h"
+#include "split-record.h"
+#include "split-tool.h"
 
 namespace XOS::TS::Solid {
 
@@ -47,6 +49,58 @@ TrimKeep(const Region& sheet, const PlaneForm& tool, const glm::dvec3& keep);
  */
 [[nodiscard]] std::optional<FaceParts>
 SplitFaces(const Body& body, std::span<const std::size_t> faces, const PlaneForm& tool);
+
+/**
+ * @brief Applies planes in order to every descendant of each selected face.
+ * @param body Immutable straight-edged planar solid.
+ * @param faces Distinct original face numbers in selection order.
+ * @param tools Ordered plane cuts. Misses leave the current pieces unchanged.
+ * @return Checked imprint with output ranges or no value on failure or no change.
+ */
+[[nodiscard]] std::optional<FaceParts>
+SplitFaces(const Body& body, std::span<const std::size_t> faces, std::span<const PlaneForm> tools);
+
+/**
+ * @brief Imprints a tool only if it crosses every selected face.
+ * @param body Immutable straight-edged planar solid.
+ * @param faces Unique face numbers in source order of selection.
+ * @param tool Plane, planar face or independently extended straight wires.
+ * @return Owned result with face and edge history or no value on any miss or unsafe cut.
+ */
+[[nodiscard]] std::optional<SplitRecord>
+SplitAllFaces(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool);
+
+/**
+ * @brief Splits crossed faces and returns the untouched selection in request order.
+ * @param body Immutable straight-edged planar solid.
+ * @param faces Unique face numbers in source order of selection.
+ * @param tool Plane, planar face or independently extended straight wires.
+ * @return Owned result and complete ancestry or no value if nothing was cut or the tool failed.
+ */
+[[nodiscard]] std::optional<SplitRecord>
+SplitFacesWhereCrossed(const Body& body, std::span<const std::size_t> faces, const SplitTool& tool);
+
+/**
+ * @brief Splits the whole solid with a single oriented planar support.
+ * @param body Original solid.
+ * @param tool Plane, planar support face or a single open straight swept line.
+ * @return Independently closed parts or no value on unsupported, unsafe or missed cuts.
+ */
+[[nodiscard]] std::optional<BodyParts> SplitBodyWithTool(const Body& body, const SplitTool& tool);
+
+/**
+ * @brief Cuts with the actual bounded union of selected coplanar straight-edged faces.
+ * @param body Target planar solid.
+ * @param sheet Body holding the tool faces.
+ * @param face Tool face included in the selection and defining the positive normal.
+ * @param faces Additional face ids on the same sheet, possibly repeated.
+ * @return Closed parts only if the bounded tool spans every section.
+ */
+[[nodiscard]] std::optional<BodyParts> SplitBodyByFaces(
+    const Body&                  body,
+    const Body&                  sheet,
+    std::size_t                  face,
+    std::span<const std::size_t> faces = {});
 
 }
 

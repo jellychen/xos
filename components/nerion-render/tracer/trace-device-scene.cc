@@ -100,18 +100,19 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
             unsupported = "GPU tracing does not support separate specular or occlusion maps";
             return {};
         }
+        const bool refraction = IsRefraction(standard->microfacet_);
         if (standard->transmission_ > 0 &&
-            (standard->metallic_roughness_map_ || standard->thickness_map_ ||
+            ((!refraction && standard->metallic_roughness_map_) || standard->thickness_map_ ||
              standard->transmission_map_ || standard->dispersion_ > 0)) {
             unsupported = "GPU tracing requires uniform transmission parameters without dispersion";
             return {};
         }
-        const bool refraction = IsRefraction(standard->microfacet_);
         const auto ior =
             refraction ? std::max(standard->ior_, 1.e-5f) : std::clamp(standard->ior_, 1.0f, 3.0f);
         const auto f0 = (ior - 1) / (ior + 1);
-        tint.w        = std::clamp(standard->roughness_, refraction ? 0.f : 0.015f, 1.0f);
-        specular      = {
+        tint.w        = std::clamp(
+            standard->roughness_, refraction || IsToon(standard->microfacet_) ? 0.f : 0.015f, 1.0f);
+        specular = {
             glm::clamp(
                 f0 * f0 * standard->specular_intensity_ * Rgb(standard->specular_color_),
                 0.0f,
@@ -160,8 +161,12 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
          * flags and shares the five-vector record with Lambert reflection.
          * Six and seven are transmission-only GGX and Beckmann boundaries.
          * They use the existing index and thickness slots without consuming flag bits.
+         * Eight and nine carry the two Toon axes. Material slots G and B
+         * carry core size and fade width until the hit resolves the cone.
          */
         kind = standard->closures_                                             ? 4u
+               : standard->microfacet_ == MicrofacetModel::TOON_DIFFUSE        ? 8u
+               : standard->microfacet_ == MicrofacetModel::TOON_GLOSSY         ? 9u
                : standard->microfacet_ == MicrofacetModel::REFRACTION_GGX      ? 6u
                : standard->microfacet_ == MicrofacetModel::REFRACTION_BECKMANN ? 7u
                : standard->microfacet_ == MicrofacetModel::TRANSLUCENT         ? 5u
@@ -289,7 +294,7 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
         }
         if (const auto* parameters = draw.Material().Standard();
             parameters && parameters->view_response_) {
-            if (parameters->transmission_ > 0 &&
+            if (parameters->transmission_ > 0 && !IsRefraction(parameters->microfacet_) &&
                 parameters->view_response_->Active(ViewResponse::METALNESS)) {
                 unsupported = "Dynamic metalness needs a per-hit transmission weight";
                 return {};

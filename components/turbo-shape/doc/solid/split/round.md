@@ -29,7 +29,7 @@ Splits a complete two-chart round body at constant height.
 - **参数**　`tool` Oriented plane.
 - **返回**　Two exact solids or no value outside the supported chart arrangement.
 
-**内核调用**　[split.cc L140](../../../solid/split/split.cc#L140)
+**内核调用**　[split.cc L141](../../../solid/split/split.cc#L141)
 
 ```cpp
 Detail::SplitRound(body, tool);

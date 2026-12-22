@@ -753,8 +753,9 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     float depthLimit = lighting.refractionMax[1].w;
     bool throughSky = graphTransmission && depthLimit >= 0.0 &&
         -(lighting.worldToView * float4(worldPosition, 1.0)).z >= depthLimit;
-    float eta = graphTransmission ? 1.0 / max(1e-5f, material[6].z) : 1.0;
-    float transmittedIor = material[6].z;
+    float surfaceIor = closureCode == 9 ? max(1e-5f, material[6].z * channels.b) : material[6].z;
+    float eta = graphTransmission ? 1.0 / max(1e-5f, surfaceIor) : 1.0;
+    float transmittedIor = surfaceIor;
     if (closureCode == 9) {
         /*
          * The deferred refraction lobe stores IOR and linear roughness in RGB10.
@@ -1134,7 +1135,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
                 float spread = (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
                 NxrTransmittedLight volume = NxrTransmitBackdrop(NXR_RENDER_BACKDROP_ARGUMENTS
                     worldPosition, view, normal, NXR_RENDER_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                    material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
+                    material[8].xyz, thickness, surfaceIor, roughness, spread, material[6].w,
                     material[7].rgb, graph ? float3(1.0) : base.rgb * (1.0 - metal));
                 // The dielectric and metallic lobes share the energy removed from transmission.
                 float3 reflection = f0 * dfg.x + f90 * dfg.y;

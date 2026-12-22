@@ -116,7 +116,7 @@ decltype(auto) result = XOS::TS::Solid::SignedUnitAngle(normal, start, end);
 
 ### `XOS::TS::Solid::OrthonormalAxes`
 
-头文件接口 · [axes.cc L117](../../../solid/affine/axes.cc#L117) · [axes.h L77](../../../solid/affine/axes.h#L77)
+头文件接口 · [axes.h L77](../../../solid/affine/axes.h#L77) · [orthogonal.cc L26](../../../solid/affine/orthogonal.cc#L26)
 
 ```cpp
 std::optional<PlaneAxes> OrthonormalAxes(glm::dvec3 x, glm::dvec3 y) noexcept;
@@ -127,17 +127,17 @@ Finds orthonormal sketch axes from a direction and a preferred side.
 - **参数**　`y` Preferred secondary direction, possibly zero.
 - **返回**　Orthonormal axes or no value for a missing first direction.
 
-**按签名构造的调用片段**
+**测试调用**　[solid-body-test.cc L57](../../../../../benchmark/turbo-shape/solid-body-test.cc#L57)
 
 ```cpp
-decltype(auto) result = XOS::TS::Solid::OrthonormalAxes(x, y);
+OrthonormalAxes(y, -y);
 ```
 
 <a id="h87"></a>
 
 ### `XOS::TS::Solid::AxisSquaredAxes`
 
-头文件接口 · [axes.cc L152](../../../solid/affine/axes.cc#L152) · [axes.h L87](../../../solid/affine/axes.h#L87)
+头文件接口 · [axes.cc L118](../../../solid/affine/axes.cc#L118) · [axes.h L87](../../../solid/affine/axes.h#L87)
 
 ```cpp
 std::optional<PlaneAxes> AxisSquaredAxes(glm::dvec3 x, glm::dvec3 y, double noise) noexcept;
@@ -159,7 +159,7 @@ decltype(auto) result = XOS::TS::Solid::AxisSquaredAxes(x, y, noise);
 
 ### `XOS::TS::Solid::TurnBetween`
 
-头文件接口 · [axes.cc L177](../../../solid/affine/axes.cc#L177) · [axes.h L95](../../../solid/affine/axes.h#L95)
+头文件接口 · [axes.cc L143](../../../solid/affine/axes.cc#L143) · [axes.h L95](../../../solid/affine/axes.h#L95)
 
 ```cpp
 std::optional<AxisTurn> TurnBetween(glm::dvec3 from, glm::dvec3 to) noexcept;
@@ -180,7 +180,7 @@ TurnBetween(1.e-12 * x, 1.e-12 * y);
 
 ### `XOS::TS::Solid::ComposeTurn`
 
-头文件接口 · [axes.cc L205](../../../solid/affine/axes.cc#L205) · [axes.h L103](../../../solid/affine/axes.h#L103)
+头文件接口 · [axes.cc L171](../../../solid/affine/axes.cc#L171) · [axes.h L103](../../../solid/affine/axes.h#L103)
 
 ```cpp
 std::optional<AxisTurn> ComposeTurn(const AxisTurn& first, const AxisTurn& world) noexcept;
@@ -231,8 +231,8 @@ Normalizes a resolvable direction with scaling for large coordinates.
 - **参数**　`v` Source direction.
 - **返回**　Unit vector or no value for lengths below 1e-12.
 
-**内核调用**　[axes.cc L118](../../../solid/affine/axes.cc#L118)
+**内核调用**　[axes.cc L128](../../../solid/affine/axes.cc#L128)
 
 ```cpp
-Resolved(x);
+Resolved(p);
 ```

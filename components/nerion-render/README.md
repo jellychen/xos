@@ -169,6 +169,23 @@ mesh->SetMaterial(first);
 
 `MetallicNode` 的第三个参数控制斜视时的边缘色。已知复折射率时，也可直接调用 `editor.ConductorNode(ior, extinction, roughness)`。F82 和复折射率各自保留输入，切换时只编译可见分支。上面的例子在复折射率模式下修改棋盘密度，恢复 F82 时新密度才生效。若粗糙度也连接了同一棋盘，修改会立刻影响下一次发布。
 
+### 控制 Toon BSDF 的反射范围
+
+单独使用时，调用 `mesh->SetMaterial(graph.Toon({0.7f, 0.3f, 0.1f}))` 即可。要混合两种反射或在运行时调节柔边，可以保留节点句柄。
+
+```cpp
+ShaderGraph graph;
+const auto base = graph.ToonNode({0.7f, 0.3f, 0.1f}, 0.5f, 0.2f);
+const auto highlight = graph.ToonNode({0.1f, 0.15f, 0.2f}, 0.25f, 0.05f, "GLOSSY");
+const auto output = graph.AddShader(base, highlight);
+mesh->SetMaterial(graph.Compile(output));
+
+graph.Set(highlight, "smooth", 0.15f);
+mesh->SetMaterial(graph.Compile());
+```
+
+`size` 和 `smooth` 都可以接标量节点，单位为 90° 的比例。光追中，`DIFFUSE` 围绕法线采样，`GLOSSY` 围绕镜面方向采样。实时渲染遵循 EEVEE 的 Toon 节点行为，两种模式都使用漫反射，只有颜色和法线会影响结果。详见 [Toon 的编译与采样](svm/README.md#toon-bsdf)。
+
 ### 运行时添加折射
 
 如果只需要透射，直接用 `graph.Refraction(color, roughness, ior)`。需要同时反射和透射时用 `graph.Glass(...)`。下面的图可以在渲染器启动后创建，现有网格会在下一次渲染时读到新快照。
@@ -337,6 +354,24 @@ mesh->SetMaterial(graph.Compile());
 | `VIEW_LAYER` | 从所属场景读取，例如 `scene.attributes_.Set("Tint", value)`。当前同一场景共用这一组数值。 |
 
 缺失属性的 RGB 和标量为零。几何属性缺失时 Alpha 为 1，其他来源缺失时 Alpha 为 0。UV 转标量时两条路径有差异，详见 [SVM 的属性绑定说明](svm/README.md)。
+
+### 用线框控制材质
+
+`Wireframe` 返回三角形边缘的遮罩，边缘为 1，内部为 0。把它接到颜色、发光强度或 `MixShader` 的权重即可。下面让线条发出橙色光，再在运行时加宽。
+
+```cpp
+ShaderGraph graph;
+const auto wire = graph.Wireframe(1.5f, true);
+const auto output = graph.EmissionNode({1.f, 0.5f, 0.1f}, wire);
+mesh->SetMaterial(graph.Compile(output));
+
+graph.Set(wire.first, "size", 3.f);
+mesh->SetMaterial(graph.Compile());
+```
+
+默认的 `graph.Wireframe()` 使用 0.01 个世界单位。第二个参数传入 `true` 时按像素指定宽度。第一项也可以接标量节点，例如 `graph.Wireframe(graph.Multiply(graph.SplitXyz(graph.Uv())[0], 3.f), true)`。调用 `graph.SetProperty(wire.first, "usePixelSize", false)` 可切回世界单位，修改后重新编译并提交材质。
+
+遮罩会显示网格三角化产生的内部对角线。实时和光追分别沿用 EEVEE 和 Cycles 的宽度定义，同一设置在两个模式下的可见线宽可能不同。详见 [线框计算与限制](svm/README.md)。
 
 ### 读取 UV 或径向切线
 
@@ -996,6 +1031,24 @@ auto result = tracer.Render(scene, camera);
 
 WebGPU 的覆盖采样数在创建渲染器时固定，默认使用 4 倍 MSAA。单采样离屏渲染用 `WebGpuRenderer preview{1280, 720, 1}`，浏览器用 `WebGpuRenderer preview{1280, 720, "canvas", 1}`。运行时改图不改变采样数。
 
+原生 WebGPU 和浏览器使用相同的阴影设置。下面的例子假定接收面和投影物已经加入场景，场景中心位于原点。
+
+```cpp
+scene.shadows_enabled_ = true;
+scene.shadow_map_size_ = 1024;
+auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 3.f);
+sun->position_.Set(6, 4, 8);
+sun->cast_shadow_ = true;
+sun->shadow_extent_ = 6.f;
+sun->shadow_.radius_ = 2.f;
+object->cast_shadow_ = true;
+floorMesh->receive_shadow_ = true;
+```
+
+`DirectionalLight` 的阴影相机以光源为原点，朝向 `target_`。设置 `shadow_extent_` 时要覆盖接收面与投影物，还要检查 `shadow_.near_plane_` 和 `shadow_.far_plane_`。方向相同的两盏灯可以有不同的阴影覆盖范围。需要随视角调整范围时，可以使用带两级阴影的 `SunLight`。点光源占用六个图块，聚光灯占用一个，每个视图最多支持 24 个图块。图集总尺寸还受到设备最大纹理尺寸限制。
+
+两端均固定使用一个前向管线和一个单采样深度管线。光源移动、相机调整级联范围、投影物移动或图集尺寸变化时会重新绘制深度。刚体投影物的轮廓不变时，修改接收材质、颜色或阴影强度可以复用已有深度。骨骼动画、形态键、位移、透明裁切和局部裁剪的投影物保守地重新绘制。可读取 `preview.ShadowPassCount()` 检查实际提交的深度通道次数。环境光照仍直接采样全景图。
+
 原生 WebGPU 和浏览器默认写入 sRGB。调用 `preview.UseLinearOutput()` 可切换到线性 RGBA8，`preview.UseDisplayOutput()` 恢复 sRGB。该开关同时作用于图材质、背景和天空，不需要重建管线。WebGPU 在片元着色后执行转换，原生合成器的显示模式可先保留 HDR 中间结果，透明场景下两者的混合顺序仍有区别。
 
 在原生后端调用 `renderer.RenderOffscreenAndWait(scene, camera)` 可等待 GPU 完成且不向 CPU 传回图像。它会推进时序效果。需要读取像素时直接调用 `RenderToImage`，两者连续调用会绘制两帧。
@@ -1051,6 +1104,11 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release \
 - `verify.py --blender <路径> --camera-audit <设备>` 比较 4 种轴向深度下的 64 个相机材质。光追采用 1024 SPP，逐像素比较线性 RGBA，容差为 0.0001。另按相机坐标公式对每个像素进行 4 × 4 点高斯积分，分别检查两边的采样误差。发生超差时另渲染行列标记，检查相邻色块对边界的影响。两项复测均保留原始通过数。实时比较 EEVEE 的最终输出色阶。另用 `--raster <设备>` 在连续平面上测试 8 次改线、相机移动、投影变化和快照恢复，逐像素校验坐标并检查 PSO 构建计数。
 - `verify.py --blender <路径> --metallic-audit <设备>` 用同一节点池发布 64 个金属材质快照，比较 F82、复折射率、单次与多次 GGX、棋盘图和混合分支。光追按线性 RGBA 最大绝对误差 0.0001 判定，实时按 RGBA8 逐色阶判定。
 - `verify.py --blender <路径> --displacement-audit <设备>` 对照 8 种高度表达式、2 个测量空间、4 组旋转和非均匀缩放的全部 64 个色块。比较包含每个 8 × 8 色块的边缘。实时目标使用 EEVEE 的两种法线精度，同一次原生读回分别对照两幅参考图。加上 `--raster <设备>` 还会验证参数编辑、跨池替换、旧快照恢复和预热后的 PSO 复用。
+- `verify.py --blender <路径> --toon-audit <设备>` 分别测试只改变顶点法线和实际倾斜网格的两种场景。实时后端另测方向光阴影相机覆盖整个网格的版本，保留默认范围的结果。每个场景独立比较 16 张节点图、4 个角度和全部 4096 个像素。
+- `verify.py --webgpu-shadow-live --live-runs 3 --report <报告.html>` 在原生 Dawn 上每轮预热 12 帧，测量 120 帧。逐帧改图，每四帧移动一次屏幕外的投影物，核对亮处和暗处的像素、深度通道次数和前向管线复用。计时包含同步读回。
+- `verify.py --toon-live <设备>` 在 1280 × 720 下逐帧替换节点池和光路驱动的颜色，修改反射范围和柔边，每两帧切换模式。计时包含编译、绘制和同步读回，检查颜色和 PSO 重建次数。
+- `verify.py --blender <路径> --wireframe-audit <设备>` 同时测试正交和透视相机。每台相机将 16 张节点图应用到 4 种网格上，逐像素比较世界单位、像素单位、零线宽、动态 UV 线宽和下游组合。节点图集显式关闭自动 FXAA，保留三角形边缘的原始输出。
+- `verify.py --wireframe-live <设备>` 在 1280 × 720 下逐帧交替使用两个节点池、改变线宽，每两帧切换单位。预热 12 帧后测量 120 帧，包含编译、绘制和同步读回。每帧核对边缘连续 12 个像素的 RGB，从首帧开始检查管线复用。
 - `verify.py --blender <路径> --audit cpu --world-output-audit cpu` 同时检查世界节点和光路分流。后者比较 12 对相机直视和镜面反射画面，每张都检查全部 8 × 8 个像素，线性 RGBA 的误差上限为 0.0001。
 - `verify.py --world-output-live metal` 在 1280 × 720 下逐帧修改天空，每六帧切换环境照明。预热 12 帧后测量 120 帧，检查两处天空、平面中心的光照响应、预过滤资源复用和管线重建次数。
 - `verify.py --blender <路径> --named-attribute-audit <设备>` 比较 64 个 Attribute 用例，覆盖网格颜色、UV、对象、实例回退、场景属性、缺失值和下游组合。光追额外对照解析积分、提高采样数的参考图和边界标记，原始判定保持不变。用 `--raster <设备>` 检查属性改名和跨节点池替换时的 PSO 复用。

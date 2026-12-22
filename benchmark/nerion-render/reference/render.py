@@ -236,6 +236,7 @@ OPERATORS = {
     "output": "ShaderNodeOutputMaterial",
     "principled": "ShaderNodeBsdfPrincipled",
     "diffuse": "ShaderNodeBsdfDiffuse",
+    "toon": "ShaderNodeBsdfToon",
     "translucent": "ShaderNodeBsdfTranslucent",
     "glass": "ShaderNodeBsdfGlass",
     "refraction": "ShaderNodeBsdfRefraction",
@@ -418,6 +419,7 @@ SOCKETS = {
     "detailScale": "Detail Scale",
 }
 PROPERTIES = {
+    "component": "component",
     "distribution": "distribution",
     "convention": "convention",
     "invert": "invert",

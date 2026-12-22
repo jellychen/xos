@@ -6,6 +6,8 @@
 #include "webgpu-renderer.h"
 #include "../../../svm/geometry-fields.h"
 #include "../../rect-area-tables.h"
+#include "../../shadow-atlas-cache.h"
+#include "../../shadow-draw.h"
 #include "../../../scene/camera/projection.h"
 #include "../../../scene/ibl/forward-ggx.h"
 #include "../../../svm/forward/closure-lookup.h"
@@ -25,6 +27,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -49,10 +52,11 @@ constexpr char kForward[] =
  * @param integrals Borrowed reflection and transmission grids.
  * @param lookup Full-resolution GGX coefficients and scattering thresholds.
  * @param samples Fixed coverage sample count.
+ * @param shadowBytes Size of the host shadow uniform block.
  * @return Nonzero state key or zero after logging the browser diagnostic.
  */
 EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
-    const void* matrices, const void* integrals, const void* lookup, unsigned samples), {
+    const void* matrices, const void* integrals, const void* lookup, unsigned samples, unsigned shadowBytes), {
     let device, context;
     try {
         const canvas = document.getElementById(UTF8ToString(id));
@@ -69,13 +73,25 @@ EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
         };
         const attributes = Array.from({length:7}, (_, i) =>
             ({format:'float32x4', offset:16*i, shaderLocation:i}));
-        const pipeline = await device.createRenderPipelineAsync({
+        /*
+         * Compile both fixed layouts together. The depth pass reads position
+         * directly from the interleaved camera stream, including deformation.
+         */
+        const [pipeline, shadowPipeline] = await Promise.all([device.createRenderPipelineAsync({
             layout:'auto',
             vertex:{module, entryPoint:'project', buffers:[{arrayStride:112, attributes}]},
             fragment:{module, entryPoint:'shade', targets:[{format, blend}]},
             depthStencil:{format:'depth24plus', depthWriteEnabled:true, depthCompare:'less-equal'},
             multisample:{count:samples}
-        });
+        }), device.createRenderPipelineAsync({
+            layout:'auto',
+            vertex:{module, entryPoint:'projectCaster',
+                    buffers:[{arrayStride:112, attributes:[attributes[0]]}]},
+            fragment:{module, entryPoint:'cover', targets:[]},
+            depthStencil:{format:'depth32float', depthWriteEnabled:true, depthCompare:'less'}
+        })]);
+        const shadowUniform = device.createBuffer({size:shadowBytes,
+            usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
         const uniform = device.createBuffer({size:4336, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
         const linear = device.createSampler({magFilter:'linear', minFilter:'linear'});
         // Upload once at initialization. Neither frame edits nor resizing replace this buffer.
@@ -89,7 +105,8 @@ EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
         device.queue.writeTexture({texture:table}, HEAPU8.subarray(lookup, lookup + 32768),
                                   {bytesPerRow:512}, [64,64]);
         const state = {device, canvas, context, format, samples, pipeline, uniform, linear, optical,
-                       closureLookup:table.createView(), maps:new Map(), groups:new Map(), draws:[], epoch:0};
+                       closureLookup:table.createView(), maps:new Map(), groups:new Map(), draws:[], epoch:0,
+                       shadowPipeline, shadowUniform, casters:[]};
         device.lost.then(() => { state.lost = true; });
         device.onuncapturederror = event => {
             state.lost = true;
@@ -132,7 +149,10 @@ EM_JS(void, NxrCloseCanvas, (unsigned key), {
 EM_JS(void, NxrBindImage, (unsigned key, unsigned image, const void* data,
     int width, int height, int format, unsigned flags), {
     const state = Module.nxrCanvases.states.get(key);
-    if (!image) state.draws.length = 0;
+    if (!image) {
+        state.draws.length = 0;
+        state.casters.length = 0;
+    }
     let binding = state.maps.get(image);
     if (!binding) {
         const device = state.device;
@@ -165,15 +185,25 @@ EM_JS(void, NxrBindImage, (unsigned key, unsigned image, const void* data,
  * @param glow Emission texture identity.
  * @param normal Tangent-space normal texture identity.
  * @param parameters Packed metallic and roughness texture identity.
+ * @param command Depth instance or zero for camera vertices.
+ * @param x Left shadow viewport edge.
+ * @param y Top shadow viewport edge.
+ * @param extent Shadow tile width or zero for a camera range.
  */
 EM_JS(void, NxrDrawRange, (unsigned key, unsigned first, unsigned count, unsigned base,
-                          unsigned glow, unsigned normal, unsigned parameters), {
+                          unsigned glow, unsigned normal, unsigned parameters,
+                          unsigned command, unsigned x, unsigned y, unsigned extent), {
     const state = Module.nxrCanvases.states.get(key);
     /*
      * A material's scalar values live in the vertex stream. Reuse the group
      * for every visible range that samples the same immutable texture owners.
      */
-    const ids = [base, glow, normal, parameters];
+    /*
+     * Group lengths distinguish the depth and camera auto-layouts.
+     * The second mask texture supplies independent green-channel alpha.
+     */
+    const ids = extent ? [base, glow] : [base, glow, normal, parameters];
+    const pipeline = extent ? state.shadowPipeline : state.pipeline;
     const signature = ids.join("/");
     let cached = state.groups.get(signature);
     if (!cached) {
@@ -182,12 +212,22 @@ EM_JS(void, NxrDrawRange, (unsigned key, unsigned first, unsigned count, unsigne
             return [{binding:2*i, resource:binding.view}, {binding:2*i+1, resource:binding.sampler}];
         });
         cached = {group:state.device.createBindGroup({
-            layout:state.pipeline.getBindGroupLayout(1), entries
+            layout:pipeline.getBindGroupLayout(1), entries
         })};
         state.groups.set(signature, cached);
     }
     cached.epoch = state.epoch;
-    state.draws.push({group:cached.group, first, count});
+    if (extent) {
+        const prior = state.casters.at(-1);
+        if (prior && prior.command === command && prior.group === cached.group &&
+            prior.first + prior.count === first) {
+            prior.count += count;
+        } else {
+            state.casters.push({group:cached.group, first, count, command, x, y, extent});
+        }
+    } else {
+        state.draws.push({group:cached.group, first, count});
+    }
 });
 
 /**
@@ -203,16 +243,20 @@ EM_JS(void, NxrDrawRange, (unsigned key, unsigned first, unsigned count, unsigne
  * @param background Linear clear color converted to display space.
  * @param environment Environment texture identity.
  * @param sky Background texture identity.
+ * @param shadows Borrowed light uniforms or null for a disabled atlas.
+ * @param atlasWidth Atlas width in pixels, including cascade borders.
+ * @param atlasHeight Atlas height in pixels.
+ * @param redraw Write the depth atlas before forward shading.
  * @return One after submission or zero for a lost device or unsupported extent.
  */
 EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* uniform,
     const void* stream, unsigned bytes, const void* angular, unsigned angularBytes,
-    const float* background, unsigned environment, unsigned sky), {
+    const float* background, unsigned environment, unsigned sky,
+    const void* shadows, unsigned atlasWidth, unsigned atlasHeight, bool redraw), {
     const s = Module.nxrCanvases.states.get(key);
     const {device, canvas, pipeline, context, format} = s;
     const draws = s.draws;
-    s.draws = [];
-    if (s.lost || Math.max(width,height) > device.limits.maxTextureDimension2D ||
+    if (s.lost || Math.max(width,height,atlasWidth,atlasHeight) > device.limits.maxTextureDimension2D ||
         bytes > device.limits.maxBufferSize ||
         angularBytes > device.limits.maxStorageBufferBindingSize) return 0;
     /*
@@ -224,6 +268,18 @@ EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* u
         s.angular = device.createBuffer({size:Math.max(angularBytes,4096),
             usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
         s.frame = null;
+        s.shadowFrame = null;
+    }
+    if (!s.atlas || s.atlas.width !== atlasWidth || s.atlas.height !== atlasHeight) {
+        s.atlas?.destroy();
+        s.atlas = device.createTexture({size:[atlasWidth,atlasHeight], format:'depth32float',
+            usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+        s.shadowView = s.atlas.createView();
+        s.frame = null;
+    }
+    if (shadows) {
+        device.queue.writeBuffer(s.shadowUniform, 0,
+            HEAPU8.subarray(shadows, shadows + s.shadowUniform.size));
     }
     if (angularBytes) {
         device.queue.writeBuffer(s.angular, 0, HEAPU8.subarray(angular, angular + angularBytes));
@@ -265,11 +321,38 @@ EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* u
             {binding:0,resource:{buffer:s.uniform}}, {binding:1,resource:envView},
             {binding:2,resource:skyView}, {binding:3,resource:s.linear},
             {binding:4,resource:{buffer:s.angular}}, {binding:5,resource:{buffer:s.optical}},
-            {binding:6,resource:s.closureLookup}
+            {binding:6,resource:s.closureLookup}, {binding:7,resource:{buffer:s.shadowUniform}},
+            {binding:8,resource:s.shadowView}
         ]});
         s.frame = {envView, skyView, group};
     }
     const encoder = device.createCommandEncoder();
+    if (redraw) {
+        /*
+         * A separate group excludes the sampled view during attachment writes.
+         * The command stream orders those writes before the camera samples it.
+         */
+        s.shadowFrame ??= device.createBindGroup({layout:s.shadowPipeline.getBindGroupLayout(0),
+            entries:[{binding:4,resource:{buffer:s.angular}},
+                     {binding:7,resource:{buffer:s.shadowUniform}}]});
+        const depth = encoder.beginRenderPass({colorAttachments:[],
+            depthStencilAttachment:{view:s.shadowView, depthClearValue:1,
+                                    depthLoadOp:'clear', depthStoreOp:'store'}});
+        depth.setPipeline(s.shadowPipeline);
+        depth.setBindGroup(0, s.shadowFrame);
+        depth.setVertexBuffer(0, s.vertices);
+        let group;
+        for (const draw of s.casters) {
+            depth.setViewport(draw.x, draw.y, draw.extent, draw.extent, 0, 1);
+            depth.setScissorRect(draw.x, draw.y, draw.extent, draw.extent);
+            if (group !== draw.group) {
+                depth.setBindGroup(1, draw.group);
+                group = draw.group;
+            }
+            depth.draw(draw.count, 1, draw.first, draw.command);
+        }
+        depth.end();
+    }
     const clearValue = HEAPF32.slice(background>>2, (background>>2)+4);
     const output = context.getCurrentTexture().createView();
     const color = {view:output, clearValue, loadOp:'clear', storeOp:'store'};
@@ -488,7 +571,8 @@ WebGpuRenderer::WebGpuRenderer(int width, int height, std::string_view canvasId,
         Detail::RectAreaTables().data(),
         Detail::ForwardGgx().data(),
         Detail::ClosureLookup()->PixelBytes().data(),
-        samples);
+        samples,
+        sizeof(Detail::ShadowUniforms));
     if (!handle_) {
         throw std::runtime_error("Cannot open the WebGPU canvas");
     }
@@ -553,7 +637,83 @@ std::uintptr_t WebGpuRenderer::Bind(const std::shared_ptr<const Texture>& textur
 }
 
 /**
- * @brief Capture deformation once, group adjacent faces by draw and submit a single render pass.
+ * @brief Submit a deformed triangle range once per selected light face.
+ * @param frame Camera triangles and light projections from the same snapshot.
+ * @param caster Caster index for face culling.
+ * @param firstFace First captured triangle for auxiliary mask UVs.
+ * @param first Starting device vertex, including the optional sky triangle.
+ * @param count Number of deformed vertices.
+ * @throws std::length_error If mask offsets cannot fit the instance command.
+ */
+void WebGpuRenderer::Cast(
+    const Detail::SceneCapture& frame,
+    std::size_t                 caster,
+    std::size_t                 firstFace,
+    unsigned                    first,
+    unsigned                    count) {
+    const auto&              plan = *frame.shadows_;
+    const auto&              draw = frame.draws_[plan.casters_[caster]];
+    const Detail::ShadowDraw shadow{draw};
+
+    /*
+     * Preserve the camera vertex order even for a mirrored placement.
+     * Bits 0..4 select the face, 5..6 select the corrected cull policy.
+     */
+    unsigned command     = (static_cast<unsigned>(shadow.side_) ^ unsigned(shadow.mirrored_)) << 5;
+    std::uintptr_t color = 0, alpha = 0;
+    const auto&    settings = draw.Material().clipping_;
+    const auto     planes   = frame.local_clipping_ && settings.clip_shadows_
+                                  ? settings.Planes()
+                                  : std::span<const ClippingPlane>{};
+    if (shadow.alpha_mask_ || !planes.empty()) {
+        /*
+         * Store a one-based row offset above the seven command bits.
+         * Negative counts reject only fragments outside every half-space.
+         */
+        if (angular_.size() >= (std::numeric_limits<unsigned>::max() >> 7)) {
+            throw std::length_error("WebGPU shadow mask exceeds the instance command range");
+        }
+        command |= static_cast<unsigned>(angular_.size() + 1) << 7;
+        const float clipCount = static_cast<float>(planes.size());
+        angular_.emplace_back(
+            shadow.coverage_.x,
+            shadow.alpha_mask_ ? shadow.coverage_.y : 0.f,
+            float(first),
+            settings.clip_intersection_ ? -clipCount : clipCount);
+        for (const auto& plane : planes) {
+            const auto& n = plane.normal_;
+            angular_.emplace_back(n.x_, n.y_, n.z_, plane.constant_);
+        }
+        if (shadow.alpha_mask_) {
+            /*
+             * Shadow coverage can use an independent UV set and transform.
+             * The same UV rows serve all six point-light faces.
+             */
+            const auto& base = draw.Material().map_;
+            color            = Bind(base);
+            alpha            = Bind(shadow.alpha_map_);
+            for (unsigned i = 0; i < count / 3; ++i) {
+                for (const auto id : frame.faces_[firstFace + i].vertices_) {
+                    const auto& vertex = frame.vertices_[id];
+                    angular_.emplace_back(
+                        Coordinates(base, vertex), Coordinates(shadow.alpha_map_, vertex));
+                }
+            }
+        }
+    }
+    plan.ForEachCasterFace(caster, [&](unsigned face, bool) {
+        const auto tile = plan.Tile(face);
+#if defined(NXR_RENDER_HAS_DAWN)
+        target_->Cast(first, count, command | face, tile, {color, alpha});
+#else
+        NxrDrawRange(handle_, first, count, color, alpha, 0, 0, command | face,
+                     tile.x_, tile.y_, tile.width_);
+#endif
+    });
+}
+
+/**
+ * @brief Expand deformation once and submit light depth before camera shading.
  * @param scene Scene borrowed until submission.
  * @param camera Projection borrowed until submission.
  * @return Rendered for a submitted frame, surface lost for an unavailable device.
@@ -565,8 +725,38 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
      * Only generated tangent directions and vertex color are needed in the raster stream.
      */
     auto frame = Detail::CaptureScene(scene, camera, size_, Detail::CaptureShading::FORWARD);
+    /*
+     * The camera can override a caster material. Original depth packets
+     * follow the camera draws and are skipped entirely on a cache hit.
+     */
+    const auto*              plan      = frame.shadows_.get();
+    const auto               cameraEnd = plan ? plan->standalone_first_ : frame.draws_.size();
+    bool                     redraw    = false;
+    std::vector<std::size_t> casterSlots;
+    if (plan) {
+        if (!shadow_cache_) {
+            shadow_cache_ = std::make_unique<Detail::ShadowAtlasCache>();
+        }
+        if (!shadow_valid_) {
+            shadow_cache_->Invalidate();
+        }
+        shadow_valid_ = false;
+        redraw        = !shadow_cache_->MatchOrRemember(frame.draws_, *plan);
+        if (redraw) {
+            /*
+             * Culling and camera overrides can reorder caster indices.
+             * Zero marks a range used only by the camera.
+             */
+            casterSlots.resize(frame.draws_.size());
+            for (std::size_t i = 0; i < plan->casters_.size(); ++i) {
+                casterSlots[plan->casters_[i]] = i + 1;
+            }
+        }
+    } else {
+        shadow_valid_ = false;
+    }
     std::vector<glm::vec4> positions;
-    for (std::uint32_t index = 0; index < frame.draws_.size(); ++index) {
+    for (std::uint32_t index = 0; index < (redraw ? frame.draws_.size() : cameraEnd); ++index) {
         const auto& draw     = frame.draws_[index];
         const auto  geometry = Detail::ResolveCapturedMesh(draw);
         if (!geometry) {
@@ -626,7 +816,7 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
 #if defined(NXR_RENDER_HAS_DAWN)
         target_->Draw(0, 3, {});
 #else
-        NxrDrawRange(handle_, 0, 3, 0, 0, 0, 0);
+        NxrDrawRange(handle_, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0);
 #endif
     }
     /*
@@ -645,6 +835,7 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
     }
     std::size_t index = 0;
     while (index < frame.faces_.size()) {
+        const auto  firstFace  = index;
         const auto  first      = vertices_.size() / 7;
         const auto  drawId     = frame.faces_[index].draw_;
         const auto& draw       = frame.draws_[drawId];
@@ -681,6 +872,8 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
          * the -1 closure tag, preserving a single front-face pipeline.
          */
         const float mirror = glm::determinant(glm::mat3{draw.model_}) < 0.f ? 8.f : 0.f;
+        const float flags =
+            mirror + (plan && draw.receive_shadow_ && material.ReceivesShadows() ? 16.f : 0.f);
         do {
             const auto& face = frame.faces_[index];
             for (unsigned corner = 0; corner < 3; ++corner) {
@@ -720,7 +913,7 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
                     vertices_.emplace_back(0.f);
                     vertices_.emplace_back(v.uv_[0], v.uv_[1]);
                     vertices_.emplace_back(v.uv_[2], v.uv_[3]);
-                    vertices_.emplace_back(0.f, 0.f, root, mirror - 1.f);
+                    vertices_.emplace_back(0.f, 0.f, root, flags - 1.f);
                     continue;
                 }
                 vertices_.emplace_back(
@@ -733,23 +926,48 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
                 vertices_.emplace_back(
                     Coordinates(parameters, v),
                     response.x,
-                    mirror + (normal ? static_cast<float>(surface->normal_map_space_) : 0.f));
+                    flags + (normal ? static_cast<float>(surface->normal_map_space_) : 0.f));
             }
             ++index;
         } while (index < frame.faces_.size() && frame.faces_[index].draw_ == drawId);
+        if (redraw && casterSlots[drawId]) {
+            Cast(frame, casterSlots[drawId] - 1, firstFace, first, vertices_.size() / 7 - first);
+        }
+        if (drawId >= cameraEnd) {
+            continue;
+        }
         const std::array keys{Bind(maps[0]), Bind(maps[1]), Bind(maps[2]), Bind(maps[3])};
 #if defined(NXR_RENDER_HAS_DAWN)
         target_->Draw(first, vertices_.size() / 7 - first, keys);
 #else
         NxrDrawRange(
-            handle_, first, vertices_.size() / 7 - first, keys[0], keys[1], keys[2], keys[3]);
+            handle_,
+            first,
+            vertices_.size() / 7 - first,
+            keys[0],
+            keys[1],
+            keys[2],
+            keys[3],
+            0,
+            0,
+            0,
+            0);
 #endif
     }
 #if defined(NXR_RENDER_HAS_DAWN)
     target_->Submit(
-        size_, uniform, vertices_, angular_, clear, Bind(frame.environment_), Bind(frame.sky_));
+        size_,
+        uniform,
+        vertices_,
+        angular_,
+        clear,
+        Bind(frame.environment_),
+        Bind(frame.sky_),
+        plan,
+        redraw);
     const bool submitted = true;
 #else
+    const auto atlas     = plan ? plan->Extent() : PixelSize{1, 1};
     const auto submitted = NxrPresentCanvas(
         handle_,
         size_.width_,
@@ -761,8 +979,17 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
         angular_.size() * sizeof(glm::vec4),
         &clear.x,
         Bind(frame.environment_),
-        Bind(frame.sky_));
+        Bind(frame.sky_),
+        plan ? &plan->uniforms_ : nullptr,
+        atlas.width_,
+        atlas.height_,
+        redraw);
 #endif
+    /*
+     * Commit cache residency only after the queue accepts both passes.
+     */
+    shadow_valid_ = submitted && plan;
+    shadow_passes_ += submitted && redraw;
     if (closures_) {
         closures_->EndFrame();
     }

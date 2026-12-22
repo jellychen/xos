@@ -43,7 +43,7 @@ Tests endpoints, then the closest pair of points on the clipped lines.
 - **参数**　`tolerance` Nonnegative distance band in model units.
 - **返回**　Zero to two contact points, absent for invalid or unrepresentable input.
 
-**测试调用**　[solid-body-test.cc L134](../../../../../benchmark/turbo-shape/solid-body-test.cc#L134)
+**测试调用**　[solid-body-test.cc L312](../../../../../benchmark/turbo-shape/solid-body-test.cc#L312)
 
 ```cpp
 IntersectSegments(base, reverse, 0.);

@@ -11,6 +11,7 @@
 #include "../scene/material/side.h"
 
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace XOS::Nerion {
@@ -19,6 +20,7 @@ class Geometry;
 
 namespace XOS::Nerion::Detail {
 
+struct Draw;
 struct Frame;
 
 /**
@@ -65,6 +67,14 @@ public:
      * @return True when the resident depth pass can be reused. A false result needs a depth pass.
      */
     [[nodiscard]] bool MatchOrRemember(const Frame& frame, const ShadowPlan& plan);
+
+    /**
+     * @brief Match a captured forward scene without constructing a compositor frame.
+     * @param draws Borrowed packets including standalone casters, indexed by the plan.
+     * @param plan Candidate atlas with the same packet indices.
+     * @return True when the resident atlas can be sampled without another depth pass.
+     */
+    [[nodiscard]] bool MatchOrRemember(std::span<const Draw> draws, const ShadowPlan& plan);
 
     /**
      * @brief Drop the previous candidate and release its weak geometry references.

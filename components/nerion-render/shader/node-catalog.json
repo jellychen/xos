@@ -59,6 +59,23 @@
     },
     "properties": {}
   },
+  "toon": {
+    "inputs": {
+      "color": "color",
+      "size": "float",
+      "smooth": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "component": [
+        "DIFFUSE",
+        "GLOSSY"
+      ]
+    }
+  },
   "translucent": {
     "inputs": {
       "color": "color",

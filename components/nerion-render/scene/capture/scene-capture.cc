@@ -124,15 +124,16 @@ CaptureScene(const Scene& scene, const Camera& camera, PixelSize size, CaptureSh
     /*
      * Resolve groups, inherited opacity, LOD and instance overrides once. Retain
      * off-screen geometry and leave pass scheduling to each consumer.
+     * Unit viewport scale keeps the world-to-clip matrix invertible when
+     * projecting local clipping planes into the light and camera passes.
      */
     LodHistory                  previous, current;
     std::vector<RasterMaterial> clipping;
-    std::unique_ptr<ShadowPlan> shadows;
     (void)AppendSceneDraws(
         scene,
         camera,
         aspect,
-        {},
+        ClipScale{1, 1, 0, 0},
         size,
         size,
         true,
@@ -141,12 +142,22 @@ CaptureScene(const Scene& scene, const Camera& camera, PixelSize size, CaptureSh
         captured.draws_,
         clipping,
         captured.lighting_,
-        shadows,
+        captured.shadows_,
         previous,
         current,
         false,
         nullptr,
-        shading);
+        shading,
+        false);
+    if (captured.shadows_) {
+        /*
+         * The forward shader consumes the explicit light table. Environment
+         * illumination is sampled separately without synthetic light slots.
+         */
+        auto& raster = captured.shadows_->uniforms_.raster_;
+        raster.x     = static_cast<float>(size.height_);
+        raster.w     = scene.IsHighQualityRenderingEnabled() ? 1.f : 0.f;
+    }
     for (auto& draw : captured.draws_) {
         if (draw.reflector_ && !scene.override_material_) {
             /*

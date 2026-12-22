@@ -47,7 +47,8 @@ struct ViewResponse final {
         ROUGHNESS,
 
         /**
-         * @brief Fraction of the conductive component.
+         * @brief Metalness, Toon fade width or the pure refraction index multiplier.
+         * @details Resolve the active closure before applying any unit-interval clamp.
          */
         METALNESS,
 

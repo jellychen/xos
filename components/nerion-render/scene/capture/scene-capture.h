@@ -12,6 +12,7 @@
 #include "captured-vertex.h"
 #include "../../adapter/draw.h"
 #include "../../adapter/scene-lighting.h"
+#include "../../adapter/shadow-plan.h"
 #include "../../core/pixel-size.h"
 #include "../clipping-plane.h"
 
@@ -48,6 +49,12 @@ struct SceneCapture {
      * @brief Light placements and indirect irradiance in world coordinates.
      */
     SceneLighting lighting_;
+
+    /**
+     * @brief Optional forward atlas. Path captures always resolve visibility at ray hits.
+     * @details Standalone caster packets follow the camera range and must skip color draws.
+     */
+    std::unique_ptr<ShadowPlan> shadows_;
 
     /**
      * @brief Scene-wide half spaces and the material clipping policy.

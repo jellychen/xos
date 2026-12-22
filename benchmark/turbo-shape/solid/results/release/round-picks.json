@@ -1,0 +1,29 @@
+{
+  "smlib": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "seed": 69353,
+  "bodies": 24576,
+  "box_edges": 98304,
+  "cylinder_ends": 16384,
+  "cone_faces": 16384,
+  "bit_differences": {},
+  "outside": {},
+  "maximum": {
+    "smlib_middle": 0,
+    "edge_middle": 0,
+    "analytic_edge": 0,
+    "cylinder_end": 0,
+    "analytic_cylinder": 0,
+    "cone": 0,
+    "analytic_apex": 1.0231815394945443e-12,
+    "analytic_axis": 4.335559509131367e-16,
+    "analytic_extent": 2.5724492973667933e-12
+  },
+  "examples": {},
+  "sha256": {
+    "input": "dde5f3106a6a4248246210b3766c8cb3f16078395955c44bd89f8136e3671893",
+    "local": "91902262501b610f0a5e6d035b5b6ea573ea2a2cb310617ee79b9d35d1e24893",
+    "smlib": "cd046a6ad569a7bc42e49806ed05cbc9069842f10612329d1c248fc5fa5f89ac",
+    "solidcore": "299fe7885af395e19d13230e4590be4b6400f467ec1d8d0ee521e2a1e3a9abf7"
+  }
+}

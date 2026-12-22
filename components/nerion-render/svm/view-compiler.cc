@@ -36,11 +36,17 @@ ViewResponse::Slot Destination(std::string_view type, std::string_view port) {
             return ViewResponse::METALNESS;
         }
     }
+    if (type == "toon" && (port == "size" || port == "smooth")) {
+        return port == "size" ? ViewResponse::ROUGHNESS : ViewResponse::METALNESS;
+    }
+    if (type == "refraction" && port == "ior") {
+        return ViewResponse::METALNESS;
+    }
     if (type == "metallic" && port == "baseColor") {
         return ViewResponse::BASE;
     }
-    if ((type == "glossy" || type == "diffuse" || type == "translucent" || type == "glass" ||
-         type == "refraction") &&
+    if ((type == "glossy" || type == "diffuse" || type == "toon" || type == "translucent" ||
+         type == "glass" || type == "refraction") &&
         port == "color") {
         return ViewResponse::BASE;
     }

@@ -234,7 +234,7 @@ crates/kernel-api/src/held.rs,668,HeldBody.parts,"Topology::Parts with cavity an
 crates/kernel-api/src/held.rs,674,HeldBody.edge_datum,Body::DatumOfEdge on native straight and circular edges,partial
 crates/kernel-api/src/held.rs,681,HeldBody.region_contacts,RegionContacts on numbered boundary records or independent native snapshots,partial
 crates/kernel-api/src/held.rs,687,HeldBody.topology,HeldTopology::FromBody and Topology::Canonical with native ids and oriented loops,partial
-crates/kernel-api/src/held.rs,693,HeldBody.history,,pending
+crates/kernel-api/src/held.rs,693,HeldBody.history,BodyHistory::CurrentSplit retains one-operand face and edge ancestry for CommitSplit revisions,partial
 crates/kernel-api/src/held.rs,699,HeldBody.face_surface,BodyQuery::FaceSurface returning the native untrimmed support,partial
 crates/kernel-api/src/held.rs,708,HeldBody.face_surface_points,"BodyQuery::FaceSurfacePoints for bounded support charts, midpoint starts and per-point failures",partial
 crates/kernel-api/src/held.rs,714,HeldBody.vertex_point,BodyQuery::VertexPoint on the retained shell,partial
@@ -321,8 +321,8 @@ crates/kernel-api/src/held.rs,1504,HeldKernel.extrude,,pending
 crates/kernel-api/src/held.rs,1518,HeldKernel.extrude_material,,pending
 crates/kernel-api/src/held.rs,1530,HeldKernel.extrude_tapered,,pending
 crates/kernel-api/src/held.rs,1544,HeldKernel.revolve,,pending
-crates/kernel-api/src/held.rs,1561,HeldKernel.split_faces,,pending
-crates/kernel-api/src/held.rs,1575,HeldKernel.split_faces_where_crossed,,pending
+crates/kernel-api/src/held.rs,1561,HeldKernel.split_faces,"SplitAllFaces on planar solids with immutable input, strict selection and face and edge history",partial
+crates/kernel-api/src/held.rs,1575,HeldKernel.split_faces_where_crossed,SplitFacesWhereCrossed with missed face ids in selection order and checked split provenance,partial
 crates/kernel-api/src/held.rs,1594,HeldKernel.blend_between,,pending
 crates/kernel-api/src/held.rs,1613,HeldKernel.patch_edges_on_face,,pending
 crates/kernel-api/src/held.rs,1627,HeldKernel.morph,,pending
@@ -387,9 +387,9 @@ crates/kernel-api/src/modelling.rs,440,Modelling.thicken,"Thicken(Region or Circ
 crates/kernel-api/src/modelling.rs,442,Modelling.offset_faces,"OffsetFaces(planar or native circular supports, face indices)",partial
 crates/kernel-api/src/modelling.rs,445,Modelling.transform_face,"TransformFace(one plane, rotation followed by translation)",partial
 crates/kernel-api/src/modelling.rs,448,Modelling.draft,"Draft(selected planes or native round walls, neutral plane, pull)",partial
-crates/kernel-api/src/modelling.rs,451,Modelling.split_faces,"SplitFaces(planar solid, selected faces, plane)",partial
-crates/kernel-api/src/modelling.rs,453,Modelling.split_body,"SplitBody(planar solid or axial cut of round primitive, plane)",partial
-crates/kernel-api/src/modelling.rs,456,Modelling.split_body_by_faces,,pending
+crates/kernel-api/src/modelling.rs,451,Modelling.split_faces,SplitAllFaces with complete original face mapping and SplitFaces with ordered plane tools,partial
+crates/kernel-api/src/modelling.rs,453,Modelling.split_body,SplitBody and SplitBodyWithTool on planar solids or axial cuts of round primitives using extended affine supports,partial
+crates/kernel-api/src/modelling.rs,456,Modelling.split_body_by_faces,"SplitBodyByFaces with a connected bounded union of coplanar straight-edged faces, oriented by the mandatory face",partial
 crates/kernel-api/src/modelling.rs,459,Modelling.split_body_by_sheet_where_it_cuts,"SplitBodyBySheet(planar solid, one planar Region)",partial
 crates/kernel-api/src/modelling.rs,461,Modelling.trim_keep,"TrimKeep(planar Region, plane, side point)",partial
 crates/kernel-api/src/modelling.rs,466,Modelling.sweep,"Sweep(section, path, frame) for exact line and circular bends or translation",partial
@@ -405,20 +405,20 @@ crates/kernel-api/src/nets.rs,535,ControlNets.face_net,,pending
 crates/kernel-api/src/nets.rs,543,ControlNets.check_net,,pending
 crates/kernel-api/src/nets.rs,558,ControlNets.edit_nets,,pending
 crates/kernel-api/src/picks.rs,87,FacePicks.face_edge_indices,Body::FaceEdgeIndices sorted distinct snapshot edges across all loops,partial
-crates/kernel-api/src/picks.rs,89,FacePicks.edge_circle,,pending
-crates/kernel-api/src/picks.rs,91,FacePicks.cylinder_between_rims,,pending
-crates/kernel-api/src/picks.rs,93,FacePicks.cylinder_face_at,,pending
-crates/kernel-api/src/picks.rs,95,FacePicks.cylinder_face,,pending
+crates/kernel-api/src/picks.rs,89,FacePicks.edge_circle,BodyQuery::EdgeCircle for oriented spline arcs with sampled fallback,partial
+crates/kernel-api/src/picks.rs,91,FacePicks.cylinder_between_rims,BodyQuery::CylinderBetweenRims for normal circular rims on recognized supports,partial
+crates/kernel-api/src/picks.rs,93,FacePicks.cylinder_face_at,BodyQuery::CylinderFaceAt on a labeled native mesh with analytic tie breaking,partial
+crates/kernel-api/src/picks.rs,95,FacePicks.cylinder_face,BodyQuery::MeshCylinder using the snapshot wall and mesh corner normals,partial
 crates/kernel-api/src/picks.rs,97,FacePicks.exact_cylinder_face,Body::ExactCylinderFace,partial
-crates/kernel-api/src/picks.rs,100,FacePicks.cone_face,,pending
-crates/kernel-api/src/picks.rs,103,FacePicks.cylinder_end_at,,pending
-crates/kernel-api/src/picks.rs,106,FacePicks.material_in_ring,,pending
+crates/kernel-api/src/picks.rs,100,FacePicks.cone_face,BodyQuery::ConeFace on tagged linear conical charts with SMLib apex,partial
+crates/kernel-api/src/picks.rs,103,FacePicks.cylinder_end_at,BodyQuery::CylinderEndAt using bounded axial extent and signed canonical direction,partial
+crates/kernel-api/src/picks.rs,106,FacePicks.material_in_ring,BodyQuery::MaterialInRing for intersections resolved by solid Boolean,partial
 crates/kernel-api/src/picks.rs,109,FacePicks.comb_edge_near,NearestEdge with native full-turn seam exclusion,partial
 crates/kernel-api/src/picks.rs,111,FacePicks.edge_closest_point,ClosestEdgePoint on a bounded straight or positive-weight spline edge,partial
 crates/kernel-api/src/picks.rs,114,FacePicks.edge_distance,"ClosestEdgePoint.distance_ by explicit edge id, includes chart edges",partial
 crates/kernel-api/src/picks.rs,116,FacePicks.edge_middle,"Boundary::EdgePoint(edge, 0.5)",partial
-crates/kernel-api/src/picks.rs,118,FacePicks.edge_middle_offset,,pending
-crates/kernel-api/src/picks.rs,121,FacePicks.split_piece_sides,,pending
+crates/kernel-api/src/picks.rs,118,FacePicks.edge_middle_offset,BodyQuery::EdgeMiddleOffset on planar polygons and native round targets,partial
+crates/kernel-api/src/picks.rs,121,FacePicks.split_piece_sides,"BodyQuery::SplitPieceSides on split faces with plane, supporting face, sketch and spatial wire fields",partial
 crates/kernel-api/src/pipe.rs,41,PipeGeometry.prepare_network,,pending
 crates/kernel-api/src/pipe.rs,43,PipeGeometry.sample,,pending
 crates/kernel-api/src/pipe.rs,45,PipeGeometry.clearance,,pending

@@ -22,7 +22,7 @@
 | [components](components.md) | `BuildComponents` | 1 |
 | [counts](counts.md) | `TopologyCounts` | 0 |
 | [curve-edge](curve-edge.md) | `CurveEdge` | 0 |
-| [cylinder-face](cylinder-face.md) | `CylinderFace` | 0 |
+| [cylinder-face](cylinder-face.md) | `CylinderFace` | 1 |
 | [cylinder-query](cylinder-query.md) | `Piece`、`HeightBounds` | 8 |
 | [edge-bounds](edge-bounds.md) | `EdgeBounds` | 1 |
 | [edge-datum](edge-datum.md) | `EdgeDatum` | 0 |

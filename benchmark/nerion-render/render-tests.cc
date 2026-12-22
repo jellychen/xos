@@ -5,6 +5,9 @@
 
 #include "../../components/nerion-render/render.h"
 #include "playback-material.h"
+#if defined(NXR_RENDER_HAS_DAWN)
+#include "webgpu-shadows.h"
+#endif
 #include "../../components/nerion-render/utils/write-png.h"
 #include "../../components/nerion-render/adapter/pipeline-lru.h"
 #include "../../components/nerion-render/tracer/pipeline-cache.h"
@@ -1490,6 +1493,95 @@ void CheckMetallicEdits(DrawFrame render, BuildCount builds, bool realtime) {
 }
 
 /**
+ * @brief Integrate continuous Toon cones under an unoccluded unit environment.
+ * @param backend Required path integrator, with no device fallback.
+ * @throws std::runtime_error For an incorrect density, axis, throughput or material snapshot.
+ */
+void CheckToonSampling(TraceBackend backend) {
+    ShaderGraph graph;
+    Reject([&] { (void)graph.ToonNode(1.f, 0.5f, 0.f, "INVALID"); });
+    const auto core = graph.ToonNode({1, 1, 1}, 0.25f);
+    const auto hard = graph.Compile(core);
+    graph.SetProperty(core, "component", std::string{"GLOSSY"});
+    graph.Set(core, "smooth", 0.25f);
+    const auto soft = graph.Compile();
+    Check(
+        hard.Standard()->microfacet_ == MicrofacetModel::TOON_DIFFUSE &&
+            soft.Standard()->microfacet_ == MicrofacetModel::TOON_GLOSSY && hard.ForwardGraph() &&
+            soft.ForwardGraph() &&
+            hard.ForwardGraph()->Standard()->microfacet_ == MicrofacetModel::DIFFUSE &&
+            soft.ForwardGraph()->Standard()->microfacet_ == MicrofacetModel::DIFFUSE,
+        "Toon mode edit changed an earlier snapshot or the forward lobe");
+
+    /*
+     * Sample a small cap from an oblique view. At this angle the two
+     * axes separate without clipping the cap on the geometric horizon.
+     */
+    const glm::vec3 eye{0.6f, 0.f, 0.8f};
+    constexpr float kPi    = std::numbers::pi_v<float>;
+    const float     angle  = kPi / 8.f;
+    const float     height = 1.f - std::cos(angle);
+    for (auto mode : {MicrofacetModel::TOON_DIFFUSE, MicrofacetModel::TOON_GLOSSY}) {
+        Detail::TraceSurface surface;
+        surface.microfacet_ = mode;
+        surface.normal_ = surface.geometric_ = {0, 0, 1};
+        surface.specular_                    = {angle, 0, height};
+        const bool diffuse                   = mode == MicrofacetModel::TOON_DIFFUSE;
+        const auto axis = diffuse ? surface.normal_ : glm::reflect(-eye, surface.normal_);
+        for (unsigned i = 0; i < 64; ++i) {
+            const float u      = (i + 0.5f) / 64;
+            const auto  sample = Detail::SampleTraceReflection(surface, eye, {0.5f, 1 - u, u});
+            float       pdf{};
+            const auto gain = Detail::EvaluateTraceScattering(surface, eye, sample.direction_, pdf);
+            Check(
+                !sample.delta_ && sample.diffuse_ == diffuse &&
+                    std::abs(glm::dot(axis, sample.direction_) - (1.f - u * height)) < 1.e-6f &&
+                    std::abs(2.f * kPi * height * pdf - 1.f) < 1.e-6f && gain == glm::vec3{pdf},
+                "Toon cap probability or axis mismatch");
+        }
+    }
+
+    /*
+     * Integrating the linear fade against sin(theta) gives the mean
+     * throughput below. A cosine PDF or a second cosine factor changes
+     * both measurements. The light sampler also participates through MIS.
+     */
+    Scene                      scene;
+    const std::array<float, 6> white{1, 1, 1, 1, 1, 1};
+    scene.environment_      = Environment::FromEquirectangular({2, 1}, white);
+    const auto         mesh = scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(8, 8), hard);
+    OrthographicCamera camera{-1, 1, 1, -1};
+    camera.position_.Set(0, 0, 3);
+    auto renderer              = Host();
+    renderer.options_.backend_ = backend;
+    renderer.SetSize(16, 16);
+    renderer.SetSampling(128, 1);
+    const auto measure = [&](const MeshMaterial& material, float expected) {
+        mesh->SetMaterial(material);
+        const auto frame = renderer.Render(scene, camera);
+        Check(bool(frame), frame.error_);
+        Check(
+            frame.backend_ == backend && frame.gpu_integration_ == (backend != TraceBackend::CPU) &&
+                frame.linear_pixels_.size() == 256,
+            "Unexpected Toon integration device");
+        glm::dvec3 sum{};
+        for (const auto& pixel : frame.linear_pixels_) {
+            sum += glm::dvec3{pixel.r_, pixel.g_, pixel.b_};
+        }
+        const auto mean = sum / 256.0;
+        std::cout << "Toon unit sky device " << int(backend) << " expected " << expected << " mean "
+                  << mean.x << '\n';
+        Check(
+            glm::all(glm::lessThan(glm::abs(mean - double(expected)), glm::dvec3{0.012})),
+            "Toon environment integral mismatch");
+    };
+    measure(hard, 1.f);
+    measure(
+        soft,
+        (1.f - (std::sin(2 * angle) - std::sin(angle)) / angle) / (1.f - std::cos(2 * angle)));
+}
+
+/**
  * @brief Test nested shader closures against direct superposition and independently executed
  * graphs.
  * @param backend Required native integrator, never replaced by a fallback.
@@ -1497,6 +1589,7 @@ void CheckMetallicEdits(DrawFrame render, BuildCount builds, bool realtime) {
  * @throws std::runtime_error On an invalid branch weight, device, sample or render.
  */
 void CheckClosures(TraceBackend backend, const std::filesystem::path& executable = {}) {
+    CheckToonSampling(backend);
     ShaderGraph graph;
     Scene       scene;
     const auto  plane = std::make_shared<PlaneGeometry>(8, 8);
@@ -2171,6 +2264,85 @@ void CheckDawnClosureImages(WebGpuRenderer& renderer) {
 }
 
 /**
+ * @brief Time graph edits, cached light maps and moving shadows with synchronous readback.
+ * @throws std::runtime_error On a stale image, redundant depth draw or camera PSO rebuild.
+ */
+void CheckShadowPlayback() {
+    /*
+     * Move a caster beyond the camera boundary while its shadow crosses
+     * two interior receiver points. Both materials change every frame.
+     */
+    constexpr unsigned kFrames = 120, kWarmup = 12;
+    WebGpuRenderer     target{1280, 720, 1};
+    target.UseLinearOutput();
+    Scene scene;
+    scene.shadows_enabled_ = true;
+    scene.shadow_map_size_ = 1024;
+    scene.SetHighQualityRendering(true);
+    OrthographicCamera camera{-16.f / 9, 16.f / 9, 1, -1, 0.1f, 12.f};
+    camera.position_.Set(0, 0, 4);
+    const auto key = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 3.f);
+    key->position_.Set(6, 0, 4);
+    key->cast_shadow_       = true;
+    key->shadow_extent_     = 3.f;
+    key->shadow_.far_plane_ = 12.f;
+    key->shadow_.radius_    = 2.f;
+    ShaderGraph graph;
+    const auto  blocker = scene.CreateChild<Mesh>(
+        std::make_shared<PlaneGeometry>(0.625f, 0.625f), graph.Diffuse({1, 1, 1}));
+    blocker->cast_shadow_ = true;
+    const auto a          = graph.ToonNode();
+    /*
+     * Keep chromaticity constant across stochastic closure selection. The
+     * selected tint times total energy then has a deterministic red value.
+     */
+    const auto b    = graph.DiffuseNode({0.4f, 0.2f, 0.1f});
+    const auto root = graph.MixShader(a, b, 0.5f);
+    const auto mesh =
+        scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(4, 2), graph.Compile(root));
+    mesh->receive_shadow_ = true;
+
+    /*
+     * Warm and measured frames use the same four-frame movement cycle.
+     * Keep console I/O outside the measured interval.
+     */
+    using Clock                        = std::chrono::steady_clock;
+    const auto                  builds = target.ForwardPipelineBuildCount();
+    std::array<double, kFrames> times{};
+    double                      first = 0;
+    for (unsigned i = 0; i < kFrames + kWarmup; ++i) {
+        const auto begin   = Clock::now();
+        const bool shifted = (i / 4) % 2 != 0;
+        blocker->position_.Set(shifted ? 3.625f : 3.f, 0, 2);
+        graph.Set(a, "color", i % 2 ? Color{0.8f, 0.4f, 0.2f} : Color{0.4f, 0.2f, 0.1f});
+        mesh->SetMaterial(graph.Compile(root));
+        const auto   image = target.RenderToImage(scene, camera);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+        if (!i) {
+            first = ms;
+        }
+        if (i >= kWarmup) {
+            times[i - kWarmup] = ms;
+        }
+        const auto red = [&](unsigned x) { return int(image.pixels_[4 * (360 * 1280 + x)]); };
+        const int  lit = i % 2 ? 81 : 54;
+        if (red(shifted ? 865 : 640) != 0 || std::abs(red(shifted ? 640 : 865) - lit) > 2) {
+            throw std::runtime_error(
+                "Shadow playback frame " + std::to_string(i) + " returned red " +
+                std::to_string(red(640)) + "/" + std::to_string(red(865)));
+        }
+        Check(
+            target.ForwardPipelineBuildCount() == builds && target.ShadowPassCount() == 1 + i / 4,
+            "WebGPU shadow playback missed depth or pipeline reuse");
+    }
+    std::cout << "WebGPU shadows 1280x720 warmup " << kWarmup << " first " << first << " depth "
+              << target.ShadowPassCount() << " rebuilds 0\n";
+    for (unsigned i = 0; i < kFrames; ++i) {
+        std::cout << "Shadow frame " << i << " " << times[i] << "\n";
+    }
+}
+
+/**
  * @brief Check native WebGPU rendering, row pitch, texture eviction and pipeline reuse.
  * @throws std::runtime_error On invalid pixels or device selection.
  */
@@ -2246,6 +2418,15 @@ void CheckDawn() {
         brighter.pixels_[0] > 180 && renderer.ForwardPipelineBuildCount() == 1,
         "Dawn material edit lost a parameter or rebuilt the pipeline");
     CheckDawnClosureImages(renderer);
+    const auto builds     = renderer.ForwardPipelineBuildCount();
+    const auto readShadow = [&](const Scene& stage, const Camera& view) {
+        const auto pixels = renderer.RenderToImage(stage, view);
+        return std::array<int, 2>{
+            pixels.pixels_[4 * (16 * 32 + 16)], pixels.pixels_[4 * (16 * 32 + 26)]};
+    };
+    Check(
+        CheckWebGpuShadows(renderer, readShadow) && renderer.ForwardPipelineBuildCount() == builds,
+        "Dawn shadow cache or pipeline mismatch");
     std::cout << "Verified native WebGPU raster on " << renderer.GetDriverName()
               << " pipeline builds " << renderer.ForwardPipelineBuildCount() << '\n';
     CheckTraceImages(TraceBackend::WEBGPU_COMPUTE);
@@ -3312,7 +3493,7 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
     graph.Set(boundary, "ior", 1.f / 1.45f);
     mesh->SetMaterial(graph.Compile());
     Check(measure("Refraction reciprocal") > 0.f, "The exterior IOR was clamped to air");
-    graph.Set(boundary, "ior", 1.45f);
+    graph.Connect(graph.Multiply(graph.LightPath(), 1.45f), boundary, "ior");
     graph.Connect(graph.Multiply(graph.LightPath(), 0.72f), boundary, "roughness");
     graph.Connect(
         graph.Rgb(graph.Multiply(graph.LightPath(), 0.8f), 0.65f, 0.12f), boundary, "color");
@@ -3320,6 +3501,24 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
     Check(
         std::abs(measure("Refraction live inputs") - ggx) < 1.e-4f,
         "Dynamic refraction inputs changed");
+
+    /*
+     * A shared UV input occupies both scalar channels. The index exceeds
+     * one and both values are exactly representable in binary16. Compare
+     * against independently authored constants to catch clipping in a map.
+     */
+    const auto pattern = graph.Checker({1.5f, 0.75f, 0}, {1.5f, 0.75f, 0}, 2.f);
+    graph.Connect(graph.Uv(), pattern, "vector");
+    const auto  channels = graph.SplitRgb(pattern);
+    const auto  mapped   = graph.Refraction(tint, channels[1], channels[0]);
+    const auto& map      = mapped.Standard()->metallic_roughness_map_;
+    Check(map && map->IsRgba16f(), "An optical map lost its linear range");
+    mesh->SetMaterial(mapped);
+    const float observed = measure("Refraction parameter map");
+    mesh->SetMaterial(graph.Refraction(tint, 0.75f, 1.5f));
+    Check(
+        observed > 0.01f && std::abs(measure("Refraction map control") - observed) < 1.e-4f,
+        "Packed refraction parameters differ from the constant closure");
     mesh->SetMaterial(original);
     Check(measure("Refraction restored") == gaussian, "Refraction snapshot changed");
     sun->position_.Set(0.5f, 0.35f, 1);
@@ -4511,6 +4710,52 @@ void CheckNamedAttributeCapture() {
 }
 
 /**
+ * @brief Verify live unit selection and engine-specific boundaries on one surface sample.
+ * @throws std::runtime_error If a snapshot changes or an invalid use is accepted.
+ */
+void CheckWireframeField() {
+    ShaderGraph graph;
+    const auto  wire = graph.Wireframe(0.25f);
+    Reject([&] { (void)graph.Bake(wire.first, wire.second, {2, 2}); });
+    Reject([&] { (void)graph.CompileEnvironment(graph.BackgroundNode(wire)); });
+    const auto output = graph.EmissionNode({1.f, 0.5f, 0.1f}, wire);
+    const auto world  = graph.Compile(output);
+    graph.SetProperty(wire.first, "usePixelSize", true);
+    const auto pixel = graph.Compile();
+    graph.Set(wire.first, "size", -0.25f);
+    const auto negative = graph.Compile();
+
+    Detail::ShadingPoint point;
+    point.wire_width_ = {0.25f, 0.125f};
+    const auto mask   = [&](const MeshMaterial& material) {
+        const auto* surface = material.Standard();
+        Check(
+            surface && surface->view_response_ &&
+                (Detail::GeometryFields(surface) & Detail::kWireframeField),
+            "Missing surface wireframe input");
+        return surface->view_response_
+            ->Evaluate(
+                Detail::ViewResponse::EMISSION,
+                point.normal_,
+                point.normal_,
+                true,
+                1.f,
+                {},
+                {},
+                point)
+            .x;
+    };
+    Check(
+        world.ForwardGraph() && pixel.ForwardGraph() && negative.ForwardGraph(),
+        "Missing forward wireframe threshold");
+    Check(
+        mask(world) == 0.f && mask(*world.ForwardGraph()) == 1.f && mask(pixel) == 1.f &&
+            mask(*pixel.ForwardGraph()) == 1.f && mask(negative) == 1.f &&
+            mask(*negative.ForwardGraph()) == 0.f,
+        "Wrong wireframe edge, units or immutable snapshot");
+}
+
+/**
  * @brief Resolve UV names once per placement while preserving earlier snapshots.
  * @throws std::runtime_error If validation, layer matching or direction transformation fails.
  */
@@ -4736,13 +4981,14 @@ void CheckTransformCapture() {
 }
 
 /**
- * @brief Animate edge width, switch units and replace the complete graph on a shared mesh.
+ * @brief Animate a surface and replace its complete graph on a shared mesh.
  * @tparam Target Raster device providing linear readback and pipeline counters.
  * @param renderer Borrowed 1280 by 720 target.
- * @throws std::runtime_error If an edge is stale or a warmed pipeline is rebuilt.
+ * @param toon Use a directional light and Toon closures instead of emissive edge bands.
+ * @throws std::runtime_error If the image is stale or the first pipeline is rebuilt.
  */
 template <typename Target>
-void CheckWireframePlayback(Target& renderer) {
+void CheckSurfacePlayback(Target& renderer, bool toon) {
     using Clock               = std::chrono::steady_clock;
     constexpr unsigned kWidth = 1280, kHeight = 720, kWarmup = 12, kFrames = 120;
     Scene              scene;
@@ -4759,15 +5005,29 @@ void CheckWireframePlayback(Target& renderer) {
 
     /*
      * The camera maps a pixel to half a scene unit. Two independent pools
-     * publish the same expression with different handles. The third channel
-     * follows an independent wire mask, including a second size convention.
+     * publish the same expression with different handles. At normal
+     * incidence a sun of intensity pi cancels the diffuse normalization.
      */
+    if (toon) {
+        const auto sun =
+            scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, std::numbers::pi_v<float>);
+        sun->position_.Set(0, 0, 1);
+    }
     std::array<ShaderGraph, 2>  graphs;
     std::array<ShaderNodeId, 2> controls{}, outputs{};
     for (unsigned slot = 0; slot < 2; ++slot) {
         auto& graph = graphs[slot];
         if (slot) {
             (void)graph.Geometry();
+        }
+        if (toon) {
+            controls[slot] = graph.Add(NodeKind::NUMBER);
+            graph.SetOutput(controls[slot], "value", 0.5f);
+            const auto tint =
+                graph.Multiply(ShaderLink{controls[slot], "value"}, graph.LightPath());
+            outputs[slot] =
+                graph.ToonNode(graph.Rgb(tint, graph.Math("SUBTRACT", 1.f, tint), 0.25f));
+            continue;
         }
         const auto wire = graph.Wireframe();
         controls[slot]  = wire.first;
@@ -4791,15 +5051,32 @@ void CheckWireframePlayback(Target& renderer) {
         const float    width  = 0.29f + 0.37f * float(i % 25);
         const auto     begin  = Clock::now();
         auto&          graph  = graphs[slot];
-        graph.Set(controls[slot], "size", width);
-        graph.SetProperty(controls[slot], "usePixelSize", pixels);
+        const float    amount = float(1 + i % 15) / 16.f;
+        if (toon) {
+            graph.SetOutput(controls[slot], "value", amount);
+            graph.Set(outputs[slot], "size", amount);
+            graph.Set(outputs[slot], "smooth", 1.f - amount);
+            graph.SetProperty(
+                outputs[slot], "component", std::string{pixels ? "GLOSSY" : "DIFFUSE"});
+        } else {
+            graph.Set(controls[slot], "size", width);
+            graph.SetProperty(controls[slot], "usePixelSize", pixels);
+        }
         mesh->SetMaterial(graph.Compile(outputs[slot]));
         const auto published = Clock::now();
         const auto frame     = renderer.RenderToImage(scene, camera);
         const auto end       = Clock::now();
-        Check(frame.pixels_.size() == kWidth * kHeight * 4, "Incomplete edge playback");
+        Check(frame.pixels_.size() == kWidth * kHeight * 4, "Incomplete surface playback");
         for (unsigned row = 0; row < 12; ++row) {
-            const auto* rgb    = frame.pixels_.data() + 4 * (row * kWidth + kWidth / 2);
+            const auto* rgb = frame.pixels_.data() + 4 * (row * kWidth + kWidth / 2);
+            if (toon) {
+                const int red = int(std::lround(255.f * amount));
+                Check(
+                    std::abs(int(rgb[0]) - red) <= 1 && std::abs(int(rgb[1]) - (255 - red)) <= 1 &&
+                        std::abs(int(rgb[2]) - 64) <= 1,
+                    "Forward Toon did not preserve the animated diffuse color");
+                continue;
+            }
             const float center = float(row) + 0.5f;
             /*
              * A full-screen rectangle has two varying weights on each axis.
@@ -4824,11 +5101,12 @@ void CheckWireframePlayback(Target& renderer) {
                 std::chrono::duration<double, std::micro>(published - begin).count();
         }
     }
-    Check(renderer.ForwardPipelineBuildCount() == builds, "Wire edit rebuilt the pipeline");
-    std::cout << "Wireframe 1280x720 warmup " << kWarmup << " first " << first << " builds "
-              << builds << " rebuilds 0\n";
+    Check(renderer.ForwardPipelineBuildCount() == builds, "Surface edit rebuilt the pipeline");
+    std::cout << (toon ? "Toon" : "Wireframe") << " 1280x720 warmup " << kWarmup << " first "
+              << first << " builds " << builds << " rebuilds 0\n";
     for (unsigned i = 0; i < kFrames; ++i) {
-        std::cout << "Wire frame " << i << ' ' << elapsed[i] << ' ' << edits[i] << '\n';
+        std::cout << (toon ? "Toon" : "Wire") << " frame " << i << ' ' << elapsed[i] << ' '
+                  << edits[i] << '\n';
     }
 }
 
@@ -5832,6 +6110,33 @@ void CheckGraphChanges(Target& renderer, unsigned limit) {
         previous = current.pixels_.front();
     }
     std::cout << "Refraction live graph, 8 edits and 8 pool swaps, 0 rebuilds\n";
+
+    /*
+     * Change only IOR on the same instruction graph. Compare every pixel
+     * to a second pool using a literal index and retain the first snapshot.
+     * Warm the new layout once before counting edits and topology swaps.
+     */
+    const Color liveTint{0.38f, 0.04f, 0.08f};
+    graph.Set(boundary, "color", liveTint);
+    const auto index = graph.Multiply(graph.LightPath(), 1.25f);
+    graph.Connect(index, boundary, "ior");
+    const auto firstLive = graph.Compile(boundary);
+    const auto baseline  = draw(firstLive);
+    const auto compiled  = renderer.ForwardPipelineBuildCount();
+    bool       different = false;
+    for (unsigned edit = 0; edit < 8; ++edit) {
+        const float ior = 1.25f + edit * 0.125f;
+        graph.Set(index, "b", ior);
+        const auto  current = draw(graph.Compile());
+        ShaderGraph control;
+        const auto  fixed = draw(control.Refraction(liveTint, 0.72f, ior));
+        Check(current.pixels_ == fixed.pixels_, "The live IOR differs from its constant control");
+        different |= current.pixels_ != baseline.pixels_;
+    }
+    Check(different, "Program IOR edits left all pixels unchanged");
+    Check(draw(firstLive).pixels_ == baseline.pixels_, "Program IOR snapshot changed");
+    Check(renderer.ForwardPipelineBuildCount() == compiled, "Program IOR edits built a pipeline");
+    std::cout << "Refraction IOR, 8 program edits, 0 rebuilds\n";
     CheckCameraEdits(renderer, limit == 0);
     CheckGeometryEdits(renderer, limit == 0);
     CheckAttributeEdits(renderer, limit == 0);
@@ -6890,7 +7195,8 @@ int main(int argc, char** argv) {
         const bool             tangentPlayback = command == "--tangent-playback";
         const bool             namedPlayback   = command == "--named-attribute-playback";
         const bool             worldPlayback   = command == "--world-output-playback";
-        const bool             wirePlayback    = command == "--wireframe-playback";
+        const bool             toonPlayback    = command == "--toon-playback";
+        const bool             surfacePlayback = toonPlayback || command == "--wireframe-playback";
         const bool displacementPlayback = vectorPlayback || tangentPlayback || namedPlayback ||
                                           command == "--displacement-playback";
         const auto operation = vectorPlayback    ? NodeKind::VECTOR_DISPLACEMENT
@@ -6898,17 +7204,21 @@ int main(int argc, char** argv) {
                                : tangentPlayback ? NodeKind::TANGENT
                                                  : NodeKind::DISPLACEMENT;
 #if defined(NXR_RENDER_HAS_DAWN)
+        if (argc == 2 && command == "--webgpu-shadow-playback") {
+            Test::CheckShadowPlayback();
+            return 0;
+        }
         if (argc == 2 && command == "--dawn") {
             Test::CheckDawn();
             WebGpuRenderer small{48, 32, 1};
             Test::CheckGraphChanges(small, 0);
             return 0;
         }
-        if (argc == 3 && (wirePlayback || worldPlayback || displacementPlayback) &&
+        if (argc == 3 && (surfacePlayback || worldPlayback || displacementPlayback) &&
             std::string_view{argv[2]} == "dawn") {
             WebGpuRenderer renderer{1280, 720, 1};
-            if (wirePlayback) {
-                Test::CheckWireframePlayback(renderer);
+            if (surfacePlayback) {
+                Test::CheckSurfacePlayback(renderer, toonPlayback);
             } else if (worldPlayback) {
                 Test::CheckWorldPlayback(renderer);
             } else {
@@ -6981,7 +7291,7 @@ int main(int argc, char** argv) {
             Test::CheckClosurePlayback(renderer, kind, false, preset, directory);
             return 0;
         }
-        if (argc <= 4 && (command == "--closure-playback" || wirePlayback || worldPlayback ||
+        if (argc <= 4 && (command == "--closure-playback" || surfacePlayback || worldPlayback ||
                           displacementPlayback)) {
             const std::string_view kind    = argc >= 3 ? argv[2] : "metal";
             const auto             backend = forwardDevice(kind);
@@ -7001,8 +7311,8 @@ int main(int argc, char** argv) {
                 Test::CheckD3D12Bindings();
             }
 #endif
-            if (wirePlayback) {
-                Test::CheckWireframePlayback(renderer);
+            if (surfacePlayback) {
+                Test::CheckSurfacePlayback(renderer, toonPlayback);
             } else if (worldPlayback) {
                 Test::CheckWorldPlayback(renderer);
             } else if (displacementPlayback) {
@@ -7021,8 +7331,10 @@ int main(int argc, char** argv) {
              command == "--wireframe-audit" || command == "--named-attribute-audit" ||
              command == "--object-audit" || command == "--color-audit" ||
              command == "--attribute-audit" || command == "--geometry-audit" ||
-             command == "--translucent-audit" || command == "--refraction-audit" ||
-             command == "--metallic-audit" || command == "--audit-trace" || command == "--audit")) {
+             command == "--translucent-audit" || command == "--toon-audit" ||
+             command == "--toon-normal-audit" || command == "--toon-shadow-audit" ||
+             command == "--refraction-audit" || command == "--metallic-audit" ||
+             command == "--audit-trace" || command == "--audit")) {
             const std::string_view kind{argv[3]};
             const auto             backend = forwardDevice(kind);
             const auto*            angle   = argc == 5 ? argv[4] : "";
@@ -7089,6 +7401,17 @@ int main(int argc, char** argv) {
                 Test::WriteCameraAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--metallic-audit") {
                 Test::WriteMetallicAudit(argv[2], backend, device, kind == "dawn", angle);
+            } else if (
+                command == "--toon-audit" || command == "--toon-normal-audit" ||
+                command == "--toon-shadow-audit") {
+                Test::WriteToonAudit(
+                    argv[2],
+                    backend,
+                    device,
+                    kind == "dawn",
+                    angle,
+                    command != "--toon-normal-audit",
+                    command == "--toon-shadow-audit");
             } else if (command == "--refraction-audit") {
                 Test::WriteRefractionAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--translucent-audit") {
@@ -7220,6 +7543,7 @@ int main(int argc, char** argv) {
         Test::CheckDisplacementField();
         Test::CheckVectorOffsetCapture();
         Test::CheckNamedAttributeCapture();
+        Test::CheckWireframeField();
         Test::CheckTangentCapture();
         Test::CheckModel();
         Test::CheckPhotometry();

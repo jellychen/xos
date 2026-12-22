@@ -1,0 +1,17 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "turns": {
+    "positive": 25000,
+    "negative": 18750,
+    "ambiguous": 56250
+  },
+  "rational_spans": 2048,
+  "chord_endpoints": 196474,
+  "bounded_cuts": 512,
+  "closed_parts": 1024,
+  "sha256": {
+    "reference": "5c5f039aae5b1da2742c102945d18d2d6286bab2d9d2dda1d206940837c1ec42",
+    "serial": "5c5f039aae5b1da2742c102945d18d2d6286bab2d9d2dda1d206940837c1ec42",
+    "tbb": "5c5f039aae5b1da2742c102945d18d2d6286bab2d9d2dda1d206940837c1ec42"
+  }
+}

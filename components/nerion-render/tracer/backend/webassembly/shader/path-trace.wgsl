@@ -234,6 +234,18 @@ fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     let _e160 = elevation;
     disk_1 = (vec2<f32>(cos(_e155), sin(_e157)) * sqrt(_e160));
     let _e164 = (*surface_2).normal;
+    if (*surface_2).model == 8u || (*surface_2).model == 9u {
+        *choseDiffuse = (*surface_2).model == 8u;
+        let center = select(reflect(-(*view_1), _e164), _e164, *choseDiffuse);
+        let seed = select(vec3f(1, 0, 0), vec3f(0, 0, 1), abs(center.z) < 0.99);
+        let x = normalize(cross(seed, center));
+        let height = elevation * (*surface_2).specular.z;
+        let radius = sqrt(height * (2.0 - height));
+        let direction = center * (1.0 - height) +
+                        (x * cos(azimuth) + cross(center, x) * sin(azimuth)) * radius;
+        return select(vec3f(0), direction, dot(direction, _e164) > 0 &&
+                      dot(direction, (*surface_2).geometric) > 0);
+    }
     let through = (*surface_2).model == 5u;
     n_1 = select(_e164, -_e164, through);
     let _e166 = n_1[2u];
@@ -1267,6 +1279,20 @@ fn pathEvaluateSingle(surface_11: ptr<function, PathSurface>, view_5: ptr<functi
     var param_55: f32;
     var phi_3200_: bool;
 
+    if (*surface_11).model == 8u || (*surface_11).model == 9u {
+        *pdf_2 = 0;
+        let n = (*surface_11).normal;
+        if dot(n, *view_5) <= 0 || dot(n, *outgoing_2) <= 0 ||
+           dot((*surface_11).geometric, *outgoing_2) <= 0 { return vec3f(0); }
+        let cone = (*surface_11).specular;
+        let center = select(reflect(-(*view_5), n), n, (*surface_11).model == 8u);
+        let angle = acos(saturate(dot(center, *outgoing_2)));
+        if angle >= min(cone.x + cone.y, 1.570796327) { return vec3f(0); }
+        var gain = 1.0;
+        if angle >= cone.x { gain -= (angle - cone.x) / cone.y; }
+        *pdf_2 = 1.0 / (6.283185307 * cone.z);
+        return (*surface_11).color * (gain * (*pdf_2));
+    }
     if (*surface_11).model == 5u {
         let cosine = max(-dot((*surface_11).normal, *outgoing_2), 0.0);
         let backside = dot((*surface_11).geometric, *outgoing_2) < 0;
@@ -2746,11 +2772,14 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
     var emission = vec4f(0);
     var color = source.colorRoughness;
     var specular = source.specularMetalness;
+    let kind = source.coverageFlagsModel.w;
+    var optical = source.transmissionIorThin;
     let flags = u32(source.coverageFlagsModel.z);
     var tangentWidth = vec4f(0);
     var extra = u32(source.absorption.w);
     if extra != 0u {
         let maps = normalRow(extra);
+        var gains = vec2f(1);
         if maps.x != 0 {
             normal = mappedNormal(extra, hit.ids, hit.bary, hit.normal, hit.front);
             if !(dot(normal, hit.geometric) > 0 && dot(normal, hit.view) > 0) {
@@ -2762,9 +2791,7 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
             }
         }
         if maps.y < 0 {
-            let factors = pathTexture(u32(-maps.y), hit);
-            color.w = max(0.015, color.w * factors.g);
-            specular.w *= factors.b;
+            gains = pathTexture(u32(-maps.y), hit).gb;
         } else if maps.y > 0 {
             specular = vec4f(specular.xyz * pathTexture(u32(maps.y), hit).r, specular.w);
         }
@@ -2776,14 +2803,24 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
         if (flags & 16u) != 0u {
             let base = pathViewWeight(extra + 6u, normal, hit);
             let glow = pathViewWeight(extra + 9u, normal, hit);
-            let rough = pathViewWeight(extra + 12u, normal, hit);
-            let metal = pathViewWeight(extra + 15u, normal, hit);
+            gains.x *= pathViewWeight(extra + 12u, normal, hit).x;
+            gains.y *= pathViewWeight(extra + 15u, normal, hit).x;
             emission = vec4f(emission.xyz * glow, emission.w);
-            color = vec4f(color.rgb * base, clamp(color.w * rough.x, 0.015, 1));
-            specular.w = saturate(specular.w * metal.x);
+            color = vec4f(color.rgb * base, color.w);
+        }
+        color.w = clamp(color.w * gains.x, select(0.015, 0.0, kind >= 6), 1);
+        if kind == 6 || kind == 7 {
+            optical.y = max(1e-5, optical.y * gains.y);
+        } else {
+            specular.w = saturate(specular.w * gains.y);
         }
     }
-    let optical = source.transmissionIorThin;
+    if kind == 8 || kind == 9 {
+        let core = 1.570796327 * clamp(color.w, 1e-5, 1);
+        let fade = 1.570796327 * saturate(specular.w);
+        let sine = sin(0.5 * min(core + fade, 1.570796327));
+        specular = vec4f(core, fade, 2.0 * sine * sine, 0);
+    }
     var tint = hit.tint;
     if optical.w != 0 {
         tint *= pathTexture(u32(optical.w), hit).xyz;
@@ -4070,8 +4107,12 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
     var footprint = abs(spacing.x);
     if spacing.x != 0 && (*view_8).rightOrtho.w <= 0 {
         footprint = 0;
-        let d = (*ray_5).direction.xyz;
-        let plane = d * ((*view_8).eyeNear.w / dot(d,(*view_8).forwardFar.xyz));
+        var d = (*ray_5).direction.xyz;
+        var plane = d * ((*view_8).eyeNear.w / dot(d, (*view_8).forwardFar.xyz));
+        if (*view_8).rightOrtho.w < 0 {
+            plane += ((*ray_5).origin.xyz - (*view_8).eyeNear.xyz) * ((*view_8).eyeNear.w / (*view_8).curvature[4].w);
+            d = normalize(plane);
+        }
         let du = normalize(plane + (*view_8).rightOrtho.xyz * spacing.x);
         let dv = normalize(plane + (*view_8).up.xyz * spacing.y);
         spread = 0.5 * (distance(du,d) + distance(dv,d));

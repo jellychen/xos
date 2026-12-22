@@ -28,7 +28,7 @@ Reflects Cartesian UV coordinates in the diagonal of the parameter plane.
 - **参数**　`p` Original Cartesian control point before the exchange of U and V.
 - **返回**　Mirrored control point including the roundoff of both normalizations.
 
-**内核调用**　[round-trim.cc L324](../../../solid/query/round-trim.cc#L324)
+**内核调用**　[round-trim.cc L334](../../../solid/query/round-trim.cc#L334)
 
 ```cpp
 MirrorTrim(p / h.w);
